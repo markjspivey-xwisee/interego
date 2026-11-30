@@ -1,5 +1,10 @@
 # Bounded operational ownership audit
 
+For hosted execution using the existing authenticated relay and automation, see
+the [native signed-domain queue](../../integrations/operational-ownership/README.md).
+It persists queue authority on the owner's pod and requires no relay restart.
+This directory retains the separate local SQLite rehearsal and pure auditor.
+
 This L3 example connects the responsibility recorded by PR #1015 to one real,
 read-only computation. It uses the existing Interego Factory registry, explicit
 local grants, SQLite idempotency, expiring claims and fenced terminal receipts.
