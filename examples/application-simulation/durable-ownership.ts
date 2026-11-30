@@ -28,7 +28,7 @@ const ne = (left: Json, right: Json): Json => ({ op: 'ne', left, right });
 const none = (path: string, where: Json): Json => ({ op: 'none', path, where });
 const set = (path: string, value: Json): Record<string, Json> => ({ op: 'set', path: '$state.' + path, value });
 const append = (path: string, by: string, value: Json): Record<string, Json> => ({ op: 'appendUnique', path: '$state.' + path, by, value });
-const input = (name: string, type: 'iri' | 'string') => ({ name, type, required: true });
+const input = (name: string, type: 'iri' | 'string' | 'number') => ({ name, type, required: true });
 
 export function durableOwnership(c: OwnershipCharter): RulePack {
   const identities = [c.owner, c.deploymentVerifier, c.measurementVerifier, c.deliveryVerifier];
@@ -48,8 +48,8 @@ export function durableOwnership(c: OwnershipCharter): RulePack {
   const delegate = all(eq('$state.assignment', 'active'), eq('$actor', '$state.delegate'));
   const phase = (p: string) => all(delegate, eq('$state.phase', p));
   const enter = (p: string) => [set('phase', p), set('phaseSince', '$now')];
-  const evidence = (kind: string, signer: string) => ({
-    inputs: [input('proof', 'iri')],
+  const evidence = (kind: string, signer: string, ...fields: ReturnType<typeof input>[]) => ({
+    inputs: [input('proof', 'iri'), ...fields],
     evidence: [{ input: 'proof', role: kind, documentType: 'ownership-' + kind,
       graphIri: id + ':evidence:' + kind, signedBy: [signer] }],
   });
@@ -58,28 +58,35 @@ export function durableOwnership(c: OwnershipCharter): RulePack {
   const measurement = all(common, eq(doc + 'metric', '$state.charter.metric'),
     eq(doc + 'protocol', '$state.charter.protocol'));
   const cycle = eq(doc + 'changeId', '$state.current.changeId');
+  const measuredFields = [input('windowId', 'string'), input('value', 'number')];
+  const measuredValues = all(eq(doc + 'windowId', '$payload.windowId'), eq(doc + 'value', '$payload.value'));
+  const eligibleNominee = all(owner, ...identities.map(d => ne('$payload.delegate', d)));
   const proof = { url: '$evidence.proof.descriptorUrl', cid: '$evidence.proof.cid',
     digest: '$evidence.proof.documentDigest', signer: '$evidence.proof.signedBy',
     document: '$evidence.proof.document' };
   const actions = [
     action('nominate', {
-      label: 'Nominate or replace responsible delegate', inputs: [input('delegate', 'iri')],
-      guard: all(owner, ...identities.map(d => ne('$payload.delegate', d))),
+      label: 'Nominate responsible delegate', inputs: [input('delegate', 'iri')],
+      guard: all(eligibleNominee, eq('$state.assignment', 'unassigned')),
       effects: [set('assignment', 'pending'), set('delegate', '$payload.delegate'),
-        set('nominatedAt', '$now')],
+        set('nominatedAt', '$now'), set('phaseSince', '$now')],
+    }),
+    action('replace', {
+      label: 'Transfer responsibility without resetting the work or its clock', inputs: [input('delegate', 'iri')],
+      guard: all(eligibleNominee, ne('$state.assignment', 'unassigned')),
+      effects: [set('assignment', 'pending'), set('delegate', '$payload.delegate'), set('nominatedAt', '$now')],
     }),
     action('accept', {
       label: 'Accept durable responsibility', guard: all(eq('$state.assignment', 'pending'), eq('$actor', '$state.delegate')),
       effects: [set('assignment', 'active'), set('acceptedAt', '$now')],
     }),
     action('revoke', {
-      label: 'Suspend responsibility', guard: all(owner, ne('$state.assignment', 'revoked')),
+      label: 'Suspend responsibility', guard: all(owner, ne('$state.assignment', 'revoked'), ne('$state.assignment', 'unassigned')),
       effects: [set('assignment', 'revoked'), set('revokedAt', '$now')],
     }),
     action('establish-baseline', {
-      label: 'Record independently measured baseline', ...evidence('measurement', c.measurementVerifier),
-      guard: all(phase('baseline'), measurement, eq(doc + 'kind', 'baseline'), ne(doc + 'windowId', ''),
-        ne(doc + 'windowId', null)),
+      label: 'Record independently measured baseline', ...evidence('measurement', c.measurementVerifier, ...measuredFields),
+      guard: all(phase('baseline'), measurement, measuredValues, eq(doc + 'kind', 'baseline')),
       effects: [set('baseline', proof), ...enter('plan')],
     }),
     action('plan', {
@@ -89,16 +96,15 @@ export function durableOwnership(c: OwnershipCharter): RulePack {
         plannedBy: '$actor', plannedAt: '$now' }), ...enter('ship')],
     }),
     action('record-shipment', {
-      label: 'Record independently attested external shipment', ...evidence('shipment', c.deploymentVerifier),
+      label: 'Record independently attested external shipment', ...evidence('shipment', c.deploymentVerifier, input('artifactDigest', 'string')),
       guard: all(phase('ship'), common, cycle, eq(doc + 'status', 'shipped'),
-        ne(doc + 'artifactDigest', ''), ne(doc + 'artifactDigest', null)),
+        eq(doc + 'artifactDigest', '$payload.artifactDigest')),
       effects: [set('current.shipment', proof), ...enter('observe')],
     }),
     action('record-observation', {
-      label: 'Record post-change measurement', ...evidence('measurement', c.measurementVerifier),
-      guard: all(phase('observe'), measurement, cycle, eq(doc + 'kind', 'post-change'),
+      label: 'Record post-change measurement', ...evidence('measurement', c.measurementVerifier, ...measuredFields),
+      guard: all(phase('observe'), measurement, measuredValues, cycle, eq(doc + 'kind', 'post-change'),
         eq(doc + 'artifactDigest', '$state.current.shipment.document.artifactDigest'),
-        ne(doc + 'windowId', ''), ne(doc + 'windowId', null),
         ne(doc + 'windowId', '$state.baseline.document.windowId'),
         none('$state.cycles', eq('$item.observation.document.windowId', doc + 'windowId'))),
       effects: [set('current.observation', proof), ...enter('report')],
@@ -166,7 +172,7 @@ export function ownershipView(resolved: ResolvedApplicationLab, now: string) {
   return { applicationId: resolved.state.applicationId, head: resolved.stateHead.cid,
     assignment: s.assignment, delegate: s.delegate, phase: s.phase,
     nextDuty: s.assignment === 'active' ? duties[String(s.phase)] ?? 'review-invalid-phase'
-      : s.assignment === 'pending' ? 'accept' : 'nominate',
+      : s.assignment === 'pending' ? 'accept' : s.assignment === 'unassigned' ? 'nominate' : 'replace',
     overdue, elapsedHours, baseline, completedCycles: cycles.length, results,
     impact: results.at(-1)?.cumulative ?? null };
 }
