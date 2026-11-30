@@ -1,0 +1,3 @@
+## 2026-11-30 — L3: durable delegate ownership
+
+Add an application-level signed-domain/v1 responsibility contract, an evidence-bound improvement cycle, and a replay-verified deadline/outcome projection. Independent evidence issuers bind measurements, shipments and report delivery; owner-only reassignment preserves unfinished work and the phase clock. Integration tests cover handoff, refusal, replay and regression without introducing domain-specific kernel rules. The live private canary verified nomination, reassignment, revocation, wrong-actor and stale-head refusal, and complete four-link replay with the existing runtime. The canary uses test nominee and evidence-issuer DIDs; it is not an independently measured production improvement or a hosted autonomous worker.
