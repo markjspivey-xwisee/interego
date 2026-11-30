@@ -17,6 +17,7 @@ const time = '2026-11-29T18:00:00.000Z', later = '2026-12-01T18:00:00.000Z';
 function setup() {
   const store = fixtureStore(durableOwnership(charter));
   let serial = 0;
+  let clock = time;
   // Explicit fixture-only signature-verification/CID doubles. The exact graph
   // bytes and JSON document digests are computed by the real runtime.
   function proof(kind: 'shipment' | 'measurement' | 'delivery', data: Record<string, Json>, signer?: string) {
@@ -33,16 +34,17 @@ function setup() {
     store.heads.set(graph, { forked: false, head: { descriptorUrl: url, cid } });
     return { url, digest: signed.digest };
   }
-  async function prepare(local: string, actor: string, payload: Record<string, Json> = {}, now = time) {
+  async function prepare(local: string, actor: string, payload: Record<string, Json> = {}, now = clock) {
     const resolved = await store.resolve(actor);
     const actionIri = charter.id + ':' + local;
     const evidence = await resolveApplicationActionEvidence(resolved, { actionIri, payload }, store.reads);
     const input: PrepareActionInput = { actionIri, actor, now, expectedHead: resolved.stateHead.cid, payload, evidence };
     return { resolved, input };
   }
-  async function step(local: string, actor: string, payload: Record<string, Json> = {}, now = time) {
+  async function step(local: string, actor: string, payload: Record<string, Json> = {}, now = clock) {
     const { resolved, input } = await prepare(local, actor, payload, now);
     const successor = store.record(resolved, input);
+    clock = now;
     const after = await store.resolve(actor);
     expect(after.replay.complete).toBe(true);
     expect(after.state).toEqual(successor);
