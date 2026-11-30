@@ -270,6 +270,7 @@ these layers.
 | `integrations/agent-plugin` | L3 | composition | Portable workflow skills and versioned guidance for permitted agent runtimes; connects the existing service without extending the protocol. |
 | `integrations/application-runtime` | L3 | composition | The optional application interpreter the reference relay image installs. |
 | `integrations/affordance-surface` | L3 | composition | An optional resource interpreter the reference relay image installs. |
+| `integrations/operational-ownership` | L3 | composition | Declarative ownership queue and signer-bound action authority on the existing signed-domain runtime. |
 | `integrations/compliance-overlay` | L3 | composition | Agent action → compliance descriptor translation. |
 | `integrations/hermes-memory` | L3 | composition | A memory provider for another agent runtime. |
 | `integrations/openclaw-memory` | L3 | composition | A memory engine for another agent runtime. |
