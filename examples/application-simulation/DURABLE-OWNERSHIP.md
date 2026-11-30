@@ -45,7 +45,7 @@ and its actual grant by the hosting runtime; an IRI alone is not delegation.
 npm ci
 npm run build:core
 npm run build:leaves
-npx vitest run tests/durable-ownership.test.ts
+npx vitest run integrations/tests/durable-ownership.test.ts
 ```
 
 The acceptance trajectory covers owner-only assignment, independent issuer
