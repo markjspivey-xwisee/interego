@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-11-30 — Operational ownership: bounded evidence audit
+
+Add an L3 audit composition that reuses the existing Factory registry and durable
+SQLite queue for one exact Mathematical Discovery artifact. Duplicate deliveries
+converge on a stable job key; cold processes recover work and verify receipt
+digests. A separate enumeration checks bounded partition coverage and preserves
+the original duty time. This adds no hosted deployment or scheduler and counts
+no independent signed outcome cycle. See
+`examples/operational-ownership/README.md` for the authentication and evidence bounds.
+
 ## 2026-11-18 — Practice Evidence: a voice check for the role-play player
 
 `applications/practice-evidence/tools/voice-check.mjs` runs a whole practice in
