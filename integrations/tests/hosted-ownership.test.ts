@@ -3,6 +3,8 @@
  * fixture verifier doubles; none of these tests is a hosted execution receipt.
  */
 import { describe, it, expect } from 'vitest';
+import { Parser } from 'n3';
+import { wrapAsTriG } from '../../packages/solid/src/client.js';
 import { nativeOwnershipQueue, nativeOwnershipDocuments, nativeAuditJobId, nativeActionAuthorization, NATIVE_AUDIT_WORKLOAD } from '../operational-ownership/native-queue.js';
 import { fixtureStore } from '../../examples/application-simulation/fixture-store.js';
 import { canonicalJson, parseSignedJsonDocument, prepareApplicationAction, resolveApplicationActionEvidence, signedJsonGraph, type Json, type PrepareActionInput, type ApplicationState } from '../application-runtime/application-lab-runtime.js';
@@ -73,6 +75,17 @@ function setup() {
 }
 
 describe('native hosted ownership queue on the existing signed-domain runtime', () => {
+  it('supplies flat Turtle to a publisher that adds the named-graph container', () => {
+    const docs = nativeOwnershipDocuments(charter);
+    const auth = nativeActionAuthorization(id, 'accept', owner, null, {});
+    for (const document of [docs.contract, docs.definition, docs.genesis, auth]) {
+      const wrapped = wrapAsTriG('@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .\n<urn:fixture:descriptor> rdf:type <urn:fixture:Descriptor> .',
+        document.turtleContent, 'urn:fixture:publication');
+      expect(() => new Parser({ format: 'application/trig' }).parse(wrapped)).not.toThrow();
+      expect(parseSignedJsonDocument(wrapped).computedDigest).toBe(document.digest);
+    }
+  });
+
   it('bootstraps exact native documents and rejects unapproved nominees', () => {
     const docs = nativeOwnershipDocuments(charter);
     expect(parseSignedJsonDocument(docs.contract.graphContent).document.runtimeIri).toBe('urn:interego:runtime:signed-domain:v1');

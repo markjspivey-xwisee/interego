@@ -9,7 +9,10 @@ The local SQLite example remains a separate queue implementation rehearsal.
 `nativeOwnershipDocuments(charter)` returns contract, definition and pending
 genesis documents. Publish them privately through the authenticated connector,
 read back their signatures, exact JSON digests and singular current CIDs, then
-publish `catalog(actualRefs)` using those real references. Open that catalog
+publish `catalog(actualRefs)` using those real references. Pass each artifact's
+`turtleContent` as `publish_context.graph_content`: that writer adds the named
+graph container. `graphContent` is standalone TriG for inspection and must not
+be nested inside another named graph. Open that catalog
 with `get_descriptor` or `render_hmd` and follow its advertised controls. Accept
 the responsibility through a real authenticated action before queuing work.
 The original duty time is retained separately from the new acceptance time.
@@ -47,6 +50,15 @@ synchronously with CAS, and verifies the successor by full replay. A committed
 publication followed by failed verification must be reconciled by readback,
 never blindly repeated. Request and result evidence chains need the same CAS
 publication discipline.
+
+The deployed runtime's state writer still nests its standalone TriG payload.
+Its signed JSON digest and native replay verify, but a strict RDF parser rejects
+that transport container. The hosted pilot demonstrates native execution and
+signed JSON verification, not general RDF interoperability. Fixing that shared
+writer requires a separately reviewed runtime rollout; preserve the immutable
+receipts and report this deployment boundary. For caller-published evidence and
+the legacy research ledger, use flat Turtle and verify readback with an RDF
+parser as well as the signature and JSON digest.
 
 ## Work and evidence
 
