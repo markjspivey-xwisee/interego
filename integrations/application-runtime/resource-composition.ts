@@ -333,7 +333,9 @@ const composition: ResourceComposition = {
       action: declared, receipt: canonicalJson(applicationActionReceipt(authority, authorizedInput).receipt), authorization: authorizedInput.authorization!,
       attest: proof => { if (!write.attestClientRegistration) throw new Error('credential membership attestation is unavailable'); return write.attestClientRegistration(proof); } }) : undefined;
     const prepared = prepareApplicationAction(authority, { ...authorizedInput, ...(grantChange ? { grantChange } : {}) });
-    const published = await write.publish({ podUrl: resolved.podUrl, graphIri: resolved.definition.stateGraphIri, graphContent: prepared.graphContent, expectedHead: ref.head, actor: actor(context), trust: TRANSITION_TRUST });
+    // The substrate publisher supplies this graph's TriG container. Passing the
+    // standalone graphContent here nests a graph block inside that container.
+    const published = await write.publish({ podUrl: resolved.podUrl, graphIri: resolved.definition.stateGraphIri, graphContent: prepared.turtleContent, expectedHead: ref.head, actor: actor(context), trust: TRANSITION_TRUST });
     if (published['error'] || published['published'] === false || published['status'] === 'failed') {
       return { error: 'application_action_refused', message: String(published['message'] ?? published['error'] ?? 'publication refused'), committed: false };
     }
