@@ -51,12 +51,13 @@ publication followed by failed verification must be reconciled by readback,
 never blindly repeated. Request and result evidence chains need the same CAS
 publication discipline.
 
-The deployed runtime's state writer still nests its standalone TriG payload.
-Its signed JSON digest and native replay verify, but a strict RDF parser rejects
-that transport container. The hosted pilot demonstrates native execution and
-signed JSON verification, not general RDF interoperability. Fixing that shared
-writer requires a separately reviewed runtime rollout; preserve the immutable
-receipts and report this deployment boundary. For caller-published evidence and
+The shared runtime now passes flat `turtleContent` to the session publisher;
+standalone `graphContent` and canonical JSON/digests remain unchanged. This fixes
+new state publications once that runtime is deployed. Historical receipts can
+still contain nested TriG from an older writer: their signed JSON and native
+replay verify, while strict RDF dataset parsing rejects that old container.
+Preserve those immutable receipts and distinguish source, deployment and actual
+live readback evidence. For caller-published evidence and
 the legacy research ledger, use flat Turtle and verify readback with an RDF
 parser as well as the signature and JSON digest.
 

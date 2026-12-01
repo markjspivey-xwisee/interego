@@ -24,15 +24,6 @@ const proof = { descriptorUrl: '$evidence.proof.descriptorUrl', cid: '$evidence.
   documentDigest: '$evidence.proof.documentDigest', signedBy: '$evidence.proof.signedBy', document: '$evidence.proof.document' };
 const doc = '$evidence.proof.document.';
 
-/** publish_context supplies the named-graph container itself. Keep standalone
- * TriG for inspection, and supply only Turtle triples to that existing writer.
- */
-function nativeDocument(graphIri: string, type: string, document: Record<string, Json>) {
-  const signed = signedJsonGraph(graphIri, type, document);
-  return { ...signed, turtleContent: signed.graphContent
-    .replace(/\n<[^>]+> \{\n/, '\n').replace(/\n\}\n$/, '\n') };
-}
-
 export function nativeOwnershipQueue(c: NativeOwnershipCharter): RulePack {
   if (!/^urn:[^\s<>"\\]+$/.test(c.id) || !/^did:[a-z0-9]+:[^\s]+$/i.test(c.owner)
     || !Array.isArray(c.delegates) || c.delegates.length < 1 || c.delegates.length > 16
@@ -144,15 +135,15 @@ export function nativeOwnershipDocuments(c: NativeOwnershipCharter) {
   const pack = nativeOwnershipQueue(c);
   const graphs = { contract: c.id + ':contract', definition: c.id + ':definition', state: c.id + ':state', catalog: c.id + ':catalog', request: c.id + ':request', result: c.id + ':result', authority: c.id + ':authority' };
   const docs = {
-    contract: nativeDocument(graphs.contract, 'application-contract', pack.contract as unknown as Record<string, Json>),
-    definition: nativeDocument(graphs.definition, 'application-definition', { schema: 'interego.application.definition/v1', id: c.id,
+    contract: signedJsonGraph(graphs.contract, 'application-contract', pack.contract as unknown as Record<string, Json>),
+    definition: signedJsonGraph(graphs.definition, 'application-definition', { schema: 'interego.application.definition/v1', id: c.id,
       title: 'Hosted operational ownership audit queue', stateGraphIri: graphs.state, contractGraphIri: graphs.contract }),
-    genesis: nativeDocument(graphs.state, 'application-state', { schema: 'interego.application.state/v1', applicationId: c.id, version: 0, data: pack.initialData }),
+    genesis: signedJsonGraph(graphs.state, 'application-state', { schema: 'interego.application.state/v1', applicationId: c.id, version: 0, data: pack.initialData }),
   };
   type Artifact = { descriptorUrl: string; cid: string; documentDigest: string; graphIri?: string };
   return { pack, graphs, ...docs,
     catalog(refs: { contract: Artifact; definition: Artifact; genesis: Artifact }) {
-      return nativeDocument(graphs.catalog, 'application-catalog', { schema: 'interego.application.catalog/v1', id: graphs.catalog, version: 1,
+      return signedJsonGraph(graphs.catalog, 'application-catalog', { schema: 'interego.application.catalog/v1', id: graphs.catalog, version: 1,
         applications: [{ applicationId: c.id, definitionDescriptorUrl: refs.definition.descriptorUrl, definitionGraphIri: graphs.definition,
           contractGraphIri: graphs.contract, stateGraphIri: graphs.state,
           manifestCids: { contract: refs.contract, definition: refs.definition, genesisState: refs.genesis } }] });
@@ -174,7 +165,7 @@ export function nativeActionAuthorization(id: string, local: string, actor: stri
   if (!['accept', 'enqueue', 'claim', 'finish', 'recover', 'replace', 'revoke'].includes(local)
     || priorAuthorizationDigest !== null && !/^[a-f0-9]{64}$/.test(priorAuthorizationDigest)
     || Object.hasOwn(payload, 'authority')) throw Error('Invalid exact action authorization');
-  return nativeDocument(id + ':authority', 'hosted-ownership-action-authorization', {
+  return signedJsonGraph(id + ':authority', 'hosted-ownership-action-authorization', {
     schema: 'interego.hosted-ownership-action-authorization/v1', applicationId: id, actionIri: id + ':' + local,
     actor, priorAuthorizationDigest, payload, ...(observation ?? {}),
   });

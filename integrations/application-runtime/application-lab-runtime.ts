@@ -319,7 +319,10 @@ export function parseSignedJsonDocument(turtle: string): SignedJsonEnvelope {
 }
 
 export function signedJsonGraph(graphIri: string, documentType: string, document: Record<string, Json>): {
+  /** Standalone TriG, retained for readers and compatibility with existing artifacts. */
   readonly graphContent: string;
+  /** Flat Turtle for publishers that supply the named-graph container themselves. */
+  readonly turtleContent: string;
   readonly canonical: string;
   readonly digest: string;
 } {
@@ -328,18 +331,22 @@ export function signedJsonGraph(graphIri: string, documentType: string, document
   const canonical = canonicalJson(document);
   const digest = sha256Hex(canonical);
   const jsonBase64 = Buffer.from(canonical, 'utf8').toString('base64');
+  const triples = [
+    `  ${graphRef} a ia:SignedJsonDocument ;`,
+    '    ia:format "canonical-json/v1" ;',
+    `    ia:documentType ${JSON.stringify(documentType)} ;`,
+    `    ia:sha256 ${JSON.stringify(digest)} ;`,
+    `    ia:jsonBase64 ${JSON.stringify(jsonBase64)} .`,
+  ];
   return {
     canonical,
     digest,
+    turtleContent: ['@prefix ia: <urn:interego:application:> .', '', ...triples, ''].join('\n'),
     graphContent: [
       '@prefix ia: <urn:interego:application:> .',
       '',
       `${graphRef} {`,
-      `  ${graphRef} a ia:SignedJsonDocument ;`,
-      '    ia:format "canonical-json/v1" ;',
-      `    ia:documentType ${JSON.stringify(documentType)} ;`,
-      `    ia:sha256 ${JSON.stringify(digest)} ;`,
-      `    ia:jsonBase64 ${JSON.stringify(jsonBase64)} .`,
+      ...triples,
       '}',
       '',
     ].join('\n'),
@@ -1378,6 +1385,7 @@ export function prepareApplicationAction(resolved: ResolvedApplicationLab, input
   readonly action: ApplicationAction;
   readonly successor: ApplicationState;
   readonly graphContent: string;
+  readonly turtleContent: string;
   readonly receipt: Record<string, Json>;
   readonly receiptDigest: string;
 } {
@@ -1404,5 +1412,5 @@ export function prepareApplicationAction(resolved: ResolvedApplicationLab, input
     version: resolved.state.version + 1,
   };
   const signed = signedJsonGraph(resolved.definition.stateGraphIri, 'application-state', successor as unknown as Record<string, Json>);
-  return { action, successor, graphContent: signed.graphContent, receipt, receiptDigest };
+  return { action, successor, graphContent: signed.graphContent, turtleContent: signed.turtleContent, receipt, receiptDigest };
 }
