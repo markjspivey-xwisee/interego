@@ -21,6 +21,9 @@ on:
       - '.github/workflows/pgsl-css-server.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   css-server:
     runs-on: ubuntu-22.04
