@@ -146,6 +146,8 @@ For a local installation without developer tools, see the [Interego Windows app 
 
 The new [local deployment foundation](docs/LOCAL-DEPLOYMENT.md) adds explicit local/hosted configuration and an importable durable local pod runtime. Its capability matrix distinguishes storage support from MCP, account, installer, and federation features that remain separate. Existing hosted and personal-bridge paths below continue to work.
 
+[Bring your own storage: encrypted pod snapshots](tools/pod-snapshot/README.md) can back up explicitly exported resources to a local folder or a folder synced by OneDrive or Google Drive, and verify and restore their exact bytes. This is a portable backup path, not a live storage driver or a hosted pod migration.
+
 Two complementary deployment paths. Both are open-source; both federate; pick by what you need.
 
 | Path | What it is | Best for |
