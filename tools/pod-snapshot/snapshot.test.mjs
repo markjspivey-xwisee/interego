@@ -94,3 +94,22 @@ test('independent writers make separate encrypted archives; existing files and r
   assert.notEqual(a.directory, b.directory);
   assert.equal((await readdir(f.target)).length, 2);
 });
+
+test('near-limit inventory remains usable after restore and a second backup', async t => {
+  const f = await fixture(t);
+  const list = Array.from({ length: 256 }, (_, index) => ({
+    iri: 'urn:fixture:' + index + ':' + '\\'.repeat(1990), mediaType: 'text/turtle', file: 'record.ttl',
+  }));
+  const compact = JSON.stringify(list);
+  assert.ok(Buffer.byteLength(compact) < 1024 * 1024);
+  await writeFile(f.inventory, compact);
+  const created = run(['backup', f.inventory, f.out]);
+  assert.equal(created.status, 0, created.stderr);
+  const restored = run(['restore', JSON.parse(created.stdout).path, f.target]);
+  assert.equal(restored.status, 0, restored.stderr);
+  const recovered = JSON.parse(restored.stdout);
+  assert.ok((await readFile(recovered.inventory)).length > 1024 * 1024);
+  const repeated = run(['backup', recovered.inventory, f.out]);
+  assert.equal(repeated.status, 0, repeated.stderr);
+  assert.equal(JSON.parse(repeated.stdout).resources, 256);
+});

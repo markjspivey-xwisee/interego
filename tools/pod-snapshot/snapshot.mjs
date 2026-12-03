@@ -8,7 +8,8 @@ const FORMAT = 'interego-pod-snapshot-v1';
 const MAX_PAYLOAD = 16 * 1024 * 1024;
 const MAX_ARCHIVE = 32 * 1024 * 1024;
 const MAX_RESOURCES = 256;
-const MAX_INVENTORY = 1024 * 1024;
+// A 256-entry restored inventory can exceed 1 MiB after JSON escaping and pretty printing.
+const MAX_INVENTORY = 4 * 1024 * 1024;
 const aad = Buffer.from(FORMAT + ':scrypt-32768-8-1:aes-256-gcm');
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const fits = (str, min, max) => typeof str === 'string' && str.length >= min && str.length <= max;
@@ -197,6 +198,7 @@ export async function restoreSnapshot(file, outputDir, secret) {
       index.push({ iri, mediaType, file });
     }
     const indexBytes = Buffer.from(JSON.stringify(index, null, 2) + '\n');
+    need(indexBytes.length <= MAX_INVENTORY, 'Restored inventory exceeds the snapshot limit');
     await writeNew(join(stage, 'inventory.json'), indexBytes);
     need((await boundedFile(join(stage, 'inventory.json'), indexBytes.length)).equals(indexBytes), 'Restored inventory readback mismatch');
     await fresh(final);
