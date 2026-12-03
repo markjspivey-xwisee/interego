@@ -51,6 +51,7 @@ export {
 export { rdfCodec, splitTurtleStatements, rdfOpaqueUri } from './codec-rdf.js';
 export { LdpStore, type LdpResource, type LdpStat, type ChildMeta } from './ldp.js';
 export * from './resource.js';
+export * from './live-payload.js';
 export {
   migratePod,
   verifyMigration,

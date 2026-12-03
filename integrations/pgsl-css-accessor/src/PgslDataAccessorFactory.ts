@@ -11,6 +11,7 @@
  */
 
 import type { Readable } from 'node:stream';
+import { readFile } from 'node:fs/promises';
 import type {
   DataAccessor,
   Representation,
@@ -24,6 +25,25 @@ import { openStore } from '../../../packages/pgsl-store/dist/store.js';
 import { LdpStore } from '../../../packages/pgsl-store/dist/ldp.js';
 import { CodecRegistry } from '../../../packages/pgsl-store/dist/codec.js';
 import { rdfCodec } from '../../../packages/pgsl-store/dist/codec-rdf.js';
+import { GoogleDriveLivePayloads, type LivePayloadPolicy } from '../../../packages/pgsl-store/dist/live-payload.js';
+
+/** Operational pilot: one opt-in owner pod and its default encrypted graph path.
+ * A token broker must maintain the file outside CSS; no token is logged or copied to Drive. */
+async function liveDrive(pod: string): Promise<LivePayloadPolicy | undefined> {
+  const { PGSL_DRIVE_POD_URL: url, PGSL_DRIVE_VAULT_ID: id,
+    PGSL_DRIVE_VAULT_KEY_FILE: keyPath, PGSL_DRIVE_TOKEN_FILE: tokenPath } = process.env;
+  if (!url && !id && !keyPath && !tokenPath) return undefined;
+  if (!url || !id || !keyPath || !tokenPath) throw new Error('Incomplete live Drive vault configuration');
+  const home = new URL(url);
+  if (home.username || home.password || home.search || home.hash || !home.pathname.endsWith('/') ||
+      !['http:', 'https:'].includes(home.protocol)) throw new Error('Invalid live Drive owner pod URL');
+  const key = await readFile(keyPath);
+  const payloads = new GoogleDriveLivePayloads(id, key, async () => (await readFile(tokenPath, 'utf8')).trim());
+  const prefix = new URL('context-graphs/', home).href;
+  return { payloads, selects: (scope, path, mediaType) => scope === pod && path.startsWith(prefix)
+    && /^[a-z0-9_-]+\.envelope\.jose\.json$/iu.test(path.slice(prefix.length))
+    && mediaType.split(';')[0]?.trim() === 'application/jose+json' };
+}
 
 export class PgslDataAccessorFactory implements DataAccessor {
   private inner?: PgslDataAccessor;
@@ -39,7 +59,7 @@ export class PgslDataAccessorFactory implements DataAccessor {
     if (!this.building) {
       this.building = (async () => {
         const fdb = await this.openBackend();
-        const ldp = new LdpStore(openStore(fdb), new CodecRegistry().register(rdfCodec));
+        const ldp = new LdpStore(openStore(fdb), new CodecRegistry().register(rdfCodec), await liveDrive(this.pod));
         this.inner = new PgslDataAccessor(ldp, this.pod);
         return this.inner;
       })();

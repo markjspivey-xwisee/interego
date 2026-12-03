@@ -405,6 +405,7 @@ export class PgslStore {
         const record: NativeResourceRecord = {
           contentType: from.contentType, updatedAt: Date.now(), size: from.size, bodyDigest: from.bodyDigest,
           topUri: from.topUri, opaqueUri: from.opaqueUri, ...(from.chunkUris?.length ? { chunkUris: from.chunkUris } : {}),
+          ...(from.externalBody ? { externalBody: from.externalBody } : {}),
           commitNonce: randomUUID(), nativeManaged: true,
         };
         const bytes = encodeJson(record);
