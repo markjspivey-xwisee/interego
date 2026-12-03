@@ -95,6 +95,8 @@ import {
 } from './surface-agent-restore.js';
 import { clientIp, createLimiter, limitByIp, rateLimit, sendRateLimited } from './rate-limit.js';
 import { forwardAsyncRouteErrors, installProcessSafetyNet, routeErrorHandler } from './route-errors.js';
+import { KeepCodes, KeepProofs, parseKeepClients, type DeviceKeyDocument } from './device-keep.js';
+import { mountDeviceKeep } from './device-keep-routes.js';
 import { parseSiweMessage, SIWE_DOMAIN_SUFFIX } from './siwe-message.js';
 import { ED25519_MULTICODEC, base58btcDecode, encodeEd25519Multibase, x25519PublicKeyEncodings } from './key-encoding.js';
 import { mountLocalIdentityLink, LocalIdentityLinkError, localLinkPublicKey, type LinkSession, type LinkOwner, type LinkHumanCredential, type LinkAccount, type LinkStepUp } from './local-identity-link.js';
@@ -147,6 +149,10 @@ const BASE_URL_HOST = new URL(BASE_URL).host;
 const BASE_URL_HOST_NO_PORT = BASE_URL_HOST.replace(/:.*$/, '');
 const BASE_URL_HOSTNAME = new URL(BASE_URL).hostname;
 const hostedTerms = hostedTermsPolicy(process.env['HOSTED_TERMS_VERSION']);
+// Device keeping (DEVICE-KEEP.md): the applications that may keep a device under an owner; empty (off) unless configured.
+// A malformed value stops identity at start.
+const deviceKeepClients = parseKeepClients(process.env['DEVICE_KEEP_CLIENTS']);
+const deviceKeepProofs = new KeepProofs();
 const showHostedPrivacy = BASE_URL_HOSTNAME === 'identity.interego.xwisee.com' || hostedTerms !== null;
 // The sibling MCP relay — surfaced on the landing page so agent
 // operators can copy it into their MCP client without hunting.
@@ -2359,6 +2365,9 @@ interface Challenge {
   // relay's domain both verify against the origin they actually used.
   rpId?: string;
   rpOrigin?: string;
+  // Device keeping (DEVICE-KEEP.md): the hash of the keep request this ceremony was started for. A ceremony that carries
+  // it proves the account for that request alone (deviceKeepProofs) and issues no session.
+  keep?: string;
 }
 
 const challenges = new Map<string, Challenge>();
@@ -4197,6 +4206,9 @@ app.post('/auth/webauthn/register-options', authEnrollLimiter, async (req, res) 
   // /register verifies against the rp this ceremony actually used.
   ch.rpId = rp.rpId;
   ch.rpOrigin = rp.origin;
+  // A new account made on the device-keep page proves itself for that keep request (and gets no session).
+  const keep = (req.body ?? {}).keep;
+  if (deviceKeepClients.size && !addDeviceUserId && !bootstrapTargetUserId && typeof keep === 'string' && /^[A-Za-z0-9_-]{43}$/.test(keep)) ch.keep = keep;
   challenges.set(options.challenge, ch);
   res.json(options);
 });
@@ -4484,6 +4496,11 @@ app.post('/auth/webauthn/register', authEnrollLimiter, async (req, res) => {
   // above for the race / 500 / 404-window background.
   log(`WebAuthn credential registered for ${targetUserId} (mode=${ch.addDeviceUserId ? 'add-device' : ch.bootstrapUserId ? 'bootstrap' : 'derive'})`);
 
+  if (ch.keep && created) {
+    deviceKeepProofs.record(ch.keep, targetUserId);
+    res.json({ verified: true, keep: true });
+    return;
+  }
   res.json(await issueTokenResponse(user, surfaceAgent));
 });
 
@@ -4675,6 +4692,12 @@ app.post('/auth/webauthn/authenticate', authEnrollLimiter, async (req, res) => {
       const user = identities.get(outcome.userId);
       if (!user) {
         res.status(404).json({ error: `User for credential not found` });
+        return;
+      }
+      // A ceremony started by the device-keep page proves the account for that request alone: no session.
+      if (ch.keep) {
+        deviceKeepProofs.record(ch.keep, outcome.userId);
+        res.json({ verified: true, keep: true });
         return;
       }
       res.json(await issueTokenResponse(user, surfaceAgent));
@@ -5367,6 +5390,51 @@ const provisionalPlay = createProvisionalPlayProvider({
     return { ...await issueTokenResponse(user, undefined, provisionalPlay.tokenGrant(claims)), podUrl: claims.podUrl };
   },
   recoverSigner: async (message, signature) => (await loadEthers()).verifyMessage(message, signature),
+});
+// Device keeping ("Keep this player", DEVICE-KEEP.md): adds no route unless DEVICE_KEEP_CLIENTS names an application.
+mountDeviceKeep(app, {
+  issuer: BASE_URL.replace(/\/$/, ''), clients: deviceKeepClients, proofs: deviceKeepProofs,
+  codes: new KeepCodes(TOKEN_SIGNING_KEY, BASE_URL.replace(/\/$/, '')),
+  ...(hostedTerms ? { terms: { version: hostedTerms.version, url: hostedTerms.termsUrl, privacyUrl: hostedPrivacyUrl } } : {}),
+  challenge: async (req, keepHash) => {
+    const ch = issueChallenge('webauthn-authenticate');
+    const rp = resolveRp(req);
+    ch.rpId = rp.rpId; ch.rpOrigin = rp.origin; ch.keep = keepHash;
+    return { challenge: ch.nonce, rpId: ch.rpId, userVerification: 'required', timeout: 120_000 };
+  },
+  owner: async userId => {
+    if (deletedUserIds.has(userId)) return null;
+    const live = await readLive(userId);
+    if (!live.methods || isTombstone(live.methods) || !hasAnyCredential(live.methods)) return null;
+    const publicBase = process.env['CSS_PUBLIC_URL'] ?? CSS_URL;
+    return { userId, ownerDid: `did:web:${BASE_URL_HOST}:users:${userId}`, webId: `${BASE_URL.replace(/\/$/, '')}/users/${userId}/profile#me`,
+      name: live.methods.name || userId, documentUrl: `${publicBase}${userId}/device-keys` };
+  },
+  updateDevices: (userId, change) => withIdentityPodMutex(userId, async () => {
+    const url = `${CSS_URL}${userId}/device-keys`;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const { body, etag } = await readPodJsonWithEtag(recordFetch, url);
+      if (body !== null && !etag) throw new Error(`no ETag on ${url}: not written unconditionally`);
+      const next = change(body);
+      if (!next) return body as DeviceKeyDocument | null;
+      const w = await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/ld+json', ...(etag ? { 'If-Match': etag } : { 'If-None-Match': '*' }) }, body: JSON.stringify(next), signal: AbortSignal.timeout(POD_RECORD_TIMEOUT_MS) });
+      if (w.status === 412) continue;
+      if (!w.ok) throw new Error(`PUT ${url} answered ${w.status}`);
+      return next;
+    }
+    throw new Error(`device list of ${userId} changed under three writes`);
+  }),
+  podUrl: userId => `${process.env['CSS_PUBLIC_URL'] ?? CSS_URL}${userId}/`,
+  forgetDevices: async userId => {
+    const r = await fetch(`${CSS_URL}${userId}/device-keys`, { method: 'DELETE', signal: AbortSignal.timeout(POD_RECORD_TIMEOUT_MS) });
+    if (!r.ok && r.status !== 404) throw new Error(`DELETE answered ${r.status}`);
+  },
+  limiters: {
+    page: rateLimit('device-keep-page', { windowMs: 60 * 60 * 1000, max: 120 }),
+    ceremony: rateLimit('device-keep-ceremony', { windowMs: 60 * 60 * 1000, max: 60 }),
+    exchange: rateLimit('device-keep-exchange', { windowMs: 60 * 1000, max: 120 }),
+  },
+  log,
 });
 mountProvisionalPlay(app, provisionalPlay,
   rateLimit('provisional-play', { windowMs: 60 * 60 * 1000, max: 5 }),
@@ -6897,6 +6965,7 @@ async function deleteUserCompletely(
     const r = await fetch(`${CSS_URL}${userId}/agents`, { method: 'DELETE', signal: AbortSignal.timeout(POD_RECORD_TIMEOUT_MS) });
     podCleanup.agents = r.status;
   } catch (err) { registryError = (err as Error).message; }
+
   const registryDeleted = (podCleanup.agents >= 200 && podCleanup.agents < 300) || podCleanup.agents === 404;
   if (finishingUnconfirmed && registryDeleted) unconfirmedPlayDeletions.delete(userId);
 
