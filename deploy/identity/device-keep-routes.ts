@@ -95,7 +95,7 @@ export function deviceKeepPage(config: { issuer: string; apps: Record<string, { 
 <div id="ask" hidden>
 <p>Already have a passkey for Interego? Use it. It may be in Google Password Manager, iCloud Keychain, Windows Hello, a security key or another password manager; your browser may also offer a phone nearby (a QR code).</p>
 <button id="use" type="button">Use my passkey</button>
-<div id="new"><p class="dim">New to Interego? Make a passkey here. Your account is the passkey: no password, no email.</p>
+<div id="new"><p class="dim">New to Interego? Make a passkey here. Your account is the passkey: no password, no email. Kept a player on another device already? Do not make a second account: use your passkey, and if this device does not have it, let your browser use your phone (it offers a QR code), or add a passkey to your account first.</p>
 <label for="name">Name for your Interego account (shown in games as your house)</label><input type="text" id="name" maxlength="40" autocomplete="nickname">
 ${terms}<button id="create" class="quiet" type="button">Create a passkey</button></div>
 </div>
