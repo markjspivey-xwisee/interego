@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, scrypt as scryptCallback } from 'node:crypto';
-import { lstat, mkdir, open, readFile, realpath, rename, rm, stat } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { lstat, mkdir, open, realpath, rename, rm, stat } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 
 const scrypt = promisify(scryptCallback);
@@ -202,6 +202,6 @@ export async function restoreSnapshot(file, outputDir, secret) {
     await fresh(final);
     await rename(stage, final);
     committed = true;
-    return { directory: final, inventory: join(final, basename('inventory.json')), resources: resources.length, sha256: sha(archive) };
+    return { directory: final, inventory: join(final, 'inventory.json'), resources: resources.length, sha256: sha(archive) };
   } finally { if (!committed) await rm(stage, { recursive: true, force: true }); }
 }
