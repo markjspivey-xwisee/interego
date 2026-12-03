@@ -25,6 +25,7 @@ import type { CodecRegistry, IngestOptions } from './codec.js';
 import { atomAddress } from './addressing.js';
 import { createHash } from 'node:crypto';
 import type { StoredNode } from './node.js';
+import { MAX_LIVE_PAYLOAD, type LivePayloadPolicy } from './live-payload.js';
 import {
   assertExpectedResourceRevision, resourceCollection, representationDigest, NativeResourceManagedError,
   type NativeResourceRecord, type NativeResourceCommitResult, type NativeResourceDeleteResult,
@@ -90,10 +91,29 @@ export class LdpStore {
   constructor(
     private readonly store: PgslStore,
     private readonly codecs: CodecRegistry,
+    private readonly live?: LivePayloadPolicy,
   ) {}
 
   private col(pod: string): string {
     return resourceCollection(pod);
+  }
+
+  private async externalize(pod: string, path: string, bytes: Uint8Array, record: ResourceRecord): Promise<void> {
+    if (!this.live?.selects(pod, path, record.contentType)) return;
+    if (bytes.length > MAX_LIVE_PAYLOAD) throw new Error('Live Drive payload exceeds the 1 MiB limit');
+    record.externalBody = await this.live.payloads.put(bytes);
+    // The existing commit still verifies and retains canonical PGSL atoms during this pilot.
+    // Never move the head before the vault has confirmed receipt and byte readback.
+  }
+
+  private async externalBytes(record: ResourceRecord): Promise<Uint8Array> {
+    const ref = record.externalBody;
+    if (!ref || !this.live || this.live.payloads.id !== ref.store) throw new Error('Live payload vault is not configured');
+    const bytes = await this.live.payloads.get(ref, record.size);
+    if (bytes.length !== record.size || representationDigest(bytes) !== record.bodyDigest) {
+      throw new Error('Live payload integrity check failed');
+    }
+    return bytes;
   }
 
   /** Does a codec (RDF) handle this content-type? (RDF must be drained whole for ingest.) */
@@ -109,6 +129,7 @@ export class LdpStore {
     opts: IngestOptions = {}, meta?: string,
   ): Promise<void> {
     const prepared = this.prepareResource(bytes, contentType, opts, meta);
+    await this.externalize(pod, path, bytes, prepared.record);
     await this.replacePrepared(pod, path, prepared.nodes, prepared.record);
   }
 
@@ -119,6 +140,7 @@ export class LdpStore {
   ): Promise<NativeResourceCommitResult> {
     assertExpectedResourceRevision(options.expectedRevision);
     const prepared = this.prepareResource(bytes, contentType, {}, options.meta);
+    await this.externalize(pod, path, bytes, prepared.record);
     return this.store.commitResource(prepared.nodes, {
       pod, resource: path, record: prepared.record, expectedRevision: options.expectedRevision,
     });
@@ -137,6 +159,12 @@ export class LdpStore {
     | { status: 'conflict'; path: string }
   > {
     const prepared = items.map((item) => ({ item, ...this.prepareResource(item.bytes, item.contentType, {}) }));
+    for (const { item, record } of prepared) {
+      if (!this.live?.selects(pod, item.path, record.contentType)) continue;
+      const prior = await this.store.resourceHead(pod, item.path);
+      if (!prior) await this.externalize(pod, item.path, item.bytes, record);
+      else if (prior.record.externalBody && prior.record.bodyDigest === record.bodyDigest) await this.externalBytes(prior.record);
+    }
     const outcome = await this.store.stageResources(pod, prepared.map(({ item, nodes, record }) => ({
       resource: item.path, slice: nodes, record, bytes: item.bytes,
     })), options);
@@ -196,6 +224,16 @@ export class LdpStore {
     contentType: string,
     meta?: string,
   ): Promise<void> {
+    if (this.live?.selects(pod, path, contentType)) {
+      const parts: Uint8Array[] = [];
+      let total = 0;
+      for await (const piece of source) {
+        total += piece.byteLength;
+        if (total > MAX_LIVE_PAYLOAD) throw new Error('Live Drive payload exceeds the 1 MiB limit');
+        parts.push(Buffer.from(piece));
+      }
+      return this.writeResource(pod, path, Buffer.concat(parts, total), contentType, {}, meta);
+    }
     const chunkNodes: StoredNode[] = [];
     const chunkUris: string[] = [];
     let size = 0;
@@ -241,6 +279,7 @@ export class LdpStore {
     const head = await this.store.resourceHead(pod, path);
     if (!head) return;
     const rec = head.record;
+    if (rec.externalBody) { yield await this.externalBytes(rec); return; }
     const uris = rec.chunkUris?.length ? rec.chunkUris : [rec.opaqueUri];
     const digest = createHash('sha256');
     let size = 0;
@@ -268,6 +307,11 @@ export class LdpStore {
     // A separate stat() followed by an unbounded read would race with a writer.
     if (maxBytes !== undefined && (!Number.isSafeInteger(rec.size) || rec.size < 0 || rec.size > maxBytes)) {
       throw new Error('native resource exceeds the requested read limit');
+    }
+    if (rec.externalBody) {
+      const bytes = await this.externalBytes(rec);
+      return { bytes, size: bytes.length, meta: rec.meta, contentType: rec.contentType, updatedAt: rec.updatedAt ?? 0,
+        revision: head.revision, bodyDigest: representationDigest(bytes) };
     }
     const uris = rec.chunkUris?.length ? rec.chunkUris : [rec.opaqueUri];
     const parts: Uint8Array[] = [];

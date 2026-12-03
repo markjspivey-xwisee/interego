@@ -8,6 +8,8 @@ export interface NativeResourceRecord {
   updatedAt: number;
   size: number;
   chunkUris?: string[];
+  /** Optional exact-byte source for an opt-in live payload vault. */
+  externalBody?: import('./live-payload.js').ExternalPayloadRef;
   meta?: string;
   /** Fresh per write, including equal-byte writes in the same millisecond. */
   commitNonce?: string;
