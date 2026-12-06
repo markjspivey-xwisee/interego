@@ -76,10 +76,13 @@ function request(d: ReturnType<typeof deviceKey>, remove: string[] = []) {
   const state = randomBytes(24).toString('base64url'); const expiresAt = Math.floor(Date.now() / 1000) + 100;
   return { audience: APP, publicKeyJwk: d.jwk, state, expiresAt, remove, proof: d.proof(keepRequestPayload(APP, d.thumbprint, state, expiresAt, remove)) };
 }
+/** What the keep page holds in its tab: a secret, whose hash alone goes to /keep/options. */
+const tabOf = () => { const secret = randomBytes(32).toString('base64url'); return { secret, hash: createHash('sha256').update(secret, 'utf8').digest('base64url') }; };
+const T = tabOf();
 const passkey = softPasskey(); let counter = 0;
 /** The page's steps: options, the ceremony through the existing routes, approve. */
 async function ceremony(req: RecordValue, create?: string) {
-  const options = await post('/keep/options', { req }, { origin: base }); assert.equal(options.status, 200, JSON.stringify(options.body));
+  const options = await post('/keep/options', { req, tab: T.hash }, { origin: base }); assert.equal(options.status, 200, JSON.stringify(options.body));
   if (create) {
     const ro = await post('/auth/webauthn/register-options', { name: create, keep: options.body.hash }, { origin: base }); assert.equal(ro.status, 200, JSON.stringify(ro.body));
     const registered = await post('/auth/webauthn/register', { response: attest(passkey, ro.body.challenge, base, 'localhost') }, { origin: base });
@@ -88,7 +91,12 @@ async function ceremony(req: RecordValue, create?: string) {
     const signedIn = await post('/auth/webauthn/authenticate', { response: assertion(passkey, options.body.options.challenge, base, 'localhost', ++counter) }, { origin: base });
     assert.equal(signedIn.status, 200, JSON.stringify(signedIn.body)); assert.deepEqual(signedIn.body, { verified: true, keep: true });
   }
-  const approved = await post('/keep/approve', { req }, { origin: base }); assert.equal(approved.status, 200, JSON.stringify(approved.body));
+  // Whoever wrote the link knows the request, and can send identity's Origin from a server: without the tab's secret there
+  // is no proof to take, and trying takes nothing from the tab that has it.
+  assert.equal((await post('/keep/approve', { req, tab: tabOf().secret }, { origin: base })).body.error, 'keep_passkey_required', 'the request alone does not approve');
+  assert.equal((await post('/keep/approve', { req, tab: T.hash }, { origin: base })).body.error, 'keep_passkey_required', 'nor does the hash that went over the wire');
+  assert.equal((await post('/keep/approve', { req }, { origin: base })).body.error, 'invalid_keep_tab');
+  const approved = await post('/keep/approve', { req, tab: T.secret }, { origin: base }); assert.equal(approved.status, 200, JSON.stringify(approved.body));
   const fragment = new URLSearchParams(new URL(approved.body.redirect).hash.slice(1));
   assert.ok(approved.body.redirect.startsWith(`${APP}/keep#code=`)); assert.equal(fragment.get('state'), req.state);
   return fragment.get('code')!;
@@ -117,11 +125,12 @@ test('keep, a second device with the same passkey, remove one with the passkey, 
   assert.ok(csp.includes(`'sha256-${createHash('sha256').update(scripts[0]!, 'utf8').digest('base64')}'`));
   const a = deviceKey(); const b = deviceKey(); const reqA = request(a);
   // guards before any ceremony
-  assert.equal((await post('/keep/options', { req: reqA }, { origin: APP })).status, 403, 'only identity\'s own page starts a ceremony');
-  assert.equal((await post('/keep/approve', { req: reqA }, { origin: base })).body.error, 'keep_passkey_required');
+  assert.equal((await post('/keep/options', { req: reqA, tab: T.hash }, { origin: APP })).status, 403, 'only identity\'s own page starts a ceremony');
+  assert.equal((await post('/keep/options', { req: reqA }, { origin: base })).body.error, 'invalid_keep_tab', 'a ceremony is started for a tab');
+  assert.equal((await post('/keep/approve', { req: reqA, tab: T.secret }, { origin: base })).body.error, 'keep_passkey_required');
   // a plain sign-in ceremony is not a keep proof, and a keep ceremony is not a session
   const codeA = await ceremony(reqA, 'Mark');
-  assert.equal((await post('/keep/approve', { req: reqA }, { origin: base })).body.error, 'keep_passkey_required', 'one ceremony approves one request once');
+  assert.equal((await post('/keep/approve', { req: reqA, tab: T.secret }, { origin: base })).body.error, 'keep_passkey_required', 'one ceremony approves one request once');
   assert.equal((await exchange(b, codeA)).body.error, 'wrong_device', 'a code is bound to the device key that asked');
   assert.equal((await exchange(a, codeA, b)).body.error, 'invalid_device_proof');
   const keptA = await exchange(a, codeA); assert.equal(keptA.status, 200, JSON.stringify(keptA.body));
@@ -137,8 +146,12 @@ test('keep, a second device with the same passkey, remove one with the passkey, 
   assert.equal(keptB.body.userId, userId); assert.equal(keptB.body.devices.length, 2);
   assert.ok(writes.filter(w => w.path === `/${userId}/device-keys`).at(-1)!.ifMatch, 'later writes are conditional on what was read');
   // remove A from B, with the passkey
-  const removed = await exchange(b, await ceremony(request(b, [a.thumbprint]))); assert.deepEqual(removed.body.removed, [a.thumbprint]);
+  const codeRemove = await ceremony(request(b, [a.thumbprint]));
+  const removed = await exchange(b, codeRemove); assert.deepEqual(removed.body.removed, [a.thumbprint]);
   assert.deepEqual(deviceDoc(userId).keys.map((k: RecordValue) => k.thumbprint), [b.thumbprint]);
+  // A's own code is still inside its 120 s: replaying it answers as before and does not put the removed device back
+  const replayA = await exchange(a, codeA); assert.equal(replayA.status, 200); assert.deepEqual(replayA.body, keptA.body, 'a second exchange answers what the first did');
+  assert.deepEqual(deviceDoc(userId).keys.map((k: RecordValue) => k.thumbprint), [b.thumbprint], 'a spent code does not restore a removed device');
   // B leaves with its own key: no passkey; the same signed leave works once
   const expiresAt = Math.floor(Date.now() / 1000) + 60; const leave = { userId, audience: APP, publicKeyJwk: b.jwk, expiresAt,
     proof: b.proof(['interego-keep-leave-v1', base, APP, userId, b.thumbprint, String(expiresAt)].join('\n')) };
@@ -146,6 +159,8 @@ test('keep, a second device with the same passkey, remove one with the passkey, 
   const left = await post('/keep/leave', leave); assert.equal(left.status, 200, JSON.stringify(left.body)); assert.equal(left.body.removed, true);
   assert.equal((await post('/keep/leave', leave)).status, 409);
   assert.equal(deviceDoc(userId).keys.length, 0);
+  // nor does B's last code put B back after it left, or repeat its removal list
+  assert.equal((await exchange(b, codeRemove)).status, 200); assert.equal(deviceDoc(userId).keys.length, 0, 'a spent code does not restore a device that left');
   // an ordinary sign-in with the same passkey still gets its session
   const challenge = await post('/challenges', { purpose: 'webauthn-authenticate' }, { origin: base });
   const plain = await post('/auth/webauthn/authenticate', { response: assertion(passkey, challenge.body.nonce, base, 'localhost', ++counter) }, { origin: base });
@@ -155,22 +170,22 @@ test('keep, a second device with the same passkey, remove one with the passkey, 
   const deleted = await post('/users/me/delete', {}, { token: plain.body.token }); assert.equal(deleted.status, 200, JSON.stringify(deleted.body));
   for (let i = 0; i < 40 && docs.has(`/${userId}/device-keys`); i++) await new Promise(resolve => setTimeout(resolve, 50));   // sent once the deletion is answered
   assert.equal(docs.has(`/${userId}/device-keys`), false);
-  const codeAfter = await post('/keep/options', { req: request(a) }, { origin: base }); assert.equal(codeAfter.status, 200);
+  const codeAfter = await post('/keep/options', { req: request(a), tab: T.hash }, { origin: base }); assert.equal(codeAfter.status, 200);
 });
 
 test('a code expires, a request past its window is refused, and the device limit holds', async () => {
   await startIdentity(JSON.stringify({ [APP]: { name: 'Emberwake', returnPath: '/keep', maxDevices: 1 } }));
   const late = request(deviceKey()); late.expiresAt = Math.floor(Date.now() / 1000) + 500;
-  assert.equal((await post('/keep/options', { req: late }, { origin: base })).body.error, 'keep_request_expired');
+  assert.equal((await post('/keep/options', { req: late, tab: T.hash }, { origin: base })).body.error, 'keep_request_expired');
   const other = softPasskey(); const one = deviceKey(); const two = deviceKey();
-  const reqOne = request(one); const opt = await post('/keep/options', { req: reqOne }, { origin: base });
+  const reqOne = request(one); const opt = await post('/keep/options', { req: reqOne, tab: T.hash }, { origin: base });
   const ro = await post('/auth/webauthn/register-options', { name: 'Solo', keep: opt.body.hash }, { origin: base });
   assert.equal((await post('/auth/webauthn/register', { response: attest(other, ro.body.challenge, base, 'localhost') }, { origin: base })).body.keep, true);
-  const approved = await post('/keep/approve', { req: reqOne }, { origin: base }); const code = new URLSearchParams(new URL(approved.body.redirect).hash.slice(1)).get('code')!;
+  const approved = await post('/keep/approve', { req: reqOne, tab: T.secret }, { origin: base }); const code = new URLSearchParams(new URL(approved.body.redirect).hash.slice(1)).get('code')!;
   assert.equal((await exchange(one, code)).status, 200);
-  const reqTwo = request(two); const opt2 = await post('/keep/options', { req: reqTwo }, { origin: base });
+  const reqTwo = request(two); const opt2 = await post('/keep/options', { req: reqTwo, tab: T.hash }, { origin: base });
   assert.equal((await post('/auth/webauthn/authenticate', { response: assertion(other, opt2.body.options.challenge, base, 'localhost', 1) }, { origin: base })).body.keep, true);
-  const approved2 = await post('/keep/approve', { req: reqTwo }, { origin: base }); const code2 = new URLSearchParams(new URL(approved2.body.redirect).hash.slice(1)).get('code')!;
+  const approved2 = await post('/keep/approve', { req: reqTwo, tab: T.secret }, { origin: base }); const code2 = new URLSearchParams(new URL(approved2.body.redirect).hash.slice(1)).get('code')!;
   assert.equal((await exchange(two, code2)).body.error, 'too_many_devices');
   assert.equal((await exchange(two, code2.slice(0, -2) + 'AA')).body.error, 'invalid_keep_code');
 });

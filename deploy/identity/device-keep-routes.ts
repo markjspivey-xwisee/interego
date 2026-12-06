@@ -5,15 +5,17 @@
  *   GET  /keep                      the page (this origin only, hash-only CSP, no framing). It reads the request from its
  *                                   fragment, shows the application and the device's code, and runs the passkey ceremony
  *                                   through the existing /auth/webauthn routes, bound to the request (KeepProofs)
- *   POST /keep/options {req}        a usernameless webauthn-authenticate challenge bound to this request (own Origin only)
- *   POST /keep/approve {req}        after a passkey ceremony bound to this request: the code and the address to return to
+ *   POST /keep/options {req, tab}   a usernameless webauthn-authenticate challenge bound to this request and to the tab whose
+ *                                   secret hashes to `tab` (own Origin only)
+ *   POST /keep/approve {req, tab}   after a passkey ceremony bound to this request, from the tab that holds the secret: the code
+ *                                   and the address to return to
  *   POST /keep/exchange {code, publicKeyJwk, proof}   the application's server: lists the device in <pod>/device-keys
  *   POST /keep/leave {userId, audience, publicKeyJwk, expiresAt, proof}   a device removes itself (its own key, no passkey)
  */
 import * as crypto from 'node:crypto';
 import type express from 'express';
 import { applyKeep, applyLeave, devicePublicKey, devicesOf, keepExchangePayload, keepLeavePayload, keepRequestHash, KeepError, KEEP_WINDOW_SECONDS,
-  parseKeepRequest, SpentLeaves, type DeviceKeyDocument, type DeviceOwner, type KeepClient, type KeepCodes, type KeepProofs } from './device-keep.js';
+  parseKeepRequest, SpentLeaves, KeepSpent, keepCeremonyMark, keepTab, keepTabHash, type DeviceKeyDocument, type DeviceOwner, type KeepClient, type KeepCodes, type KeepProofs } from './device-keep.js';
 import { playKeyThumbprint, verifyPlayProof } from './provisional-play.js';
 import { scriptJson } from './provisional-general-guest-routes.js';
 
@@ -43,7 +45,7 @@ export interface DeviceKeepDeps {
 const STYLE = `:root{color-scheme:dark;--ink:#ecebe6;--dim:#a8b0ba;--line:#2b3440;--accent:#ffb24a}*{box-sizing:border-box}body{margin:0;background:#0d1117;color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}main{max-width:520px;margin:0 auto;padding:24px 18px 40px}h1{font-size:22px;margin:0 0 12px}p{margin:0 0 12px}.box{border:1px solid var(--line);border-radius:12px;padding:14px;margin:0 0 14px}.code{font:600 20px/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.08em;color:var(--accent)}.dim{color:var(--dim);font-size:14px}button{font:inherit;font-weight:600;min-height:48px;padding:10px 16px;border-radius:10px;border:0;background:var(--accent);color:#1a1206;cursor:pointer;width:100%;margin:0 0 10px}button.quiet{background:none;color:var(--ink);border:1px solid var(--line)}button:disabled{opacity:.5}label{display:block;margin:0 0 6px}input[type=text]{font:inherit;width:100%;min-height:44px;padding:8px 10px;border-radius:9px;border:1px solid var(--line);background:#06090d;color:var(--ink);margin:0 0 10px}a{color:#7fd3c7}#status{min-height:1.5em;color:var(--accent)}`;
 
 const SCRIPT = `(function(){"use strict";
-var C=__CONFIG__,$=function(i){return document.getElementById(i)},req=null,raw="",hash="";
+var C=__CONFIG__,$=function(i){return document.getElementById(i)},req=null,raw="",hash="",tab=b64u(crypto.getRandomValues(new Uint8Array(32))),tabHash="";
 function b64u(b){var s="",a=new Uint8Array(b);for(var i=0;i<a.length;i++)s+=String.fromCharCode(a[i]);return btoa(s).replace(/\\+/g,"-").replace(/\\//g,"_").replace(/=+$/,"")}
 function unb64u(s){s=String(s).replace(/-/g,"+").replace(/_/g,"/");while(s.length%4)s+="=";var b=atob(s),a=new Uint8Array(b.length);for(var i=0;i<b.length;i++)a[i]=b.charCodeAt(i);return a.buffer}
 function say(t){$("status").textContent=t||""}
@@ -55,9 +57,9 @@ function encodeCred(c){var r=c.response,o={id:c.id,rawId:b64u(c.rawId),type:c.ty
  if(c.authenticatorAttachment)o.authenticatorAttachment=c.authenticatorAttachment;
  if(r.attestationObject){o.response.attestationObject=b64u(r.attestationObject);o.response.transports=r.getTransports?r.getTransports():[]}
  else{o.response.authenticatorData=b64u(r.authenticatorData);o.response.signature=b64u(r.signature);if(r.userHandle)o.response.userHandle=b64u(r.userHandle)}return o}
-async function approve(){var a=await post("/keep/approve",{req:req});if(a.status!==200||!a.redirect){busy(false);return say(a.error==="keep_passkey_required"?"The passkey step did not finish. Try again.":"Not kept: "+(a.error||a.status))}
+async function approve(){var a=await post("/keep/approve",{req:req,tab:tab});if(a.status!==200||!a.redirect){busy(false);return say(a.error==="keep_passkey_required"?"The passkey step did not finish. Try again.":"Not kept: "+(a.error||a.status))}
  var u=new URL(a.redirect);if(u.origin!==req.audience){busy(false);return say("Refused: the answer pointed somewhere else.")}say("Kept. Returning to "+C.apps[req.audience].name+"...");location.replace(a.redirect)}
-async function options(){var o=await post("/keep/options",{req:req});if(o.status!==200)throw new Error(o.error==="keep_request_expired"?"This request ran out of time. Go back and press the button again.":(o.error||"could not start"));hash=o.hash;return o.options}
+async function options(){if(!tabHash)tabHash=b64u(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(tab))));var o=await post("/keep/options",{req:req,tab:tabHash});if(o.status!==200)throw new Error(o.error==="keep_request_expired"?"This request ran out of time. Go back and press the button again.":(o.error||"could not start"));hash=o.hash;return o.options}
 $("use").onclick=async function(){busy(true);say("Waiting for your passkey...");try{var opt=await options();
  var pk={challenge:unb64u(opt.challenge),rpId:opt.rpId,userVerification:"required",timeout:120000,allowCredentials:[]};
  var cred=await navigator.credentials.get({publicKey:pk});var r=await post("/auth/webauthn/authenticate",{response:encodeCred(cred)});
@@ -156,17 +158,21 @@ export function mountDeviceKeep(app: express.Express, deps: DeviceKeepDeps): boo
       res.status(503).json({ error: 'device_keep_unavailable' });
     }
   };
+  const spent = new KeepSpent<Record<string, unknown>>();
   const own = (req: express.Request) => { if (req.get('origin') !== ownOrigin) throw new KeepError(403, 'keep_page_only'); };
   app.post('/keep/options', deps.limiters.ceremony, route(async req => {
     own(req);
     const r = parseKeepRequest(req.body?.req, deps.clients, now());
-    const hash = keepRequestHash(r);
+    // The mark binds the ceremony to this request and to the tab that asked (keepCeremonyMark): the request alone is known to
+    // whoever wrote the link.
+    const hash = keepCeremonyMark(keepRequestHash(r), keepTab(req.body?.tab));
     return { hash, options: await deps.challenge(req, hash) };
   }));
   app.post('/keep/approve', deps.limiters.ceremony, route(async req => {
     own(req);
     const r = parseKeepRequest(req.body?.req, deps.clients, now());
-    const userId = deps.proofs.take(keepRequestHash(r));
+    // `tab` is the secret whose hash went to /keep/options: only the browser that ran the ceremony has it.
+    const userId = deps.proofs.take(keepCeremonyMark(keepRequestHash(r), keepTabHash(keepTab(req.body?.tab))));
     if (!userId) throw new KeepError(401, 'keep_passkey_required');
     if (!await deps.owner(userId)) throw new KeepError(401, 'account_unavailable');
     const code = deps.codes.seal({ userId, audience: r.audience, thumbprint: r.thumbprint, state: r.state, remove: r.remove });
@@ -180,6 +186,9 @@ export function mountDeviceKeep(app: express.Express, deps: DeviceKeepDeps): boo
     const thumbprint = playKeyThumbprint(key);
     if (thumbprint !== c.thumbprint) throw new KeepError(401, 'wrong_device');
     if (!verifyPlayProof(key, keepExchangePayload(deps.issuer, req.body.code), req.body?.proof)) throw new KeepError(401, 'invalid_device_proof');
+    // A code changes the list once: a second exchange answers what the first did and changes nothing (so a device that was
+    // removed or left is not put back by replaying its code).
+    const before = spent.get(c.n); if (before) return before;
     const client = deps.clients.get(c.audience); if (!client) throw new KeepError(401, 'unknown_application');
     const owner = await deps.owner(c.userId); if (!owner) throw new KeepError(401, 'account_unavailable');
     let removed: string[] = [];
@@ -190,8 +199,10 @@ export function mountDeviceKeep(app: express.Express, deps: DeviceKeepDeps): boo
     const devices = doc ? devicesOf(doc, c.audience) : [];
     if (!devices.some(d => d.thumbprint === thumbprint)) throw new KeepError(503, 'device_keep_unconfirmed');
     deps.log(`Device kept for ${c.userId} (${c.audience}): ${devices.length} device(s), removed ${removed.length}`);
-    return { kept: true, issuer: deps.issuer, audience: c.audience, thumbprint, userId: c.userId, ownerDid: owner.ownerDid, webId: owner.webId,
+    const answer = { kept: true, issuer: deps.issuer, audience: c.audience, thumbprint, userId: c.userId, ownerDid: owner.ownerDid, webId: owner.webId,
       name: owner.name, podUrl: deps.podUrl(c.userId), devicesUrl: owner.documentUrl, devices, removed };
+    spent.put(c.n, c.exp, answer);
+    return answer;
   }));
   app.post('/keep/leave', deps.limiters.exchange, route(async req => {
     const b = req.body ?? {};

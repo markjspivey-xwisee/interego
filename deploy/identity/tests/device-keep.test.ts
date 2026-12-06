@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { generateKeyPairSync, randomBytes, sign } from 'node:crypto';
-import { applyKeep, applyLeave, devicesOf, KeepCodes, KeepError, keepRequestHash, keepRequestPayload, KeepProofs, parseKeepClients,
+import { applyKeep, applyLeave, devicesOf, KeepCodes, KeepError, keepCeremonyMark, keepRequestHash, keepRequestPayload, KeepProofs, KeepSpent, keepTab, keepTabHash, parseKeepClients,
   parseKeepRequest, SpentLeaves, type DeviceOwner } from '../device-keep.js';
 import { playKeyThumbprint, publicPlayKey } from '../provisional-play.js';
 
@@ -67,6 +67,14 @@ test('a passkey proof for a request is taken once, and only while fresh', () => 
   let t = 1_000; const proofs = new KeepProofs(120_000, () => t);
   proofs.record('h1', 'u-pk-a'); assert.equal(proofs.take('h1'), 'u-pk-a'); assert.equal(proofs.take('h1'), undefined);
   proofs.record('h2', 'u-pk-a'); t += 120_001; assert.equal(proofs.take('h2'), undefined);
+  // the mark binds the request to a tab's secret: same request, another tab, another mark
+  const secret = 's'.repeat(43); const mark = keepCeremonyMark('r'.repeat(43), keepTabHash(secret));
+  assert.match(mark, /^[A-Za-z0-9_-]{43}$/); assert.notEqual(mark, keepCeremonyMark('r'.repeat(43), keepTabHash('t'.repeat(43))));
+  assert.notEqual(mark, keepCeremonyMark('q'.repeat(43), keepTabHash(secret)));
+  assert.throws(() => keepTab('short'), (e: unknown) => e instanceof KeepError && e.code === 'invalid_keep_tab'); assert.equal(keepTab(secret), secret);
+  // a spent code answers as before until it expires
+  let s = 100; const spent = new KeepSpent<string>(() => s);
+  spent.put('n1', 220, 'first'); assert.equal(spent.get('n1'), 'first'); assert.equal(spent.get('n2'), undefined); s = 220; assert.equal(spent.get('n1'), undefined);
 });
 
 test('the device list: add is idempotent, removals stay within the application, the limit holds, unreadable entries are dropped', () => {

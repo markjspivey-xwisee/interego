@@ -81,6 +81,17 @@ export function parseKeepRequest(value: unknown, clients: ReadonlyMap<string, Ke
 export const keepRequestHash = (r: KeepRequest): string => crypto.createHash('sha256')
   .update(JSON.stringify([r.audience, r.thumbprint, r.state, r.expiresAt, r.remove, r.proof])).digest('base64url');
 
+/**
+ * What a ceremony is marked with: the request AND the browser tab that asked for it. The request alone is not enough, because
+ * whoever wrote the link knows it. The page makes a secret no one else has, sends only its SHA-256 with /keep/options, and
+ * shows the secret itself to /keep/approve; a caller who knows the request but not the tab's secret finds no proof.
+ */
+export const keepTabHash = (secret: string): string => crypto.createHash('sha256').update(secret, 'utf8').digest('base64url');
+export const keepCeremonyMark = (requestHash: string, tabHash: string): string => crypto.createHash('sha256')
+  .update(`interego-device-keep-mark-v1.${requestHash}.${tabHash}`).digest('base64url');
+const TAB = /^[A-Za-z0-9_-]{43}$/;
+export const keepTab = (v: unknown): string => typeof v === 'string' && TAB.test(v) ? v : fail(400, 'invalid_keep_tab');
+
 export interface KeepCodeClaims { v: 1; iss: string; userId: string; audience: string; thumbprint: string; state: string; remove: string[]; exp: number; n: string }
 /**
  * The code the person's browser carries back to the application: sealed by identity (HMAC with a key derived from
@@ -108,6 +119,22 @@ export class KeepCodes {
     if (c.v !== 1 || c.iss !== this.issuer || !Number.isInteger(c.exp)) return fail(401, 'invalid_keep_code');
     if (c.exp <= this.now()) return fail(401, 'keep_code_expired');
     return c;
+  }
+}
+
+/**
+ * Codes already exchanged, in this process: a code changes the device list once. Exchanging it again (a retry, or a replay
+ * after the device was removed or left) answers what the first exchange answered and changes nothing.
+ */
+export class KeepSpent<T> {
+  private readonly spent = new Map<string, { exp: number; result: T }>();
+  constructor(private readonly now: () => number = () => Math.floor(Date.now() / 1000)) {}
+  get(nonce: string): T | undefined { const e = this.spent.get(nonce); return e && e.exp > this.now() ? e.result : undefined; }
+  put(nonce: string, exp: number, result: T): void {
+    const t = this.now();
+    for (const [k, e] of this.spent) if (e.exp <= t) this.spent.delete(k);
+    if (this.spent.size >= 5000) this.spent.delete(this.spent.keys().next().value!);
+    this.spent.set(nonce, { exp, result });
   }
 }
 
