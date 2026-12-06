@@ -35,6 +35,8 @@ COPY deploy/identity/provisional-play-store.ts ./
 COPY deploy/identity/provisional-play-admission.ts ./
 COPY deploy/identity/provisional-play-provider.ts ./
 COPY deploy/identity/provisional-play-routes.ts ./
+COPY deploy/identity/device-keep.ts ./
+COPY deploy/identity/device-keep-routes.ts ./
 COPY deploy/identity/provisional-play-cleanup.ts ./
 COPY deploy/identity/provisional-general-guest.ts ./
 COPY deploy/identity/provisional-general-guest-routes.ts ./
