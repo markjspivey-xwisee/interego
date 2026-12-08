@@ -245,7 +245,10 @@ export async function seedAll(root, out, { fetchImpl = fetch, log = console.log,
   report.skipped.sort((a, b) => a.key.localeCompare(b.key));
   for (const key of report.cached) log(key + ': cached source already matches the pin');
   for (const { key, url, bytes } of report.seeded) log(key + ': seeded ' + bytes + ' bytes from ' + url);
-  for (const { key, reason } of report.skipped) warn(key + ': not seeded. ' + reason);
+  for (const { key, reason } of report.skipped) {
+    const fallback = Object.hasOwn(LOCAL_SEEDS, key) ? 'the image build requires the checked-in source.' : 'the image build fetches it live.';
+    warn(key + ': not seeded, so ' + fallback + ' ' + reason);
+  }
 
   const verified = report.cached.length + report.seeded.length;
   report.missing = report.skipped.map((skip) => skip.key);

@@ -11,7 +11,7 @@
  *      refresh-upper.ts refuses a cached file that does not match and does NOT fall back to a live
  *      fetch, so one wrong file in the seed would fail the build it was meant to protect.
  *   2. It skips nothing silently. Every pinned key ends up cached, seeded or skipped with a reason,
- *      and every skip is a warning, because a skipped source is one the build still fetches live.
+ *      and every skip is a warning: the build still needs the exact pinned bytes.
  *   3. It says whether the set is complete, because the workflow saves the cache only then.
  *
  * Every test here stands in for the network; nothing is fetched.
@@ -262,10 +262,13 @@ describe('the command line tells the workflow whether to save the cache', () => 
 describe('against the real manifest', () => {
   const realPins = readPins(I2IDLX);
 
-  it('asks for every source the manifest pins, with refresh-upper.ts\'s Accept, and writes nothing it could not verify', async () => {
+  it('checks the retained DUL locally and fetches every other pin with the right Accept', async () => {
     const realRoot = mkdtempSync(join(tmpdir(), 'i2idlx-upper-real-'));
     try {
-      mkdirSync(join(realRoot, 'evidence', 'upper'), { recursive: true });
+      mkdirSync(join(realRoot, 'evidence', 'upper', 'sources'), { recursive: true });
+      const retained = join('evidence', 'upper', 'sources', 'dul.ttl');
+      const retainedBytes = readFileSync(join(I2IDLX, retained));
+      writeFileSync(join(realRoot, retained), retainedBytes);
       mkdirSync(join(realRoot, 'typescript'), { recursive: true });
       writeFileSync(join(realRoot, 'evidence', 'upper', 'manifest.json'), readFileSync(join(I2IDLX, 'evidence', 'upper', 'manifest.json')));
       writeFileSync(join(realRoot, 'typescript', 'refresh-upper-data.json'), readFileSync(join(I2IDLX, 'typescript', 'refresh-upper-data.json')));
@@ -280,10 +283,13 @@ describe('against the real manifest', () => {
       const report = await seedAll(realRoot, seedDir, { fetchImpl, backoffMs: 0, attempts: 1, log: () => {} });
 
       expect(realPins.length).toBeGreaterThanOrEqual(21);
-      expect(report.missing).toEqual(realPins.map(p => p.key).sort());
-      expect(readdirSync(seedDir)).toEqual([]);
+      expect(report.missing).toEqual(realPins.filter(p => p.key !== 'dul').map(p => p.key).sort());
+      expect(report.seeded.map(row => row.key)).toEqual(['dul']);
+      expect(readdirSync(seedDir)).toEqual(['dul.source']);
+      expect(readFileSync(join(seedDir, 'dul.source'))).toEqual(retainedBytes);
+      expect(calls.some(c => c.url === realPins.find(p => p.key === 'dul')!.url)).toBe(false);
       const accepts = readAccepts(I2IDLX);
-      for (const pin of realPins) {
+      for (const pin of realPins.filter(p => p.key !== 'dul')) {
         const asked = calls.find(c => c.url === pin.url || c.url === MIRRORS[pin.key]?.mirror);
         expect(asked, pin.key + ' was never requested').toBeTruthy();
         expect(asked!.headers.Accept).toBe(accepts.get(pin.key));
