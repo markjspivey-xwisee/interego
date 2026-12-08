@@ -4,8 +4,8 @@
 // script, still decides: bytes that are not the pinned bytes are refused here and never written, and
 // a wrong cached file would be refused there.
 //
-// Default mode: only the sources whose manifest URL is a persistent URL its publisher can re-point,
-// from an immutable, commit-addressed copy. https://purl.org/nemo/gufo serves whatever nemo-ufes/gufo
+// Default mode: seed the exact checked-in DUL source, plus commit-addressed mirrors.
+// The manifest's publisher IRI and hash remain authoritative for each input. https://purl.org/nemo/gufo serves whatever nemo-ufes/gufo
 // last committed. Its commit fa89632 (2026-10-26) changed the bytes again, so every fresh fetch
 // refused the pin; the Foxxi image build has no cache, so it failed and held back every deploy. The
 // pinned bytes are docs/gufo.ttl at the publisher's commit fc7b2a6. When the manifest re-pins gUFO,
@@ -31,6 +31,13 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+const LOCAL_SEEDS = {
+  dul: {
+    url: 'http://www.ontologydesignpatterns.org/ont/dul/DUL.owl',
+    path: ['evidence', 'upper', 'sources', 'dul.ttl'],
+  },
+};
 
 export const MIRRORS = {
   gufo: {
@@ -108,10 +115,26 @@ export function writeVerified(target, bytes, pin) {
 
 const describe = (error) => String(error?.message ?? error) + (error?.cause?.code ? ' (' + error.cause.code + ')' : '');
 
-/** Default mode: the mirrored sources only, into <root>/.cache/upper. Any failure throws. */
+function localSeed(root, pin, target) {
+  const entry = LOCAL_SEEDS[pin.key];
+  if (pin.url !== entry.url) {
+    throw new Error(pin.key + ': the local source is for ' + entry.url + ', not ' + pin.url);
+  }
+  const source = join(root, ...entry.path);
+  const bytes = readFileSync(source);
+  writeVerified(target, bytes, pin);
+  return { key: pin.key, url: entry.path.join('/'), bytes: bytes.length };
+}
+
+/** Default mode: checked-in sources and mirrors into <root>/.cache/upper. Any failure throws. */
 export async function seedMirrors(root, { fetchImpl = fetch, log = console.log, backoffMs = 2000 } = {}) {
   const pins = readPins(root);
   const cache = join(root, '.cache', 'upper');
+  for (const pin of pins.filter(({ key }) => Object.hasOwn(LOCAL_SEEDS, key))) {
+    mkdirSync(cache, { recursive: true });
+    const entry = localSeed(root, pin, join(cache, pin.key + '.source'));
+    log(pin.key + ': seeded ' + entry.bytes + ' pinned bytes from ' + entry.url);
+  }
   for (const [key, { url, mirror }] of Object.entries(MIRRORS)) {
     const pin = pins.find((source) => source.key === key);
     if (!pin) throw new Error(key + ': the manifest no longer pins this source; remove its mirror');
@@ -183,6 +206,14 @@ export async function seedAll(root, out, { fetchImpl = fetch, log = console.log,
 
   await Promise.all(pending.map(async (pin) => {
     const target = join(out, pin.key + '.source');
+    if (Object.hasOwn(LOCAL_SEEDS, pin.key)) {
+      try {
+        report.seeded.push(localSeed(root, pin, target));
+      } catch (error) {
+        report.skipped.push({ key: pin.key, reason: describe(error) });
+      }
+      return;
+    }
     const notes = [];
     for (const url of candidates(pin, notes)) {
       let bytes;
@@ -214,7 +245,10 @@ export async function seedAll(root, out, { fetchImpl = fetch, log = console.log,
   report.skipped.sort((a, b) => a.key.localeCompare(b.key));
   for (const key of report.cached) log(key + ': cached source already matches the pin');
   for (const { key, url, bytes } of report.seeded) log(key + ': seeded ' + bytes + ' bytes from ' + url);
-  for (const { key, reason } of report.skipped) warn(key + ': not seeded, so the image build fetches it live. ' + reason);
+  for (const { key, reason } of report.skipped) {
+    const fallback = Object.hasOwn(LOCAL_SEEDS, key) ? 'the image build requires the checked-in source.' : 'the image build fetches it live.';
+    warn(key + ': not seeded, so ' + fallback + ' ' + reason);
+  }
 
   const verified = report.cached.length + report.seeded.length;
   report.missing = report.skipped.map((skip) => skip.key);
