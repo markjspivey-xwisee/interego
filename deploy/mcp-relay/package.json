@@ -35,7 +35,7 @@
     "jsonld": "9.0.0",
     "pg": "^8.13.0",
     "rdf-canonize": "5.0.0",
-    "ws": "^8.19.0"
+    "ws": "^8.23.0"
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "^2.0.0",
