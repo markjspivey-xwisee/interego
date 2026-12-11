@@ -33,7 +33,7 @@ export interface SecurityTxtOptions {
 
   /**
    * ISO 8601 timestamp at which this file expires (RFC 9116 §2.5.5).
-   * Default: '2027-01-01T00:00:00Z'. Refresh annually per
+   * Default: '2027-12-01T00:00:00Z'. Refresh annually per
    * spec/policies/14-vulnerability-management.md §5.3.
    */
   readonly expires?: string;
@@ -41,7 +41,7 @@ export interface SecurityTxtOptions {
 
 const DEFAULT_CONTACT_FALLBACK =
   'https://github.com/markjspivey-xwisee/interego/security/advisories/new';
-const DEFAULT_EXPIRES = '2027-01-01T00:00:00Z';
+const DEFAULT_EXPIRES = '2027-12-01T00:00:00Z';
 const POLICY_URL =
   'https://github.com/markjspivey-xwisee/interego/blob/master/spec/policies/14-vulnerability-management.md';
 const ACKNOWLEDGMENTS_URL =
