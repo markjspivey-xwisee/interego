@@ -367,7 +367,7 @@ const SECURITY_TXT_BODY = (() => {
     : 'https://github.com/markjspivey-xwisee/interego/security/advisories/new';
   const lines = [
     `Contact: ${contact}`,
-    `Expires: 2027-01-01T00:00:00Z`,
+    `Expires: 2027-12-01T00:00:00Z`,
     `Preferred-Languages: en`,
   ];
   if (PUBLIC_BASE_URL) {

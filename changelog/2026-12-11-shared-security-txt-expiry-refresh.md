@@ -1,4 +1,4 @@
-# Refresh the shared security.txt expiry
+## 2026-12-11 — Refresh the shared security.txt expiry
 
 Refresh the default coordinated-disclosure record before the 30-day cutoff.
 The default GitHub advisory contact, policy, and acknowledgments links are
