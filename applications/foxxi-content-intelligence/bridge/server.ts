@@ -624,6 +624,7 @@ import { attachReviewedStatementsRoute, reviewServiceAsk } from '../src/cmi5-rev
 import { attachLiveCallRoute, liveCallServiceAsk } from '../src/cmi5-live-call.js';
 import { attachPersonalLaunchRoutes, PersonalLinkAuthError, PersonalLaunchRegistry } from '../src/cmi5-personal-link.js';
 import { commitDurableRegistry, forwardedRateLimit, readDurableRegistry } from '../src/revocable-registry.js';
+import { attachScormFederation } from '../src/scorm-federation.js';
 import { HostedPackages, PACKAGE_SHA, sha256Of, attachHostedPackageRoutes, hostedPackageCourse, hostedPackageOf, isPackagePath, takenDownPackages, type PackageAbout, cmi5PackageUnits, cmi5OutsideUnits, outsideUnitAllowed, outsideUnitPrefixes } from '../src/scorm-hosting.js';
 import { unwrapScormPackage } from '../../_shared/scorm/index.js';
 import { AGS_SCOPE, attachLti13Routes, type Lti13Tool, type VerifiedResourceLaunch } from '../src/lti13.js';
@@ -6315,6 +6316,22 @@ const app = createVerticalBridge({
     // Foxxi as its own LMS: the Platform that launches the Tool above.
     attachLtiPlatformRoutes(a, ltiPlatform);
     scopedLti?.attach(a);
+
+    // Opt-in private package distribution. Never source these packages from
+    // the public course commons, and never fall back to it on failure.
+    if (process.env.FOXXI_SCORM_FEDERATION_CONFIG) {
+      try {
+        attachScormFederation(a, {
+          origin: bridgeBaseUrl,
+          config: process.env.FOXXI_SCORM_FEDERATION_CONFIG,
+          packageDirectory: process.env.FOXXI_SCORM_FEDERATION_PACKAGE_DIR ?? '',
+          signingKeyPem: process.env.FOXXI_SCORM_FEDERATION_SIGNING_KEY_PEM ?? '',
+        });
+      } catch {
+        bridgeWarn('[scorm-federation] invalid configuration; private distribution disabled');
+      }
+    }
+
 
     // OneRoster 1.2 — SIS / HR roster sync. Both a producer (Foxxi
     // exposes its roster) and a consumer (`POST /oneroster/v1p2/import`
