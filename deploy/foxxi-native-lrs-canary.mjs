@@ -67,6 +67,25 @@ try {
       IDENTITY_URL:'', RELAY_VERIFY_URL:'', RELAY_INTROSPECTION_SECRET:'' },
   });
   await waitHTTP(gate + '/', { method:'OPTIONS' }, r => r.ok && r.headers.get('Interego-Native-Commit') === '1');
+  // Keep synthetic course data on the private loopback gate. Public ingress still
+  // routes only Foxxi and the existing authenticated native-LRS path.
+  const fixturePod = new URL('meridian-sandbox-fixture/', gate + '/');
+  const provisioned = await fetch(fixturePod, {
+    method: 'PUT', redirect: 'error', signal: AbortSignal.timeout(5000),
+    headers: {
+      Authorization: 'Bearer ' + capability,
+      'If-None-Match': '*',
+      Link: '<http://www.w3.org/ns/ldp#BasicContainer>; rel="type"',
+      'Content-Type': 'text/turtle',
+    },
+    body: '',
+  });
+  const provisionStatus = provisioned.status;
+  await provisioned.body?.cancel();
+  if (![200, 201, 204, 412].includes(provisionStatus)) {
+    throw new Error('Private fixture pod provision returned HTTP ' + provisionStatus);
+  }
+  await waitHTTP(fixturePod, {headers: {Authorization: 'Bearer ' + capability, Accept: 'text/turtle'}});
   proxy = createServer((req, res) => {
     if (!req.url?.startsWith('/') || req.url.startsWith('//') || req.url.includes('\\')) {
       res.writeHead(400).end(); return;
@@ -75,7 +94,12 @@ try {
     const allowed = raw.length === auth.length && timingSafeEqual(raw, auth);
     const path = new URL(req.url, origin).pathname;
     const native = path === '/foxxi/lrs/native' || path.startsWith('/foxxi/lrs/native/');
-    if ((native && !allowed) || (allowed && path !== '/' && !native)) {
+    const method = req.method || '';
+    const publicLti =
+      ((method === 'GET' || method === 'HEAD') && (path === '/health' || path === '/lti/.well-known/jwks.json')) ||
+      ((method === 'GET' || method === 'POST') && (path === '/lti/login' || /^\/lti\/play\/[A-Za-z0-9_-]{32}$/.test(path))) ||
+      (method === 'POST' && path === '/lti/launch');
+    if ((native && !allowed) || (allowed && path !== '/' && !native) || (!allowed && !publicLti)) {
       res.writeHead(404).end(); return;
     }
     const target = allowed ? 8080 : 6081;
@@ -91,13 +115,21 @@ try {
   });
   start('Foxxi native LRS canary', process.execPath, ['--import','tsx','applications/foxxi-content-intelligence/bridge/server.ts'], {
     cwd:'/app', env: { ...process.env, PORT:'6081', BRIDGE_DEPLOYMENT_URL:origin.origin,
-      FOXXI_DASHBOARD_ORIGIN:origin.origin, FOXXI_TENANT_POD_URL:'http://127.0.0.1:9/isolated-test/',
-      FOXXI_CSS_INTERNAL_URL:'http://127.0.0.1:9/', FOXXI_AUTHORITATIVE_SOURCE:owner,
+      FOXXI_DASHBOARD_ORIGIN:origin.origin, FOXXI_TENANT_POD_URL:fixturePod.href,
+      FOXXI_CSS_INTERNAL_URL:gate + '/', FOXXI_AUTHORITATIVE_SOURCE:owner,
       FOXXI_LRS_BACKEND:'interego', FOXXI_LRS_NATIVE_POD_URL:origin.href,
       FOXXI_LRS_NATIVE_OWNER:owner, FOXXI_LRS_NATIVE_CAPABILITY:capability,
       FOXXI_LRS_NATIVE_PRIVATE_KEY:privateKey, FOXXI_LRS_NATIVE_OWNER_PUBLIC_KEY:ownerPublicKey,
-      FOXXI_LRS_FORWARDING_TARGETS:'', FOXXI_POD_WRITE_SECRET:'', FOXXI_MESH_PODS:'', FOXXI_FEDERATION_PODS:'',
+      FOXXI_LRS_FORWARDING_TARGETS:'', FOXXI_POD_WRITE_SECRET:capability, FOXXI_MESH_PODS:'', FOXXI_FEDERATION_PODS:'',
       FOXXI_LTI_KEY_SEED:freshKey(),
+      FOXXI_TEST_MERIDIAN_SBX101:'1',
+      FOXXI_LTI_PLATFORMS:[
+        'https://meridian-learning-267175657593.us-east1.run.app',
+        'foxxi-meridian-sbx101-20261211','foxxi-meridian-sbx101-20261211',
+        'https://meridian-learning-267175657593.us-east1.run.app/.well-known/jwks.json',
+        'https://meridian-learning-267175657593.us-east1.run.app/lti/oidc/auth',
+        'https://meridian-learning-267175657593.us-east1.run.app/lti/oauth2/token',
+      ].join('||'),
     },
   });
 } catch (error) {

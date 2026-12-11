@@ -13795,14 +13795,43 @@ const ltiPlays = new Map<string, LtiPlay>();
 const LTI_PLAYS_MAX = 5000;
 const LTI_PLAY_TTL_MS = 3 * 60 * 60_000;
 
+// This exact binding is enabled only by the isolated Meridian test launcher.
+// It runs after the LTI library validates the platform and signed launch.
+function meridianCanaryCourse(launch: VerifiedResourceLaunch): string | null {
+  if (launch.issuer !== 'https://meridian-learning-267175657593.us-east1.run.app'
+      || launch.clientId !== 'foxxi-meridian-sbx101-20261211'
+      || launch.deploymentId !== 'foxxi-meridian-sbx101-20261211'
+      || launch.context?.id !== 'crs-sandbox-lti-interop'
+      || launch.resourceLink?.id !== 'mod-sbx-scorm-interop') return null;
+  return 'foxxi-meridian-sbx101-fixture';
+}
+
+function meridianCanaryFixture(courseId: string): AgentScormCourse {
+  return {
+    courseId, title: 'Synthetic Interop: Beacon Timing',
+    authoredBy: 'urn:interego:test:meridian-foxxi-lrs-canary', masteryScore: 1,
+    scos: [
+      { id: 'practice-check', title: 'Practice Check', body: 'The fictional practice beacon is amber. It holds for 11 seconds.' },
+      { id: 'launch-check', title: 'Launch Check', body: 'The fictional launch beacon is cobalt. It holds for 37 seconds.',
+        assessment: [authorQuestion({question:'How many seconds does the launch beacon hold?',answer:'37'}, courseId + '/launch-check/0')] },
+    ],
+  };
+}
+
 async function startLtiPlay(launch: VerifiedResourceLaunch): Promise<{ ok: true; redirect: string } | { ok: false; status: number; error: string } | null> {
   const own = launch.issuer === ltiPlatform.issuer;
-  const courseId = typeof launch.custom.foxxi_course_id === 'string' ? launch.custom.foxxi_course_id.trim() : '';
+  let courseId = typeof launch.custom.foxxi_course_id === 'string' ? launch.custom.foxxi_course_id.trim() : '';
+  const isolatedMeridian = process.env.FOXXI_TEST_MERIDIAN_SBX101 === '1';
+  if (isolatedMeridian) {
+    const bound = own ? null : meridianCanaryCourse(launch);
+    if (!bound || (courseId && courseId !== bound)) return { ok: false, status: 403, error: 'launch is outside the isolated Meridian course binding' };
+    courseId = bound;
+  }
   // Another LMS's launch that names no course is the dashboard's, as before.
   if (!own && !courseId) return null;
   const podUrl = own && typeof launch.custom.foxxi_learner_pod === 'string' ? launch.custom.foxxi_learner_pod : '';
   if (!courseId || (own && !podUrl) || !launch.sub) return { ok: false, status: 400, error: 'this launch names no course, or no learner record, for the SCORM engine to play' };
-  const course = await resolveCourseForRead(courseId);
+  const course = isolatedMeridian ? meridianCanaryFixture(courseId) : await resolveCourseForRead(courseId);
   if (!course) return { ok: false, status: 404, error: `no course ${courseId} is played on this bridge's SCORM engine` };
   let tree;
   try { tree = parseManifest(buildAgentScormManifest(course)); }
