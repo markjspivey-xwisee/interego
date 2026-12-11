@@ -77,7 +77,8 @@ describe('private Foxxi SCORM distribution over HTTP', () => {
     expect(r.status).toBe(200);
     expect(r.headers.get('Cache-Control')).toBe('private, no-store');
     expect(r.headers.get('Content-Type')).toMatch(/^application\/jwt/);
-    const [h, p, sig] = (await r.text()).split('.');
+    const [h, p, sig, extra] = (await r.text()).split('.');
+    if (!h || !p || !sig || extra !== undefined) throw new Error('Expected a three-part signed manifest');
     expect(verify(null, Buffer.from(h + '.' + p), our.publicKey, Buffer.from(sig, 'base64url'))).toBe(true);
     expect(JSON.parse(Buffer.from(h, 'base64url').toString())).toEqual({
       typ: 'foxxi-scorm-manifest+jwt', alg: 'EdDSA', kid: 'foxxi-1',
