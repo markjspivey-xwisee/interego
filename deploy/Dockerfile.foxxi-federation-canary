@@ -1,0 +1,7 @@
+FROM node:24-slim
+WORKDIR /app
+RUN npm install --no-save --no-audit --no-fund --ignore-scripts express@5.3.0
+COPY applications/foxxi-content-intelligence/src/scorm-federation.ts ./scorm-federation.ts
+COPY deploy/foxxi-federation-canary.mjs ./foxxi-federation-canary.mjs
+USER node
+CMD ["timeout","--kill-after=10s","20m","node","/app/foxxi-federation-canary.mjs"]
