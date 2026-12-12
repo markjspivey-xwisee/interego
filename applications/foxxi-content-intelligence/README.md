@@ -437,3 +437,64 @@ The same claim is signed like the SCORM engine's own routes, for the courses the
 `foxxi.earned_credentials` is where every assigned course stands: credentialed (a verified, unexpired credential in the wallet), claimable (mastery in the record, no credential in force; the standing carries the claim call), in progress (statements about the course, none demonstrating mastery), or not started; a lapsed credential is named. The record is the learner's shared lattice, lens and durable records, read from their own pod.
 
 `foxxi.verify_credential` is what a relying party should check before believing a credential, open to anyone: the Data Integrity proof verifies and its key is the stated issuer; `validUntil` has not passed and `validFrom` has; the issuer is one this tenant stands behind (its own issuer key); the credential names its subject. Every check is answered, and each failed one in words. Give it `credential_url`, the credential's link in its holder's wallet on this deployment's pod store, and the bridge reads the bytes the issuer signed. A pasted copy is only as good as whoever copied it: a fresh agent handed a credential to verify moved one field while retyping it, and the proof failed. The logic is `src/earned-credentials.ts`, with tests; the bridge reads the pod, signs, and writes the wallet.
+
+### Private SCORM federation for an approved LMS
+
+This is a server-to-server package-read grant, not an LTI launch or gradebook grant.
+Leave it disabled unless the operator has approved the recipient tenant and exact
+course versions. No imports, writes, role changes, or catalog-wide permissions are
+granted. Private packages go in a dedicated, read-only package directory, **not** the
+public authored course routes, hosted-package commons, or a publicly readable pod.
+Do not move an existing public course into this directory and assume its old URL is
+now private. Export only packages the course owner may distribute.
+
+Set `FOXXI_SCORM_FEDERATION_PACKAGE_DIR` to the absolute directory path. Store each
+approved SCORM ZIP as `<sha256>.zip` there (25 MiB maximum). Set
+`FOXXI_SCORM_FEDERATION_SIGNING_KEY_PEM` to a dedicated Ed25519 private key through
+the deployment's secret store; exchange the corresponding public key and key ID
+with the client out of band. Set `FOXXI_SCORM_FEDERATION_CONFIG` as JSON:
+
+```json
+{
+  "signingKid": "foxxi-federation-1",
+  "courses": [{"tenant": "recipient-sandbox", "id": "beacon-course", "sha256": "<64 lowercase hex digits>"}],
+  "clients": [{
+    "id": "recipient-sandbox-worker",
+    "kid": "recipient-1",
+    "tenant": "recipient-sandbox",
+    "publicKeyPem": "<recipient's distinct Ed25519 SPKI public PEM>",
+    "courses": ["beacon-course"]
+  }]
+}
+```
+
+The authorized client's backend sends `Authorization: Bearer <compact JWS>` over
+HTTPS. Use header `alg: EdDSA`, `typ: foxxi-scorm-request+jwt`, and the configured
+`kid`. Claims: `iss` is the client ID; `aud` is the exact Foxxi HTTPS origin;
+`tenant` and `course` identify the provisioned grant; `method` is `GET`; `path`
+is the exact target below without a query string; `iat` and `exp` are Unix seconds
+(at most 60 seconds apart); `jti` is a fresh random base64url nonce per request.
+Send no key or authorization in a URL, browser client, analytics or log.
+
+1. Get `/agent/scorm/federation/v1/courses/<id>/manifest`. Verify the response
+   JWS against the pinned Foxxi public key, expected `EdDSA`, manifest type
+   `foxxi-scorm-manifest+jwt`, key ID, issuer, client audience, time, tenant and
+   course. Its `packageUrl` must exactly match the known origin and route below.
+2. Get `/agent/scorm/federation/v1/courses/<id>/scorm.zip` using a **new** proof.
+   Disallow redirects, enforce the byte limit, and compare length and SHA-256 to
+   the signed manifest before extracting or importing. Do not fall back to a
+   public URL. Only attach the result to the already-authorized local tenant and
+   course; a roster or grade grant alone is not content authorization.
+3. Keep lesson links scoped to the receiving tenant. Retain the verified
+   manifest as provenance, not as a credential. No raw credential belongs in a
+   learner-facing graph or citation.
+
+The two private routes share a per-process admission limit of 240 requests per minute. A 429 response includes Retry-After; wait before retrying with a fresh proof. This is not a distributed quota.
+
+Use a single replica for this pilot. Request nonces are checked atomically within
+one running process, not shared across replicas or restarts. Treat the 60-second
+request as a secret and use a new assertion for retries. Removing a client/course
+grant and reloading the isolated deployment stops access; it does not revoke a
+copy the authorized recipient already downloaded. Treat production key setup,
+package provenance, shared replay storage if scaling, and release validation
+as rollout gates.
