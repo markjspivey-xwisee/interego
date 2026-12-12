@@ -190,3 +190,56 @@ test('browser session and signed Atlas see the same owner scope',async t=>{
   assert.deepEqual(await result.json(),(await f.call('private-atlas/query',{})).body);
   assert.equal((await fetch(f.origin+'/api/private-atlas/query',{method:'POST',headers:{...headers,Origin:'https://unrelated.invalid'},body:'{}'})).status,403);
 });
+
+
+test('semantic actions require an owner-managed scoped grant, including for citation resolution',async t=>{
+  const f=await fixture(t,{semanticSecret:Buffer.alloc(32,4),security:{async authenticateBearer(){return actors.alice;}},fetch:async url=>{
+    if(url==='https://relay.example/.well-known/oauth-authorization-server')return Response.json({authorization_endpoint:'https://relay.example/authorize',token_endpoint:'https://relay.example/token'});
+    if(url==='https://relay.example/token')return Response.json({access_token:'fixture',expires_in:3600});
+    throw Error('Unexpected network request');
+  }});
+  const send=async(params, actor='alice')=>{
+    const payload={action:'urn:interego:semantic:query',target:f.origin,actor,params};
+    const res=await fetch(f.origin+'/actions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({_signed_payload:JSON.stringify(payload),_signature:'fixture'})});
+    return {status:res.status,body:await res.json()};
+  };
+  const publicProfile=await (await fetch(f.origin+'/profile.ttl')).text();
+  assert.match(publicProfile,/<urn:interego:semantic:query>/);
+  assert.equal((await send({op:'discover'})).status,403);
+  const start=await fetch(f.origin+'/oauth/interego/start',{redirect:'manual'}), flow=start.headers.get('set-cookie').split(';')[0];
+  const state=new URL(start.headers.get('location')).searchParams.get('state');
+  const callback=await fetch(f.origin+'/oauth/interego/callback?code=fixture&state='+state,{headers:{Cookie:flow},redirect:'manual'});
+  const Cookie=callback.headers.get('set-cookie').split(';')[0];
+  const session=await(await fetch(f.origin+'/api/status',{headers:{Cookie}})).json();
+  const settings=async(op,body,origin=f.origin)=>{
+    const res=await fetch(f.origin+'/api/semantic/'+op,{method:'POST',headers:{Cookie,Origin:origin,'x-csrf-token':session.csrfToken,'content-type':'application/json'},body:JSON.stringify(body)});
+    return {status:res.status,body:await res.json()};
+  };
+  const collection='urn:interego:semantic:fhir:r4:Observation';
+  const savedId='duke:Observation:fixture', source='duke',resourceType='Observation';
+  const raw={resourceType,valueQuantity:{value:73,unit:'bpm'},identifier:[{value:'deliberately-private'}]};
+  const digest=createHash('sha256').update(JSON.stringify(raw)).digest('hex');
+  const ownerKey='owner:'+createHash('sha256').update(actors.alice.principal).digest('hex');
+  const recordKey='record:'+createHash('sha256').update(actors.alice.principal+':'+savedId).digest('hex');
+  await f.store.put(ownerKey,{principal:actors.alice.principal,userId:'alice',consent:{enabled:true},sources:{duke:{connected:true}},records:[{id:savedId,source,resourceType,digest,clinicalDate:'2026-10-31'}],batches:[]});
+  await f.store.put(recordKey,{id:savedId,source,raw});
+  const grant={op:'set',agentId:actors.alice.agentId,grants:{[collection]:['at','value','unit']}};
+  assert.equal((await settings('grants',grant,'https://elsewhere.example')).status,403);
+  assert.equal((await settings('grants',grant)).status,200);
+  assert.equal((await send({op:'discover'},'bob')).status,403);
+  assert.equal((await send({op:'discover'})).body.collections.length,1);
+  const q=await send({op:'select',collection,select:['value','unit','at']});
+  assert.deepEqual(q.body.rows[0].fields,{at:'2026-10-31',value:73,unit:'bpm'});
+  assert.notEqual(JSON.stringify(q.body).includes('deliberately-private'),true);
+  const proof=q.body.rows[0].evidence;
+  assert.equal((await send({op:'evidence',evidence:proof})).body.sourceVersion,digest);
+  assert.equal((await f.call('record',{id:savedId})).body.error,'semantic_only_agent');
+  assert.equal((await f.call('private-atlas/query',{view:'overview'})).body.error,'semantic_only_agent');
+  assert.equal((await f.call('consent',{enabled:false})).body.error,'semantic_only_agent');
+  assert.equal((await settings('grants',{op:'revoke',agentId:actors.alice.agentId})).status,200);
+  assert.equal((await send({op:'evidence',evidence:proof})).status,403);
+  assert.equal((await f.call('records')).body.error,'semantic_only_agent');
+  assert.equal((await settings('query',{op:'select',collection,select:['value']})).body.rows[0].fields.value,73);
+  assert.equal((await fetch(f.origin+'/public/atlas/mayya/record.json')).status,404);
+});
+

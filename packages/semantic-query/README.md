@@ -1,0 +1,23 @@
+# Interego semantic query contract (v1)
+
+Use a service's advertised `urn:interego:semantic:query` action with its existing authenticated transport. Interego clients follow the service descriptor, obtain an owner-approved scope, then sign the payload required by that service. The runtime package contains no tenant, person, provider, or agent names. It never accepts a caller-chosen principal or data URL.
+
+1. `{"op":"discover"}` returns accessible collection and field descriptions, including type and relationship labels. It does not read source rows.
+2. `{"op":"select","collection":"<discovered IRI>","select":["at","value","unit"],"where":[{"field":"at","op":"gte","value":"2026-01-01"}],"limit":24}` returns typed rows, authorized relation projections, coverage and signed source references. Use only advertised fields. To plot, select the series identifier, dates, values, unit code, and comparator where available. Split different concepts/units and represent inequalities rather than plotting them as exact values.
+3. Reuse the exact plan with its returned `cursor` to continue. Do not stop at an empty page if there is a cursor. Coverage and source-read errors can make a response partial even after pagination.
+4. `{"op":"evidence","evidence":"<reference from an authorized row>"}` resolves the exact source revision and same field projection under the current grant. The owner browser may open the original authenticated record separately.
+
+The adapter contract is a trusted local capability. Its `load(context, collection)` returns ordered bounded refs, a reproducible source revision, source coverage and a `read(ref)` hook. Do not copy data into a new store. Implementations must pre-scope by owner, tenant, course, or provider grant, never accept a query-provided scope, and preserve record revisions. The runtime additionally rejects unapproved projection/filter fields, validates typed predicates, bounds pages and source reads, binds cursor/citations to subject, grantee, grant version and source revision, and fails on stale continuations. These are integrity-protected opaque references, not encryption or permission by possession. The health adapter excludes document bodies and raw unrestricted properties; source coverage is distinct from a successful query. Grant restrictions are enforced at admission, not retroactively on reads that already started or copies already made.
+
+This version returns structured facts and named relationships for clients to compose. It is not unrestricted SPARQL, an inference service, a remote join execution engine, or natural-language medical advice. Its source adapters are FHIR R4 imported records and xAPI statement reads; the xAPI adapter is a tested integration seam, not yet a mounted live Foxxi or Meridian endpoint. No health data should enter the learning adapter; shared logic is not shared permissions. Adding adapters does not require changes to the runtime.
+
+## Health Connections
+
+Enable deployment with `HEALTH_SEMANTIC_QUERY_ENABLED=true` on an existing private Health Connections service. Stable expiry-bound references use a purpose-separated key derived from the already-required record encryption key. Without this flag, the ability is not advertised or accessible. Any prior semantic-only restrictions continue to be enforced.
+
+Sign in as the owner, open **Private semantic explorer and agent access**, pick permitted collections and fields, and grant the exact agent DID. Default UI grants are 24 hours, revoke immediately at admission, and intentionally leave that DID restricted to semantic reads rather than reviving legacy raw-record or write operations. There is no implicit grant to an existing agent. This does not touch source permissions or import unsynced appointments. Document references expose metadata only. Run from repo root:
+
+```sh
+node --test packages/semantic-query/semantic-query.test.mjs applications/health-bridge/test/*.test.mjs
+```
+

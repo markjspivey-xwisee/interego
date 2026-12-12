@@ -259,13 +259,14 @@ async function request(path, body) {
     options.body = JSON.stringify(body);
   }
   const response = await fetch(path,options);
-  if (response.status === 401) { status = null; render(); throw new Error('Sign in with Interego to continue.'); }
+  if (response.status === 401) { status = null; render(); void syncSemanticUi(); throw new Error('Sign in with Interego to continue.'); }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     if (path === '/api/atlas/preview' && [502,504].includes(response.status)) {
       throw new Error('The public preview timed out or was interrupted. Retry the preview; your existing source records were kept. No public snapshot was released.');
     }
     const atlasCode = data.code || data.error;
+    if(path.startsWith('/api/semantic/')&&typeof data.message==='string'&&data.message.length<=350)throw new Error(data.message);
     if (path.startsWith('/api/atlas/') && typeof atlasCode === 'string' && /^atlas_[a-z_]+$/.test(atlasCode) && typeof data.message === 'string' && data.message.length <= 400 && !/[\u0000-\u001f\u007f]/.test(data.message)) {
       if (response.status === 409) clearAtlasDraft();
       throw new Error(data.message);
@@ -284,6 +285,7 @@ async function refresh() {
   try { status = await request('/api/status'); }
   catch (error) { if (status) notify(error.message,true); }
   render();
+  await syncSemanticUi();
   if (setupError) notify('The setup status could not be loaded. Refresh status to try again.',true);
 }
 async function perform(task) {
@@ -421,6 +423,117 @@ $('atlas-publish').addEventListener('click',() => perform(async()=>{
   const link=element('a','Open Mayya’s public Atlas ↗');link.href=ATLAS_URL;link.target='_blank';link.rel='noopener noreferrer';host.append(link);host.hidden=false;
   notify('The reviewed Atlas snapshot was published publicly.');
 }));
+
+
+let semanticState=null, semanticPlan=null, semanticCursor=null, semanticOwner=null, semanticScope=new Map();
+const semanticCollection=()=>semanticState?.collections.find(x=>x.id===$('semantic-collection').value);
+const semanticFields=()=>[...document.querySelectorAll('#semantic-fields input:checked')].map(x=>x.value);
+const changeSemanticCollection=()=>{
+  semanticPlan=null;semanticCursor=null;$('semantic-next').hidden=true;$('semantic-result').replaceChildren();
+  const d=semanticCollection();if(!d)return;
+  const fieldBox=$('semantic-fields');fieldBox.replaceChildren();
+  for(const [key,value] of Object.entries(d.fields)){
+    const label=element('label'),cb=element('input');cb.type='checkbox';cb.value=key;cb.checked=['at','label','value','unit','comparator'].includes(key);
+    label.append(cb,document.createTextNode(' '+key+' — '+value.description));fieldBox.append(label,element('br'));
+  }
+};
+$('semantic-collection').addEventListener('change',changeSemanticCollection);
+async function getSemanticGrants(){
+  const data=await request('/api/semantic/grants',{op:'list'});
+  if(!data?.collections)return;
+  semanticState=data;
+  const list=$('semantic-grants');list.replaceChildren();
+  for(const g of data.grants){
+    const row=element('p',g.agentId+' · expires '+g.expiresAt+' ');
+    const revoke=element('button','Revoke');revoke.type='button';
+    revoke.addEventListener('click',()=>perform(async()=>{
+      await request('/api/semantic/grants',{op:'revoke',agentId:g.agentId});await getSemanticGrants();
+    }));
+    row.append(revoke);list.append(row);
+  }
+  const dormant=data.restrictedAgents.filter(id=>!data.grants.some(g=>g.agentId===id));
+  if(dormant.length)list.append(element('p',dormant.length+' restricted agent(s) without an active grant.'));
+}
+$('semantic-load').addEventListener('click',()=>perform(async()=>{
+  await getSemanticGrants();
+  const input=$('semantic-collection');input.replaceChildren();
+  for(const c of semanticState.collections){const o=element('option',c.label);o.value=c.id;input.append(o);}
+  $('semantic-controls').hidden=false;changeSemanticCollection();
+}));
+function renderSemanticScope(){
+  const host=$('semantic-grant-scope');host.replaceChildren();
+  for(const [id,fields] of semanticScope){
+    const label=semanticState.collections.find(x=>x.id===id)?.label??id;
+    const line=element('p',label+': '+fields.join(', ')+' '),remove=element('button','Remove');remove.type='button';
+    remove.addEventListener('click',()=>{semanticScope.delete(id);renderSemanticScope();});line.append(remove);host.append(line);
+  }
+}
+$('semantic-add').addEventListener('click',()=>perform(async()=>{
+  const c=semanticCollection(),fields=semanticFields();if(!c||!fields.length)throw new Error('Pick a collection and its fields.');
+  semanticScope.set(c.id,fields);renderSemanticScope();
+}));
+$('semantic-grant').addEventListener('click',()=>perform(async()=>{
+  if(!$('semantic-confirm').checked||!semanticScope.size)throw new Error('Add at least one collection of fields and confirm the restriction.');
+  await request('/api/semantic/grants',{op:'set',agentId:$('semantic-agent-did').value.trim(),
+    grants:Object.fromEntries(semanticScope),hours:24});
+  semanticScope.clear();renderSemanticScope();
+  $('semantic-confirm').checked=false;$('semantic-agent-did').value='';await getSemanticGrants();
+  notify('The agent can query only the selected fields for 24 hours.');
+}));
+async function showSemanticPage(){
+  const ownerAtRequest=semanticOwner, planAtRequest=semanticPlan;
+  const result=await request('/api/semantic/query',{...semanticPlan,...(semanticCursor?{cursor:semanticCursor}:{})});
+  if(ownerAtRequest!==semanticOwner||planAtRequest!==semanticPlan)return;
+  semanticCursor=result.nextCursor;$('semantic-next').hidden=!semanticCursor;
+  const host=$('semantic-result');host.replaceChildren();
+  host.append(element('p',String(result.rows.length)+' matching facts on this page. '+(result.coverage?.source?.note??'')));
+  if(result.coverage?.source?.lastSync)host.append(element('p','Last complete sync: '+result.coverage.source.lastSync));
+  if(result.coverage?.sourceUnavailable)host.append(element('p','Some source rows could not be read. Try a new query.'));
+  const table=element('table'),thead=element('thead'),header=element('tr'),body=element('tbody');
+  for(const key of [...semanticPlan.select,'Source'])header.append(element('th',key));
+  thead.append(header);table.append(thead,body);
+  for(const row of result.rows){
+    const tr=element('tr');
+    for(const key of semanticPlan.select)tr.append(element('td',row.fields[key]===null?'Not reported':String(row.fields[key])));
+    const cell=element('td'),button=element('button','Resolve citation'),proof=element('pre');button.type='button';
+    button.addEventListener('click',()=>perform(async()=>{
+      const evidence=await request('/api/semantic/query',{op:'evidence',evidence:row.evidence});
+      if(ownerAtRequest!==semanticOwner||planAtRequest!==semanticPlan)return;
+      proof.textContent=JSON.stringify({sourceKind:evidence.sourceKind,sourceVersion:evidence.sourceVersion,fields:evidence.fields},null,2);
+      if(evidence.ownerRecordId&&!cell.querySelector('.semantic-open-record')){
+        const open=element('button','Open original imported record','semantic-open-record');open.type='button';
+        open.addEventListener('click',()=>perform(async()=>{
+          const result=await request('/api/record',{id:evidence.ownerRecordId});
+          if(ownerAtRequest===semanticOwner&&planAtRequest===semanticPlan)proof.textContent=JSON.stringify(result.record.raw??result.record,null,2);
+        }));cell.append(open);
+      }
+    }));cell.append(button,proof);tr.append(cell);body.append(tr);
+  }
+  host.append(table);
+}
+$('semantic-run').addEventListener('click',()=>perform(async()=>{
+  const c=semanticCollection(),select=semanticFields(),where=[];
+  if(!select.length)throw new Error('Select at least one field.');
+  const from=$('semantic-from').value,through=$('semantic-through').value;
+  if(from)where.push({field:'at',op:'gte',value:from});
+  if(through)where.push({field:'at',op:'lte',value:through+'T23:59:59.999Z'});
+  if(from&&through&&from>through)throw new Error('Choose a valid date range.');
+  semanticPlan={op:'select',collection:c.id,select,where,limit:24};semanticCursor=null;await showSemanticPage();
+}));
+$('semantic-next').addEventListener('click',()=>perform(showSemanticPage));
+async function syncSemanticUi(){
+  const owner=status?.owner?.principal??null;
+  if(owner!==semanticOwner){
+    semanticOwner=owner;semanticState=null;semanticPlan=null;semanticCursor=null;
+    $('semantic-controls').hidden=true;$('semantic-next').hidden=true;$('semantic-result').replaceChildren();
+    $('semantic-grants').replaceChildren();semanticScope.clear();$('semantic-grant-scope').replaceChildren();$('semantic-agent-did').value='';$('semantic-confirm').checked=false;
+  }
+  $('semantic-workbench').hidden=true;
+  if(owner){try {
+    const entry=await request('/agent');
+    if(owner===semanticOwner)$('semantic-workbench').hidden=!entry.semantic;
+  }catch{}}
+}
 
 const query=new URLSearchParams(location.search);
 if (query.get('connected') === 'duke') notify('Duke MyChart authorization returned. Check the connection status below before syncing.');

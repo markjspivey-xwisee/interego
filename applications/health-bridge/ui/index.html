@@ -24,6 +24,30 @@
     </section>
 
     <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+
+    <details class="connections-section" id="semantic-workbench" hidden>
+      <summary>Private semantic explorer and agent access</summary>
+      <p>Query imported facts and resolve citations without downloading the source archive. No connection or permission is changed by browsing.</p>
+      <button type="button" id="semantic-load">Load semantic collections</button>
+      <div id="semantic-controls" hidden>
+        <label>Collection <select id="semantic-collection"></select></label>
+        <label>From <input type="date" id="semantic-from"></label>
+        <label>Through <input type="date" id="semantic-through"></label>
+        <fieldset><legend>Fields</legend><div id="semantic-fields"></div></fieldset>
+        <button type="button" id="semantic-run">Query selected fields</button>
+        <button type="button" id="semantic-next" hidden>Next page</button>
+        <div id="semantic-result" aria-live="polite"></div>
+        <h3>Limit an agent to semantic reads</h3>
+        <p>Grant only the fields added below, for 24 hours. This replaces that agent's existing grant and blocks its other signed Health Connections actions even after expiry or revocation. It cannot undo prior downloads.</p>
+        <button type="button" id="semantic-add">Add selected fields to grant</button>
+        <div id="semantic-grant-scope" aria-live="polite"></div>
+        <label>Verified agent DID <input type="text" id="semantic-agent-did" autocomplete="off" maxlength="250"></label>
+        <label><input type="checkbox" id="semantic-confirm"> I want this agent restricted to semantic reads.</label>
+        <button type="button" id="semantic-grant">Grant selected fields</button>
+        <div id="semantic-grants" aria-live="polite"></div>
+      </div>
+    </details>
+
     <section id="private-atlas" class="connections-section" aria-labelledby="private-atlas-title">
       <div class="section-heading"><div><p class="eyebrow">PRIVATE WORKSPACE</p><h2 id="private-atlas-title">Your Atlas</h2><p>Explore existing Duke imports without exporting a chart or changing your connections.</p></div><a href="/agent">Agent setup and query contract</a></div>
       <p id="private-atlas-login">Sign in with Interego to view the records already synced to your account.</p>
