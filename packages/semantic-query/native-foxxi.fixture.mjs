@@ -24,7 +24,7 @@ function makeCourse(orphan=false){
     ],modifier_pairs:[],prereq_edges:[]};
 }
 const status=code=>e=>e.status===code;
-test('native Foxxi graph retrieval yields proof, not fallback, through the scoped host seam',async t=>{
+async function nativeRetriever(t){
   // Run the exact native graph source, without native dependencies that are
   // needed only by unrelated identity/LLM helpers. Those helpers fail if called.
   const require=createRequire(import.meta.url);
@@ -46,6 +46,10 @@ test('native Foxxi graph retrieval yields proof, not fallback, through the scope
   }});
   let actual;
   try{actual=(await import(url)).buildGraphContext;}finally{hooks.deregister();}
+  return actual;
+}
+test('native Foxxi graph retrieval yields proof, not fallback, through the scoped host seam',async t=>{
+  const actual=await nativeRetriever(t);
   const course=makeCourse(),orphan=makeCourse(true);
   let current=course,reads=0;
   const host=createCourseSemanticHost({origin,target,secret:Buffer.alloc(32,20),now,
@@ -78,3 +82,67 @@ test('native Foxxi graph retrieval yields proof, not fallback, through the scope
   assert.equal((await doQuery('beacon')).rows.length,0);
 });
 
+
+test('protected HTTP routes bind signed queries and exact citations to current course policy',async t=>{
+  const {createHmac,timingSafeEqual}=await import('node:crypto');
+  const {createProtectedCourseRoutes}=await import('./protected-course-routes.mjs');
+  const evidenceTarget=origin+'/private/course/evidence';
+  const key=Buffer.alloc(32,23);
+  const course=makeCourse();
+  let grant={id:'allowed',active:true,action,actor:'actor',subject:'owner',scope,courseIri:course.courseIri,
+    revision:'r1',version:'v1',fields:['question','excerpt'],expiresAt:now()+30000};
+  let seq=0, reads=0, revokeDuringRead=false;
+  const used=new Set();
+  const mac=claims=>createHmac('sha256',key).update(JSON.stringify(claims)).digest('hex');
+  const api=createProtectedCourseRoutes({origin,queryTarget:target,evidenceTarget,secret:Buffer.alloc(32,24),now,
+    async verifySigned({claims,sig}){
+      // Fictional HMAC verifier and single-process nonce set; not production.
+      if(!claims||!/^\w{64}$/.test(sig??'')||!timingSafeEqual(Buffer.from(sig),Buffer.from(mac(claims))))return null;
+      if(used.has(claims.nonce))return null;
+      used.add(claims.nonce);
+      return {...claims,verified:true};
+    },
+    async readGrant(id){return id===grant.id?grant:null;},
+    async loadExactCourse(){
+      reads++;
+      if(revokeDuringRead)grant={...grant,active:false};
+      return {scope,course,revision:'r1',sourceOrigin:origin};
+    },
+    buildGraphContext:await nativeRetriever(t)
+  });
+  const select={op:'select',collection:C.id,select:['excerpt'],where:[{field:'question',op:'eq',value:'beacon'}]};
+  const envelope=(path=target,params=select,overrides={})=>{
+    const claims={audience:origin,target:path,method:'POST',action,grantId:'allowed',actor:'actor',subject:'owner',
+      scope,courseIri:course.courseIri,nonce:String(++seq),expiresAt:now()+30000,params,...overrides};
+    return {claims,sig:mac(claims)};
+  };
+  const call=(path,json)=>api.dispatch(new Request(path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(json)}));
+  assert.equal((await api.dispatch(new Request(target))).status,405);
+  assert.equal((await call(target,{})).status,403);
+  assert.equal((await call(target,envelope(target,select,{scope:'sibling'}))).status,403);
+  assert.equal((await call(target,envelope(target,select,{actor:'other-agent'}))).status,403);
+  assert.equal((await call(target,envelope(target,select,{action:'urn:fiction:zip-download'}))).status,403);
+  assert.equal((await call(target,envelope(evidenceTarget))).status,403);
+  assert.equal((await call(target,envelope(target,{...select,select:['title']}))).status,403);
+  assert.equal((await call(target,{data:'a'.repeat(16384)})).status,413);
+  assert.equal(reads,0);
+  const signed=envelope();
+  const result=await call(target,signed);
+  assert.equal(result.status,200);
+  assert.equal(result.headers.get('cache-control'),'private, no-store');
+  const {rows}=await result.json();
+  assert.match(rows[0].fields.excerpt,/41 seconds/);
+  assert.equal((await call(target,signed)).status,403);
+  const cite={op:'evidence',evidence:rows[0].evidence};
+  assert.equal((await call(target,envelope(target,cite))).status,403);
+  const opened=await call(evidenceTarget,envelope(evidenceTarget,cite));
+  assert.equal(opened.status,200);
+  assert.deepEqual((await opened.json()).fields,rows[0].fields);
+  grant={...grant,version:'v2'};
+  assert.equal((await call(evidenceTarget,envelope(evidenceTarget,cite))).status,403);
+  revokeDuringRead=true;
+  assert.equal((await call(target,envelope())).status,403);
+  const after=reads;
+  assert.equal((await call(target,envelope())).status,403);
+  assert.equal(reads,after);
+});

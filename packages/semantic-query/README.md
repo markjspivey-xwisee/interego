@@ -40,3 +40,10 @@ The native fixture runs the actual pinned Foxxi buildGraphContext source. Its ro
 node --test packages/semantic-query/native-foxxi.fixture.mjs
 ```
 
+
+
+### Protected course route draft
+
+`protected-course-routes.mjs` supplies separate POST dispatch for discovery/query and evidence resolution. It accepts signed requests only. It requires deployment-specific adapters for the native signed-envelope verifier, a durable current course grant lookup, and an exact immutable course-source loader. Verifier output binds audience, target, method, action, the exact course/subject/actor/grant, and parameters. The grant is checked before data access and again before returning a result. A citation is an opaque reference requiring a separately signed request and the same current grant and source revision. No public player link, bearer-by-link access, or reuse of a signed SCORM package download is authorized.
+
+The independent HTTP fixture uses a fictional signer, nonce set, and grant registry. Production mounting requires the native verifier with atomic replay protection, a durable course-grant issuer/store independent of download grants, and a revision-bound course loader with no publishing side effects. These ports are not wired to a production router by this branch.
