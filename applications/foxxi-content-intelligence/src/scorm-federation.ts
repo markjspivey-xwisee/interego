@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Express } from 'express';
+import { rateLimit } from 'express-rate-limit';
 
 // This distribution is separate from the public authored-course commons.
 // A partner is provisioned with a pinned key and exact tenant/course grants,
@@ -63,6 +64,26 @@ interface Client {
 }
 
 const courseKey = (tenant: string, course: string) => tenant + '/' + course;
+
+/** Per-process admission guard shared by both routes before proof verification and file I/O. */
+export function createScormFederationRateLimit(limit = 240) {
+  return rateLimit({
+    windowMs: 60_000,
+    limit,
+    keyGenerator: () => 'scorm-federation',
+    identifier: 'scorm-federation-total',
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: (_req, res) => {
+      res.set({
+        'Cache-Control': 'private, no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'no-referrer',
+      });
+      res.sendStatus(429);
+    },
+  });
+}
 
 export function attachScormFederation(
   app: Express,
@@ -163,8 +184,9 @@ export function attachScormFederation(
     }
   }
 
+  const limitFederationRequests = createScormFederationRateLimit();
   for (const kind of ['manifest', 'scorm.zip'] as const) {
-    app.get(prefix + '/:id/' + kind, async (req, res) => {
+    app.get(prefix + '/:id/' + kind, limitFederationRequests, async (req, res) => {
       res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
       const id = req.params.id;
       if (typeof id !== 'string' || !idPattern.test(id)) { res.sendStatus(404); return; }

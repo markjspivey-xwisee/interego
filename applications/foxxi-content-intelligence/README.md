@@ -489,6 +489,8 @@ Send no key or authorization in a URL, browser client, analytics or log.
    manifest as provenance, not as a credential. No raw credential belongs in a
    learner-facing graph or citation.
 
+The two private routes share a per-process admission limit of 240 requests per minute. A 429 response includes Retry-After; wait before retrying with a fresh proof. This is not a distributed quota.
+
 Use a single replica for this pilot. Request nonces are checked atomically within
 one running process, not shared across replicas or restarts. Treat the 60-second
 request as a secret and use a new assertion for retries. Removing a client/course
