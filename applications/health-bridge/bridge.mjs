@@ -7,6 +7,7 @@ import { discoverDuke, authorizationRequest, exchangeDukeCode, refreshDukeToken,
 import { ouraAuthorizationRequest, exchangeOuraCode, refreshOuraToken, syncOura } from './oura.mjs';
 import { normalizeAppleBatch } from './apple.mjs';
 import { createAtlasPublisher, AtlasError } from './atlas-publisher.mjs';
+import { HealthSecurityError } from './security.mjs';
 
 export const ACTION = 'urn:interego:health:';
 // Oura app registration and user OAuth do not authorize retained AI-facing imports.
@@ -20,7 +21,13 @@ const cookie = (req,name) => (req.headers.cookie||'').split(';').map(x=>x.trim()
 export class BridgeError extends Error { constructor(status,code,message) { super(message);this.status=status;this.code=code; } }
 const fail = (status,code,message) => {throw new BridgeError(status,code,message);};
 const plainObject = value => value && typeof value==='object' && !Array.isArray(value);
-const safeError = error => ({error:error.code||'operation_unavailable',message:error instanceof BridgeError||error instanceof AtlasError||error instanceof SemanticError?error.message:'This operation could not finish. Check the connection status and retry.'});
+const knownError = error => error instanceof BridgeError || error instanceof AtlasError ||
+  error instanceof SemanticError || error instanceof HealthSecurityError;
+const publicErrorCode = (error,fallback) => knownError(error) && typeof error.code==='string' &&
+  /^[a-z][a-z0-9_]{0,63}$/.test(error.code) ? error.code : fallback;
+const safeError = error => ({error:publicErrorCode(error,'operation_unavailable'),
+  message:error instanceof BridgeError||error instanceof AtlasError||error instanceof SemanticError
+    ?error.message:'This operation could not finish. Check the connection status and retry.'});
 
 async function readJson(req,limit=2*1024*1024) {
   if (!String(req.headers['content-type']||'').startsWith('application/json')) fail(415,'json_required','Send a JSON request.');
@@ -368,7 +375,7 @@ export function createHealthBridge(config) {
       fail(404,'not_found','This health connection route does not exist.');
     }catch(error){
       if(res.headersSent)return res.end();const statusCode=Number(error.status)||Number(error.statusCode)||500;
-      if(url?.pathname?.includes('/callback'))return redirect(res,base+'/?error='+encodeURIComponent(error.code||'connection_failed'));
+      if(url?.pathname?.includes('/callback'))return redirect(res,base+'/?error='+encodeURIComponent(publicErrorCode(error,'connection_failed')));
       json(res,statusCode>=400&&statusCode<=599?statusCode:500,safeError(error));
     }
   };
