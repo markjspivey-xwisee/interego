@@ -21,3 +21,11 @@ Sign in as the owner, open **Private semantic explorer and agent access**, pick 
 node --test packages/semantic-query/semantic-query.test.mjs applications/health-bridge/test/*.test.mjs
 ```
 
+
+
+## Connect an existing course retriever without building another Ask
+
+course-evidence.mjs adapts evidence supplied by an existing graph retriever. Configure a host function readVerifiedCourse(context) that resolves an authenticated and course-scoped immutable source, e.g. {course,scope,revision,sourceOrigin}. For Foxxi, wire retrieve straight to buildGraphContext in applications/foxxi-content-intelligence/src/agentic-rag.ts and use the existing approved SCO link resolver for linkToSlide. Do not pass learner messages or private data into Foxxi's unauthenticated/demo Ask routes. No remote model is needed.
+
+Expose the course-evidence collection only after the existing course authorization check. Grant the question input and specific projected fields. Submit a select with a question equality filter. The adapter accepts only actual graph hits with seed concepts, reloads passage text from the authorized current course, and drops any peer course from the retriever response. If the question has no authorized graph match it returns no evidence rather than mistaking intro/fallback material for an answer. The calling agent supplies its own answer and citations, or can use Foxxi’s existing Ask UI unchanged. No cross-tenant broadening, role-based prompting or unauthenticated model endpoint is added here. This adapter is tested with fictional stand-ins for the trusted source/retriever and is not yet mounted in Foxxi.
+

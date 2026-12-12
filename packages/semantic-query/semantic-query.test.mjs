@@ -77,3 +77,40 @@ test('concept relations are emitted only for authorized, selected structured fie
   const missing=await engine.query(ctx,q);assert.deepEqual(missing.rows,[]);assert.equal(missing.coverage.sourceUnavailable,true);
 });
 
+
+
+test('course adapter reuses graph retrieval and only exposes the bound course and its authentic deep links',async()=>{
+  const {courseEvidenceAdapter,COURSE_EVIDENCE_COLLECTION}=await import('./course-evidence.mjs');
+  const primary={courseIri:'urn:fiction:course:a',slides:[
+    {id:'s1',title:'Beacon sequence',sequence_index:1,transcript_combined:'Wait 41 seconds before rotating the fictional beacon.'},
+    {id:'s2',title:'Orientation',sequence_index:2,transcript_combined:'This fixture is not an answer.'}
+  ]};
+  const other={courseIri:'urn:fiction:course:b'};
+  const choose=COURSE_EVIDENCE_COLLECTION.id;
+  const engine=createSemanticQuery({secret:Buffer.alloc(32,11),adapters:[courseEvidenceAdapter({
+    readVerifiedCourse:async()=>({course:primary,scope:'tenant-a/course-a',revision:'fixture-v1',sourceOrigin:'https://learning.example'}),
+    retrieve:async ({question,primary:bound})=>{
+      assert.equal(bound,primary);
+      return {retrievalKind:question.includes('Beacon')?'graph':'fallback',seedConcepts:question.includes('Beacon')?[{id:'beacon'}]:[],
+        citedSlides:[{course:other,slideId:'s1'},{course:primary,slideId:'s1'}]};
+    },
+    linkToSlide:(_v,slide)=>slide==='s1'?'/course/a/section/s1':'https://foreign.example/blocked'
+  })]});
+  const ctx={subject:'demo-owner',grantee:'test-agent',grantId:'version-a',sourceScope:'tenant-a/course-a',
+    grants:{[choose]:['question','title','excerpt','href']}};
+  const make=q=>({op:'select',collection:choose,select:['title','excerpt','href'],where:[{field:'question',op:'eq',value:q}]});
+  const found=await engine.query(ctx,make('Beacon rotation?'));
+  assert.equal(found.coverage.source.retrieval,'graph');
+  assert.equal(found.rows.length,1);
+  assert.equal(found.rows[0].fields.href,'https://learning.example/course/a/section/s1');
+  assert.match(found.rows[0].fields.excerpt,/41 seconds/);
+  const proof=await engine.query(ctx,{op:'evidence',evidence:found.rows[0].evidence});
+  assert.deepEqual(proof.fields,found.rows[0].fields);
+  const fallback=await engine.query(ctx,make('Unmatchable question'));
+  assert.equal(fallback.coverage.source.retrieval,'no-authorized-graph-match');
+  assert.equal(fallback.rows.length,0);
+  await assert.rejects(engine.query({...ctx,sourceScope:'tenant-b/course-b'},make('Beacon rotation?')),isStatus(403));
+  await assert.rejects(engine.query(ctx,{...make('Beacon rotation?'),select:['question']}),isStatus(403));
+  await assert.rejects(engine.query(ctx,{op:'select',collection:choose,select:['excerpt']}),isStatus(400));
+});
+

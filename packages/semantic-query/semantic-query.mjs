@@ -54,7 +54,7 @@ export function createSemanticQuery({adapters, secret, now=Date.now}){
   }
   async function run(context,params){
     if(!obj(context)||typeof context.subject!=='string'||!context.subject||typeof context.grantId!=='string'||!context.grantId||!obj(context.grants))deny();
-    const scope=digest([context.subject,context.grantee,context.grantId]);
+    const scope=digest([context.subject,context.grantee,context.grantId,context.sourceScope??null]);
     if(!obj(params))bad('Send an operation object.');
     const op=params.op??'discover', allowedFields=(id,description)=>{
       const granted=owned(context.grants,id)&&Array.isArray(context.grants[id])?context.grants[id]:[];
@@ -79,9 +79,9 @@ export function createSemanticQuery({adapters, secret, now=Date.now}){
     if(typeof id!=='string'||!registered.has(id))deny();
     const {description,adapter}=registered.get(id), fields=allowedFields(id,description);
     if(!Object.keys(fields).length)deny();
-    const selection=proof?.select??params.select??Object.keys(fields);
+    const selection=proof?.select??params.select??Object.keys(fields).filter(f=>!fields[f].inputOnly);
     if(!Array.isArray(selection)||!selection.length||selection.length>24||new Set(selection).size!==selection.length)bad('Select 1 to 24 distinct advertised fields.');
-    if(selection.some(f=>typeof f!=='string'||!owned(fields,f)))deny();
+    if(selection.some(f=>typeof f!=='string'||!owned(fields,f)||fields[f].inputOnly))deny();
     const where=params.where??[];
     if(!Array.isArray(where)||where.length>8)bad('Use at most eight filters.');
     for(const x of where){
@@ -95,7 +95,7 @@ export function createSemanticQuery({adapters, secret, now=Date.now}){
     const queryKey=digest([id,selection,where,limit]);
     const cursor=params.cursor===undefined?null:open(params.cursor,scope,'cursor');
     if(cursor&&cursor.query!==queryKey)bad('This cursor belongs to a different query.');
-    const dataset=await adapter.load(context,id,where);
+    const dataset=await adapter.load(context,id,where,{operation:op});
     if(!Array.isArray(dataset?.refs)||dataset.refs.length>50000||typeof dataset.read!=='function'||typeof dataset.revision!=='string')fail(503,'semantic_source_unavailable','This source cannot currently serve a bounded view.');
     if((cursor??proof)&&(cursor??proof).revision!==dataset.revision)fail(409,'semantic_source_changed','The source changed. Restart the query.');
     const materialize=async ref=>{
