@@ -29,3 +29,14 @@ course-evidence.mjs adapts evidence supplied by an existing graph retriever. Con
 
 Expose the course-evidence collection only after the existing course authorization check. Grant the question input and specific projected fields. Submit a select with a question equality filter. The adapter accepts only actual graph hits with seed concepts, reloads passage text from the authorized current course, and drops any peer course from the retriever response. If the question has no authorized graph match it returns no evidence rather than mistaking intro/fallback material for an answer. The calling agent supplies its own answer and citations, or can use Foxxi’s existing Ask UI unchanged. No cross-tenant broadening, role-based prompting or unauthenticated model endpoint is added here. This adapter is tested with fictional stand-ins for the trusted source/retriever and is not yet mounted in Foxxi.
 
+
+### Native Foxxi rehearsal
+
+`course-semantic-host.mjs` binds the shared action and origin, then requires an existing verified course grant with signed parameters, current expiry, subject, exact course IRI/revision, and field scope. A trusted host must supply a verifier that rechecks current authorization and transport anti-replay, an exact revision loader (no anonymous course resolver or caller-selected pod), and a **protected** slide link resolver that independently enforces that same course scope. This seam does not mount or advertise a production route by itself.
+
+The native fixture runs the actual pinned Foxxi buildGraphContext source. Its role/transport and course data are fictional, and unrelated identity and model ports are disabled. It covers an exact source-cited passage, wrong subject/scope/target or revision, real retrieval fallback, and the subtler case where a graph seed exists but only unrelated fallback slides were returned. File SHA-256 is pinned to the tested source so syntax or runtime changes cannot silently change that evidence. On Node 22.15+ with TypeScript installed, run:
+
+```sh
+node --test packages/semantic-query/native-foxxi.fixture.mjs
+```
+

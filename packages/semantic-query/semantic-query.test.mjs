@@ -82,7 +82,7 @@ test('concept relations are emitted only for authorized, selected structured fie
 test('course adapter reuses graph retrieval and only exposes the bound course and its authentic deep links',async()=>{
   const {courseEvidenceAdapter,COURSE_EVIDENCE_COLLECTION}=await import('./course-evidence.mjs');
   const primary={courseIri:'urn:fiction:course:a',slides:[
-    {id:'s1',title:'Beacon sequence',sequence_index:1,transcript_combined:'Wait 41 seconds before rotating the fictional beacon.'},
+    {id:'s1',title:'Beacon sequence',sequence_index:1,concept_ids:['beacon'],transcript_combined:'Wait 41 seconds before rotating the fictional beacon.'},
     {id:'s2',title:'Orientation',sequence_index:2,transcript_combined:'This fixture is not an answer.'}
   ]};
   const other={courseIri:'urn:fiction:course:b'};
@@ -91,7 +91,7 @@ test('course adapter reuses graph retrieval and only exposes the bound course an
     readVerifiedCourse:async()=>({course:primary,scope:'tenant-a/course-a',revision:'fixture-v1',sourceOrigin:'https://learning.example'}),
     retrieve:async ({question,primary:bound})=>{
       assert.equal(bound,primary);
-      return {retrievalKind:question.includes('Beacon')?'graph':'fallback',seedConcepts:question.includes('Beacon')?[{id:'beacon'}]:[],
+      return {retrievalKind:question.includes('Beacon')?'graph':'fallback',seedConcepts:question.includes('Beacon')?[{course:primary,conceptId:'beacon'}]:[],
         citedSlides:[{course:other,slideId:'s1'},{course:primary,slideId:'s1'}]};
     },
     linkToSlide:(_v,slide)=>slide==='s1'?'/course/a/section/s1':'https://foreign.example/blocked'

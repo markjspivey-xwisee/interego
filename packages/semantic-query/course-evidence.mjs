@@ -35,8 +35,10 @@ export function courseEvidenceAdapter({readVerifiedCourse,retrieve,linkToSlide})
         question=query[0].value;
         const context=await retrieve({question,primary:course});
         const grounded=context?.retrievalKind==='graph'&&context.seedConcepts?.length>0;
+        const matched=new Set([...(context?.seedConcepts??[]),...(context?.expandedConcepts??[])]
+          .filter(c=>c.course?.courseIri===course.courseIri).map(c=>c.conceptId));
         selected=grounded?[...new Set((context.citedSlides??[]).filter(c=>c.course?.courseIri===course.courseIri)
-          .map(c=>byId.get(c.slideId)).filter(Boolean))]:[];
+          .map(c=>byId.get(c.slideId)).filter(ref=>ref&&ref.slide.concept_ids?.some(id=>matched.has(id))))]:[];
         retrieval=grounded&&selected.length?'graph':'no-authorized-graph-match';
       }
     }
