@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { createServer } from 'node:http';
+import { posix } from 'node:path';
 import { mkdir, chown, readFile } from 'node:fs/promises';
 import { createEncryptedStore, createSecurity } from './security.mjs';
 import { createHealthBridge } from './bridge.mjs';
@@ -18,8 +19,11 @@ if(process.getuid?.()===0&&env('HEALTH_DATA_DIRECTORY')){
   process.setgid(1000);process.setuid(1000);
 }
 if(env('HEALTH_REMOVE_RETIRED_PUBLICATION')==='true'){
-  if(env('HEALTH_DATA_DIRECTORY')!=='/data'||env('HEALTH_STORE_URL'))throw new Error('Retired-publication cleanup requires the expected /data volume.');
-  console.log('Retired publication cache: '+await removeRetiredPublication('/data'));
+  const configured=env('HEALTH_DATA_DIRECTORY');
+  const directory=posix.resolve(configured||'/');
+  if(!configured?.startsWith('/')||!(directory==='/data'||directory.startsWith('/data/'))||env('HEALTH_STORE_URL'))
+    throw new Error('Retired-publication cleanup requires local storage under the /data volume.');
+  console.log('Retired publication cache: '+await removeRetiredPublication(directory));
 }
 const relayUrl=env('INTEREGO_RELAY_URL','https://relay.interego.xwisee.com');
 const storageBearer=env('HEALTH_STORE_BEARER');
