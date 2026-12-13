@@ -199,3 +199,18 @@ test('agent picker resolves names only for verified agents belonging to the sign
   const wrong=security({fetch:async()=>Response.json({id:agentId,controller:'did:web:identity.example.test:users:u-pk-ffffffffffff'})});
   assert.equal(await wrong.ownerAgentChoice(owner,agentId),null);
 });
+
+test('agent picker loads an owner-only roster through the existing MCP OAuth resource',async ()=>{
+  const pod='https://store.example.test/'+userId+'/';
+  const actor={userId,principal,podUrl:pod};
+  const roster=security({fetch:async(url,options)=>{
+    assert.equal(url,'https://relay.example.test/mcp');
+    assert.equal(options.headers.Authorization,'Bearer fixture-only');
+    const request=JSON.parse(options.body);
+    assert.equal(request.params.name,'discover_context');
+    assert.deepEqual(request.params.arguments,{pod_url:pod,limit:1,graph_iri:'urn:graph:private-semantic-agent-picker-registry-only',verify_delegation:true});
+    return Response.json({jsonrpc:'2.0',id:request.id,result:{structuredContent:{pod,registry:{agents:[{id:agentId,label:'Fictional reader'}]},entries:[{ignored:true}]}}});
+  }});
+  assert.deepEqual(await roster.ownerAgentRoster('Bearer fixture-only',actor),[{id:agentId,label:'Fictional reader'}]);
+  assert.deepEqual(await roster.ownerAgentRoster('Bearer fixture-only',{...actor,userId:'u-pk-ffffffffffff'}),[]);
+});

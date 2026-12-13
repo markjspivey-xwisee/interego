@@ -321,10 +321,12 @@ export function createHealthBridge(config) {
         const r=await fetcher(m.token_endpoint,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'authorization_code',code:f.code,code_verifier:f.verifier,client_id:base+'/oauth/client.json',redirect_uri:base+'/oauth/interego/callback',resource:relay+'/mcp'}),redirect:'error',signal:AbortSignal.timeout(15000)});
         if(!r.ok)fail(401,'interego_exchange_failed','Interego sign-in could not finish. Start again.');const t=await r.json();
         if(typeof t.access_token!=='string')fail(401,'interego_exchange_failed','Interego did not return a session credential.');
-        const actor=await security.authenticateBearer('Bearer '+t.access_token);const id=random();
+        const authorization='Bearer '+t.access_token, actor=await security.authenticateBearer(authorization);const id=random();
+        // Use the already-approved MCP bearer only for the owner's registry; never persist it.
+        const agentRoster=semantic&&typeof security.ownerAgentRoster==='function'?await security.ownerAgentRoster(authorization,actor):[];
         for(const [key,value] of sessions)if(value.expiresAt<=now())sessions.delete(key);
         if(sessions.size>=1000)fail(503,'session_capacity','Sign-in capacity was reached. Try again later.');
-        sessions.set(id,{sessionId:id,actor,authenticatedAt:now(),csrfToken:random(),expiresAt:now()+Math.min(3600,Number(t.expires_in)||3600)*1000});
+        sessions.set(id,{sessionId:id,actor,agentRoster,authenticatedAt:now(),csrfToken:random(),expiresAt:now()+Math.min(3600,Number(t.expires_in)||3600)*1000});
         setCookie(res,sessionCookie,id,Math.min(3600,Number(t.expires_in)||3600));return redirect(res,base+'/?connected=interego');
       }
       if(req.method==='GET' && /^\/oauth\/(duke|oura)\/callback$/.test(path)){
@@ -357,12 +359,13 @@ export function createHealthBridge(config) {
           if(body?.op==='list'){
             const {requestedAgent,...listing}=body;
             const grants=await semantic.manage(s.actor,listing);
-            const ids=[...new Set([requestedAgent,s.actor.agentId,...grants.grants.map(g=>g.agentId),...grants.restrictedAgents])].filter(id=>typeof id==='string').slice(0,26);
+            const roster=new Map((s.agentRoster??[]).map(agent=>[agent.id,agent.label]));
+            const ids=[...new Set([requestedAgent,s.actor.agentId,...grants.grants.map(g=>g.agentId),...roster.keys(),...grants.restrictedAgents])].filter(id=>typeof id==='string').slice(0,26);
             const agents=[];
             if(security.ownerAgentChoice){
               for(let i=0;i<ids.length;i+=5){
                 const batch=await Promise.all(ids.slice(i,i+5).map(id=>security.ownerAgentChoice(s.actor,id)));
-                agents.push(...batch.filter(Boolean));
+                agents.push(...batch.filter(Boolean).map(agent=>({...agent,label:roster.get(agent.id)||agent.label})));
               }
             }
             return json(res,200,{...grants,agents});

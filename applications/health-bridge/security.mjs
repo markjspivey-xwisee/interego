@@ -64,7 +64,7 @@ async function responseJson(response, limit = MAX_BYTES) {
 // The relay's OAuth credentials are accepted by /mcp. Its REST shortcut accepts
 // identity-server credentials instead. Keep this challenge on the OAuth resource
 // the browser authorized, and correlate the MCP answer before checking its proof.
-async function signedToolResponse(response, id) {
+async function relayToolResponse(response, id, maxBytes=SIGNED_BYTES) {
   const message = value => {
     if (!isObject(value) || value.jsonrpc !== '2.0' || value.id !== id) return null;
     if (value.error || !isObject(value.result) || value.result.isError) reject('authentication_response_invalid', 502);
@@ -79,12 +79,12 @@ async function signedToolResponse(response, id) {
   };
   const type = response.headers.get('content-type') || '';
   if (/^application\/(?:json|[^;]+\+json)(?:;|$)/i.test(type)) {
-    const result = message(await responseJson(response, SIGNED_BYTES));
+    const result = message(await responseJson(response, maxBytes));
     if (!result) reject('authentication_response_invalid', 502);
     return result;
   }
   if (!/^text\/event-stream(?:;|$)/i.test(type) || !response.body?.getReader) reject('authentication_response_invalid', 502);
-  if (Number(response.headers.get('content-length')) > SIGNED_BYTES) reject('upstream_response_too_large', 502);
+  if (Number(response.headers.get('content-length')) > maxBytes) reject('upstream_response_too_large', 502);
   const reader = response.body.getReader(), decoder = new TextDecoder();
   let bytes = 0, pending = '';
   try {
@@ -92,7 +92,7 @@ async function signedToolResponse(response, id) {
       const { done, value } = await reader.read();
       if (done) break;
       bytes += value.byteLength;
-      if (bytes > SIGNED_BYTES) reject('upstream_response_too_large', 502);
+      if (bytes > maxBytes) reject('upstream_response_too_large', 502);
       pending += decoder.decode(value, { stream: true });
       const events = pending.split(/\r?\n\r?\n/); pending = events.pop();
       for (const event of events) {
@@ -302,7 +302,7 @@ export function createSecurity({ relayUrl, identityHost, trustedRelayAddresses, 
       method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-11-25', Authorization: authorization },
       body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'sign_request', arguments: { payload: { action: AUTH_ACTION, target: bridgeOrigin, nonce } } } }),
     });
-    const result = await signedToolResponse(response, id);
+    const result = await relayToolResponse(response, id);
     const actor = await authenticateSigned(result, AUTH_ACTION, bridgeOrigin);
     if (actor.payload.nonce !== nonce) reject('authentication_challenge_mismatch');
     return actor;
@@ -319,5 +319,23 @@ export function createSecurity({ relayUrl, identityHost, trustedRelayAddresses, 
       return {id:agentId,label:name?name[0].toUpperCase()+name.slice(1):'Connected Interego agent'};
     }catch{return null;}
   }
-  return { authenticateBearer, authenticateSigned, ownerAgentChoice };
+  async function ownerAgentRoster(authorization, actor) {
+    if(typeof authorization!=='string'||!authorization.startsWith('Bearer ')||authorization.length>8192||!actor.podUrl)return [];
+    const id=randomBytes(16).toString('base64url');
+    try{
+      const response=await fetchResponse(new URL('mcp',relay.href.endsWith('/')?relay.href:relay.href+'/').href,{
+        method:'POST',headers:{Authorization:authorization,'Content-Type':'application/json',Accept:'application/json, text/event-stream','MCP-Protocol-Version':'2025-11-25'},
+        body:JSON.stringify({jsonrpc:'2.0',id,method:'tools/call',params:{name:'discover_context',arguments:{
+          pod_url:actor.podUrl,limit:1,graph_iri:'urn:graph:private-semantic-agent-picker-registry-only',verify_delegation:true
+        }}})
+      });
+      const result=await relayToolResponse(response,id,48*1024);
+      const agents=result.registry?.agents;
+      if(!Array.isArray(agents)||typeof result.pod!=='string'||!new URL(result.pod).pathname.endsWith('/'+actor.userId+'/'))return [];
+      return agents.filter(a=>typeof a?.id==='string'&&a.id.length<=250).slice(0,24).map(a=>({
+        id:a.id,label:typeof a.label==='string'?a.label.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu,'').trim().slice(0,80):''
+      }));
+    }catch{return [];}
+  }
+  return { authenticateBearer, authenticateSigned, ownerAgentChoice, ownerAgentRoster };
 }
