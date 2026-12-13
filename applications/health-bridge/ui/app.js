@@ -438,10 +438,36 @@ const changeSemanticCollection=()=>{
   }
 };
 $('semantic-collection').addEventListener('change',changeSemanticCollection);
+const agentChoiceKey='interego.health.requestedAgent';
+function requestedSemanticAgent(){
+  const marker='#semantic-workbench?';
+  if(location.hash.startsWith(marker)){
+    const value=new URLSearchParams(location.hash.slice(marker.length)).get('agent');
+    if(value&&/^did:web:[A-Za-z0-9.-]+:agents:[A-Za-z0-9._-]{1,180}$/.test(value)){
+      try{sessionStorage.setItem(agentChoiceKey,value);}catch{}
+      return value;
+    }
+  }
+  try{return sessionStorage.getItem(agentChoiceKey)||null;}catch{return null;}
+}
+requestedSemanticAgent(); // Preserve the requested agent through same-tab Interego sign-in.
 async function getSemanticGrants(){
-  const data=await request('/api/semantic/grants',{op:'list'});
+  const ownerAtRequest=semanticOwner,requestedAgent=requestedSemanticAgent();
+  const data=await request('/api/semantic/grants',{op:'list',...(requestedAgent?{requestedAgent}:{})});
+  if(ownerAtRequest!==semanticOwner)return;
   if(!data?.collections)return;
   semanticState=data;
+  const agentSelect=$('semantic-agent-did'), selected=agentSelect.value;
+  const placeholder=element('option','Choose an agent');placeholder.value='';
+  agentSelect.replaceChildren(placeholder);
+  for(const agent of data.agents??[]){
+    const option=element('option',agent.label);option.value=agent.id;agentSelect.append(option);
+  }
+  const next=(data.agents??[]).some(a=>a.id===selected)?selected:requestedAgent;
+  agentSelect.value=(data.agents??[]).some(a=>a.id===next)?next:'';
+  $('semantic-agent-help').textContent=requestedAgent&&agentSelect.value!==requestedAgent
+    ? 'The requested agent could not be verified for this account. Use its own Interego account.'
+    : 'If your agent is not listed, open the approval link it gets when it requests semantic access.';
   const list=$('semantic-grants');list.replaceChildren();
   for(const g of data.grants){
     const row=element('p',g.agentId+' · expires '+g.expiresAt+' ');
@@ -473,11 +499,14 @@ $('semantic-add').addEventListener('click',()=>perform(async()=>{
   semanticScope.set(c.id,fields);renderSemanticScope();
 }));
 $('semantic-grant').addEventListener('click',()=>perform(async()=>{
-  if(!$('semantic-confirm').checked||!semanticScope.size)throw new Error('Add at least one collection of fields and confirm the restriction.');
+  if(!$('semantic-agent-did').value||!$('semantic-confirm').checked||!semanticScope.size)throw new Error('Choose an agent, add fields, and confirm the restriction.');
   await request('/api/semantic/grants',{op:'set',agentId:$('semantic-agent-did').value.trim(),
     grants:Object.fromEntries(semanticScope),hours:24});
   semanticScope.clear();renderSemanticScope();
-  $('semantic-confirm').checked=false;$('semantic-agent-did').value='';await getSemanticGrants();
+  $('semantic-confirm').checked=false;$('semantic-agent-did').value='';
+  try{sessionStorage.removeItem(agentChoiceKey);}catch{}
+  if(location.hash.startsWith('#semantic-workbench?'))history.replaceState(null,'',location.pathname+location.search+'#semantic-workbench');
+  await getSemanticGrants();
   notify('The agent can query only the selected fields for 24 hours.');
 }));
 async function showSemanticPage(){
@@ -531,7 +560,10 @@ async function syncSemanticUi(){
   $('semantic-workbench').hidden=true;
   if(owner){try {
     const entry=await request('/agent');
-    if(owner===semanticOwner)$('semantic-workbench').hidden=!entry.semantic;
+    if(owner===semanticOwner){
+      const workbench=$('semantic-workbench');workbench.hidden=!entry.semantic;
+      if(entry.semantic&&requestedSemanticAgent()){workbench.open=true;}
+    }
   }catch{}}
 }
 

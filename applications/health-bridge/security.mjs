@@ -307,5 +307,17 @@ export function createSecurity({ relayUrl, identityHost, trustedRelayAddresses, 
     if (actor.payload.nonce !== nonce) reject('authentication_challenge_mismatch');
     return actor;
   }
-  return { authenticateBearer, authenticateSigned };
+  async function ownerAgentChoice(actor, agentId) {
+    const prefix = 'did:web:'+identityHost+':agents:';
+    if(typeof agentId!=='string'||!agentId.startsWith(prefix)||!/^u-(?:pk|eth|did)-[0-9a-f]{12}$/.test(actor.userId))return null;
+    const slug=agentId.slice(prefix.length),suffix='-'+actor.userId;
+    if(!/^[A-Za-z0-9._-]{1,128}$/.test(slug)||!slug.endsWith(suffix))return null;
+    try {
+      const doc=await fetchJson('https://'+identityHost+'/agents/'+encodeURIComponent(slug)+'/did.json',{headers:{Accept:'application/did+json, application/json'}});
+      if(doc?.id!==agentId||doc.controller!==actor.principal)return null;
+      const name=slug.slice(0,-suffix.length).replace(/[._-]+/g,' ').trim();
+      return {id:agentId,label:name?name[0].toUpperCase()+name.slice(1):'Connected Interego agent'};
+    }catch{return null;}
+  }
+  return { authenticateBearer, authenticateSigned, ownerAgentChoice };
 }

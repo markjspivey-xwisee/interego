@@ -193,7 +193,11 @@ test('browser session and signed Atlas see the same owner scope',async t=>{
 
 
 test('semantic actions require an owner-managed scoped grant, including for citation resolution',async t=>{
-  const f=await fixture(t,{semanticSecret:Buffer.alloc(32,4),security:{async authenticateBearer(){return actors.alice;}},fetch:async url=>{
+  const second='did:web:example.test:agents:fictional-reader';
+  const f=await fixture(t,{semanticSecret:Buffer.alloc(32,4),security:{
+    async authenticateBearer(){return actors.alice;},
+    async ownerAgentChoice(owner,id){return owner.principal===actors.alice.principal&&[actors.alice.agentId,second].includes(id)?{id,label:id===second?'Fictional reader':'Current browser agent'}:null;}
+  },fetch:async url=>{
     if(url==='https://relay.example/.well-known/oauth-authorization-server')return Response.json({authorization_endpoint:'https://relay.example/authorize',token_endpoint:'https://relay.example/token'});
     if(url==='https://relay.example/token')return Response.json({access_token:'fixture',expires_in:3600});
     throw Error('Unexpected network request');
@@ -219,7 +223,9 @@ test('semantic actions require an owner-managed scoped grant, including for cita
   assert.equal(beforeGrant.status,403);
   assert.equal(beforeGrant.body.error,'semantic_grant_required');
   assert.equal(beforeGrant.body.owner_consent.agentDid,actors.alice.agentId);
-  assert.equal(beforeGrant.body.owner_consent.href,entry.semantic.ownerConsent.href);
+  const consentUrl=new URL(beforeGrant.body.owner_consent.href);
+  assert.equal(consentUrl.origin,entry.semantic.ownerConsent.href.split('/#')[0]);
+  assert.equal(new URLSearchParams(consentUrl.hash.split('?')[1]).get('agent'),actors.alice.agentId);
   assert.match(beforeGrant.body.owner_consent.steps.join(' '),/Grant selected fields/);
   assert.equal(beforeGrant.body.owner_consent.expiresInHours,24);
   assert.deepEqual(beforeGrant.body.next,entry.start);
@@ -246,6 +252,11 @@ test('semantic actions require an owner-managed scoped grant, including for cita
   assert.equal(oldOverview.status,200);
   assert.deepEqual(oldOverview.body.next,entry.start);
   const grant={op:'set',agentId:actors.alice.agentId,grants:{[collection]:['at','value','unit']}};
+  const list=await settings('grants',{op:'list',requestedAgent:second});
+  assert.deepEqual(list.body.agents,[{id:second,label:'Fictional reader'},{id:actors.alice.agentId,label:'Current browser agent'}]);
+  const foreign=await settings('grants',{op:'list',requestedAgent:actors.bob.agentId});
+  assert.deepEqual(foreign.body.agents,[{id:actors.alice.agentId,label:'Current browser agent'}]);
+  assert.equal((await settings('grants',{...grant,agentId:actors.bob.agentId})).body.error,'semantic_agent_not_verified');
   assert.equal((await settings('grants',grant,'https://elsewhere.example')).status,403);
   assert.equal((await settings('grants',grant)).status,200);
   assert.equal((await send({op:'discover'},'bob')).status,403);

@@ -41,7 +41,8 @@
         <p>Grant only the fields added below, for 24 hours. This replaces that agent's existing grant and blocks its other signed Health Connections actions even after expiry or revocation. It cannot undo prior downloads.</p>
         <button type="button" id="semantic-add">Add selected fields to grant</button>
         <div id="semantic-grant-scope" aria-live="polite"></div>
-        <label>Verified agent DID <input type="text" id="semantic-agent-did" autocomplete="off" maxlength="250"></label>
+        <label>Agent <select id="semantic-agent-did"><option value="">Choose an agent</option></select></label>
+        <p id="semantic-agent-help" aria-live="polite"></p>
         <label><input type="checkbox" id="semantic-confirm"> I want this agent restricted to semantic reads.</label>
         <button type="button" id="semantic-grant">Grant selected fields</button>
         <div id="semantic-grants" aria-live="polite"></div>

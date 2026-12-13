@@ -231,7 +231,7 @@ export function createHealthBridge(config) {
     steps:['Sign in with Interego using the account that owns the imports.',
       'Open Private semantic explorer and agent access, then choose Load semantic collections.',
       'Choose the collection and only the fields you want to share, then choose Add selected fields to grant.',
-      'Paste the verified DID of your requesting agent. Check I want this agent restricted to semantic reads, then choose Grant selected fields.'],
+      'Choose the verified requesting agent from the Agent dropdown. Check I want this agent restricted to semantic reads, then choose Grant selected fields.'],
     notes:['This replaces the prior grant for this agent and restricts its other signed Health Connections actions even after expiry or revocation.',
       'You can revoke this grant in the same panel. No new sync or record export is needed.'],
   }:null;
@@ -353,7 +353,24 @@ export function createHealthBridge(config) {
           const f=newFlow(res,source,s,{metadata:m});const auth=source==='duke'?authorizationRequest({metadata:m,clientId:settings.clientId,redirectUri:base+'/oauth/duke/callback',state:f.state,verifier:f.verifier}):ouraAuthorizationRequest({clientId:settings.clientId,redirectUri:base+'/oauth/oura/callback',state:f.state,verifier:f.verifier});
           return json(res,200,{url:auth.url});
         }
-        if(op==='semantic/grants'&&semantic)return json(res,200,await semantic.manage(s.actor,body));
+        if(op==='semantic/grants'&&semantic){
+          if(body?.op==='list'){
+            const {requestedAgent,...listing}=body;
+            const grants=await semantic.manage(s.actor,listing);
+            const ids=[...new Set([requestedAgent,s.actor.agentId,...grants.grants.map(g=>g.agentId),...grants.restrictedAgents])].filter(id=>typeof id==='string').slice(0,26);
+            const agents=[];
+            if(security.ownerAgentChoice){
+              for(let i=0;i<ids.length;i+=5){
+                const batch=await Promise.all(ids.slice(i,i+5).map(id=>security.ownerAgentChoice(s.actor,id)));
+                agents.push(...batch.filter(Boolean));
+              }
+            }
+            return json(res,200,{...grants,agents});
+          }
+          if(body?.op==='set'&&!(await security.ownerAgentChoice?.(s.actor,body.agentId)))
+            fail(403,'semantic_agent_not_verified','Choose a verified agent connected to this account.');
+          return json(res,200,await semantic.manage(s.actor,body));
+        }
         if(op==='semantic/query'&&semantic)return json(res,200,await semantic.run(s.actor,body,true));
         return json(res,200,await apiOperation(s.actor,op,body));
       }
@@ -366,7 +383,7 @@ export function createHealthBridge(config) {
           try{return json(res,200,await semantic.run(actor,actor.payload.params||{}));}
           catch(error){
             if(!(error instanceof SemanticError)||error.status!==403||error.code!=='semantic_grant_required'||!actor.agentId)throw error;
-            return json(res,403,{...safeError(error),owner_consent:{...ownerConsent,agentDid:actor.agentId},next:semanticStart});
+            return json(res,403,{...safeError(error),owner_consent:{...ownerConsent,href:ownerConsent.href+'?agent='+encodeURIComponent(actor.agentId),agentDid:actor.agentId},next:semanticStart});
           }
         }
         const legacy=()=>apiOperation(actor,claimed.slice(ACTION.length),actor.payload.params||{});

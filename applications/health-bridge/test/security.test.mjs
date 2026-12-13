@@ -189,3 +189,13 @@ test('configuration refuses weak keys, credentials in URLs and ambiguous storage
   assert.throws(() => createEncryptedStore({ keyHex: '01'.repeat(32), rootUrl: 'https://secret@store.example.test/' }), { code: 'storage_root_invalid' });
   assert.throws(() => createSecurity({ relayUrl: 'https://relay.example.test', identityHost, store: memoryStore(), trustedRelayAddresses: [] }), { code: 'trusted_relay_required' });
 });
+
+test('agent picker resolves names only for verified agents belonging to the signed-in owner',async ()=>{
+  const owner={userId,principal};
+  const same=security();
+  assert.deepEqual(await same.ownerAgentChoice(owner,agentId),{id:agentId,label:'Health test'});
+  assert.equal(await same.ownerAgentChoice({...owner,userId:'u-pk-ffffffffffff'},agentId),null);
+  assert.equal(await same.ownerAgentChoice(owner,agentId.replace(identityHost,'elsewhere.example')),null);
+  const wrong=security({fetch:async()=>Response.json({id:agentId,controller:'did:web:identity.example.test:users:u-pk-ffffffffffff'})});
+  assert.equal(await wrong.ownerAgentChoice(owner,agentId),null);
+});
