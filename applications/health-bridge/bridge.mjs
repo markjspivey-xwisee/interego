@@ -217,11 +217,29 @@ export function createHealthBridge(config) {
     record:(actor,id)=>store.get(resourceKey(actor,id)),isRestricted,
     restrictAgent:(actor,id)=>store.put(restrictionKey(actor,id),{restricted:true}),
     locked:(actor,task)=>serialized(ownerKey(actor),task)}):null;
+  const semanticStart=semantic?{
+    signWith:'sign_request',descriptor_url:base+'/profile.ttl',action_iri:semantic.affordance.action,
+    sequence:['Sign the discovery payload with your connected Interego account and a fresh random nonce.',
+      'Use act with descriptor_url and action_iri below. Pass the signed payload and signature unchanged.',
+      'If discovery returns semantic_grant_required, relay its owner_consent instructions. Do not ask the owner to copy or reimport records.',
+      'After discovery succeeds, select only the granted fields needed for the task; resolve citations with evidence.'],
+    payload:{action:semantic.affordance.action,target:base,params:{op:'discover'},nonce:'<fresh random string of at least 16 characters>'},
+  }:null;
+  const ownerConsent=semantic?{
+    rel:'owner-consent',href:base+'/#semantic-workbench',method:'GET',performedBy:'owner',
+    title:'Private semantic explorer and agent access',expiresInHours:24,
+    steps:['Sign in with Interego using the account that owns the imports.',
+      'Open Private semantic explorer and agent access, then choose Load semantic collections.',
+      'Choose the collection and only the fields you want to share, then choose Add selected fields to grant.',
+      'Paste the verified DID of your requesting agent. Check I want this agent restricted to semantic reads, then choose Grant selected fields.'],
+    notes:['This replaces the prior grant for this agent and restricts its other signed Health Connections actions even after expiry or revocation.',
+      'You can revoke this grant in the same panel. No new sync or record export is needed.'],
+  }:null;
   const profile=()=>({
-    agentEntry:base+'/agent',privateAtlas:base+'/#private-atlas',
+    agentEntry:base+'/agent',privateAtlas:base+'/#private-atlas',...(semantic?{start:semanticStart,ownerConsent}:{}),
     '@context':{hydra:'http://www.w3.org/ns/hydra/core#',schema:'https://schema.org/'},'@id':base+'/profile','@type':'hydra:EntryPoint',name:'Interego Private Health Connections',version:'0.1.0',setup:base+'/setup',human:base+'/',turtle:base+'/profile.ttl',rawRecords:'encrypted private source records',publicAtlasPublishing:!!atlasPublisher,
     authentication:{kind:'Interego relay-delegated signature',signWith:'sign_request',signedFields:['action','target','params','nonce'],target:base,nonce:'fresh random string, at least 16 characters',timestamp:'stamped by the relay; checked for freshness',identity:'derived from verified agent controller; never caller-selected owner'},
-    affordances:['status','records','record','consent','apple/pair','duke/sync','oura/sync','revoke',...(atlasPublisher?['atlas/link','atlas/review']:[])].map(op=>({action:ACTION+op,target:base+'/actions',method:'POST',description:op==='atlas/review'?'Atlas administrator only: read bounded approved public review context or submit a cited summary/FAQ overlay bound to its exact public source revision and digest. No private chart access or source publication.':op==='atlas/link'?'Atlas administrator only: prepare a single-use browser account link; does not publish records.':op==='oura/sync'?OURA_RESTRICTION:op==='records'?'List private source record metadata, 30 per page; no public publication.':op==='record'?'Read one record from the verified owner index.':op==='consent'?'Enable or disable private imports; does not change provider permissions.':op,parameters:op==='atlas/review'?{mode:'context | submit',sourceRevision:'submit: exact public sourceRevision from review context',sourceDigest:'submit: exact public sourceDigest from review context',summaryBullets:'submit: at most 12 {text,sourceIds} using approved public sources',questionAnswers:'submit: at most 12 {questionId,answer,sourceIds} using known baseline FAQ IDs'}:op==='records'?{source:'optional duke|oura|apple',limit:'1–100',offset:'0–20000'}:op==='record'?{id:'owned record id'}:op==='consent'?{enabled:'boolean'}:op==='apple/pair'?{metrics:'selected allowed Apple Health metrics'}:op==='revoke'?{source:'duke|oura|apple'}:{}})).concat(atlasQueryAffordance,...(semantic?[semantic.affordance]:[]))
+    affordances:[...(semantic?[semantic.affordance]:[]),...['status','records','record','consent','apple/pair','duke/sync','oura/sync','revoke',...(atlasPublisher?['atlas/link','atlas/review']:[])].map(op=>({action:ACTION+op,target:base+'/actions',method:'POST',description:op==='atlas/review'?'Atlas administrator only: read bounded approved public review context or submit a cited summary/FAQ overlay bound to its exact public source revision and digest. No private chart access or source publication.':op==='atlas/link'?'Atlas administrator only: prepare a single-use browser account link; does not publish records.':op==='oura/sync'?OURA_RESTRICTION:op==='records'?'List private source record metadata, 30 per page; no public publication.':op==='record'?'Read one record from the verified owner index.':op==='consent'?'Enable or disable private imports; does not change provider permissions.':op,parameters:op==='atlas/review'?{mode:'context | submit',sourceRevision:'submit: exact public sourceRevision from review context',sourceDigest:'submit: exact public sourceDigest from review context',summaryBullets:'submit: at most 12 {text,sourceIds} using approved public sources',questionAnswers:'submit: at most 12 {questionId,answer,sourceIds} using known baseline FAQ IDs'}:op==='records'?{source:'optional duke|oura|apple',limit:'1–100',offset:'0–20000'}:op==='record'?{id:'owned record id'}:op==='consent'?{enabled:'boolean'}:op==='apple/pair'?{metrics:'selected allowed Apple Health metrics'}:op==='revoke'?{source:'duke|oura|apple'}:{}})),atlasQueryAffordance]
   });
   // The generic Interego follower parses Turtle, not arbitrary JSON. Derive its declarations
   // from the same action list as /profile so discovery cannot drift from the active routes.
@@ -246,7 +264,7 @@ export function createHealthBridge(config) {
       '  sh:property [ sh:path <urn:interego:health:field:_signature> ; sh:name "_signature" ; sh:datatype xsd:string ; sh:minCount 1 ; sh:maxCount 1 ; sh:description "Exact relay signature returned by sign_request." ] .',
     ];
     for(const a of p.affordances){
-      const template={signWith:'sign_request',payload:{action:a.action,target:p.authentication.target,params:a.action===ACTION+'atlas/review'?{mode:'context'}:a.action===semantic?.affordance.action?{op:'discover'}:{},nonce:'<fresh-random-string-at-least-16-characters>'},parameterDescriptions:a.parameters,submit:'Pass the returned signed envelope unchanged to the declared hydra:target.'};
+      const template={signWith:'sign_request',payload:{action:a.action,target:p.authentication.target,params:a.action===ACTION+'atlas/review'?{mode:'context'}:a.action===semantic?.affordance.action?{op:'discover'}:{},nonce:'<fresh-random-string-at-least-16-characters>'},parameterDescriptions:a.parameters,...(a.action===semantic?.affordance.action?{ownerConsent,onError:'semantic_grant_required'}:{}),submit:'Pass the returned signed envelope unchanged to the declared hydra:target.'};
       lines.push(`${control(a)} a iep:Affordance, hydra:Operation ;`,
         `  iep:action ${iri(a.action)} ; hydra:target ${iri(a.target)} ; hydra:method ${literal(a.method)} ;`,
         `  dcat:mediaType "application/json" ; hydra:expects ${shape} ;`,
@@ -268,7 +286,13 @@ export function createHealthBridge(config) {
       if(req.method==='GET' && path==='/profile.ttl'){res.setHeader('Link',`<${base}/profile>; rel="alternate"; type="application/json"`);res.writeHead(200,{'Content-Type':'text/turtle; charset=utf-8'});return res.end(profileTurtle());}
       if(req.method==='GET' && path==='/agent'){
         const entry=privateAtlasAgentEntry(base,atlasQueryAffordance);
-        if(semantic)entry.semantic={contract:semantic.contract,affordance:semantic.affordance,setup:'Sign in to Health Connections and authorize the agent for selected fields before querying.'};
+        if(semantic){
+          entry.affordances.unshift(semantic.affordance);
+          entry.start=semanticStart;
+          entry.semantic={contract:semantic.contract,affordance:semantic.affordance,
+            setup:'Use signed discovery first. If access is missing, relay the owner consent instructions.',ownerConsent};
+          entry.overview={purpose:'Counts only. Use semantic discovery for values, timelines and citations.',affordance:atlasQueryAffordance};
+        }
         return json(res,200,entry);
       }
       if(req.method==='GET' && path==='/setup')return json(res,200,setup());
@@ -338,10 +362,23 @@ export function createHealthBridge(config) {
         let claimed;try{claimed=JSON.parse(envelope._signed_payload).action;}catch{fail(400,'signed_request_required','Use an Interego signed action envelope.');}
         if(typeof claimed!=='string'||!profile().affordances.some(a=>a.action===claimed))fail(400,'action_invalid','Choose a supported health action.');
         const actor=await security.authenticateSigned(envelope,claimed,base);
-        if(claimed===semantic?.affordance.action)return json(res,200,await semantic.run(actor,actor.payload.params||{}));
+        if(claimed===semantic?.affordance.action){
+          try{return json(res,200,await semantic.run(actor,actor.payload.params||{}));}
+          catch(error){
+            if(!(error instanceof SemanticError)||error.status!==403||error.code!=='semantic_grant_required'||!actor.agentId)throw error;
+            return json(res,403,{...safeError(error),owner_consent:{...ownerConsent,agentDid:actor.agentId},next:semanticStart});
+          }
+        }
         const legacy=()=>apiOperation(actor,claimed.slice(ACTION.length),actor.payload.params||{});
         if(!semantic&&await isRestricted(actor))fail(403,'semantic_only_agent','This agent is limited to private semantic queries.');
-        return json(res,200,await (semantic?semantic.legacyAllowed(actor,legacy):legacy()));
+        try{
+          const result=await (semantic?semantic.legacyAllowed(actor,legacy):legacy());
+          const overview=claimed===atlasQueryAffordance.action&&(actor.payload.params?.view??'overview')==='overview';
+          return json(res,200,semantic&&overview?{...result,next:semanticStart}:result);
+        }catch(error){
+          if(!semantic||!(error instanceof SemanticError)||error.code!=='semantic_only_agent')throw error;
+          return json(res,403,{...safeError(error),next:semanticStart});
+        }
       }
       if(req.method==='POST' && path==='/ingest/apple'){
         consumeLimit(req,'apple',120);const authorization=req.headers.authorization||'';if(!authorization.startsWith('Bearer iah_')||authorization.length>256)fail(401,'pairing_required','A valid Apple upload-only pairing token is required.');
