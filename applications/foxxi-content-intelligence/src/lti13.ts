@@ -51,6 +51,7 @@ import { callerIsOperator, trustedTenantOf, type OperatorAuthConfig } from './op
 import { safeFetch } from './ssrf-guard.js';
 import { sendServerError } from './http-errors.js';
 import { listCmi5Courses } from './cmi5-lms.js';
+import { parseIncomingCourseLease, permitsIncomingCourseLaunch } from './lti-incoming-course-lease.js';
 import {
   withTransientRetry,
 } from '@interego/solid';
@@ -72,6 +73,8 @@ export interface Lti13Config extends OperatorAuthConfig {
    * Empty = no platforms registered (calls 4xx until at least one is added).
    */
   platformsConfig: string;
+  /** Optional short-lived, single-course external platform; never the default platform. */
+  incomingCourseLease?: string;
   /** Platforms registered in code rather than env: the bridge's own LMS (lti-platform.ts). After the env rows. */
   extraPlatforms?: readonly PlatformRegistration[];
   /**
@@ -536,6 +539,14 @@ function platformFetchTargetOk(rawUrl: string, platform: PlatformRegistration):
 export function attachLti13Routes(app: Express, config: Lti13Config): Lti13Tool {
   // Env rows first, so `platforms[0]` stays the operator's first registered LMS.
   const platforms = [...parsePlatforms(config.platformsConfig), ...(config.extraPlatforms ?? [])];
+  const parsedLease = parseIncomingCourseLease(config.incomingCourseLease);
+  const courseLease = parsedLease && !platforms.some(p => p.issuer === parsedLease.platform.issuer && p.client_id === parsedLease.platform.client_id)
+    ? parsedLease : undefined;
+  if (config.incomingCourseLease && !courseLease) console.warn('[lti] ignored invalid, expired, or duplicate incoming course lease');
+  const selectLaunchPlatform = (issuer: string, clientId?: string): PlatformRegistration | undefined =>
+    platforms.find(p => p.issuer === issuer && (!clientId || p.client_id === clientId))
+    ?? (courseLease && Date.now() < courseLease.expiresAt && issuer === courseLease.platform.issuer
+      && clientId === courseLease.platform.client_id ? courseLease.platform : undefined);
   const keys = deriveKeys(config.keySeed);
 
   /** Post a Score to a platform's line item: the URL held to the platform's own hosts, the token from its token endpoint. */
@@ -598,7 +609,13 @@ export function attachLti13Routes(app: Express, config: Lti13Config): Lti13Tool 
       res.status(400).json({ error: 'iss + login_hint required (LTI 1.3 §5.1.1)' });
       return;
     }
-    const platform = platforms.find(p => p.issuer === issuer && (!client_id_hint || p.client_id === client_id_hint));
+    const platform = selectLaunchPlatform(issuer, client_id_hint);
+    if (courseLease && platform === courseLease.platform
+      && (target_link_uri !== `${config.selfBaseUrl.replace(/\/+$/, '')}/lti/launch`
+        || (params.lti_deployment_id && params.lti_deployment_id !== platform.deployment_id))) {
+      res.status(403).json({ error: 'target or deployment is outside this course lease' });
+      return;
+    }
     if (!platform) {
       res.status(401).json({ error: `unregistered platform issuer=${issuer}; register via foxxi.register_lti_platform` });
       return;
@@ -638,7 +655,7 @@ export function attachLti13Routes(app: Express, config: Lti13Config): Lti13Tool 
     }
     const login = consumeLoginState(state);
     if (!login) { res.status(400).json({ error: 'unknown / expired state — replay protection (LTI 1.3 §5.1.3)' }); return; }
-    const platform = platforms.find(p => p.issuer === login.issuer && p.client_id === login.client_id);
+    const platform = selectLaunchPlatform(login.issuer, login.client_id);
     if (!platform) { res.status(401).json({ error: 'platform deregistered between login and launch' }); return; }
     const verify = await jwsVerifyRs256OrEs256(id_token, platform.jwks_url);
     if (!verify.ok || !verify.payload) { res.status(401).json({ error: `id_token verification failed: ${verify.error}` }); return; }
@@ -658,6 +675,13 @@ export function attachLti13Routes(app: Express, config: Lti13Config): Lti13Tool 
       res.status(400).json({ error: `unsupported message_type ${messageType as string}` }); return;
     }
     const iat = Math.floor(Date.now() / 1000);
+
+    const leasedLaunch = courseLease && platform === courseLease.platform;
+    if (leasedLaunch && (p[LTI_CLAIMS.targetLinkUri] !== login.redirect_uri
+      || !permitsIncomingCourseLaunch(courseLease, messageType, p[LTI_CLAIMS.custom]))) {
+      res.status(403).json({ error: 'launch is outside this course lease' });
+      return;
+    }
 
     // Deep Linking 2.0 (IMS-LTI-DL-2) — the platform is asking the Tool
     // to return content items. Hand off to the Foxxi content picker:
@@ -708,6 +732,10 @@ export function attachLti13Routes(app: Express, config: Lti13Config): Lti13Tool 
       });
       if (taken?.ok) { res.redirect(302, taken.redirect); return; }
       if (taken) { res.status(taken.status).json({ error: taken.error }); return; }
+    }
+    if (leasedLaunch) {
+      res.status(503).json({ error: 'the scoped course player is unavailable' });
+      return;
     }
     const ticketJson = signTicket({
       iss: platform.issuer,
@@ -1032,7 +1060,7 @@ ${courseItems || '<p><em>No cmi5 courses registered yet — the generic Foxxi li
 
   return {
     async postScore({ issuer, clientId, lineItemUrl, score }) {
-      const platform = platforms.find(pl => pl.issuer === issuer && pl.client_id === clientId);
+      const platform = selectLaunchPlatform(issuer, clientId);
       if (!platform) return { ok: false, status: 400, error: 'no registered platform has that issuer and client_id' };
       const sent = await sendScore(platform, lineItemUrl, score);
       if (sent.kind === 'rejected') return { ok: false, status: 400, error: `line item URL rejected: ${sent.error}` };
