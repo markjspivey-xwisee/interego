@@ -10,7 +10,7 @@ const keys = es256Keys('one-course-fixture', 'synthetic-platform');
 const supplied = () => ({
   issuer, clientId: 'fictional-client', deploymentId: 'fictional-deployment',
   jwksUrl: issuer + '/jwks', authLoginUrl: issuer + '/auth', authTokenUrl: issuer + '/token',
-  courseId: 'fictional-course', expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  resourceLinkId: 'fictional-link', courseId: 'fictional-course', expiresAt: new Date(Date.now() + 60_000).toISOString(),
 });
 let server: Server | undefined;
 afterEach(async () => {
@@ -31,7 +31,7 @@ it('does not arm a malformed, cross-origin, expired or long-lived grant', () => 
 it('does not authorize use at or after the lease deadline', () => {
   const now = Date.now();
   const lease = parseIncomingCourseLease(JSON.stringify(supplied()), now)!;
-  expect(permitsIncomingCourseLaunch(lease, 'LtiResourceLinkRequest', { foxxi_course_id: lease.courseId }, lease.expiresAt)).toBe(false);
+  expect(permitsIncomingCourseLaunch(lease, 'LtiResourceLinkRequest', { id: lease.resourceLinkId }, lease.expiresAt)).toBe(false);
 });
 
 it('routes one signed fictional course to the player without offering a content picker', async () => {
@@ -51,7 +51,7 @@ it('routes one signed fictional course to the player without offering a content 
   const http = globalThis.fetch;
   vi.stubGlobal('fetch', (url: string | URL, init?: RequestInit) => String(url) === grant.jwksUrl
     ? Promise.resolve(Response.json({ keys: [keys.jwk] })) : http(url, init));
-  const launch = async (course: string, messageType = 'LtiResourceLinkRequest') => {
+  const launch = async (link: string, messageType = 'LtiResourceLinkRequest') => {
     const init = await http(base + '/lti/login?' + new URLSearchParams({
       iss: issuer, client_id: grant.clientId, login_hint: 'synthetic', target_link_uri: tool + '/lti/launch',
     }), { redirect: 'manual' });
@@ -63,17 +63,19 @@ it('routes one signed fictional course to the player without offering a content 
       [LTI_CLAIMS.deploymentId]: grant.deploymentId,
       [LTI_CLAIMS.version]: '1.3.0', [LTI_CLAIMS.messageType]: messageType,
       [LTI_CLAIMS.targetLinkUri]: tool + '/lti/launch',
-      [LTI_CLAIMS.custom]: { foxxi_course_id: course },
+      [LTI_CLAIMS.resourceLink]: { id: link },
+      [LTI_CLAIMS.custom]: { foxxi_course_id: 'ignored-external-selector' },
     }, keys);
     return http(base + '/lti/launch', {
       method: 'POST', redirect: 'manual',
       body: new URLSearchParams({ state: next.searchParams.get('state')!, id_token: idToken }),
     });
   };
-  const allowed = await launch(grant.courseId);
+  const allowed = await launch(grant.resourceLinkId);
   expect(allowed.status).toBe(302);
   expect(allowed.headers.get('location')).toBe(tool + '/play');
-  expect((await launch('other-fictional-course')).status).toBe(403);
-  expect((await launch(grant.courseId, 'LtiDeepLinkingRequest')).status).toBe(403);
+  expect((await launch('other-fictional-link')).status).toBe(403);
+  expect((await launch(grant.resourceLinkId, 'LtiDeepLinkingRequest')).status).toBe(403);
   expect(player).toHaveBeenCalledTimes(1);
+  expect(player).toHaveBeenCalledWith(expect.objectContaining({ custom: { foxxi_course_id: grant.courseId } }));
 });

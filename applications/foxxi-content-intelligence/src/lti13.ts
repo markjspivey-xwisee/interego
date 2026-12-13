@@ -678,7 +678,7 @@ export function attachLti13Routes(app: Express, config: Lti13Config): Lti13Tool 
 
     const leasedLaunch = courseLease && platform === courseLease.platform;
     if (leasedLaunch && (p[LTI_CLAIMS.targetLinkUri] !== login.redirect_uri
-      || !permitsIncomingCourseLaunch(courseLease, messageType, p[LTI_CLAIMS.custom]))) {
+      || !permitsIncomingCourseLaunch(courseLease, messageType, p[LTI_CLAIMS.resourceLink]))) {
       res.status(403).json({ error: 'launch is outside this course lease' });
       return;
     }
@@ -723,7 +723,8 @@ export function attachLti13Routes(app: Express, config: Lti13Config): Lti13Tool 
         roles: Array.isArray(p[LTI_CLAIMS.roles]) ? (p[LTI_CLAIMS.roles] as unknown[]).filter((r): r is string => typeof r === 'string') : [],
         ...(p[LTI_CLAIMS.context] && typeof p[LTI_CLAIMS.context] === 'object' ? { context: p[LTI_CLAIMS.context] as Record<string, unknown> } : {}),
         ...(p[LTI_CLAIMS.resourceLink] && typeof p[LTI_CLAIMS.resourceLink] === 'object' ? { resourceLink: p[LTI_CLAIMS.resourceLink] as Record<string, unknown> } : {}),
-        custom: (p[LTI_CLAIMS.custom] && typeof p[LTI_CLAIMS.custom] === 'object' ? p[LTI_CLAIMS.custom] : {}) as Record<string, unknown>,
+        custom: leasedLaunch ? { foxxi_course_id: courseLease.courseId }
+          : (p[LTI_CLAIMS.custom] && typeof p[LTI_CLAIMS.custom] === 'object' ? p[LTI_CLAIMS.custom] : {}) as Record<string, unknown>,
         ...(agsClaim && typeof agsClaim === 'object' ? { ags: {
           scope: Array.isArray(agsClaim.scope) ? agsClaim.scope.filter((s): s is string => typeof s === 'string') : [],
           ...(typeof agsClaim.lineitems === 'string' ? { lineitems: agsClaim.lineitems } : {}),

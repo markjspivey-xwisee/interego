@@ -5,6 +5,7 @@ const MAX_LEASE_MS = 3 * 60 * 60_000;
 export interface IncomingCourseLease {
   readonly platform: PlatformRegistration;
   readonly courseId: string;
+  readonly resourceLinkId: string;
   readonly expiresAt: number;
 }
 
@@ -34,6 +35,7 @@ export function parseIncomingCourseLease(raw: string | undefined, now = Date.now
     return {
       expiresAt,
       courseId: value('courseId', /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/),
+      resourceLinkId: value('resourceLinkId', /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/),
       platform: {
         issuer,
         client_id: value('clientId', /^[A-Za-z0-9_.:-]{1,160}$/),
@@ -47,9 +49,9 @@ export function parseIncomingCourseLease(raw: string | undefined, now = Date.now
 }
 
 export function permitsIncomingCourseLaunch(
-  lease: IncomingCourseLease, messageType: unknown, custom: unknown, now = Date.now(),
+  lease: IncomingCourseLease, messageType: unknown, resourceLink: unknown, now = Date.now(),
 ): boolean {
   if (now >= lease.expiresAt || messageType !== 'LtiResourceLinkRequest') return false;
-  if (!custom || typeof custom !== 'object' || Array.isArray(custom)) return false;
-  return (custom as Record<string, unknown>).foxxi_course_id === lease.courseId;
+  if (!resourceLink || typeof resourceLink !== 'object' || Array.isArray(resourceLink)) return false;
+  return (resourceLink as Record<string, unknown>).id === lease.resourceLinkId;
 }

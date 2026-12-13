@@ -442,11 +442,12 @@ The same claim is signed like the SCORM engine's own routes, for the courses the
 
 Operator configuration may set `FOXXI_LTI_INCOMING_COURSE_LEASE` to one JSON object
 with `issuer`, `clientId`, `deploymentId`, `jwksUrl`, `authLoginUrl`, `authTokenUrl`,
-`courseId`, and UTC `expiresAt` (up to three hours after activation). The public
-HTTPS platform endpoints must share the issuer origin. The scoped registration
-requires an explicit client ID and the bridge's normal `/lti/launch` target; it
-admits only a verified resource-link launch with an exact `custom.foxxi_course_id`
-match. It cannot open the content picker or the dashboard and is never selected
+`resourceLinkId`, `courseId`, and UTC `expiresAt` (up to three hours after activation).
+The public HTTPS platform endpoints must share the issuer origin. The scoped
+registration requires an explicit client ID and the bridge's normal `/lti/launch`
+target; it maps only the configured signed resource-link ID to the configured
+Foxxi course, ignoring external custom selections. It cannot open the content
+picker or the dashboard and is never selected
 as the default AGS/NRPS platform. A completed play can return its score through
 normal AGS while the grant is active. Expiry stops new launches and score sends;
 it is not a session revocation or deletion feature. Do not add the same client
