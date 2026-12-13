@@ -437,3 +437,18 @@ The same claim is signed like the SCORM engine's own routes, for the courses the
 `foxxi.earned_credentials` is where every assigned course stands: credentialed (a verified, unexpired credential in the wallet), claimable (mastery in the record, no credential in force; the standing carries the claim call), in progress (statements about the course, none demonstrating mastery), or not started; a lapsed credential is named. The record is the learner's shared lattice, lens and durable records, read from their own pod.
 
 `foxxi.verify_credential` is what a relying party should check before believing a credential, open to anyone: the Data Integrity proof verifies and its key is the stated issuer; `validUntil` has not passed and `validFrom` has; the issuer is one this tenant stands behind (its own issuer key); the credential names its subject. Every check is answered, and each failed one in words. Give it `credential_url`, the credential's link in its holder's wallet on this deployment's pod store, and the bridge reads the bytes the issuer signed. A pasted copy is only as good as whoever copied it: a fresh agent handed a credential to verify moved one field while retyping it, and the proof failed. The logic is `src/earned-credentials.ts`, with tests; the bridge reads the pod, signs, and writes the wallet.
+
+### Temporary inbound LTI course registration
+
+Operator configuration may set `FOXXI_LTI_INCOMING_COURSE_LEASE` to one JSON object
+with `issuer`, `clientId`, `deploymentId`, `jwksUrl`, `authLoginUrl`, `authTokenUrl`,
+`resourceLinkId`, `courseId`, and UTC `expiresAt` (up to three hours after activation).
+The public HTTPS platform endpoints must share the issuer origin. The scoped
+registration requires an explicit client ID and the bridge's normal `/lti/launch`
+target; it maps only the configured signed resource-link ID to the configured
+Foxxi course, ignoring external custom selections. It cannot open the content
+picker or the dashboard and is never selected
+as the default AGS/NRPS platform. A completed play can return its score through
+normal AGS while the grant is active. Expiry stops new launches and score sends;
+it is not a session revocation or deletion feature. Do not add the same client
+to the unscoped `FOXXI_LTI_PLATFORMS` setting.

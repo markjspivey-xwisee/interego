@@ -6308,6 +6308,7 @@ const app = createVerticalBridge({
       keySeed: process.env.FOXXI_LTI_KEY_SEED ?? `${authoritativeSource}-lti-2026-05`,
       dashboardUrl: process.env.FOXXI_DASHBOARD_URL ?? (process.env.FOXXI_DASHBOARD_ORIGIN?.split(',')[0] ?? 'http://localhost:5173'),
       platformsConfig: process.env.FOXXI_LTI_PLATFORMS ?? '',
+      incomingCourseLease: process.env.FOXXI_LTI_INCOMING_COURSE_LEASE,
       extraPlatforms: [ltiPlatform.registration()],
       onResourceLaunch: (launch) => startLtiPlay(launch),
       ...operatorAuth,
