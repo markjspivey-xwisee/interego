@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Card, Pill } from './common.js';
 import { AuthoredCourseChat } from './AuthoredCourseChat.js';
-import type { FoxxiSession } from '../auth/session.js';
+import { signsOnly, type FoxxiSession } from '../auth/session.js';
+import { AuthoredCoursePlayer } from './AuthoredCoursePlayer.js';
 
 /**
  * Courses an AGENT authored — a different kind of object from the tenant
@@ -13,8 +14,8 @@ import type { FoxxiSession } from '../auth/session.js';
  * the sequencing engine will parse. Mapping one onto the other would mean
  * inventing an owner and a category that nobody set, so these stay side by side.
  *
- * Read-only dereference of the bridge's course read views. Launching is a signed
- * capability and happens in the player, never from here.
+ * Wallet-backed learners play here with their existing signer. Roster demos keep
+ * the explicitly separate standalone player.
  */
 
 const BRIDGE = ((import.meta.env.VITE_FOXXI_BRIDGE_URL as string | undefined)
@@ -33,6 +34,8 @@ interface AgentCourse {
 }
 
 export function AgentCoursesCard({ session }: { session: FoxxiSession }) {
+  const [playing, setPlaying] = useState<ReadonlySet<string>>(() => new Set());
+  const sharedActor = signsOnly(session);
   const [activeChat, setActiveChat] = useState<string | null>(null);
   const [courses, setCourses] = useState<readonly AgentCourse[]>([]);
   const [state, setState] = useState<'loading' | 'ok' | 'error'>('loading');
@@ -96,7 +99,11 @@ export function AgentCoursesCard({ session }: { session: FoxxiSession }) {
                 authored by <code>{c.authoredBy}</code>
               </div>
               <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 12 }}>
-                {c.launch?.player && (
+                {sharedActor ? (
+                  <button type="button" onClick={() => setPlaying(prev => new Set([...prev, c.courseId]))} disabled={playing.has(c.courseId)}>
+                    Play as this learner
+                  </button>
+                ) : c.launch?.player && (
                   <a href={c.launch.player} target="_blank" rel="noreferrer" style={{ color: 'var(--accent)', fontWeight: 600 }}>
                     Launch an attempt →
                   </a>
@@ -106,6 +113,7 @@ export function AgentCoursesCard({ session }: { session: FoxxiSession }) {
                 <a href={c.href} target="_blank" rel="noreferrer" style={{ color: 'var(--text-dim)' }}>catalog record</a>
               </div>
               <button type="button" onClick={() => setActiveChat(activeChat === c.courseId ? null : c.courseId)}>{activeChat === c.courseId ? 'Close chat' : 'Ask about this course'}</button>
+              {sharedActor && playing.has(c.courseId) && <AuthoredCoursePlayer key={session.webId + ':' + c.courseId} base={BRIDGE} courseId={c.courseId} authorDid={c.authoredBy} title={c.title} session={session} />}
               {activeChat === c.courseId && <AuthoredCourseChat key={c.courseId} base={BRIDGE} courseId={c.courseId} session={session} />}
             </div>
           ))}
