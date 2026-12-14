@@ -655,6 +655,7 @@ export interface ContextChatConfig extends OperatorAuthConfig {
    * Absent → the route is open (the self-contained-demo posture).
    */
   verifyCaller?: (token: string | undefined) => Promise<CallerVerification>;
+  readOwnCourseProgress?: (did: string, courseId: string, sectionId?: string, catalogKind?: 'authored' | 'assigned') => Promise<object | null>;
   /** Authorize instrumenting the ask attributed to `asker` (a claimed DID).
    *  Returns true only for a verified operator or a signer who proved control
    *  of the DID. When it returns false the ask is still recorded, but
@@ -726,6 +727,28 @@ function clientIpOf(req: Request): string {
 /** Attach `POST /content/ask` — chat over the networked context. */
 export function attachContextChatRoutes(app: Express, config: ContextChatConfig): void {
   const base = config.selfBaseUrl.replace(/\/+$/, '');
+
+  // Own progress is a read-only projection; never takes a subject or writes an LRS interaction.
+  app.post('/content/own-course-progress', async (req: Request, res: Response) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+      const raw = req.headers.authorization;
+      const token = typeof raw === 'string' ? /^Bearer\s+([^\s]+)$/i.exec(raw)?.[1] : undefined;
+      if (!token || !config.verifyCaller) { res.status(401).json({ error: 'Sign in to read your learner record.' }); return; }
+      const caller = await config.verifyCaller(token);
+      if (!caller.ok) { res.status(401).json({ error: 'Sign in to read your learner record.' }); return; }
+      if (!config.readOwnCourseProgress) { res.status(503).json({ error: 'Learner record is unavailable.' }); return; }
+      const { course_id, section_id, catalog_kind } = (req.body ?? {}) as Record<string, unknown>;
+      if ((catalog_kind !== 'assigned' && catalog_kind !== 'authored') || (catalog_kind === 'assigned' && section_id !== undefined) || typeof course_id !== 'string' || !course_id || course_id.length > 240 ||
+          (section_id !== undefined && (typeof section_id !== 'string' || !section_id || section_id.length > 240))) {
+        res.status(400).json({ error: 'A valid course and optional section are required.' }); return;
+      }
+      const progress = await config.readOwnCourseProgress(caller.webId, course_id, section_id as string | undefined, catalog_kind);
+      if (!progress) { res.status(404).json({ error: 'The named course or section was not found.' }); return; }
+      res.json(progress);
+    } catch (err) { sendServerError(res, err, 'own-course-progress'); }
+  });
+
 
   app.post('/content/ask', (req: Request, res: Response) => {
     res.setHeader('Access-Control-Allow-Origin', '*');

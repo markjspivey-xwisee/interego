@@ -240,6 +240,7 @@ import { deriveEncryptionKeyPair, importWallet, makeWalletDelegationVerifier, pa
 import { proveCompetency } from '../src/competency-proof.js';
 import { courseIri, courseIdOf } from '../src/course-identity.js';
 import { attachAgentScormArtifacts, scormArtifactLinks, scormArtifactManifest } from '../src/scorm-artifacts.js';
+import { scopedProgress } from '../src/own-course-progress.js';
 import { validateScormResponses, type ScormAssessmentQuestion } from '../src/scorm-assessment.js';
 import { authorQuestion, questionForLearner, questionIsRight, QuestionError } from '../src/course-questions.js';
 import { courseMarkdownHtml } from '../src/course-markdown.js';
@@ -6477,6 +6478,36 @@ const app = createVerticalBridge({
         });
         return { ok: true, webId: verified.callerDid, role: ctx.role };
       },
+      readOwnCourseProgress: async (did, courseId, sectionId, catalogKind) => {
+        if (catalogKind === 'assigned') {
+          const admin = await autoFetchAdmin({});
+          if (!admin) throw new Error('The learner directory is unavailable.');
+          const enrollment = discoverAssignedCourses({ admin, learnerWebId: did }).enrollments.find(e => e.courseId === courseId);
+          if (!enrollment) return null;
+          const target = readTargetFor({ callerDid: did });
+          if (!target.ok || !target.isSelf) throw new Error('Learner record target was not resolved.');
+          const read = await learnerStatementsReadWhole(target.podUrl, did);
+          const actor = { homePage: String(authoritativeSource), name: did };
+          const course = scopedProgress({ statements: read.statements.filter(s => !s.voided).map(s => s.statement), actor, activityId: courseIdentityFor(admin, courseId).courseIris, trustsGrade: gradedHere });
+          return { complete: read.complete, course: { title: enrollment.courseTitle, ...course }, lesson: null };
+        }
+        await hydrateAgentCourses();
+        const course = agentScormCourses.get(courseId);
+        if (!course) return null;
+        const section = sectionId === undefined ? undefined : course.scos.find(s => s.id === sectionId);
+        if (sectionId !== undefined && !section) return null;
+        const target = readTargetFor({ callerDid: did });
+        if (!target.ok || !target.isSelf) throw new Error('Learner record target was not resolved.');
+        const read = await learnerStatementsReadWhole(target.podUrl, did);
+        const actor = { homePage: String(authoritativeSource), name: did };
+        const pick = (activityId: string) => scopedProgress({ statements: read.statements.filter(s => !s.voided).map(s => s.statement), actor, activityId, trustsGrade: gradedHere });
+        const lesson = section ? {
+          title: section.title,
+          ...pick(scormArtifactLinks(bridgeBaseUrl.replace(/\/$/, ''), course.courseId).sco(section.id)),
+        } : null;
+        return { complete: read.complete, course: { title: course.title, ...pick(courseIri(course.courseId)) }, lesson };
+      },
+
       resolveAssignments: async (learner): Promise<ContextEnrollment[] | undefined> => {
         const admin = await autoFetchAdmin({});
         if (!admin) return undefined;
