@@ -6478,6 +6478,7 @@ const app = createVerticalBridge({
         });
         return { ok: true, webId: verified.callerDid, role: ctx.role };
       },
+      verifySignedOwnProgress: verifyPrivatePerformanceCaller,
       readOwnCourseProgress: async (did, courseId, sectionId, catalogKind) => {
         if (catalogKind === 'assigned') {
           const admin = await autoFetchAdmin({});

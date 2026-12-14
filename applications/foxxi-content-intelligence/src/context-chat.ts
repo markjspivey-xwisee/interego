@@ -1,3 +1,5 @@
+import { signedProgressInput } from './signed-progress.js';
+import type { VerifyPrivateCaller } from './private-performance-auth.js';
 /**
  * Foxxi Context Companion — chat over a user's networked context.
  *
@@ -656,6 +658,7 @@ export interface ContextChatConfig extends OperatorAuthConfig {
    */
   verifyCaller?: (token: string | undefined) => Promise<CallerVerification>;
   readOwnCourseProgress?: (did: string, courseId: string, sectionId?: string, catalogKind?: 'authored' | 'assigned') => Promise<object | null>;
+  verifySignedOwnProgress?: VerifyPrivateCaller;
   /** Authorize instrumenting the ask attributed to `asker` (a claimed DID).
    *  Returns true only for a verified operator or a signer who proved control
    *  of the DID. When it returns false the ask is still recorded, but
@@ -749,6 +752,20 @@ export function attachContextChatRoutes(app: Express, config: ContextChatConfig)
     } catch (err) { sendServerError(res, err, 'own-course-progress'); }
   });
 
+
+  app.post('/agent/scorm/own-progress', async (req: Request, res: Response) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+      if (!config.verifySignedOwnProgress || !config.readOwnCourseProgress) {
+        res.status(503).json({ error: 'Learner record is unavailable.' }); return;
+      }
+      const input = await signedProgressInput(req.body, config.verifySignedOwnProgress);
+      if (!input.ok) { res.status(input.status).json({ error: input.error }); return; }
+      const progress = await config.readOwnCourseProgress(input.did, input.courseId, input.sectionId, 'authored');
+      if (!progress) { res.status(404).json({ error: 'The named course or section was not found.' }); return; }
+      res.json(progress);
+    } catch (err) { sendServerError(res, err, 'signed-own-course-progress'); }
+  });
 
   app.post('/content/ask', (req: Request, res: Response) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
