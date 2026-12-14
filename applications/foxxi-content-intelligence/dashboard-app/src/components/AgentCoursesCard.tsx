@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Card, Pill } from './common.js';
+import { AuthoredCourseChat } from './AuthoredCourseChat.js';
 
 /**
  * Courses an AGENT authored — a different kind of object from the tenant
@@ -30,7 +31,8 @@ interface AgentCourse {
   launch?: { player?: string };
 }
 
-export function AgentCoursesCard() {
+export function AgentCoursesCard({ bearer }: { bearer: string }) {
+  const [activeChat, setActiveChat] = useState<string | null>(null);
   const [courses, setCourses] = useState<readonly AgentCourse[]>([]);
   const [state, setState] = useState<'loading' | 'ok' | 'error'>('loading');
   const [error, setError] = useState('');
@@ -102,6 +104,8 @@ export function AgentCoursesCard() {
                 <a href={c.manifest} target="_blank" rel="noreferrer" style={{ color: 'var(--text-dim)' }}>imsmanifest.xml</a>
                 <a href={c.href} target="_blank" rel="noreferrer" style={{ color: 'var(--text-dim)' }}>catalog record</a>
               </div>
+              <button type="button" onClick={() => setActiveChat(activeChat === c.courseId ? null : c.courseId)}>{activeChat === c.courseId ? 'Close chat' : 'Ask about this course'}</button>
+              {activeChat === c.courseId && <AuthoredCourseChat key={c.courseId} base={BRIDGE} courseId={c.courseId} bearer={bearer} />}
             </div>
           ))}
         </div>

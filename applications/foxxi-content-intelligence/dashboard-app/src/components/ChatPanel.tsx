@@ -5,12 +5,15 @@ import { askCourseQuestionAgentic, type AskAgenticResult, type AgenticCoursePayl
 import { loadLlmSettings, saveLlmSettings, type LlmMode } from '../auth/llm-settings.js';
 import { useAffordance, useHypermedia, invokeAffordance } from '../hypermedia.js';
 import type { CourseContent } from '../types.js';
+import { bridgeBaseOf } from '../learn/bridge.js';
+import { asksProgress, readProgressAnswer } from './AuthoredCourseChat.js';
 
 interface ChatTurn {
   question: string;
   result: AskAgenticResult;
   at: string;
 }
+interface ProgressTurn { question: string; progressAnswer: string; at: string }
 
 const EXEMPLAR_QUESTIONS = [
   'What is handicap?',
@@ -64,27 +67,40 @@ function courseContentToAgenticPayload(c: CourseContent): AgenticCoursePayload {
 
 export function ChatPanel(props: {
   learnerDid: string;
+  courseId: string;
   course: CourseContent;
 }) {
   const [question, setQuestion] = useState('');
-  const [history, setHistory] = useState<ChatTurn[]>([]);
+  const [history, setHistory] = useState<(ChatTurn | ProgressTurn)[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [llm, setLlm] = useState(loadLlmSettings());
 
   const affordance = useAffordance('foxxi.ask_course_question_agentic');
-  const { bearer } = useHypermedia();
+  const { bearer, entry } = useHypermedia();
 
   async function ask() {
     if (!question.trim() || loading) return;
     setLoading(true); setError(null);
     try {
       const primary = courseContentToAgenticPayload(props.course);
-      const histPayload = history.flatMap(t => [
+      if (asksProgress.test(question.trim())) {
+        const base = bridgeBaseOf(entry);
+        const latestContent = [...history].reverse().find(t => 'result' in t);
+        const lessonWasImplied = !!latestContent && !/\b(?:this|the) course\b/i.test(question);
+        const progressAnswer = bearer && base
+          ? await readProgressAnswer(base, bearer, 'assigned', props.courseId)
+          : 'Sign in with Foxxi to read your learner record.';
+        const limitation = lessonWasImplied ? 'This course chat’s slide citations do not identify a recorded lesson outcome. Here is the course record instead.\n' : '';
+        setHistory(h => [...h, { question: question.trim(), progressAnswer: limitation + progressAnswer, at: new Date().toISOString() }]);
+        setQuestion('');
+        return;
+      }
+      const histPayload = history.flatMap(t => 'result' in t ? [
         { role: 'user' as const, content: t.question },
         { role: 'assistant' as const, content: t.result.synthesizedAnswer ?? '(retrieval-only — no LLM synthesis)' },
-      ]);
+      ] : []);
       const argsBase: Record<string, unknown> = {
         learner_did: props.learnerDid,
         question: question.trim(),
@@ -204,7 +220,9 @@ export function ChatPanel(props: {
       )}
 
       {history.slice().reverse().map((turn, i) => (
-        <TurnView key={i} turn={turn} />
+        'result' in turn ? <TurnView key={i} turn={turn} /> : <div key={i}>
+          <strong>{turn.question}</strong><p style={{ whiteSpace: 'pre-wrap' }}>{turn.progressAnswer}</p>
+        </div>
       ))}
     </Card>
   );

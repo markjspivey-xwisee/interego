@@ -186,7 +186,7 @@ export function LearnerShell({ session }: { session: FoxxiSession }) {
                 onSlideChange={setNavSlideId}
                 onConceptChange={setNavConceptId}
               />
-              <ChatPanel learnerDid={session.webId} course={courseContent} />
+              <ChatPanel key={session.webId + ":" + openCourseId} learnerDid={session.webId} courseId={openCourseId} course={courseContent} />
             </>
           )}
         </div>
