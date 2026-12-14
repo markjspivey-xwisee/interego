@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { safeMeridianPassageHref } from '../../../src/course-passage-links.js';
 import { signsOnly, type FoxxiSession } from '../auth/session.js';
 import { signerFor } from '../auth/signer.js';
 import { postSigned } from '../auth/signed-request.js';
@@ -8,7 +9,7 @@ interface Evidence {
   completion: { statementId: string } | null;
   score: { statementId: string; scaled?: number; raw?: number; max?: number } | null;
 }
-interface Citation { id: string; title: string; href?: string; snippet?: string }
+interface Citation { id: string; title: string; href?: string; snippet?: string; passageLinks?: { meridian?: string } }
 interface Turn { question: string; answer: string; citations?: Citation[] }
 export const asksProgress = /\b(my progress|my score|did i (?:finish|complete|pass)|have i (?:finished|completed|passed)|(?:what|which) (?:was |is )?(?:my |recorded )?(?:score|grade))\b/i;
 const summarize = (e: Evidence) => {
@@ -100,8 +101,11 @@ export function AuthoredCourseChat({ base, courseId, session }: { base: string; 
       <p style={{ whiteSpace: 'pre-wrap' }}>{t.answer}</p>
       {t.citations?.map(c => {
         const href = safeCitation(c.href, base);
-        return href ? <a key={c.id} href={href} target="_blank" rel="noreferrer" onClick={() => { setFocus(c); setAmbiguous(false); }} style={{ marginRight: 8 }}>{c.title} ↗</a>
-          : <button key={c.id} type="button" onClick={() => { setFocus(c); setAmbiguous(false); }}>{c.title}</button>;
+        const source = safeMeridianPassageHref(c.passageLinks?.meridian);
+        return <React.Fragment key={c.id}>{href ? <a href={href} target="_blank" rel="noreferrer" onClick={() => { setFocus(c); setAmbiguous(false); }} style={{ marginRight: 8 }}>{c.title} ↗</a>
+          : <button key={c.id} type="button" onClick={() => { setFocus(c); setAmbiguous(false); }}>{c.title}</button>}
+          {source && <a href={source} target="_blank" rel="noreferrer" onClick={() => { setFocus(c); setAmbiguous(false); }} style={{ marginRight: 8 }}>Open matching Meridian passage</a>}
+        </React.Fragment>;
       })}
     </div>)}</div>
     <form onSubmit={e => { e.preventDefault(); void ask(); }} style={{ display: 'flex', gap: 8 }}>
