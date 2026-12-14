@@ -27,6 +27,7 @@ export interface AskableCourse { readonly courseId: string; readonly title: stri
 export type Origin = 'I2IDL' | 'I2IDL-X · derived' | 'I2IDL-X · proposed' | 'Course';
 
 export interface SectionHit {
+  readonly passageLinks?: { readonly meridian?: string };
   readonly id: string;
   readonly title: string;
   readonly href?: string;
@@ -117,7 +118,7 @@ const list = (xs: readonly string[]): string => xs.length <= 1 ? (xs[0] ?? '') :
  * Answer a question about a course. `sources` is the glossary with I2IDL-X's layers (null when it
  * could not be read); `href` links a section.
  */
-export function askCourse(args: { course: AskableCourse; question: string; sources: GlossarySources | null; href?: (scoId: string) => string; sectionId?: string }): CourseAnswer {
+export function askCourse(args: { course: AskableCourse; question: string; sources: GlossarySources | null; href?: (scoId: string) => string; meridianPassage?: (scoId: string, quote: string) => string | undefined; sectionId?: string }): CourseAnswer {
   const { course, sources } = args;
   const question = args.question.trim().slice(0, MAX_QUESTION);
   const matcher = sources?.matcher;
@@ -162,11 +163,14 @@ export function askCourse(args: { course: AskableCourse; question: string; sourc
   const hits: SectionHit[] = sections.filter(x => x.score > 0 || x.evidence)
     .sort((a, b) => Number(!!b.evidence) - Number(!!a.evidence) || (b.score - a.score) || (a.order - b.order))
     .slice(0, MAX_SECTIONS)
-    .map(x => ({
+    .map(x => {
+      const meridian = x.evidence && args.meridianPassage?.(x.s.id, x.evidence);
+      return {
+      ...(meridian ? { passageLinks: { meridian } } : {}),
       id: x.s.id, title: x.s.title, ...(args.href ? { href: args.href(x.s.id) } : {}),
       snippet: x.evidence ?? snippetAround(x.text, x.firstAt),
       concepts: x.concepts.map(iri => glossary?.byIri.get(iri)?.label ?? iri), words: x.words, origin: 'Course' as const,
-    }));
+    }; });
 
   const concepts: ConceptAnswer[] = asked.map(iri => glossary!.byIri.get(iri)).filter((c): c is I2idlConcept => !!c).map(c => {
     const reuse = REUSE[c.reuse];

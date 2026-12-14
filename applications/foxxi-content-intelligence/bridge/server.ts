@@ -635,6 +635,7 @@ import { agsScore, answersFrom, renderGonePage, renderOutcomePage, renderScoPage
 import { attachScormDispatchRoutes, DispatchRegistry, perAddressLimiter, registryWriter, type DispatchEngine } from '../src/scorm-dispatch.js';
 import { glossaryLoader, I2IDLX_NS } from '../src/i2idl-glossary.js';
 import { askCourse } from '../src/course-ask.js';
+import { matchedMeridianPassage, publishedPassageLinks } from '../src/course-passage-links.js';
 import { attachDecorationRoutes } from '../src/decorations/routes.js';
 import { attachWorkbenchRoutes, workbenchEncryptionKeypair, workbenchOwnerAnchors } from '../src/i2idlx-workbench.js';
 import { createLearningRepository, unavailableLearningRepository } from '../src/i2idlx-learning-repository.js';
@@ -11086,6 +11087,7 @@ app.get('/agent/scorm/courses', async (req, res) => {
 // (cached a day), and every ask after it is local.
 const i2idlGlossary = glossaryLoader({ fetch: (input, init) => globalThis.fetch(input, init) });
 const asksByAddress = perAddressLimiter(60, 60_000);
+const meridianPassages = publishedPassageLinks(process.env.FOXXI_PUBLISHED_MERIDIAN_CITATIONS_JSON);
 app.post('/agent/scorm/ask', async (req, res) => {
   try {
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
@@ -11103,7 +11105,7 @@ app.post('/agent/scorm/ask', async (req, res) => {
       res.status(400).json({ error: 'section_id must name a section of this course' }); return;
     }
     const base = bridgeBaseUrl.replace(/\/$/, '');
-    res.set('Cache-Control', 'no-store').json(askCourse({ course: c, question, ...(typeof sectionId === 'string' ? { sectionId } : {}), sources: await i2idlGlossary(), href: (scoId) => scormArtifactLinks(base, c.courseId).sco(scoId) }));
+    res.set('Cache-Control', 'no-store').json(askCourse({ course: c, question, ...(typeof sectionId === 'string' ? { sectionId } : {}), sources: await i2idlGlossary(), href: (scoId) => scormArtifactLinks(base, c.courseId).sco(scoId), meridianPassage: (scoId, quote) => matchedMeridianPassage(meridianPassages, c.courseId, c.authoredBy, scoId, quote) }));
   } catch (err) { sendServerError(res, err, 'course-ask'); }
 });
 attachAgentScormArtifacts(app, resolveCourseForRead);
