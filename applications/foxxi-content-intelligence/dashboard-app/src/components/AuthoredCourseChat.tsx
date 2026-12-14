@@ -80,7 +80,7 @@ export function AuthoredCourseChat({ base, courseId, session }: { base: string; 
           append(await readProgressAnswer(base, session.bearerToken, 'authored', courseId, sectionId));
         }
       } else {
-        const r = await fetch(base + '/agent/scorm/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ course_id: courseId, question: q }) });
+        const r = await fetch(base + '/agent/scorm/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ course_id: courseId, question: q, ...(focus ? { section_id: focus.id } : {}) }) });
         if (!r.ok) { append('I couldn’t read the course right now.'); return; }
         const data = await r.json() as { answer: string; sections?: Citation[] };
         const citations = (data.sections ?? []).filter(c => c.id && c.title);
