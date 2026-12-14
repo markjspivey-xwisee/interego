@@ -6,6 +6,26 @@ const MAX_BYTES = 8 * 1024 * 1024;
 type StoreFetch = (url: string, options: RequestInit) => Promise<Response>;
 const map = (value: unknown) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
+async function boundedText(response: Response): Promise<string> {
+  if (!response.body) throw new LearningLinkStorageUnavailable('Missing link snapshot');
+  const reader = response.body.getReader();
+  let bytes = 0;
+  const chunks: Uint8Array[] = [];
+  try {
+    for (;;) {
+      const part = await reader.read();
+      if (part.done) break;
+      bytes += part.value.byteLength;
+      if (bytes > MAX_BYTES) {
+        await reader.cancel();
+        throw new LearningLinkStorageUnavailable('Snapshot exceeds limit');
+      }
+      chunks.push(part.value);
+    }
+  } finally { reader.releaseLock(); }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
 export class PodLearningLinkStore implements LearningLinkStore {
   private readonly resource: string;
   constructor(resource: string, private readonly authenticatedFetch: StoreFetch) {
@@ -32,8 +52,7 @@ export class PodLearningLinkStore implements LearningLinkStore {
         if (!response.ok || !tag || !/^"[^"\r\n]*"$/.test(tag)) {
           throw new LearningLinkStorageUnavailable('Conditional pod read unavailable');
         }
-        const raw = await response.text();
-        if (Buffer.byteLength(raw) > MAX_BYTES) throw new LearningLinkStorageUnavailable('Snapshot exceeds limit');
+        const raw = await boundedText(response);
         try { draft = JSON.parse(raw); }
         catch { throw new LearningLinkStorageUnavailable('Invalid link snapshot'); }
         if (!map(draft) || !map(draft.links) || !map(draft.attempts)) {

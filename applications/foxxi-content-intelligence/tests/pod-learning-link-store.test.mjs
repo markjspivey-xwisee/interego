@@ -77,3 +77,19 @@ test('missing strong ETag or unreadable snapshot fails closed and never PUTs', a
     assert.equal(calls, 1);
   }
 });
+
+test('oversized streamed snapshot is cancelled and never written', async () => {
+  let cancelled = false;
+  let calls = 0;
+  const body = new ReadableStream({
+    pull(controller) { controller.enqueue(new Uint8Array(1024 * 1024)); },
+    cancel() { cancelled = true; },
+  });
+  const store = new PodLearningLinkStore('https://fixture.invalid/links.json', async () => {
+    calls++;
+    return new Response(body, { headers: { ETag: '"r1"' } });
+  });
+  await assert.rejects(store.transact(() => 0), /Snapshot exceeds limit/);
+  assert.equal(cancelled, true);
+  assert.equal(calls, 1);
+});
