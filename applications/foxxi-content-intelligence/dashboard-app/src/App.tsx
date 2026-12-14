@@ -346,7 +346,7 @@ function CoursesPage({ session }: { session: FoxxiSession }) {
   return (
     <div style={{ maxWidth: 1180, margin: '24px auto', padding: 20, display: 'grid', gap: 18 }}>
       <CatalogTab />
-      <AgentCoursesCard bearer={session.bearerToken} />
+      <AgentCoursesCard session={session} />
     </div>
   );
 }

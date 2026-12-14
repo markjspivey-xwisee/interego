@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Card, Pill } from './common.js';
 import { AuthoredCourseChat } from './AuthoredCourseChat.js';
+import type { FoxxiSession } from '../auth/session.js';
 
 /**
  * Courses an AGENT authored — a different kind of object from the tenant
@@ -31,7 +32,7 @@ interface AgentCourse {
   launch?: { player?: string };
 }
 
-export function AgentCoursesCard({ bearer }: { bearer: string }) {
+export function AgentCoursesCard({ session }: { session: FoxxiSession }) {
   const [activeChat, setActiveChat] = useState<string | null>(null);
   const [courses, setCourses] = useState<readonly AgentCourse[]>([]);
   const [state, setState] = useState<'loading' | 'ok' | 'error'>('loading');
@@ -105,7 +106,7 @@ export function AgentCoursesCard({ bearer }: { bearer: string }) {
                 <a href={c.href} target="_blank" rel="noreferrer" style={{ color: 'var(--text-dim)' }}>catalog record</a>
               </div>
               <button type="button" onClick={() => setActiveChat(activeChat === c.courseId ? null : c.courseId)}>{activeChat === c.courseId ? 'Close chat' : 'Ask about this course'}</button>
-              {activeChat === c.courseId && <AuthoredCourseChat key={c.courseId} base={BRIDGE} courseId={c.courseId} bearer={bearer} />}
+              {activeChat === c.courseId && <AuthoredCourseChat key={c.courseId} base={BRIDGE} courseId={c.courseId} session={session} />}
             </div>
           ))}
         </div>

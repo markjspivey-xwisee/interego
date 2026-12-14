@@ -1,4 +1,7 @@
 import React, { useState } from 'react';
+import { signsOnly, type FoxxiSession } from '../auth/session.js';
+import { signerFor } from '../auth/signer.js';
+import { postSigned } from '../auth/signed-request.js';
 
 interface Evidence {
   title: string;
@@ -32,7 +35,11 @@ export async function readProgressAnswer(base: string, bearer: string, kind: 'au
   if (r.status === 401) return 'Sign in again to view your learner record.';
   if (r.status === 404) return 'I couldn’t verify a learner record for this course.';
   if (!r.ok) return 'I couldn’t verify the learner record right now.';
-  const data = await r.json() as { complete: boolean; course: Evidence; lesson: Evidence | null };
+  return summarizeProgress(await r.json() as ProgressResponse);
+}
+
+interface ProgressResponse { complete: boolean; course: Evidence; lesson: Evidence | null }
+function summarizeProgress(data: ProgressResponse): string {
   const summary = data.lesson ? 'Lesson: ' + summarize(data.lesson) + '\nCourse rollup: ' + summarize(data.course) : 'Course: ' + summarize(data.course);
   const refs = [data.lesson, data.course].flatMap(e => [e?.completion?.statementId, e?.score?.statementId]).filter(Boolean);
   return summary + (data.complete ? '' : '\nSome records were unavailable; missing results are not proof you did not finish.') +
@@ -40,7 +47,7 @@ export async function readProgressAnswer(base: string, bearer: string, kind: 'au
 }
 
 
-export function AuthoredCourseChat({ base, courseId, bearer }: { base: string; courseId: string; bearer: string }) {
+export function AuthoredCourseChat({ base, courseId, session }: { base: string; courseId: string; session: FoxxiSession }) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [question, setQuestion] = useState('');
   const [focus, setFocus] = useState<Citation | null>(null);
@@ -55,7 +62,7 @@ export function AuthoredCourseChat({ base, courseId, bearer }: { base: string; c
     const append = (answer: string, citations?: Citation[]) => setTurns(t => [...t, { question: q, answer, citations }]);
     try {
       if (asksProgress.test(q)) {
-        if (!bearer) { append('Sign in to view your learner record.'); return; }
+
         if (!focus && ambiguous && !/\b(?:this|the) course\b/i.test(q)) {
           append('Which lesson did you mean? Open one of the cited sections above to select it.'); return;
         }
@@ -63,7 +70,15 @@ export function AuthoredCourseChat({ base, courseId, bearer }: { base: string; c
           append('Ask about a lesson first, or open a section citation to select it.'); return;
         }
         const courseOnly = /\b(?:this|the) course\b/i.test(q);
-        append(await readProgressAnswer(base, bearer, 'authored', courseId, !courseOnly ? focus?.id : undefined));
+        const sectionId = !courseOnly ? focus?.id : undefined;
+        if (signsOnly(session)) {
+          const data = await postSigned<ProgressResponse>(base + '/agent/scorm/own-progress', signerFor(session), {
+            purpose: 'foxxi.scorm.own-progress', course_id: courseId, ...(sectionId ? { section_id: sectionId } : {}),
+          });
+          append(summarizeProgress(data));
+        } else {
+          append(await readProgressAnswer(base, session.bearerToken, 'authored', courseId, sectionId));
+        }
       } else {
         const r = await fetch(base + '/agent/scorm/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ course_id: courseId, question: q }) });
         if (!r.ok) { append('I couldn’t read the course right now.'); return; }
