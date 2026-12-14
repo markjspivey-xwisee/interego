@@ -78,6 +78,7 @@ export interface CourseAnswer {
 const MAX_QUESTION = 500;
 const MAX_SECTIONS = 3;
 const MAX_SNIPPET = 300;
+const EVIDENCE_FRAME = new Set('specified stated listed describe shown used uses use section selected lesson say says found details detail information'.split(' '));
 const STOP = new Set(('a an and are as at be been but by can could did do does for from had has have how i if in into is it its '
   + 'me my of on or our should so than that the their them then there these they this those to was we were what when where which '
   + 'who whom why will with would you your about course mean means meaning define defined definition tell explain please').split(' '));
@@ -116,7 +117,7 @@ const list = (xs: readonly string[]): string => xs.length <= 1 ? (xs[0] ?? '') :
  * Answer a question about a course. `sources` is the glossary with I2IDL-X's layers (null when it
  * could not be read); `href` links a section.
  */
-export function askCourse(args: { course: AskableCourse; question: string; sources: GlossarySources | null; href?: (scoId: string) => string }): CourseAnswer {
+export function askCourse(args: { course: AskableCourse; question: string; sources: GlossarySources | null; href?: (scoId: string) => string; sectionId?: string }): CourseAnswer {
   const { course, sources } = args;
   const question = args.question.trim().slice(0, MAX_QUESTION);
   const matcher = sources?.matcher;
@@ -127,9 +128,19 @@ export function askCourse(args: { course: AskableCourse; question: string; sourc
   // The words a term already accounts for ("learning" in "Learning Record Store") are not matched again on their own.
   let rest = question;
   for (const m of [...mentioned].reverse()) rest = `${rest.slice(0, m.start)} ${rest.slice(m.end)}`;
+  // An explicit, full section title overrides carried selection. Multiple explicit sections
+  // are compared without collapsing them onto one selected section.
+  const phrase = (x: string) => ' ' + wordsOf(x).join(' ') + ' ';
+  const named = course.scos.filter(s => wordsOf(s.title).length && phrase(question).includes(phrase(s.title)));
+  const selected = named.length === 1 ? named[0] : named.length === 0 ? course.scos.find(s => s.id === args.sectionId) : undefined;
+  const searchSections = selected ? [selected] : named.length > 1 ? named : course.scos;
+  let evidenceRest = ' ' + wordsOf(rest).join(' ') + ' ';
+  for (const n of named) evidenceRest = evidenceRest.replaceAll(phrase(n.title), ' ');
+  const evidenceWords = [...new Set(wordsOf(evidenceRest)
+    .filter(w => w.length >= 3 && !STOP.has(w) && !EVIDENCE_FRAME.has(w)).map(stem))];
   const askedWords = [...new Set(wordsOf(rest).filter(w => w.length >= 3 && !STOP.has(w)).map(stem))];
 
-  const sections = course.scos.map((s, order) => {
+  const sections = searchSections.map((s, order) => {
     const text = plainText(`${s.title}\n${s.body}`);
     const mentions = matcher?.find(text, { weak: true }) ?? [];
     const concepts = asked.filter(iri => mentions.some(m => m.iri === iri));
@@ -138,14 +149,22 @@ export function askCourse(args: { course: AskableCourse; question: string; sourc
     const firstAt = mentions.find(m => asked.includes(m.iri))?.start
       ?? (words.length ? text.toLowerCase().search(new RegExp(`(?<![\\p{L}\\p{N}])${words[0]}s?(?![\\p{L}\\p{N}])`, 'u')) : 0);
     const strong = matcher?.find(text) ?? [];
-    return { s, order, text, concepts, words, score: concepts.length * 3 + words.length, firstAt: Math.max(0, firstAt), strong };
+    // Quote only a single bounded source line/sentence that explicitly covers every
+    // requested term; never use assessments, headings alone, or a possible inference.
+    const evidence = evidenceWords.length ? plainText(s.body).split(/\n+|(?<=[.!?])\s+/u)
+      .map(x => x.trim()).find(line => {
+        if (!line || line.length > MAX_SNIPPET || !/[.!?]$/.test(line)) return false;
+        const keys = new Set(wordsOf(line).map(stem));
+        return evidenceWords.every(w => keys.has(w));
+      }) : undefined;
+    return { s, order, text, evidence, concepts, words, score: concepts.length * 3 + words.length, firstAt: Math.max(0, firstAt), strong };
   });
-  const hits: SectionHit[] = sections.filter(x => x.score > 0)
-    .sort((a, b) => (b.score - a.score) || (a.order - b.order))
+  const hits: SectionHit[] = sections.filter(x => x.score > 0 || x.evidence)
+    .sort((a, b) => Number(!!b.evidence) - Number(!!a.evidence) || (b.score - a.score) || (a.order - b.order))
     .slice(0, MAX_SECTIONS)
     .map(x => ({
       id: x.s.id, title: x.s.title, ...(args.href ? { href: args.href(x.s.id) } : {}),
-      snippet: snippetAround(x.text, x.firstAt),
+      snippet: x.evidence ?? snippetAround(x.text, x.firstAt),
       concepts: x.concepts.map(iri => glossary?.byIri.get(iri)?.label ?? iri), words: x.words, origin: 'Course' as const,
     }));
 
@@ -194,9 +213,16 @@ export function askCourse(args: { course: AskableCourse; question: string; sourc
     }
   });
   const fromWords = hits.filter(h => !h.concepts.length);
-  if (!concepts.length && hits.length) sentences.push(hits.length === 1
+  const evidence = hits.flatMap(h => {
+    const source = sections.find(x => x.s.id === h.id)?.evidence;
+    return source ? [quote(h.title) + ': ' + quote(source)] : [];
+  });
+  if (!concepts.length && evidence.length) sentences.push(evidence.length === 1
+    ? 'The course states in ' + evidence[0]
+    : 'The course has more than one matching passage: ' + evidence.join(' '));
+  else if (!concepts.length && hits.length) sentences.push('I couldn’t verify a direct answer in the course text. ' + (hits.length === 1
     ? `The part of this course closest to the question is ${quote(hits[0]!.title)}.`
-    : `The parts of this course closest to the question are ${list(hits.map(h => quote(h.title)))}.`);
+    : `The parts of this course closest to the question are ${list(hits.map(h => quote(h.title)))}.`));
   else if (concepts.length && fromWords.length) sentences.push(`${list(fromWords.map(h => quote(h.title)))} ${fromWords.length === 1 ? 'shares' : 'share'} words with the question too.`);
   if (!sentences.length) sentences.push(sources
     ? 'Nothing in this course or the I2IDL glossary matches that question. Try the words the course uses, or one of the I2IDL terms it uses.'

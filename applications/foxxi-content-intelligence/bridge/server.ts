@@ -11098,8 +11098,12 @@ app.post('/agent/scorm/ask', async (req, res) => {
     if (!rlA.ok) { res.status(429).json({ error: `rate limit — retry in ${rlA.retryAfterSeconds}s` }); return; }
     const c = await resolveCourseForRead(courseId, typeof body.author_did === 'string' ? body.author_did : undefined);
     if (!c) { res.status(404).json({ error: `no authored course "${courseId}"` }); return; }
+    const sectionId = body.section_id;
+    if (sectionId !== undefined && (typeof sectionId !== 'string' || sectionId.length > 240 || !c.scos.some(s => s.id === sectionId))) {
+      res.status(400).json({ error: 'section_id must name a section of this course' }); return;
+    }
     const base = bridgeBaseUrl.replace(/\/$/, '');
-    res.set('Cache-Control', 'no-store').json(askCourse({ course: c, question, sources: await i2idlGlossary(), href: (scoId) => scormArtifactLinks(base, c.courseId).sco(scoId) }));
+    res.set('Cache-Control', 'no-store').json(askCourse({ course: c, question, ...(typeof sectionId === 'string' ? { sectionId } : {}), sources: await i2idlGlossary(), href: (scoId) => scormArtifactLinks(base, c.courseId).sco(scoId) }));
   } catch (err) { sendServerError(res, err, 'course-ask'); }
 });
 attachAgentScormArtifacts(app, resolveCourseForRead);

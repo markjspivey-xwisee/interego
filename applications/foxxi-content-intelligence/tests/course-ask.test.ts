@@ -70,7 +70,7 @@ describe('the course\'s own words', () => {
     expect(a.concepts).toEqual([]);
     expect(a.sections.map(s => [s.id, s.words])).toEqual([['record', ['verb', 'object']]]);
     expect(a.sections[0]!.snippet).toBe('Each statement has an actor, a verb and an object.');
-    expect(a.answer).toBe('The part of this course closest to the question is “Recording learning”.');
+    expect(a.answer).toBe('The course states in “Recording learning”: “Each statement has an actor, a verb and an object.”');
   });
 
   it('does not count again the words a term already accounts for', () => {
