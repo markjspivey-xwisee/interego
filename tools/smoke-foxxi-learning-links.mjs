@@ -12,8 +12,9 @@ probe.listen(0, '127.0.0.1');
 await once(probe, 'listening');
 const { port } = probe.address();
 await new Promise(resolve => probe.close(resolve));
-const hosted = process.argv.includes('--railway-loopback');
-const localSqlite = hosted || process.argv.includes('--sqlite');
+const preflightOnly = process.argv.includes('--railway-off-check');
+const hosted = preflightOnly || process.argv.includes('--railway-loopback');
+const localSqlite = !preflightOnly && (hosted || process.argv.includes('--sqlite'));
 const mounted = localSqlite || process.argv.includes('--pilot');
 const hostedMount = '/var/lib/foxxi-xcl';
 if (hosted) {
@@ -34,7 +35,7 @@ if (hosted) {
   const mountedExactly = mounts.split('\n').some(line => line.split(' - ')[0]?.split(' ')[4] === hostedMount);
   if (!mountedExactly || (await realpath(hostedMount)) !== hostedMount) throw new Error('Dedicated volume unavailable');
 }
-const fixtureRoot = hosted ? hostedMount : localSqlite ? await mkdtemp(join(tmpdir(), 'foxxi-native-private-')) : null;
+const fixtureRoot = hosted && localSqlite ? hostedMount : localSqlite ? await mkdtemp(join(tmpdir(), 'foxxi-native-private-')) : null;
 const directory = fixtureRoot ? join(fixtureRoot, 'synthetic-native') : null;
 if (directory) await mkdir(directory, { mode: 0o700 });
 const publicUrl = mounted ? 'https://bridge.fixture.invalid' : 'http://127.0.0.1:' + port;
@@ -79,7 +80,8 @@ if (directory && status === 0 && localSqlite) {
         Object.keys(state.authorNonces ?? {}).length < 3) throw new Error('Canary volume readback disagrees');
   } finally { reopened.close(); }
 }
-if (hosted && status === 0) {
+if (preflightOnly && status === 0) console.log('Foxxi canary default-off loopback guard passed.');
+if (hosted && status === 0 && !preflightOnly) {
   console.log(JSON.stringify({ foxxiCanary: 'pass', commit: process.env.FOXXI_CANARY_COMMIT_SHA,
     signedAuthor: true, replayRefused: true, anonymousReportDenied: true, stableReplacement: true,
     nativeScore100: true, sqliteReopen: true, externalBrowser: false }));
