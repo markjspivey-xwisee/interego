@@ -69,3 +69,42 @@ Load my links and Next links opt in to one signed wallet action each. The server
 ### Local publisher QR
 
 The development-only owner panel displays and downloads an SVG QR code for the exact validated stable launch URL. The code does not contain a revision, publisher, or learner ID. A course replacement updates the server-side target without changing the QR. Revoked links remain unavailable; previously printed codes cannot be recalled. QR generation is local using pinned MIT-licensed qrcode-generator 2.0.4 (no service, telemetry, or external image). A separate jsQR decoder test verifies the exact URL and identical artwork before and after replacement. This does not verify public/mobile access to the loopback pilot, hosted publication, or learner identity tracking.
+
+### Gate for verified learner attribution (not enabled)
+
+The pilot intentionally reports anonymous registrations, not distinct people. The anonymous launch
+does not read wallet state, an email address, a browser fingerprint, or any profile. A result must
+continue to land on the immutable registration and revision that started it.
+
+Do not mount an identified launch before the following test can run on a dedicated private origin
+and fictional tenant with an authoritative directory:
+
+1. The server looks up the stable link and reads its owner tenant and current immutable revision.
+   The caller cannot choose the directory or reverse-map a self-declared DID, pod, or email. Tenant
+   consent is an explicit versioned setting and is disabled unless selected; learner consent is
+   explicit, separate from clicking Start, and included in the signed payload.
+2. Use existing resolveSignedPrincipal direct-wallet verification and trustedAddressMap on the
+   authoritative directory for that server-selected tenant. Reject delegated/session/demo auth and
+   ambiguous duplicate mappings rather than accepting the delegation anchor returned by
+   verifyDelegatedCaller. Bind the direct signature to the exact operation, stable link, revision,
+   origin, consent version, expiry, and a one-time challenge. Consume that challenge and create
+   the immutable registration atomically; stale consent, replaced revision, duplicate challenge,
+   or missing directory leaves no attributed record. Never silently reinterpret a failed opt-in
+   as a successful anonymous enrollment.
+3. Prepare two unrelated synthetic tenants and four fixture subjects: a directly verified learner
+   with matching directory enrollment, an unenrolled wallet, a member of the other tenant, and a
+   delegated/demo identity. Omit all emails. Only the first can attribute and only when both
+   consents are present. Also check wrong origin/scope, stale consent, replay, ambiguous enrollment,
+   revoked membership, revocation between consent and commit, and cross-tenant report denial.
+4. Launch anonymous in a fresh context without a wallet. Repeat twice: two unrelated attempt IDs
+   and no common learner key. Launch identified twice with the matched wallet in two fresh
+   contexts: same tenant-local attribution key, different attempt IDs. A test in the other tenant
+   with the same wallet must not correlate. Verify restart storage and that replacing the course
+   never moves an earlier registration's outcome to its new revision. Keep raw wallet IDs, emails,
+   and directory data out of attempt reports and exports. Decide retention and withdrawal before
+   enabling the mode.
+
+No live identity plumbing has been connected. Existing general caller resolution can admit
+other authentication modes, and the signed cmi5 endpoint writes to a learner's own pod rather
+than the publishing tenant's ledger. Neither is a drop-in authority for identified direct links.
+No verified hosted private origin/directory binding is currently available for this test.

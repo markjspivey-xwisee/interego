@@ -4,7 +4,8 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { getAddress, verifyMessage, Wallet } from 'ethers';
 import { createHash } from 'node:crypto';
-import { LearningLinksPilot } from '../dashboard-app/src/author/LearningLinksPilot.tsx';
+import { createRequire } from 'node:module';
+import { LearningLinksPilot, PilotAttributionStatus } from '../dashboard-app/src/author/LearningLinksPilot.tsx';
 import { pilotConfig, isPilotOwner, commandArgs, downloadPilotCsv, sendPilotCommand, validatedLink, validatedList, validatedReport } from '../dashboard-app/src/author/learning-links-pilot.ts';
 
 const wallet = new Wallet('0x' + '22'.repeat(32));
@@ -96,4 +97,13 @@ test('owner list signs validated cursor only and refuses other-origin links', as
   assert.equal(validatedList(config, data).links[0].revoked, true);
   assert.throws(() => commandArgs({ action: 'list', after: 'forged' }, nonce()), /cursor/);
   assert.throws(() => validatedList(config, { links: [{ ...data.links[0], href: 'https://wrong.invalid' }], next: null }), /invalid learning link/);
+});
+
+test('owner report makes clear it cannot identify a learner or correlate repeat launches', () => {
+  const dashboard = createRequire(new URL('../dashboard-app/package.json', import.meta.url));
+  const markup = dashboard('react-dom/server').renderToStaticMarkup(dashboard('react').createElement(PilotAttributionStatus));
+  assert.match(markup, /Anonymous, per launch/);
+  assert.match(markup, /cannot tell if two launches came from the same person/);
+  assert.match(markup, /Verified learner tracking is not available/);
+  assert.doesNotMatch(markup, /<input|<form|<a\s/);
 });

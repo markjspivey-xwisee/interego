@@ -13,6 +13,14 @@ export function LearningLinksPilot({ identity }: { identity: SigningIdentity }) 
   return <OwnerPanel key={config.owner} config={config} address={identity.extensionAddress!} />;
 }
 
+export function PilotAttributionStatus() {
+  return <aside aria-label="Launch tracking mode">
+    <p><strong>Anonymous, per launch</strong></p>
+    <p>The report can connect a result to its launch and course revision. It cannot tell if two launches came from the same person.</p>
+    <p>Verified learner tracking is not available in this pilot. Do not use a report to confirm an individual learner's completion.</p>
+  </aside>;
+}
+
 function OwnerPanel({ config, address }: { config: PilotConfig; address: string }) {
   const [selection, setSelection] = useState<PilotSelection>('v1');
   const [link, setLink] = useState<PilotLink | null>(null);
@@ -122,7 +130,7 @@ function OwnerPanel({ config, address }: { config: PilotConfig; address: string 
         <figcaption>The QR code stays the same when the course is replaced.</figcaption>
         <button type="button" onClick={downloadQr}>Download QR (SVG)</button>
       </figure>}
-      <p>Revision {link.version}{revoked ? ' (revoked)' : ''}</p>
+      <p>Revision {link.version}{revoked ? ' (revoked)' : ''}. Launch tracking: anonymous, per launch.</p>
       <button type="button" disabled={pending || revoked} onClick={() => void copy()}>Copy learning link</button>
       <button type="button" disabled={pending || revoked}
         onClick={() => void act({ action: 'replace', course: selection, linkId: link.linkId, expectedVersion: link.version })}>Replace course</button>
@@ -131,6 +139,7 @@ function OwnerPanel({ config, address }: { config: PilotConfig; address: string 
       <button type="button" disabled={pending || revoked} onClick={() => void act({ action: 'revoke', linkId: link.linkId })}>Revoke link</button>
     </>}
     {attempts && <div aria-label="Test attempt report">
+      <PilotAttributionStatus />
       <p>{attempts.length} test launches</p>
       <ul>{attempts.map((attempt, idx) => <li key={idx}>Revision {attempt.version}: {attempt.outcome
         ? (attempt.outcome.completed ? 'Completed' : 'Ended') + ', ' + Math.round(attempt.outcome.score * 100) + '%'
