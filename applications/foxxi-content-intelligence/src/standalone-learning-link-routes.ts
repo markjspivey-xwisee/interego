@@ -7,7 +7,7 @@ export type StandaloneLinkRouteDeps = {
   origin: string;
   links: StandaloneLearningLinks;
   /** Verify a fresh signed request and derive tenant/owner server-side. */
-  authenticateAuthor: (request: Request, payload: Input) => Promise<Scope | null>;
+  authenticateAuthor: (request: Request, payload: Input) => Promise<{ scope: Scope; verified: Input } | null>;
   /** Returns a canonical immutable course revision that this author can publish. */
   resolvePublishedRevision: (scope: Scope, selected: string) => Promise<string | null>;
   /** Required anonymous launch budget, keyed by trusted server-side context. */
@@ -69,10 +69,11 @@ export function standaloneLinkHandler(deps: StandaloneLinkRouteDeps) {
         return new Response(null, { status: 303, headers: { ...headers, Location: engine.playPath } });
       }
       if (!authorMatch || request.method !== 'POST') return missing();
-      const data = await payload(request);
-      if (!data) return bad();
-      const who = await deps.authenticateAuthor(request, data);
-      if (!who) return json({ error: 'Unauthorized' }, 401);
+      const envelope = await payload(request);
+      if (!envelope) return bad();
+      const principal = await deps.authenticateAuthor(request, envelope);
+      if (!principal) return json({ error: 'Unauthorized' }, 401);
+      const { scope: who, verified: data } = principal;
       const action = authorMatch[1];
       const id = typeof data.linkId === 'string' && UUID.test(data.linkId) ? data.linkId : null;
       if (action !== 'create' && !id) return bad();

@@ -70,7 +70,7 @@ test('same public link opens the approved immutable revision; in-flight result s
   const origin = 'https://fixture.invalid';
   const route = standaloneLinkHandler({
     enabled: true, origin, links,
-    async authenticateAuthor(request) { return request.headers.get('x-synthetic-author') === 'yes' ? blue : null; },
+    async authenticateAuthor(request, verified) { return request.headers.get('x-synthetic-author') === 'yes' ? { scope: blue, verified } : null; },
     resolvePublishedRevision: pins.resolvePublishedRevision,
     async allowLaunch() { return true; },
     async startEngine(launch) {

@@ -1,17 +1,21 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { Server } from 'node:net';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 
 // Run in a credential-free environment exactly like tools/smoke-foxxi-container.mjs.
 // The bridge starts its own default-off listener; the disposable fixture mounts
 // the Learning Links routes on a different loopback listener. No remote I/O.
+const mounted = process.env.FOXXI_LINK_PILOT_ENABLED === 'true';
+const isolatedUrl = 'https://pilot.fixture.invalid/synthetic-native/learning-links.json';
+let podBody;
+let podRevision = 0;
 if (process.env.NODE_ENV !== 'test' ||
     process.env.FOXXI_LRS_BACKEND !== 'memory' ||
     process.env.FOXXI_TENANT_POD_URL !== 'http://127.0.0.1:9/container-smoke/' ||
     process.env.FOXXI_BRIDGE_PRIVATE_KEY !== '0x' + '11'.repeat(32) ||
-    process.env.BRIDGE_DEPLOYMENT_URL !== 'http://127.0.0.1:' + process.env.PORT) {
+    process.env.BRIDGE_DEPLOYMENT_URL !== (mounted ? 'https://bridge.fixture.invalid' : 'http://127.0.0.1:' + process.env.PORT)) {
   throw new Error('Run only in the credential-free loopback fixture environment');
 }
 const deadline = setTimeout(() => { console.error('Native HTTP fixture timed out'); process.exit(1); }, 45_000);
@@ -25,6 +29,18 @@ Server.prototype.listen = function (port, ...rest) {
 const rawFetch = globalThis.fetch;
 globalThis.fetch = (input, options) => {
   const to = new URL(input instanceof Request ? input.url : input);
+  if (mounted && to.href === isolatedUrl) {
+    const headers = new Headers(options?.headers);
+    if (headers.get('authorization') !== 'Bearer local-fixture-only') return Promise.resolve(new Response(null, { status: 403 }));
+    const etag = '"pilot-' + podRevision + '"';
+    if (options?.method !== 'PUT') return Promise.resolve(podBody === undefined ? new Response(null, { status: 404 }) :
+      new Response(podBody, { headers: { ETag: etag } }));
+    if (podBody === undefined ? headers.get('if-none-match') !== '*' : headers.get('if-match') !== etag) {
+      return Promise.resolve(new Response(null, { status: 412 }));
+    }
+    podBody = options.body; podRevision++;
+    return Promise.resolve(new Response(null, { status: 204 }));
+  }
   if (to.protocol !== 'http:' || to.hostname !== '127.0.0.1') throw new Error('Fixture fetch escaped loopback');
   return rawFetch(input, { ...options, redirect: 'manual' });
 };
@@ -68,7 +84,7 @@ const origin = 'http://127.0.0.1:' + server.address().port;
 urls.push(origin);
 dispatch = standaloneLinkHandler({
   enabled: true, origin, links, startEngine: player.startEngine,
-  async authenticateAuthor(req) { return req.headers.get('authorization') === 'Bearer fixture' ? owner : null; },
+  async authenticateAuthor(req, verified) { return req.headers.get('authorization') === 'Bearer fixture' ? { scope: owner, verified } : null; },
   async resolvePublishedRevision(scope, selected) { return scope.tenant === owner.tenant && pins.has(selected) ? selected : null; },
   async allowLaunch() { return true; },
 });
@@ -100,9 +116,45 @@ try {
   const v2 = await (await author('report', { linkId: link.linkId })).json();
   assert.equal(v2.attempts[1].version, 2);
   assert.equal(v2.attempts[1].outcome, null);
-  const off = await fetch('http://127.0.0.1:' + process.env.PORT + '/learning-link/' + link.linkId);
-  assert.equal(off.status, 404);
-  console.log('Native Foxxi learning links: HTTP replacement, v1 SCORM completion, v2 launch, default-off bridge passed.');
+
+  if (mounted) {
+    const local = 'http://127.0.0.1:' + process.env.PORT;
+    const api = local + '/agent/learning-links/';
+    const origin = process.env.BRIDGE_DEPLOYMENT_URL;
+    const { Wallet } = await import('ethers');
+    const wallet = new Wallet('0x' + '22'.repeat(32));
+    const call = async (op, fields) => {
+      const signed = JSON.stringify({ ...fields, operation: 'POST /agent/learning-links/' + op,
+        agent_id: 'did:ethr:' + wallet.address.toLowerCase(), timestamp: new Date().toISOString(), nonce: randomUUID() });
+      const signature = await wallet.signMessage('sha256:' + createHash('sha256').update(signed).digest('hex'));
+      const envelope = { _signed_payload: signed, _signature: signature };
+      return { envelope, response: await fetch(api + op, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(envelope) }) };
+    };
+    const created = await call('create', { course: 'v1' });
+    assert.equal(created.response.status, 201, await created.response.clone().text());
+    const { href, linkId } = await created.response.json();
+    const path = new URL(href).pathname;
+    const replay = await fetch(api + 'create', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(created.envelope) });
+    assert.equal(replay.status, 401);
+    const started = await fetch(local + path + '/launch', { method: 'POST', headers: { Origin: origin } });
+    assert.equal(started.status, 303);
+    const play = local + started.headers.get('location');
+    const page = await fetch(play);
+    assert.match(await page.text(), /What timer/);
+    const replaced = await call('replace', { course: 'v2', linkId, expectedVersion: 1 });
+    assert.equal((await replaced.response.json()).href, href);
+    const answer = await fetch(play, { method: 'POST', headers: { Origin: origin, 'content-type': 'application/x-www-form-urlencoded' }, body: 'answer0=37+seconds' });
+    assert.match(await answer.text(), /Score: 100%/);
+    const report = await call('report', { linkId });
+    const reports = await report.response.json();
+    assert.equal(reports.attempts[0].version, 1);
+    assert.equal(reports.attempts[0].outcome.score, 1);
+    console.log('Mounted pilot: real verified signature, replay refusal and browser-form 100% native outcome passed.');
+  } else {
+    const off = await fetch('http://127.0.0.1:' + process.env.PORT + '/learning-link/' + link.linkId);
+    assert.equal(off.status, 404);
+  }
+  console.log('Native Foxxi learning links: HTTP replacement, v1 SCORM completion and v2 launch passed.' + (mounted ? '' : ' Default-off bridge returned 404.'));
 } finally {
   server.close();
 }

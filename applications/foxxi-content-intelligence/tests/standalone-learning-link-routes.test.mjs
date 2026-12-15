@@ -10,9 +10,9 @@ function setup(enabled) {
   const starts = [];
   const handler = standaloneLinkHandler({
     enabled, origin, links,
-    async authenticateAuthor(request) {
+    async authenticateAuthor(request, verified) {
       const tenant = request.headers.get('x-fixture-signed-tenant');
-      return tenant ? { tenant, owner: 'did:fixture' } : null;
+      return tenant ? { scope: { tenant, owner: 'did:fixture' }, verified } : null;
     },
     async resolvePublishedRevision(scope, course) { return /^v[12]$/.test(course) && scope.tenant === 'a' ? 'pinned:' + course : null; },
     async allowLaunch(request) { return request.headers.get('x-fixture-limit') !== 'stop'; },

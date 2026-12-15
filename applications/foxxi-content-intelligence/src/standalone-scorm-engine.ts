@@ -18,6 +18,7 @@ export function standaloneScormEngine<Play, Course, View>(deps: {
   openPinned(id: string): Promise<Course | null>;
   engine: {
     start(course: Course, attempt: string): { ok: true; play: Play } | { ok: false };
+    current?(play: Play): { sco: View; questions: readonly unknown[] } | null;
     advance(play: Play, answers: unknown): Promise<Step<View>>;
   };
   recordBoundOutcome(launch: Launch, outcome: Outcome): Promise<unknown>;
@@ -38,6 +39,10 @@ export function standaloneScormEngine<Play, Course, View>(deps: {
       if (!started.ok) throw new Error('SCORM start refused');
       active.set(id, { launch: Object.freeze({ ...launch }), play: started.play, busy: false, expires: now() + ttl });
       return { playPath: '/learning-play/' + id };
+    },
+    current(opaquePlayId: string) {
+      const attempt = active.get(opaquePlayId);
+      return attempt && !attempt.ended && attempt.expires > now() ? deps.engine.current?.(attempt.play) ?? null : null;
     },
     async submit(opaquePlayId: string, answers: unknown): Promise<Step<View>> {
       const attempt = active.get(opaquePlayId);

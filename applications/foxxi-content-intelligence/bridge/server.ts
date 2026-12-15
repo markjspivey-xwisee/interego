@@ -20,8 +20,12 @@
  */
 
 import { standaloneScormEngine } from '../src/standalone-scorm-engine.js';
-import type { StandaloneLearningLinks } from '../src/standalone-learning-links.js';
+import { StandaloneLearningLinks } from '../src/standalone-learning-links.js';
 
+import { approvedCoursePins } from '../src/approved-course-pins.js';
+import { PodLearningLinkStore } from '../src/pod-learning-link-store.js';
+import { standaloneLinkHandler } from '../src/standalone-learning-link-routes.js';
+import { pilotAuthorAuth } from '../src/standalone-learning-link-pilot-auth.js';
 import { gatewayTransport } from '../src/gateway-transport.js';
 import { createDirectoryDemand } from '../src/directory-demand.js';
 import { loadConfiguredDirectory, readAdminPayload } from '../src/admin-payload-read.js';
@@ -13800,6 +13804,113 @@ export function createFoxxiStandaloneScormEngine(
     recordBoundOutcome: (launch, outcome) => links.recordEngineOutcome(launch.registration, outcome, launch),
   });
 }
+
+/** Off unless a single operator-verified fictional tenant is configured explicitly. */
+function mountStandaloneLinkPilot(): void {
+  if (process.env.FOXXI_LINK_PILOT_ENABLED !== 'true') return;
+  try {
+    const config = JSON.parse(process.env.FOXXI_LINK_PILOT_CONFIG ?? '{}') as {
+      fictional?: boolean; tenant?: string; publisher?: string; privateStorage?: string; storageReceipt?: string;
+      artifacts?: Array<{ selection: string; artifact: string; sha256: string; json: string }>;
+    };
+    const storageToken = process.env.FOXXI_LINK_PILOT_STORAGE_BEARER;
+    if (config.fictional !== true || !/^synthetic-[a-z0-9-]{3,80}$/.test(config.tenant ?? '') ||
+        !/^did:(?:ethr|web):[^\s]{3,300}$/.test(config.publisher ?? '') || !config.storageReceipt?.trim() ||
+        !storageToken || !Array.isArray(config.artifacts) || config.artifacts.length < 1 || config.artifacts.length > 8) {
+      throw new Error('Missing exact fictional scope or private storage controls');
+    }
+    const scope = { tenant: config.tenant!, owner: config.publisher! };
+    const storeUrl = new URL(config.privateStorage ?? '');
+    if (storeUrl.protocol !== 'https:' || !storeUrl.pathname.endsWith('/' + scope.tenant + '/learning-links.json')) {
+      throw new Error('Private store is not the configured isolated tenant resource');
+    }
+    const origin = new URL(bridgeBaseUrl).origin;
+    if (!origin.startsWith('https:')) throw new Error('Pilot requires an HTTPS public origin');
+    const configuredArtifacts = new Map(config.artifacts.map(entry => [entry.artifact, Buffer.from(entry.json, 'utf8')]));
+    if (configuredArtifacts.size !== config.artifacts.length ||
+        [...configuredArtifacts.values()].some(bytes => bytes.length > 64 * 1024)) throw new Error('Invalid artifact catalog');
+    const pins = approvedCoursePins<AgentScormCourse>({
+      approvals: config.artifacts.map(({ selection, artifact, sha256 }) => ({ ...scope, selection, artifact, sha256 })),
+      async readApprovedArtifact(artifact, max) {
+        const bytes = configuredArtifacts.get(artifact);
+        return bytes && bytes.length <= max ? bytes : null;
+      },
+      parseCourse(bytes) {
+        const course = JSON.parse(Buffer.from(bytes).toString('utf8')) as AgentScormCourse;
+        if (course.authoredBy !== scope.owner || !course.courseId || !course.scos?.length) throw new Error('Invalid pinned course');
+        parseManifest(buildAgentScormManifest(course));
+        return course;
+      },
+    });
+    const store = new PodLearningLinkStore(storeUrl.href, (target, options) =>
+      globalThis.fetch(target, { ...options, redirect: 'error', headers: { ...options.headers, Authorization: 'Bearer ' + storageToken } }));
+    const links = new StandaloneLearningLinks(store, pins.mayPublish);
+    const player = createFoxxiStandaloneScormEngine(links, pins.openPinned);
+    const allowed = perAddressLimiter(30, 60_000, Date.now);
+    const scopedAuth = pilotAuthorAuth(scope, store, verifyDelegatedCaller);
+    const bounded = standaloneLinkHandler({
+      enabled: true, origin, links,
+      authenticateAuthor: scopedAuth,
+      resolvePublishedRevision: pins.resolvePublishedRevision,
+      allowLaunch: async request => allowed(request.headers.get('x-foxxi-pilot-ip') ?? 'unknown').ok,
+      startEngine: player.startEngine,
+    });
+    const bridgeRequest = async (req: import('express').Request, res: import('express').Response) => {
+      try {
+        const safeHeaders = new Headers();
+        safeHeaders.set('x-foxxi-pilot-ip', (req.socket.remoteAddress ?? 'unknown'));
+        if (req.get('origin')) safeHeaders.set('origin', req.get('origin')!);
+        const signed = req.method === 'POST' && req.path.startsWith('/agent/');
+        if (signed) safeHeaders.set('content-type', req.get('content-type') ?? '');
+        const request = new Request(origin + req.path, { method: req.method, headers: safeHeaders,
+          ...(signed ? { body: JSON.stringify(req.body ?? {}) } : {}) });
+        const reply = await bounded(request);
+        reply.headers.forEach((value, key) => res.set(key, value));
+        res.status(reply.status).send(Buffer.from(await reply.arrayBuffer()));
+      } catch { res.status(503).json({ error: 'Learning links temporarily unavailable' }); }
+    };
+    app.get('/learning-link/:id', bridgeRequest);
+    app.post('/learning-link/:id/launch', bridgeRequest);
+    app.post(/^\/agent\/learning-links\/(create|replace|revoke|report)$/, bridgeRequest);
+    app.get('/learning-play/:id', (req, res) => {
+      res.set('Cache-Control', 'no-store').set('Referrer-Policy', 'no-referrer').set('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
+      const content = player.current(String(req.params.id));
+      if (!content) { res.status(404).json({ error: 'Attempt unavailable' }); return; }
+      if (req.accepts(['html', 'json']) === 'json') {
+        res.json({ ...content, submit: { method: 'POST', body: { answers: [] } } }); return;
+      }
+      const esc = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!);
+      const fields = content.questions.map((question, i) => '<p><label>' + esc((question as { question?: string }).question) +
+        ' <input name="answer' + i + '" required></label></p>').join('');
+      res.set('Content-Security-Policy', "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+      res.type('html').send('<!doctype html><html lang="en"><meta charset="utf-8"><title>Foxxi learning</title><main><h1>' +
+        esc((content.sco as { title?: string }).title) + '</h1><pre>' + esc((content.sco as { body?: string }).body) +
+        '</pre><form method="post">' + fields + '<button>Continue</button></form></main></html>');
+    });
+    app.post('/learning-play/:id', express.urlencoded({ extended: false, limit: '16kb' }), async (req, res) => {
+      res.set('Cache-Control', 'no-store').set('Referrer-Policy', 'no-referrer');
+      if (req.get('origin') !== origin || !allowed((req.socket.remoteAddress ?? 'unknown')).ok) {
+        res.status(403).json({ error: 'Attempt unavailable' }); return;
+      }
+      try {
+        const form = !!req.is('application/x-www-form-urlencoded');
+        const current = form ? player.current(String(req.params.id)) : null;
+        const answers = form ? current?.questions.map((_, i) => req.body?.['answer' + i] ?? '') : req.body?.answers;
+        const result = await player.submit(String(req.params.id), answers);
+        if (form && result.ok) {
+          if (!result.done) { res.redirect(303, req.path); return; }
+          res.set('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+          res.type('html').send('<!doctype html><html lang="en"><meta charset="utf-8"><title>Foxxi completion</title><main><h1>' +
+            (result.completed ? 'Course complete' : 'Course ended') + '</h1><p>Score: ' + Math.round(result.score * 100) + '%</p></main></html>'); return;
+        }
+        res.status(result.ok ? 200 : result.status).json(result);
+      } catch { res.status(503).json({ error: 'Attempt temporarily unavailable' }); }
+    });
+  } catch {
+    bridgeWarn('[foxxi] Standalone learning-link pilot configuration rejected; routes remain off.');
+  }
+}
+mountStandaloneLinkPilot();
 
 attachScormDispatchRoutes(app, {
   baseUrl: bridgeBaseUrl,

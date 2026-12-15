@@ -4,7 +4,7 @@ export type Outcome = { completed: boolean; passed: boolean; score: number };
 type Revision = { courseId: string; version: number };
 type Link = { id: string; tenant: string; owner: string; active: Revision; revoked: boolean };
 type Attempt = { id: string; linkId: string; revision: Revision; outcome?: Outcome };
-export type LearningLinkSnapshot = { links: Record<string, Link>; attempts: Record<string, Attempt> };
+export type LearningLinkSnapshot = { links: Record<string, Link>; attempts: Record<string, Attempt>; authorNonces?: Record<string, number> };
 /** The production adapter must commit atomically and retry conflicts with a fresh snapshot. */
 export interface LearningLinkStore {
   transact<T>(update: (draft: LearningLinkSnapshot) => T): Promise<T>;
