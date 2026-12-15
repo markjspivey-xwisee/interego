@@ -1,0 +1,85 @@
+import React, { useRef, useState } from 'react';
+import { extensionSigner, walletExtension, type SigningIdentity } from '../auth/signer.js';
+import {
+  isPilotOwner, pilotConfig, sendPilotCommand, validatedLink, validatedReport, PilotUiError,
+  type PilotAttempt, type PilotCommand, type PilotConfig, type PilotLink, type PilotSelection,
+} from './learning-links-pilot.js';
+
+export function LearningLinksPilot({ identity }: { identity: SigningIdentity }) {
+  if (!import.meta.env || !import.meta.env.DEV) return null;
+  const config = pilotConfig(import.meta.env);
+  if (!config || !isPilotOwner(config, identity)) return null;
+  return <OwnerPanel key={config.owner} config={config} address={identity.extensionAddress!} />;
+}
+
+function OwnerPanel({ config, address }: { config: PilotConfig; address: string }) {
+  const [selection, setSelection] = useState<PilotSelection>('v1');
+  const [link, setLink] = useState<PilotLink | null>(null);
+  const [attempts, setAttempts] = useState<PilotAttempt[] | null>(null);
+  const [revoked, setRevoked] = useState(false);
+  const [state, setState] = useState('');
+  const [error, setError] = useState('');
+  const inFlight = useRef(false);
+  const [pending, setPending] = useState(false);
+  async function act(command: PilotCommand) {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setPending(true); setError(''); setState('Approve this action in your wallet.');
+    try {
+      const provider = walletExtension();
+      if (!provider) throw new PilotUiError('The wallet extension is not available.');
+      const data = await sendPilotCommand(config, extensionSigner(address, provider), command);
+      switch (command.action) {
+        case 'create':
+        case 'replace': {
+          const next = validatedLink(config, data, command.action === 'replace' ? command.linkId : undefined);
+          setLink(next); setAttempts(null); setRevoked(false);
+          setState(command.action === 'create' ? 'Link created.' : 'Course replaced. The URL did not change.');
+          break;
+        }
+        case 'report':
+          setAttempts(validatedReport(data)); setState('Report loaded.'); break;
+        case 'revoke':
+          if (data.revoked !== true) throw new PilotUiError('The bridge did not confirm revocation.');
+          setRevoked(true); setState('Revoked. New launches are blocked.'); break;
+      }
+    } catch (err) {
+      setState('');
+      // Wallet or network errors sometimes contain request internals; don't render them.
+      setError(err instanceof PilotUiError ? err.message :
+        'Action not completed. Check the selected wallet and try again.');
+    } finally { setPending(false); inFlight.current = false; }
+  }
+  async function copy() {
+    if (!link || revoked) return;
+    setError('');
+    try { await navigator.clipboard.writeText(link.href); setState('Learning link copied.'); }
+    catch { setError('Clipboard unavailable. Select and copy the URL below.'); }
+  }
+
+  return <section aria-labelledby="foxxi-link-pilot-heading" style={{ margin: '16px 0', padding: 16, border: '1px solid currentColor' }}>
+    <h2 id="foxxi-link-pilot-heading">Fictional Learning Link pilot</h2>
+    <p>Local only. This panel handles one test link in this session. Each change requires wallet approval.</p>
+    <label>Test course <select value={selection} disabled={pending}
+      onChange={event => setSelection(event.target.value === 'v2' ? 'v2' : 'v1')}>
+      <option value="v1">Test course v1</option><option value="v2">Test course v2</option>
+    </select></label>
+    {!link ? <button type="button" disabled={pending} onClick={() => void act({ action: 'create', course: selection })}>Create learning link</button> : <>
+      <label>Stable learning URL <input readOnly value={link.href} onFocus={event => event.currentTarget.select()} /></label>
+      <p>Revision {link.version}{revoked ? ' (revoked)' : ''}</p>
+      <button type="button" disabled={pending || revoked} onClick={() => void copy()}>Copy learning link</button>
+      <button type="button" disabled={pending || revoked}
+        onClick={() => void act({ action: 'replace', course: selection, linkId: link.linkId, expectedVersion: link.version })}>Replace course</button>
+      <button type="button" disabled={pending} onClick={() => void act({ action: 'report', linkId: link.linkId })}>Load report</button>
+      <button type="button" disabled={pending || revoked} onClick={() => void act({ action: 'revoke', linkId: link.linkId })}>Revoke link</button>
+    </>}
+    {attempts && <div aria-label="Test attempt report">
+      <p>{attempts.length} test launches</p>
+      <ul>{attempts.map((attempt, idx) => <li key={idx}>Revision {attempt.version}: {attempt.outcome
+        ? (attempt.outcome.completed ? 'Completed' : 'Ended') + ', ' + Math.round(attempt.outcome.score * 100) + '%'
+        : 'No recorded result'}</li>)}</ul>
+    </div>}
+    <p role="status">{state}</p>
+    {error && <p role="alert">{error}</p>}
+  </section>;
+}

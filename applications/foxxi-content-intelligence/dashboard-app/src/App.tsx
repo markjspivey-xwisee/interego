@@ -54,6 +54,7 @@ import { AgentCoursesCard } from './components/AgentCoursesCard.js';
 import { LearnPanel } from './components/LearnPanel.js';
 import { CompositionPlayer } from './components/CompositionPlayer.js';
 import { AuthorPanel } from './components/AuthorPanel.js';
+import { LearningLinksPilot } from './author/LearningLinksPilot.js';
 import { EfficacyPanel } from './components/EfficacyPanel.js';
 import { WorkPanel } from './components/WorkPanel.js';
 import { Header, Card } from './components/common.js';
@@ -412,7 +413,7 @@ function PlayPage({ session }: { session: FoxxiSession }) {
   return <div style={{ maxWidth: 900, margin: '24px auto', padding: 20 }}><CompositionPlayer session={session} /></div>;
 }
 function AuthorPage({ session }: { session: FoxxiSession }) {
-  return <div style={{ maxWidth: 980, margin: '24px auto', padding: 20 }}><AuthorPanel session={session} /></div>;
+  return <div style={{ maxWidth: 980, margin: '24px auto', padding: 20 }}><LearningLinksPilot identity={session} /><AuthorPanel session={session} /></div>;
 }
 function WorkPage({ session }: { session: FoxxiSession }) {
   return <div style={{ maxWidth: 900, margin: '24px auto', padding: 20 }}><WorkPanel session={session} /></div>;
