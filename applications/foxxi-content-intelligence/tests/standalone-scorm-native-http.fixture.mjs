@@ -44,6 +44,9 @@ globalThis.fetch = (input, options) => {
   if (to.protocol !== 'http:' || to.hostname !== '127.0.0.1') throw new Error('Fixture fetch escaped loopback');
   return rawFetch(input, { ...options, redirect: 'manual' });
 };
+const browserTls = process.env.FOXXI_LOCAL_BROWSER_FIXTURE === 'true' ?
+  await (await import('./standalone-scorm-browser-tls.fixture.mjs')).localBrowserTls(process.env.PORT) : null;
+if (browserTls) process.env.BRIDGE_DEPLOYMENT_URL = browserTls.origin;
 const [{ createFoxxiStandaloneScormEngine }, { StandaloneLearningLinks }, { standaloneLinkHandler }] = await Promise.all([
   import('../bridge/server.ts'), import('../src/standalone-learning-links.ts'),
   import('../src/standalone-learning-link-routes.ts'),
@@ -136,6 +139,20 @@ try {
     const path = new URL(href).pathname;
     const replay = await fetch(api + 'create', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(created.envelope) });
     assert.equal(replay.status, 401);
+    if (process.env.FOXXI_LOCAL_BROWSER_FIXTURE === 'true') {
+      if (process.env.RAILWAY_ENVIRONMENT_ID) throw new Error('Browser fixture is local only');
+      const { scormArtifactZip } = await import('../src/scorm-artifacts.ts');
+      const { default: AdmZip } = await import('adm-zip');
+      const pinned = JSON.parse(process.env.FOXXI_LINK_PILOT_CONFIG).artifacts;
+      for (const item of pinned) {
+        const pack = new AdmZip(scormArtifactZip(JSON.parse(item.json)));
+        assert.ok(pack.getEntry('imsmanifest.xml'));
+        assert.ok(pack.getEntries().some(entry => entry.entryName.endsWith('.html')));
+      }
+      const { browserLearner } = await import('./standalone-scorm-browser.fixture.mjs');
+      try { await browserLearner({ local, origin, href, linkId, call, routes: browserTls.routes, origins: browserTls.origins }); }
+      catch (error) { console.error(error); process.exit(1); }
+    } else {
     const started = await fetch(local + path + '/launch', { method: 'POST', headers: { Origin: origin } });
     assert.equal(started.status, 303);
     const play = local + started.headers.get('location');
@@ -152,14 +169,20 @@ try {
     const reports = await report.response.json();
     assert.equal(reports.attempts[0].version, 1);
     assert.equal(reports.attempts[0].outcome.score, 1);
+    }
     console.log('Mounted pilot: real verified signature, replay refusal and browser-form 100% native outcome passed.');
   } else {
     const off = await fetch('http://127.0.0.1:' + process.env.PORT + '/learning-link/' + link.linkId);
     assert.equal(off.status, 404);
+    if (process.env.FOXXI_LOCAL_BROWSER_OFF === 'true') {
+      const { browserDefaultOff } = await import('./standalone-scorm-browser.fixture.mjs');
+      try { await browserDefaultOff(off.url); } catch (error) { console.error(error); process.exit(1); }
+    }
   }
   console.log('Native Foxxi learning links: HTTP replacement, v1 SCORM completion and v2 launch passed.' + (mounted ? '' : ' Default-off bridge returned 404.'));
 } finally {
   server.close();
+  browserTls?.server.close();
 }
 clearTimeout(deadline);
 process.exit(0);

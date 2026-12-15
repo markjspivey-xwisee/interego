@@ -14,7 +14,10 @@ const { port } = probe.address();
 await new Promise(resolve => probe.close(resolve));
 const preflightOnly = process.argv.includes('--railway-off-check');
 const hosted = preflightOnly || process.argv.includes('--railway-loopback');
-const localSqlite = !preflightOnly && (hosted || process.argv.includes('--sqlite'));
+const localBrowser = process.argv.includes('--browser');
+const browserOff = process.argv.includes('--browser-off');
+if (hosted && (localBrowser || browserOff)) throw new Error('Browser fixture is local only');
+const localSqlite = !preflightOnly && (hosted || localBrowser || process.argv.includes('--sqlite'));
 const mounted = localSqlite || process.argv.includes('--pilot');
 const hostedMount = '/var/lib/foxxi-xcl';
 if (hosted) {
@@ -52,7 +55,7 @@ const publisher = 'did:ethr:' + new Wallet('0x' + '22'.repeat(32)).address;
 const artifacts = ['v1', 'v2'].map(v => {
   const hash = text => createHash('sha256').update(text).digest('hex');
   const json = JSON.stringify({ courseId: 'mounted-native-' + v, title: 'Synthetic course', masteryScore: 0.5, authoredBy: publisher,
-    scos: [{ id: 'intro', title: 'Intro', body: 'Synthetic', assessment: [{ question: 'What timer?', answerHash: hash('37 seconds') }] }] });
+    scos: [{ id: 'intro', title: 'Intro', body: localBrowser ? 'Synthetic ' + v : 'Synthetic', assessment: [{ question: 'What timer?', answerHash: hash(localBrowser && v === 'v2' ? '42 seconds' : '37 seconds') }] }] });
   return { selection: v, artifact: v, sha256: hash(json), json };
 });
 const child = spawn(process.execPath, ['--import', 'tsx',
@@ -60,6 +63,7 @@ const child = spawn(process.execPath, ['--import', 'tsx',
   stdio: hosted ? 'ignore' : 'inherit',
   env: {
     PATH: process.env.PATH, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+    ...(localBrowser ? { FOXXI_LOCAL_BROWSER_FIXTURE: 'true', FOXXI_BROWSER_CHANNEL: 'msedge', FOXXI_FIXTURE_OPENSSL: process.env.FOXXI_FIXTURE_OPENSSL } : browserOff ? { FOXXI_LOCAL_BROWSER_OFF: 'true', FOXXI_BROWSER_CHANNEL: 'msedge' } : {}),
     NODE_ENV: 'test', NODE_NO_WARNINGS: '1', PORT: String(port),
     FOXXI_LRS_BACKEND: 'memory', FOXXI_TENANT_POD_URL: 'http://127.0.0.1:9/container-smoke/',
     FOXXI_AUTHORITATIVE_SOURCE: 'did:web:container-smoke.test',

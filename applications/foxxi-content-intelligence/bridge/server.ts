@@ -13892,6 +13892,7 @@ function mountStandaloneLinkPilot(): void {
       const fields = content.questions.map((question, i) => '<p><label>' + esc((question as { question?: string }).question) +
         ' <input name="answer' + i + '" required></label></p>').join('');
       res.set('Content-Security-Policy', "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+      res.set('Referrer-Policy', 'same-origin');
       res.type('html').send('<!doctype html><html lang="en"><meta charset="utf-8"><title>Foxxi learning</title><main><h1>' +
         esc((content.sco as { title?: string }).title) + '</h1><pre>' + esc((content.sco as { body?: string }).body) +
         '</pre><form method="post">' + fields + '<button>Continue</button></form></main></html>');

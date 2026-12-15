@@ -56,7 +56,7 @@ export function standaloneLinkHandler(deps: StandaloneLinkRouteDeps) {
         // A preview, QR crawler, or browser prefetch must never reserve a registration.
         if (!launch && request.method === 'GET') {
           return new Response('<!doctype html><html lang="en"><meta charset="utf-8"><title>Foxxi Learning Link</title><main><h1>Foxxi Learning Link</h1><form method="post" action="/learning-link/' + id + '/launch"><button>Start learning</button></form></main></html>', {
-            headers: { ...headers, 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" },
+            headers: { ...headers, 'Referrer-Policy': 'same-origin', 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" },
           });
         }
         if (!launch || request.method !== 'POST') return missing();

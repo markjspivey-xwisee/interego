@@ -41,6 +41,7 @@ test('synthetic author creates, replaces and reports; learner preview is inert, 
   const url = new URL(first.href).pathname;
   const landing = await s.request(url);
   assert.equal(landing.status, 200);
+  assert.equal(landing.headers.get('referrer-policy'), 'same-origin');
   assert.match(await landing.text(), /Start learning/);
   assert.equal(s.starts.length, 0);
   assert.deepEqual(s.snapshot.attempts, {});
