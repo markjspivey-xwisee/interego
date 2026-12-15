@@ -24,6 +24,7 @@ import { StandaloneLearningLinks } from '../src/standalone-learning-links.js';
 
 import { approvedCoursePins } from '../src/approved-course-pins.js';
 import { PodLearningLinkStore } from '../src/pod-learning-link-store.js';
+import { SqliteLearningLinkStore } from '../src/sqlite-learning-link-store.js';
 import { standaloneLinkHandler } from '../src/standalone-learning-link-routes.js';
 import { pilotAuthorAuth } from '../src/standalone-learning-link-pilot-auth.js';
 import { gatewayTransport } from '../src/gateway-transport.js';
@@ -13810,20 +13811,17 @@ function mountStandaloneLinkPilot(): void {
   if (process.env.FOXXI_LINK_PILOT_ENABLED !== 'true') return;
   try {
     const config = JSON.parse(process.env.FOXXI_LINK_PILOT_CONFIG ?? '{}') as {
-      fictional?: boolean; tenant?: string; publisher?: string; privateStorage?: string; storageReceipt?: string;
+      fictional?: boolean; tenant?: string; publisher?: string; privateStorage?: string; storageDirectory?: string; storageReceipt?: string;
       artifacts?: Array<{ selection: string; artifact: string; sha256: string; json: string }>;
     };
     const storageToken = process.env.FOXXI_LINK_PILOT_STORAGE_BEARER;
     if (config.fictional !== true || !/^synthetic-[a-z0-9-]{3,80}$/.test(config.tenant ?? '') ||
         !/^did:(?:ethr|web):[^\s]{3,300}$/.test(config.publisher ?? '') || !config.storageReceipt?.trim() ||
-        !storageToken || !Array.isArray(config.artifacts) || config.artifacts.length < 1 || config.artifacts.length > 8) {
+        !Array.isArray(config.artifacts) || config.artifacts.length < 1 || config.artifacts.length > 8) {
       throw new Error('Missing exact fictional scope or private storage controls');
     }
     const scope = { tenant: config.tenant!, owner: config.publisher! };
-    const storeUrl = new URL(config.privateStorage ?? '');
-    if (storeUrl.protocol !== 'https:' || !storeUrl.pathname.endsWith('/' + scope.tenant + '/learning-links.json')) {
-      throw new Error('Private store is not the configured isolated tenant resource');
-    }
+
     const origin = new URL(bridgeBaseUrl).origin;
     if (!origin.startsWith('https:')) throw new Error('Pilot requires an HTTPS public origin');
     const configuredArtifacts = new Map(config.artifacts.map(entry => [entry.artifact, Buffer.from(entry.json, 'utf8')]));
@@ -13842,8 +13840,19 @@ function mountStandaloneLinkPilot(): void {
         return course;
       },
     });
-    const store = new PodLearningLinkStore(storeUrl.href, (target, options) =>
-      globalThis.fetch(target, { ...options, redirect: 'error', headers: { ...options.headers, Authorization: 'Bearer ' + storageToken } }));
+    const store = (() => {
+      if (config.storageDirectory) {
+        if (process.env.FOXXI_LINK_PILOT_ISOLATED_SERVICE !== 'true' || config.privateStorage || storageToken ||
+            !config.storageDirectory.replace(/\\/g, '/').endsWith('/' + scope.tenant)) throw new Error('Isolated synthetic store missing');
+        return new SqliteLearningLinkStore(config.storageDirectory);
+      }
+      const storeUrl = new URL(config.privateStorage ?? '');
+      if (!storageToken || storeUrl.protocol !== 'https:' || !storeUrl.pathname.endsWith('/' + scope.tenant + '/learning-links.json')) {
+        throw new Error('Private store is not the configured isolated tenant resource');
+      }
+      return new PodLearningLinkStore(storeUrl.href, (target, options) =>
+        globalThis.fetch(target, { ...options, redirect: 'error', headers: { ...options.headers, Authorization: 'Bearer ' + storageToken } }));
+    })();
     const links = new StandaloneLearningLinks(store, pins.mayPublish);
     const player = createFoxxiStandaloneScormEngine(links, pins.openPinned);
     const allowed = perAddressLimiter(30, 60_000, Date.now);

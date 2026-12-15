@@ -145,6 +145,9 @@ try {
     assert.equal((await replaced.response.json()).href, href);
     const answer = await fetch(play, { method: 'POST', headers: { Origin: origin, 'content-type': 'application/x-www-form-urlencoded' }, body: 'answer0=37+seconds' });
     assert.match(await answer.text(), /Score: 100%/);
+    const outsider = await fetch(api + 'report', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ linkId }) });
+    assert.equal(outsider.status, 401);
+    assert.equal((await fetch(local + '/standalone-learning-links.sqlite')).status, 404);
     const report = await call('report', { linkId });
     const reports = await report.response.json();
     assert.equal(reports.attempts[0].version, 1);

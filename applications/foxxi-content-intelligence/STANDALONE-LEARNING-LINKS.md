@@ -29,3 +29,11 @@ Before a one-tenant canary, verify the exact private tenant pod resource and a s
 - Publisher requests reuse the bridge's signed envelope and must sign `operation: "POST /agent/learning-links/<action>"`, a fresh nonce and timestamp, and the action's arguments. Outer unsigned values are ignored. Nonces are consumed by the private CAS store within the timestamp window.
 - Pilot play is a single-instance, one-hour disposable capability; it is not cross-restart/cross-device playback. Browser forms and JSON work without a learner account, and do not collect identifying information.
 - Run `node tools/smoke-foxxi-learning-links.mjs --pilot` for the actual mounted bridge with a fake private HTTPS CAS service isolated inside the loopback process. This cannot prove real pod permissions, authorize publication or substitute for production verification.
+
+### Dedicated SQLite canary option
+
+The shared Interego CSS gate does not mark learning-link resources private. Its owner bearer is pod-wide and native CAS uses a different request/receipt protocol. Do not use it or the public catalog pod for this ledger. The production Foxxi bridge has no attached volume, and no dedicated role on the project’s existing PostgreSQL service was verified.
+
+An isolated single-replica bridge can instead use `storageDirectory` ending in the exact configured fictional tenant, plus `FOXXI_LINK_PILOT_ISOLATED_SERVICE=true`. Supply neither `privateStorage` nor a bearer. The operator must verify a private persistent mount, owner-exclusive directory (0700 on Linux), and a receipt for durable isolation before enabling. SQLite keeps the nonce and attempt ledger in the process-only volume, without a network storage listener. It uses full synchronous commits, serializable write transactions and an 8 MiB snapshot cap. Do not use ephemeral container disk, a shared Windows folder, a symlink, or multiple replicas. Actual in-progress player state remains transient.
+
+Test: `node tools/smoke-foxxi-learning-links.mjs --sqlite`. No infrastructure is provisioned by this fixture. A Railway volume may add storage charges and deployment interruption; creating a short-lived isolated canary needs explicit scope and cost verification. Do not attach a volume or change replicas on the existing production bridge to run this test.
