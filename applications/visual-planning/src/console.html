@@ -1,0 +1,633 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light">
+<title>Interego · Visual planning</title>
+<style>
+:root{--paper:#f4f5ef;--white:#fff;--ink:#132e2f;--muted:#506568;--rule:#d6ded6;--pine:#075a51;--wash:#e8f2eb;--lime:#c1f58e;--slate:#122e30;--mono:"SFMono-Regular",Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.46 system-ui,-apple-system,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+h1,h2,h3,p,figure,ol,ul,dl,dd,dt{margin:0}
+button,select,input,textarea{font:inherit;color:inherit}
+button,select,summary,input[type=range]{cursor:pointer}
+button,input,select,textarea{border-radius:9px;background:#fff;border:1px solid #becac1;min-width:0}
+button,select,input{min-height:38px}
+button{display:inline-flex;align-items:center;justify-content:center;gap:7px;font-weight:650;font-size:13px;padding:7px 12px;line-height:1.3}
+button:hover:not(:disabled){background:#eef5ed;border-color:#7f9d93}
+button:disabled{opacity:.45;cursor:default}
+summary{font-size:13px;font-weight:650}
+button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #2288da;outline-offset:3px}
+[hidden]{display:none!important}
+textarea,select,input:not([type=range]){width:100%;padding:8px 10px}
+textarea{resize:vertical;line-height:1.45;display:block;min-height:82px;background:#fafbf8}
+select{padding-right:25px;text-overflow:ellipsis}
+svg{display:block;flex-shrink:0}
+code,.num{font:500 12px/1.4 var(--mono);overflow-wrap:anywhere}
+.kicker{font:600 11px/1.3 var(--mono);letter-spacing:.105em;text-transform:uppercase;color:var(--muted)}
+.row,.bar,.brand,.actions,.tag,.runhead,.heading,.foot,.key,.scrub,.historyTitle,.meta,.figures{display:flex;align-items:center}
+.row,.brand,.actions,.meta{gap:9px}
+.bar,.heading,.runhead,.foot,.historyTitle{justify-content:space-between;gap:12px}
+.wrap{width:min(1280px,100%);padding:0 30px;margin:auto}
+header{background:#fff;border-bottom:1px solid var(--rule)}
+.bar{min-height:68px}
+.brand{font-size:19px;font-weight:680;letter-spacing:-.05em}
+.brand span{font-size:12.5px;color:var(--muted);font-weight:600;letter-spacing:0;padding-left:12px;margin-left:4px;border-left:1px solid var(--rule)}
+.tag{gap:6px;font-size:12px;font-weight:640;background:var(--wash);color:#0a5b44;line-height:1.3;padding:6px 10px;border-radius:18px;width:fit-content}
+.tag::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;flex-shrink:0}
+.tag.dim{background:#edf0ee;color:#516767}
+.tag.warn{background:#fff0cd;color:#854904}
+.textButton{background:none;border:0;color:var(--pine);padding:5px}
+.icon{padding:5px;min-width:36px}
+.title{display:flex;align-items:center;justify-content:space-between;gap:20px;margin:24px 0 20px}
+h1{font:400 clamp(30px,3.5vw,46px)/1.12 Georgia,serif;letter-spacing:-.05em}
+h2{font-size:17px;line-height:1.25;letter-spacing:-.025em;font-weight:650}
+h3{font-size:14px;font-weight:650}
+.muted,.hint{color:var(--muted)}
+.hint{font-size:12.5px;line-height:1.5}
+.title p{max-width:46ch;text-align:right;font-size:13px}
+.app{display:grid;grid-template-columns:304px minmax(0,1fr);gap:22px;align-items:start}
+.left,.content,.secondary,.stack,.panel{display:grid;min-width:0;align-content:start;gap:16px}
+.panel,.viewer{background:white;border:1px solid var(--rule);border-radius:17px;box-shadow:0 2px 5px #1d443006}
+.panel{padding:19px}
+.tight{gap:10px}
+.field{display:grid;gap:6px;min-width:0}
+.field>span{font-size:12px;font-weight:650}
+.formFields{display:grid;grid-template-columns:1.1fr 1fr;gap:10px;min-width:0}
+.formFields .wide{grid-column:1/-1}
+.primary{background:var(--pine);border-color:var(--pine);color:white;min-height:44px;padding:10px 16px;font-size:14px}
+.primary:hover:not(:disabled){background:#0d473f;border-color:#0d473f}
+.advanced{padding:11px 0;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule)}
+.advanced[open] summary{margin-bottom:10px}
+.exampleSelect{display:flex;gap:6px}
+.exampleSelect select{flex:1;width:auto}
+.exampleSelect button{white-space:nowrap;color:var(--pine);border-color:#9db6ac}
+.badge{font:600 11px/1.25 var(--mono);background:#eef2ec;color:#4d6565;letter-spacing:.03em;padding:5px 7px;border-radius:6px}
+.history{list-style:none;padding:0;overflow:auto;max-height:320px;scrollbar-width:thin}
+.history li+li{border-top:1px solid #e6ebe6}
+.history button{text-align:left;width:100%;border:1px solid transparent;display:grid;gap:4px;justify-content:stretch;padding:10px 9px}
+.history button[aria-current=true]{background:#edf6ea;border-color:#b5d2be}
+.history time,.history span{color:var(--muted);font:500 11.5px/1.4 var(--mono)}
+.history strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;font-weight:600}
+.historyTitle{margin-bottom:1px}
+.stack p,.panel p,.viewer p{overflow-wrap:anywhere}
+.memory dl{display:grid;grid-template-columns:auto 1fr;gap:8px 12px;font-size:12px}
+.memory dd{text-align:right;font-weight:640;overflow-wrap:anywhere}
+.memory dt{color:var(--muted)}
+.memory code{display:block;color:var(--muted);margin-top:8px}
+.viewer{overflow:hidden}
+.runhead{align-items:flex-start;padding:19px 22px 16px}
+.runhead h2{font-size:21px;margin-top:5px;overflow-wrap:anywhere}
+.runhead .tag{flex-shrink:0}
+.runhead p{max-width:80ch}
+.stage{position:relative;background:var(--slate);color:#fff;padding:16px 22px 15px}
+.figures{gap:clamp(10px,1.2vw,18px);justify-content:center;align-items:flex-end}
+.figures figure{width:min(25%,182px);min-width:0}
+.figures .active{width:min(36%,237px)}
+.figures.track figure{width:min(48%,390px)}
+figcaption{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px;font-size:12px;font-weight:600;margin:0 0 7px;color:#c9d9d9}
+.active figcaption{color:var(--lime)}
+.plate{aspect-ratio:1;position:relative;background:#071b1e;border:1px solid #92a9a94d;border-radius:8px;overflow:hidden}
+.active .plate{border-color:var(--lime)}
+.plate img{display:block;width:100%;height:100%;object-fit:contain;image-rendering:pixelated}
+.track .plate{aspect-ratio:4/3}
+.track .plate img{image-rendering:auto}
+#marks{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.key{min-height:20px;justify-content:center;flex-wrap:wrap;gap:5px 16px;color:#d6e7e1;font-size:11.5px;margin:12px auto}
+.key span{display:flex;align-items:center;gap:6px}
+.key i{width:10px;height:10px;border-radius:50%;border:2px solid currentColor}
+.key .solid{background:currentColor}
+.scrub{gap:10px;border-top:1px solid #355356;padding-top:10px}
+.scrub button{color:#f8fbfa;background:transparent;border-color:#5c7474;padding:4px 8px;min-height:33px}
+.scrub button:hover:not(:disabled){background:#345154}
+.scrub #play{background:var(--lime);color:#173e33;border-color:var(--lime);min-width:86px}
+.scrub input{margin:0;padding:0;flex:1;min-width:40px;border:0;accent-color:var(--lime);background:transparent}
+.time{white-space:nowrap;font:500 12px var(--mono);min-width:48px;text-align:right}
+.stepHead{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;color:#c0d3d0;font-size:12px;margin-top:7px}
+.stepHead b{font-weight:600;color:#fff}
+.stepHead button{color:var(--lime);min-height:25px;padding:2px 0;font-size:12px;background:none;border:0}
+.stepHead button:hover:not(:disabled){background:none;text-decoration:underline}
+.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:16px 8px}
+.metrics div{padding:0 16px;min-width:0;display:grid;align-content:start;gap:3px}
+.metrics div+div{border-left:1px solid var(--rule)}
+.metrics dt{font-size:12px;color:var(--muted);font-weight:540}
+.metrics dd{font-size:clamp(20px,2vw,26px);font-weight:620;line-height:1.25;letter-spacing:-.035em;overflow-wrap:anywhere}
+.metrics dd small{font-size:12px;color:var(--muted);margin-left:5px;font-weight:500;letter-spacing:0}
+.resultGrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start;gap:16px}
+.readout{display:grid;gap:7px}
+.statline{display:flex;justify-content:space-between;gap:8px;font-size:13px}
+.statline span{color:var(--muted)}
+.statline strong{font-weight:650;text-align:right}
+.explanation{padding-left:12px;border-left:3px solid #aecd9b;color:#304e4a}
+.warning{border-color:#ecbc66}
+.outcome p{font-size:13px}
+.outcome .rule{margin:0}
+.feedback{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.feedback .hint{margin-right:auto}
+.feedback button{min-height:32px;font-size:12px;padding:6px 9px}
+.feedback button[aria-pressed=true]{background:var(--pine);color:white;border-color:var(--pine)}
+.decision{min-width:0;overflow:hidden}
+.decisionTable{border-collapse:collapse;width:100%;font-size:12.5px}
+.decisionTable th{font-size:11.5px;color:var(--muted);font-weight:600;text-align:left;white-space:nowrap;padding:0 4px 7px}
+.decisionTable td{padding:7px 4px;border-top:1px solid #e6ebe5;font-variant-numeric:tabular-nums}
+.decisionTable th:last-child,.decisionTable td:last-child{text-align:right}
+.decisionTable tr.pick{color:var(--pine);font-weight:650;background:#edf7ee}
+.decisionTable td:first-child{white-space:nowrap}
+.plan{font:500 12px var(--mono);overflow-wrap:anywhere}
+.dashes{border-radius:3px;height:6px;background:#ecf0ef;position:relative;min-width:35px}
+.dashes i{position:absolute;inset:0 auto 0 0;background:#95aaa5;border-radius:3px}
+.pick .dashes i{background:var(--pine)}
+.rule{height:1px;background:var(--rule)}
+.notice{border:1px solid #dcb373;padding:12px 16px;border-radius:11px;background:#fff4d8;margin-bottom:16px;color:#653f0a;overflow-wrap:anywhere}
+.notice.ok{color:#185143;background:#e5f3e8;border-color:#b1d5bc}
+.foot{border-top:1px solid var(--rule);margin:22px 0 0;padding:14px 0 25px;flex-wrap:wrap}
+.empty{padding:48px 22px;text-align:center}
+.empty p{max-width:45ch;margin:auto}
+.goalCopy{font-size:13px;margin-top:6px;color:var(--muted)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+@media(min-width:1000px) and (max-height:830px){.title{margin:16px 0}.bar{min-height:59px}.title h1{font-size:34px}.figures figure{width:155px}.figures .active{width:201px}.runhead{padding:15px 20px 13px}.stage{padding:13px 19px}.panel{padding:16px;gap:12px}.metrics{padding:12px 5px}.key{margin:9px auto}}
+@media(max-width:1100px){.wrap{padding:0 20px}.app{grid-template-columns:284px minmax(0,1fr);gap:15px}.panel{padding:16px}.resultGrid{grid-template-columns:1fr}.stage{padding:15px 17px}.metrics div{padding:0 12px}.figures .active{width:min(39%,225px)}.figures figure{width:min(28%,175px)}}
+@media(max-width:850px){.wrap{max-width:760px}.app{display:flex;flex-direction:column}.left{display:contents}.controls,.content,.secondary{width:100%}.controls{order:1}.content{order:2}.secondary{order:3;grid-template-columns:1fr 1fr}.controls{display:grid;grid-template-columns:1fr 1fr;gap:15px}.controls .single{grid-column:1/-1}.title{margin:18px 0}.title p{max-width:33ch}.figures figure{width:28%}.figures .active{width:38%}.bar{min-height:60px}.formFields{grid-template-columns:repeat(3,minmax(0,1fr))}.formFields .wide{grid-column:auto}}
+@media(max-width:640px){.wrap{padding:0 12px}.brand span,.title p{display:none}.bar{gap:5px}.brand{font-size:17px;gap:6px}.actions{gap:5px}.actions button{font-size:12px}.tag{font-size:11px;padding:6px 8px}.controls,.secondary{display:grid;grid-template-columns:1fr}.controls,.content,.secondary,.app,.resultGrid{gap:12px}.controls{grid-template-columns:1fr}.title{margin:15px 0}.title h1{font-size:30px}.panel,.viewer{border-radius:13px}.panel{padding:14px;gap:12px}.stage{padding:12px}.runhead{padding:14px;gap:7px}.runhead h2{font-size:18px}.runhead .tag{max-width:110px}.metrics{padding:12px 4px}.metrics div{padding:0 8px}.metrics dd{font-size:19px}.metrics dd small{font-size:11px;display:block;margin:2px 0 0}.metrics dt{font-size:11px}.figures{gap:8px}.figures figure{width:25%}.figures .active{width:46%}.figures.track figure{width:49%}figcaption{font-size:11px}.scrub{gap:6px}.scrub #play{min-width:66px;padding:4px 6px}.scrub .icon{min-width:29px;padding:3px}.stepHead{gap:4px}.exampleSelect select{font-size:14px}.key{margin:9px auto}.stepHead b{font-size:11.5px}.formFields{grid-template-columns:1fr 1fr}.formFields .wide{grid-column:1/-1}textarea,select,input[type=number]{font-size:16px}.foot{font-size:12px}.time{min-width:41px;font-size:11px}.meta{flex-wrap:wrap}}
+@media(max-width:380px){.brand{font-size:15px}.brand svg{width:24px}.bar .tag{max-width:117px}.metrics dd{font-size:17px}.scrub #play svg{display:none}.scrub #play{min-width:49px}.scrub input{min-width:30px}}
+</style>
+</head>
+<body>
+<header>
+ <div class="wrap bar">
+  <div class="brand">
+   <svg width="31" height="31" viewBox="0 0 32 32" aria-hidden="true">
+    <rect width="32" height="32" rx="9" fill="#0a423c"/>
+    <path d="M7 19 16 25 25 19M7 14 16 20 25 14M7 10 16 4 25 10 16 16Z" fill="none" stroke="#c1f58e" stroke-width="1.8" stroke-linejoin="round"/>
+   </svg>
+   Interego <span>JEPA</span>
+  </div>
+  <div class="actions">
+    <span class="tag dim" id="connection">Checking</span>
+    <button type="button" class="textButton" id="recentJump">History</button>
+    <button type="button" id="refresh" class="icon" aria-label="Refresh history and memory" title="Refresh history and memory"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 10a7 7 0 1 1-2-5M15 1v5h-5"/></svg></button>
+  </div>
+ </div>
+</header>
+<main class="wrap">
+ <div class="title"><h1>Visual planning</h1><p id="modeCaption" class="muted"></p></div>
+ <div class="notice" id="notice" role="status" aria-live="polite" hidden></div>
+ <div class="app">
+  <div class="left">
+   <div class="stack controls">
+    <section class="panel tight" id="examplesCard">
+      <div class="heading"><h2>Examples</h2><span class="badge" id="sampleCount"></span></div>
+      <div class="exampleSelect"><label class="sr" for="examples">Recorded example</label><select id="examples"></select><button id="openExample" type="button">Replay</button></div>
+      <p class="hint" id="caseHint"></p>
+      <details id="offlineHelp" hidden><summary>How to run a new goal</summary><p class="hint">This file plays recorded runs. From the application folder, start <code>python src/main.py serve</code> and open the local address it prints.</p></details>
+    </section>
+    <form id="runner" class="panel">
+     <div class="heading"><h2>New run</h2><span class="badge" id="language"></span></div>
+     <label class="field"><span>What should the system do?</span><textarea id="goal" maxlength="400" rows="3" required placeholder="Plan a route to the target"></textarea></label>
+     <p class="hint" id="languageHint"></p>
+     <label class="field"><span>Task</span><select id="kind"><option value="auto">Choose from goal</option><option value="plan">Plan moves</option><option value="track">Track a moving target</option></select></label>
+     <label class="field" id="sceneRow"><span>Scene</span><select id="variant"></select></label>
+     <details class="advanced" id="advanced">
+      <summary>Run settings</summary>
+      <div class="formFields">
+       <label class="field wide"><span>Scene seed</span><input id="seed" type="number" value="17" min="0" max="2147483647" step="1" required></label>
+       <label class="field"><span>Lookahead</span><input id="horizon" type="number" min="1" max="6" step="1" value="6" required></label>
+       <label class="field" id="probeRow"><span>Extra probes</span><input id="probes" type="number" min="0" max="4" step="1" value="4" required></label>
+       <p class="hint wide" id="settingsHint">Look ahead 1–6 moves. Allow up to four extra moves to test which object responds.</p>
+      </div>
+     </details>
+     <button class="primary" type="submit" id="run"><span id="runText">Run loop</span><svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round"><path d="M3 10h13m-5-5 5 5-5 5"/></svg></button>
+    </form>
+   </div>
+   <div class="secondary">
+    <section class="panel tight memory">
+      <div class="heading"><h2>Memory</h2><span class="badge" id="revision"></span></div>
+      <p class="hint" id="memoryHint"></p>
+      <dl><dt>Checkpoint</dt><dd id="readback"></dd><dt>Pod encryption</dt><dd id="encryption"></dd><dt id="pendingLabel">Queued events</dt><dd id="pending"></dd></dl>
+      <details id="reference"><summary>Graph reference</summary><code id="graph"></code></details>
+    </section>
+    <section class="panel tight" id="historyPanel" tabindex="-1">
+     <div class="historyTitle"><h2>Recent runs</h2><span class="badge" id="historyCount"></span></div>
+     <p class="hint" id="noneYet">Completed runs appear here.</p>
+     <ul id="history" class="history"></ul>
+    </section>
+   </div>
+  </div>
+  <div class="content" id="content" tabindex="-1">
+   <section class="panel empty" id="blank"><h2>Choose an example to begin</h2><p class="muted">Watch how the model picks a move or asks for more observations when the evidence is unclear.</p></section>
+   <section class="viewer" id="viewer" aria-label="Run playback" hidden>
+    <div class="runhead">
+     <div><div class="kicker" id="runMeta"></div><h2 id="runTitle"></h2><p class="goalCopy" id="runGoal"></p></div>
+     <span class="tag" id="runStatus"></span>
+    </div>
+    <div class="stage" id="stage">
+     <div class="figures" id="figures">
+      <figure id="firstPane"><figcaption id="firstLabel">Start</figcaption><div class="plate"><img id="first" alt="Starting observation"></div></figure>
+      <figure class="active"><figcaption><span id="currentCaption">Observation</span><span class="num" id="currentIndex"></span></figcaption><div class="plate"><img id="current" alt="Current replay frame"><svg id="marks" viewBox="0 0 400 400" aria-hidden="true"></svg></div></figure>
+      <figure id="targetPane"><figcaption>Goal</figcaption><div class="plate"><img id="target" alt="Goal frame"></div></figure>
+     </div>
+     <div class="key" id="key"></div>
+     <div class="scrub">
+      <button id="play" type="button">Replay</button>
+      <button id="prev" class="icon" type="button" aria-label="Previous frame"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 18 18" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round"><path d="M5 3v12m9-11L8 9l6 5"/></svg></button>
+      <input type="range" min="0" step="1" id="scrubber" value="0" aria-label="Replay frame">
+      <button id="next" class="icon" type="button" aria-label="Next frame"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 18 18" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round"><path d="M13 3v12M4 4l6 5-6 5"/></svg></button>
+      <output class="time" id="time" for="scrubber"></output>
+     </div>
+     <div class="stepHead"><b id="stepName"></b><button type="button" id="jumpDecision">First decision</button></div>
+    </div>
+    <p class="hint" id="noPictures" style="padding:0 20px 14px" hidden>Only the run summary was retained.</p>
+    <dl class="metrics" id="metrics"></dl>
+   </section>
+   <div class="resultGrid" id="panels" hidden>
+    <section class="panel outcome">
+     <div class="heading"><h2>Outcome</h2><span class="badge" id="runSource"></span></div>
+     <p id="summary"></p>
+     <p class="explanation" id="reason"></p>
+     <div class="readout" id="comparison"></div>
+     <div class="rule"></div>
+     <div class="readout" id="runMemory"></div>
+     <div class="feedback" id="feedback">
+      <span class="hint" id="feedbackHint">Was this useful?</span>
+      <button type="button" id="useful">Useful</button><button type="button" id="incorrect">Incorrect</button>
+     </div>
+     <div class="hint" id="feedbackEffect"></div>
+     <button id="reuse" type="button">Use these settings</button>
+    </section>
+    <section class="panel decision" id="decisionPanel">
+     <div class="heading"><h2 id="decisionTitle">Decision</h2><span class="badge" id="decisionAt"></span></div>
+     <p id="decisionText" class="hint"></p>
+     <div class="readout" id="details"></div>
+     <table class="decisionTable" id="candidates">
+      <thead><tr><th scope="col">Move</th><th scope="col" id="planLabel">Plan</th><th scope="col" id="scoreLabel">Score</th></tr></thead>
+      <tbody id="options"></tbody>
+     </table>
+     <p id="candidateHint" class="hint"></p>
+    </section>
+   </div>
+  </div>
+ </div>
+ <div class="foot hint"><span>Interego · Visual planning</span><span>Simulated moves and camera tracking only. No physical device is controlled.</span></div>
+</main>
+<script>
+(() => {
+'use strict';
+const BOOT=__BOOT__;
+const $=id=>document.getElementById(id);
+const txt=(id,v)=>{$(id).textContent=String(v??'')};
+const show=(id,b)=>{$(id).hidden=!b};
+const elem=(tag,v,cls)=>{const e=document.createElement(tag);if(v!=null)e.textContent=String(v);if(cls)e.className=cls;return e};
+const setTag=(id,v,type='')=>{txt(id,v);$(id).className='tag '+type};
+const list=x=>Array.isArray(x)?x:[];
+const finite=n=>typeof n==='number'&&Number.isFinite(n);
+const fmt=(n,d=2)=>finite(n)?n.toFixed(d):'—';
+const pct=n=>finite(n)?Math.round(n*100)+'%':'—';
+const kind=r=>r?.kind==='track'?'track':'plan';
+const isTracking=()=>kind(current)==='track';
+const isPaused=()=>current?.status==='abstained';
+const label=n=>['+A','+B','−A','−B'][n]??(typeof n==='string'?n:'—');
+const titleCase=v=>v?String(v).charAt(0).toUpperCase()+String(v).slice(1):'—';
+const imageOK=s=>typeof s==='string'&&/^data:image\/(?:png|jpe?g|webp);base64,[A-Za-z0-9+\/=]+$/i.test(s);
+const putImage=(id,s)=>{if(imageOK(s))$(id).src=s;else $(id).removeAttribute('src')};
+const briefTime=t=>{const d=new Date(t);return !t||Number.isNaN(d.getTime())?'':d.toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})};
+const labels={
+ base:['Disks','Learn which object follows the commands, then move it toward the goal.'],
+ shape:['Diamonds','The same motion rules apply to an unfamiliar shape.'],
+ clutter:['Clutter','Look for a route around a denser group of obstacles.'],
+ twin:['Independent twin','Two similar objects follow different commands. Only one responds to the planner.'],
+ ambiguous:['Ambiguous pair','The objects initially move together. Extra observations may distinguish them.'],
+ mirror:['Mirrored pair','Both objects copy every command. Watch when the system chooses to stop.'],
+ track:['Visual tracking','Follow a moving target with a simulated camera and a supplied starting box.']
+};
+const caseKey=r=>kind(r)==='track'?'track':r?.variant;
+const caseName=r=>labels[caseKey(r)]?.[0]||'Visual run';
+const offline=BOOT.offline===true||location.protocol==='file:'||!BOOT.token;
+let data=BOOT,current=null,sample=false,index=0,clock=null,busy=false;
+const runs=()=>list(data.history);
+const samples=()=>list(data.examples);
+const maxFrame=()=>Math.max(0,list(current?.frames).length-1);
+const status=()=>data.status||{};
+const saved=r=>r&&r.id!=null?runs().find(v=>v.id===r.id):null;
+const selectedStep=()=>list(current?.steps).find(v=>v.frame===index);
+function announce(message,bad=false){
+  txt('notice',message);$('notice').className=bad?'notice':'notice ok';show('notice',!!message);
+}
+function line(row,name,value){
+  if(value==null||value==='—'||value==='')return;
+  const d=elem('div',null,'statline');
+  d.append(elem('span',name),elem('strong',value));$(row).append(d);
+}
+function metric(name,value,units=''){
+  const d=elem('div'),dd=elem('dd',value);
+  if(units&&value!=='—')dd.append(elem('small',units));
+  d.append(elem('dt',name),dd);$('metrics').append(d);
+}
+function lock(value){
+  busy=value;
+  for(const id of ['run','refresh','useful','incorrect','openExample','reuse'])$(id).disabled=value;
+  for(const b of $('history').querySelectorAll('button'))b.disabled=value;
+  $('runner').setAttribute('aria-busy',String(value));txt('runText',value?'Working…':'Run loop');
+}
+function statusPanel(){
+  const s=status(),remote=s.mode==='connected',host=s.mode==='host';
+  const checked=(s.checkpoint_verified??s.verified)===true;
+  if(offline)setTag('connection','Replay only','dim');
+  else if(remote&&checked&&s.pending>0)setTag('connection','Sync pending','warn');
+  else if(remote&&checked)setTag('connection','Interego verified');
+  else if(remote)setTag('connection','Unverified','warn');
+  else if(host)setTag('connection','Host sync','dim');
+  else setTag('connection','Local memory','dim');
+  txt('modeCaption',offline?'Explore recorded decisions. Start the local app to run your own goal.':'Set a goal, inspect the alternatives and review what the system remembered.');
+  show('refresh',!offline);show('runner',!offline);show('offlineHelp',offline);
+  const language=s.language||'Local commands';
+  txt('language',language);
+  const local=/local commands/i.test(language);
+  txt('languageHint',local?'This form recognizes commands such as “Plan a route” or “Track a moving object.” For LLM reasoning, use a connected ChatGPT or Codex session.':
+      /host/i.test(language)?'ChatGPT or Codex handles open-ended reasoning in the connected MCP session. Here you can run the planner or tracker.':
+      'Describe a planning or tracking goal. The language model maps it to the available simulator tasks.');
+  txt('revision',finite(s.revision)?'Revision '+s.revision:'—');
+  txt('memoryHint',offline?'This is a snapshot. Playback does not change any saved records.':
+    host?'New local runs wait for ChatGPT or Codex to sync them with Interego.':
+    remote?'Interego stores a private checkpoint. Check each run below for its own verification status.':
+    'This session uses local records. Interego synchronization is not confirmed.');
+  txt('readback',checked?(offline?'Verified at export':'Verified'):'Unverified');
+  txt('encryption',s.encrypted===true?'Confirmed':s.encrypted===false&&remote?'Unconfirmed':'No confirmation');
+  txt('pending',s.pending);show('pending',finite(s.pending));show('pendingLabel',finite(s.pending));
+  txt('graph',s.graph);show('reference',!!s.graph);
+  show('examplesCard',!!samples().length||offline);
+  $('examplesCard').classList.toggle('single',offline);
+  const prior=$('examples').value;
+  $('examples').replaceChildren();
+  samples().forEach((r,i)=>$('examples').add(new Option(caseName(r),String(i))));
+  if(prior&&Number(prior)<samples().length)$('examples').value=prior;
+  show('openExample',!!samples().length);show('examples',!!samples().length);
+  txt('sampleCount',samples().length+' recorded');sampleHint();
+}
+function sampleHint(){
+  const r=samples()[Number($('examples').value)];
+  txt('caseHint',r?labels[caseKey(r)]?.[1]||r.goal:'No recorded examples are available.');
+}
+function history(){
+  $('history').replaceChildren();
+  txt('historyCount',runs().length);show('noneYet',!runs().length);
+  show('recentJump',!!runs().length);
+  runs().forEach(r=>{
+    const li=elem('li'),b=elem('button');b.type='button';
+    b.setAttribute('aria-current',String(!sample&&current?.id===r.id));
+    b.append(elem('strong',r.goal||caseName(r)),elem('span',[caseName(r),briefTime(r.time)].filter(Boolean).join(' · ')));
+    b.onclick=()=>{if(!busy){choose(r,false);focusResult()}};
+    li.append(b);$('history').append(li);
+  });
+}
+function formMode(){
+  const track=$('kind').value==='track';
+  show('sceneRow',!track);show('probeRow',!track);
+  txt('settingsHint',track?'Use the seed to repeat a scene. Lookahead sets the planning horizon.':'Look ahead 1–6 moves. Allow up to four extra moves to test which object responds.');
+}
+function configure(r){
+  if(!r)return;
+  $('kind').value=kind(r);
+  $('variant').value=labels[r.variant]&&r.variant!=='track'?r.variant:'base';
+  $('seed').value=String(r.seed??17);$('horizon').value=String(r.horizon??(kind(r)==='track'?3:6));
+  $('probes').value=String(r.probe_budget??4);
+  $('goal').value=r.goal||(kind(r)==='track'?'Track the moving object':'Plan a route to the target');
+  formMode();
+}
+function focusResult(){
+  $('content').focus({preventScroll:true});
+  if(window.innerWidth<850||$('content').getBoundingClientRect().top<0)$('content').scrollIntoView({block:'start'});
+}
+function outcome(){
+  const m=current.metrics||{},tracking=isTracking(),blocked=isPaused();
+  $('metrics').replaceChildren();$('comparison').replaceChildren();$('runMemory').replaceChildren();
+  txt('runTitle',caseName(current));
+  txt('runGoal',current.goal||'');show('runGoal',!!current.goal);
+  txt('runMeta',[sample?'Recorded example':'Saved run',tracking?'Tracking':'Planning',
+    current.seed!=null?'Seed '+current.seed:''].filter(Boolean).join(' · '));
+  setTag('runStatus',blocked?'Abstained':current.status==='completed'?'Completed':titleCase(current.status),blocked?'warn':'');
+  if(tracking){
+    metric('Frames',m.frames??list(current.frames).length);
+    metric('Est. centered',pct(m.estimated_centered_fraction));
+    metric('Uncertain',m.uncertain_frames??'—','frames');
+    line('comparison','Demo centered',pct(m.demo_centered_fraction));
+    line('comparison','Fixed demo camera',pct(m.demo_fixed_centered_fraction));
+    if(finite(m.demo_mean_error_px))line('comparison','Demo tracking error',fmt(m.demo_mean_error_px)+' px');
+    line('comparison','Confident frames',pct(m.confident_fraction));
+    line('comparison','Mean estimated error',fmt(m.mean_estimated_error,3));
+    line('comparison','Tracking policy',titleCase(m.policy));
+    line('comparison','Plans per decision',m.plans_per_decision);
+    const protectedScore=current.retention;
+    if(protectedScore&&finite(protectedScore.max_score_error)){
+      line('comparison','Template dimensions',protectedScore.input_width+' → '+protectedScore.retained_width);
+      line('comparison','Max score error',protectedScore.max_score_error.toExponential(1));
+    }
+  }else{
+    if(blocked&&!finite(m.final_distance)){
+      metric('Extra probes',m.probes??0);metric('Planned moves',m.actions??0);metric('Confidence',fmt(m.confidence));
+    }else{
+      metric('Before plan',fmt(m.initial_distance),'units');metric('After plan',fmt(m.final_distance),'units');
+      metric('Best achievable',fmt(m.optimal_distance),'units');
+    }
+    line('comparison','Moves taken',m.actions);line('comparison','Extra probes',m.probes);
+    line('comparison','Without replanning',finite(m.baseline_distance)?fmt(m.baseline_distance)+' units':null);
+    line('comparison','Without interactions',finite(m.blind_distance)?fmt(m.blind_distance)+' units':null);
+    line('comparison','Gap to optimum',finite(m.excess)?fmt(m.excess,3)+' units':null);
+    line('comparison','Risk penalty',fmt(m.risk_penalty,3));
+  }
+  txt('runSource',current.language||caseName(current));
+  txt('summary',current.summary||current.reason||'No summary was recorded.');
+  const extra=current.reason&&!String(current.summary||'').includes(current.reason)?current.reason:'';
+  const hint=tracking?(finite(m.demo_centered_fraction)?'The demo uses known target positions to check the estimate after tracking.':'The tracker estimates centering from its detections. No ground-truth location is supplied.'):
+    blocked?'The system withheld a decision when the evidence was insufficient.':
+    'Smaller distances are better. The simulator evaluates the best possible finish after the plan.';
+  txt('reason',[extra,hint].filter(Boolean).join(' '));$('reason').classList.toggle('warning',blocked);
+  line('runMemory','Used earlier memory',current.memory_used===true?'Yes':current.memory_used===false?'No':'Unknown');
+  line('runMemory','Run readback',current.verified===true?(offline?'Verified at export':'Verified'):
+    sample?'Example only':status().mode==='host'?'Awaiting sync':'Unverified');
+  if(current.time)line('runMemory','Recorded',briefTime(current.time));
+  show('reuse',!offline);
+  const canRate=!offline&&!sample&&!!saved(current);
+  show('feedback',canRate);show('feedbackEffect',canRate);
+  txt('feedbackEffect',tracking?'Marking a run incorrect switches the next tracking run to the protected template.':'Marking a run incorrect clears prior error estimates for this scene.');
+  txt('feedbackHint',current.feedback?'Feedback saved':'Was this useful?');
+  for(const v of ['useful','incorrect'])$(v).setAttribute('aria-pressed',String(current.feedback===v));
+}
+function overlay(step){
+  const marks=$('marks'),key=$('key');
+  marks.replaceChildren();key.replaceChildren();
+  function legend(c,name,solid=false){
+    const span=elem('span'),i=elem('i',null,solid?'solid':'');i.style.color=c;span.append(i,document.createTextNode(name));key.append(span);
+  }
+  if(isTracking()){
+    legend(step?.state==='locked'?'#aaf5b3':'#ffcd64','Target estimate');
+    legend('#8fceff','Camera view');return;
+  }
+  function mark(p,color,title,fill){
+    if(!Array.isArray(p)||!finite(p[0])||!finite(p[1]))return;
+    function circle(r,stroke,width,inside){
+      const c=document.createElementNS('http://www.w3.org/2000/svg','circle');
+      for(const [k,v] of Object.entries({cx:(p[0]+.5)*10,cy:(p[1]+.5)*10,r,stroke,'stroke-width':width,fill:inside}))c.setAttribute(k,String(v));
+      marks.append(c);
+    }
+    circle(fill?8:31,'#0b2128',fill?3:8,'none');circle(fill?7:31,color,fill?2:4,fill?color:'none');
+    legend(color,title,fill);
+  }
+  mark(step?.predicted,'#ffca68','Predicted center',false);
+  mark(step?.observed,'#93ffe0','Observed estimate',true);
+  if(!key.children.length)key.append(document.createTextNode(index===0?'Initial observation':step?.kind==='probe'?'Probe observation':'Camera observation'));
+}
+function decision(step){
+  const tracking=isTracking(),probe=step?.kind==='probe';
+  txt('decisionAt','Frame '+(index+1));
+  $('details').replaceChildren();$('options').replaceChildren();
+  const candidates=list(step?.alternatives),has=candidates.length>0;
+  show('candidates',has);show('candidateHint',has);
+  if(!step){
+    txt('decisionTitle',tracking?'Starting view':'Observation');
+    txt('decisionText',tracking?'The system starts with a supplied target box.':'The system observes the effect of each command to infer direction and identify the object it controls.');
+    return;
+  }
+  const chosen=tracking?step.next_action:step.action;
+  txt('decisionTitle',tracking?'Camera decision':probe?'Probe result':'Compare moves');
+  txt('decisionText',tracking?(step.state!=='locked'?'The view is held while the target is uncertain.':index===maxFrame()?'These costs describe a possible next move. The recording ends here.':'The options below compare the next camera moves.'):
+    step.reason||'The planner compares its alternatives.');
+  if(tracking){
+    line('details','Tracking state',titleCase(step.state));line('details','Next move',titleCase(chosen));
+    line('details','Template similarity',fmt(step.anchor_similarity,3));
+    line('details','JEPA similarity',fmt(step.jepa_similarity,3));
+  }else{
+    line('details','Command',label(step.action));line('details','Confidence score',fmt(step.confidence,3));
+    if(finite(step.residual))line('details','Prediction error',fmt(step.residual)+' px');
+    if(probe)line('details','Probe number',list(current.steps).filter(s=>s.kind==='probe'&&s.frame<=index).length);
+  }
+  if(!has)return;
+  const cost=a=>tracking?a.cost:a.score;
+  const values=candidates.map(cost).filter(finite);
+  const min=Math.min(...values),max=Math.max(...values);
+  txt('planLabel',tracking?'Relative cost':'Plan');txt('scoreLabel',tracking?'Cost':'Score');
+  for(const c of candidates){
+    const pick=String(c.action)===String(chosen);
+    const row=elem('tr',null,pick?'pick':'');
+    row.append(elem('td',(pick?'✓ ':'')+(tracking?titleCase(c.action):label(c.action))));
+    const mid=elem('td');
+    if(tracking){
+      const bar=elem('div',null,'dashes'),inner=elem('i');
+      const value=finite(cost(c))&&max>min?(cost(c)-min)/(max-min):0;
+      inner.style.width=(6+94*value)+'%';bar.append(inner);mid.append(bar);
+    }else{mid.className='plan';mid.textContent=list(c.plan).map(label).join(' ')||'—'}
+    row.append(mid,elem('td',fmt(cost(c),3)));$('options').append(row);
+  }
+  txt('candidateHint',tracking?'Shorter bars indicate lower cost. A check marks the proposed next move.':
+    'A check marks the move taken. Lower scores are better. A and B are the two action axes. Confidence measures how well the observations distinguish the actor.');
+}
+function paint(n){
+  const last=maxFrame();index=Math.min(last,Math.max(0,Math.trunc(n)||0));
+  const step=selectedStep();
+  const tracking=isTracking(),hasPictures=imageOK(current?.frames?.[index]);
+  show('stage',hasPictures);show('noPictures',!hasPictures);show('decisionPanel',hasPictures||!!step);
+  const end=index===last;
+  putImage('current',current?.frames?.[index]);txt('currentCaption',end?'Final view':index===0?'First view':'Replay');
+  txt('currentIndex','#'+String(index+1).padStart(2,'0'));
+  $('scrubber').value=String(index);$('scrubber').setAttribute('aria-valuetext','Frame '+(index+1)+' of '+(last+1));
+  txt('time',(index+1)+' / '+(last+1));$('prev').disabled=index===0;$('next').disabled=end;
+  $('play').disabled=!last;
+  const calibration=Number.isInteger(current?.history?.[index-1])?' · '+label(current.history[index-1]):'';
+  txt('stepName',tracking?'Camera · '+titleCase(step?.action||'initialize'):
+    step?(step.kind==='probe'?'Probe':'Plan')+' · '+label(step.action):
+    index===0?'Starting scene':'Calibrating'+calibration);
+  txt('play',clock!==null?'Pause':end?'Replay':'Play');
+  overlay(step);decision(step);
+}
+function pause(){
+  if(clock!==null)clearInterval(clock);
+  clock=null;if(current)txt('play',index===maxFrame()?'Replay':'Play');
+}
+function seek(n){pause();paint(n)}
+function toggle(){
+  if(clock!==null){pause();return}
+  if(!current||!maxFrame())return;
+  if(index===maxFrame())paint(0);
+  clock=setInterval(()=>{paint(index+1);if(index>=maxFrame())pause()},isTracking()?320:560);
+  txt('play','Pause');
+}
+function choose(r,isExample,autoPlay=false){
+  pause();current=r;sample=isExample;
+  show('blank',!r);show('viewer',!!r);show('panels',!!r);
+  history();if(!r)return;
+  const tracking=isTracking(),last=maxFrame();
+  const firstExec=list(r.steps).find(s=>s.kind==='execute');
+  const firstDecision=tracking?list(r.steps).find(s=>list(s.alternatives).length):firstExec||list(r.steps)[0];
+  const start=firstExec&&finite(firstExec.frame)?Math.max(0,firstExec.frame-1):0;
+  $('figures').classList.toggle('track',tracking);
+  txt('firstLabel',start?'Before plan':'Start');
+  putImage('first',r.frames?.[start]);show('firstPane',imageOK(r.frames?.[start]));
+  putImage('target',r.goal_frame);show('targetPane',!tracking&&imageOK(r.goal_frame));
+  $('scrubber').max=String(last);show('jumpDecision',!!firstDecision);
+  $('jumpDecision').onclick=()=>seek(firstDecision?.frame??0);
+  outcome();paint(autoPlay?0:last);
+  if(autoPlay&&!window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches)toggle();
+}
+async function request(path,payload){
+  if(offline||busy)return;
+  pause();lock(true);announce(path==='/api/run'?'Running the visual loop…':'Updating records…');
+  try{
+    const previous=current,wasSample=sample;
+    const response=await fetch(path,{method:payload?'POST':'GET',mode:'same-origin',cache:'no-store',redirect:'error',
+      credentials:'same-origin',headers:{'Content-Type':'application/json','X-Session':BOOT.token},
+      body:payload?JSON.stringify(payload):undefined});
+    const body=await response.json().catch(()=>null);
+    if(!response.ok||body?.error)throw new Error(typeof body?.error==='string'?body.error:'The local service could not complete this request.');
+    if(!body||!Array.isArray(body.history)||!body.status)throw new Error('The service returned an incomplete record. Refresh to check the latest state.');
+    data=body;statusPanel();
+    if(path==='/api/run'){
+      if(!runs()[0])throw new Error('No new run was returned.');
+      choose(runs()[0],false);focusResult();
+      announce(current.verified?'Run complete. Interego readback verified.':'Run complete. See Memory for the checkpoint status.');
+    }else{
+      const picked=wasSample?samples().find(v=>v.id===previous?.id):saved(previous);
+      const next=picked||runs()[0]||samples()[0];
+      choose(next,picked?wasSample:!runs().length);
+      announce(path==='/api/feedback'?'Feedback recorded.':'History refreshed.');
+    }
+  }catch(err){announce(err instanceof TypeError?'The local service is unavailable. Reopen the console from the running application.':err.message||'The request failed.',true)}
+  finally{lock(false)}
+}
+for(const [v,info] of Object.entries(labels))if(v!=='track')$('variant').add(new Option(info[0],v));
+$('kind').onchange=()=>{
+  if($('kind').value==='track'&&$('goal').value==='Plan a route to the target')$('goal').value='Track the moving object';
+  else if($('kind').value==='plan'&&$('goal').value==='Track the moving object')$('goal').value='Plan a route to the target';
+  formMode();
+};
+$('examples').onchange=sampleHint;
+$('openExample').onclick=()=>{
+  if(busy)return;
+  const r=samples()[Number($('examples').value)];
+  if(!r)return;
+  announce('');choose(r,true,true);if(!offline)configure(r);focusResult();
+};
+$('reuse').onclick=()=>{configure(current);$('goal').focus()};
+$('runner').addEventListener('invalid',e=>{if($('advanced').contains(e.target))$('advanced').open=true},true);
+$('runner').onsubmit=e=>{
+  e.preventDefault();
+  const goal=$('goal').value.trim();
+  if(!goal){announce('Enter a goal before starting a run.',true);$('goal').focus();return}
+  request('/api/run',{goal,variant:$('kind').value==='track'?'base':$('variant').value,kind:$('kind').value,seed:Number($('seed').value),
+    horizon:Number($('horizon').value),probe_budget:Number($('probes').value)});
+};
+for(const rating of ['useful','incorrect'])$(rating).onclick=()=>{
+  if(!sample&&saved(current))request('/api/feedback',{id:current.id,rating});
+};
+$('refresh').onclick=()=>request('/api/state');
+$('recentJump').onclick=()=>{$('historyPanel').focus({preventScroll:true});$('historyPanel').scrollIntoView({block:'start'})};
+$('prev').onclick=()=>seek(index-1);$('next').onclick=()=>seek(index+1);$('play').onclick=toggle;
+$('scrubber').oninput=e=>seek(Number(e.target.value));
+document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()});
+statusPanel();
+const initial=runs()[0]||samples()[0]||null;
+$('goal').value='Plan a route to the target';formMode();choose(initial,!runs().length);
+})();
+</script>
+</body>
+</html>

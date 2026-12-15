@@ -1,0 +1,30 @@
+@prefix vp: <https://markjspivey-xwisee.github.io/interego/applications/visual-planning/vp#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+<https://markjspivey-xwisee.github.io/interego/applications/visual-planning/vp>
+    a owl:Ontology ;
+    rdfs:label "Visual planning"@en ;
+    rdfs:comment "Application vocabulary for bounded perception and simulation episodes. Private payloads omit source frames and credentials."@en .
+
+vp:Planner a owl:Class ; rdfs:label "Visual planner"@en .
+vp:Episode a owl:Class ; rdfs:label "Visual episode"@en .
+vp:Capability a owl:Class ; rdfs:label "Planner capability"@en .
+
+vp:revision a owl:DatatypeProperty ; rdfs:range xsd:integer ; rdfs:label "State revision"@en .
+vp:state a owl:DatatypeProperty ; rdfs:range xsd:string ;
+    rdfs:comment "Base64url JSON containing bounded performance state. Encoding provides no confidentiality. The private envelope protects the payload."@en .
+vp:stateDigest a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "State SHA-256"@en .
+vp:protocol a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "Protocol version"@en .
+vp:episode a owl:ObjectProperty ; rdfs:range vp:Episode ; rdfs:label "Retained episode"@en .
+vp:lastEpisode a owl:ObjectProperty ; rdfs:range vp:Episode ; rdfs:label "Latest episode"@en .
+vp:scenario a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "Scenario"@en .
+vp:outcome a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "Observed outcome"@en .
+vp:probes a owl:DatatypeProperty ; rdfs:range xsd:integer ; rdfs:label "Probe count"@en .
+vp:actions a owl:DatatypeProperty ; rdfs:range xsd:integer ; rdfs:label "Action count"@en .
+vp:evidenceDigest a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "Evidence SHA-256"@en .
+vp:feedback a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "Explicit feedback"@en .
+vp:source a owl:ObjectProperty ; rdfs:label "Evidence source"@en .
+vp:verifiedEpisodes a owl:DatatypeProperty ; rdfs:range xsd:integer ; rdfs:label "Verified episode count"@en .
+vp:offers a owl:ObjectProperty ; rdfs:label "Offered capability"@en .

@@ -1,0 +1,9 @@
+.visual-state/
+.venv/
+.env*
+__pycache__/
+*.pyc
+*.sqlite*
+*.log
+*.db
+sequential.json
