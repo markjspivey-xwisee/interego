@@ -266,6 +266,7 @@ ENV INTEREGO_BUILD_SHA=$GIT_SHA
 # transitive relative imports that compile in the repo but were omitted from COPY.
 # Fixture-only configuration and disabled networking keep the probe self-contained.
 COPY tools/smoke-foxxi-container.mjs ./tools/smoke-foxxi-container.mjs
+COPY tools/smoke-foxxi-learning-links.mjs tools/foxxi-railway-canary-start.sh ./tools/
 RUN --network=none node tools/smoke-foxxi-container.mjs
 
 CMD ["npx", "tsx", "applications/foxxi-content-intelligence/bridge/server.ts"]

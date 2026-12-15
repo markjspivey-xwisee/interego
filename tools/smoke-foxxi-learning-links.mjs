@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, rmdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Wallet } from 'ethers';
@@ -12,9 +12,24 @@ probe.listen(0, '127.0.0.1');
 await once(probe, 'listening');
 const { port } = probe.address();
 await new Promise(resolve => probe.close(resolve));
-const localSqlite = process.argv.includes('--sqlite');
+const hosted = process.argv.includes('--railway-loopback');
+const localSqlite = hosted || process.argv.includes('--sqlite');
 const mounted = localSqlite || process.argv.includes('--pilot');
-const fixtureRoot = localSqlite ? await mkdtemp(join(tmpdir(), 'foxxi-native-private-')) : null;
+const hostedMount = '/var/lib/foxxi-xcl';
+if (hosted) {
+  const sha = process.env.FOXXI_CANARY_COMMIT_SHA;
+  const deadline = Number(process.env.FOXXI_CANARY_DEADLINE_UNIX);
+  const now = Math.floor(Date.now() / 1000);
+  if (process.platform !== 'linux' || process.env.FOXXI_CANARY_HOSTED_LOOPBACK !== 'true' ||
+      process.env.RAILWAY_ENVIRONMENT_NAME !== 'xcl-canary' || process.env.RAILWAY_SERVICE_NAME !== 'foxxi-xcl-canary' ||
+      process.env.RAILWAY_PUBLIC_DOMAIN || !/^[0-9a-f]{40}$/.test(sha ?? '') || process.env.RAILWAY_GIT_COMMIT_SHA !== sha ||
+      !Number.isSafeInteger(deadline) || deadline <= now || deadline - now > 1800 ||
+      process.env.RAILWAY_VOLUME_MOUNT_PATH !== hostedMount) throw new Error('Canary launch controls refused');
+  const mounts = await readFile('/proc/self/mountinfo', 'utf8');
+  const mountedExactly = mounts.split('\n').some(line => line.split(' - ')[0]?.split(' ')[4] === hostedMount);
+  if (!mountedExactly || (await realpath(hostedMount)) !== hostedMount) throw new Error('Dedicated volume unavailable');
+}
+const fixtureRoot = hosted ? hostedMount : localSqlite ? await mkdtemp(join(tmpdir(), 'foxxi-native-private-')) : null;
 const directory = fixtureRoot ? join(fixtureRoot, 'synthetic-native') : null;
 if (directory) await mkdir(directory, { mode: 0o700 });
 const publicUrl = mounted ? 'https://bridge.fixture.invalid' : 'http://127.0.0.1:' + port;
@@ -27,7 +42,7 @@ const artifacts = ['v1', 'v2'].map(v => {
 });
 const child = spawn(process.execPath, ['--import', 'tsx',
   'applications/foxxi-content-intelligence/tests/standalone-scorm-native-http.fixture.mjs'], {
-  stdio: 'inherit',
+  stdio: hosted ? 'ignore' : 'inherit',
   env: {
     PATH: process.env.PATH, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
     NODE_ENV: 'test', NODE_NO_WARNINGS: '1', PORT: String(port),
@@ -48,7 +63,23 @@ const child = spawn(process.execPath, ['--import', 'tsx',
 const kill = setTimeout(() => child.kill(), 60_000);
 const [status] = await once(child, 'exit');
 clearTimeout(kill);
-if (directory) {
+if (directory && status === 0 && localSqlite) {
+  // The bridge child has exited; open its actual volume ledger from a new process context.
+  const { DatabaseSync } = await import('node:sqlite');
+  const reopened = new DatabaseSync(join(directory, 'standalone-learning-links.sqlite'), { readOnly: true });
+  try {
+    const state = JSON.parse(reopened.prepare('SELECT body FROM link_state WHERE id=1').get().body);
+    const attempts = Object.values(state.attempts);
+    if (!attempts.some(a => a.revision.version === 1 && a.outcome?.completed === true && a.outcome.score === 1) ||
+        Object.keys(state.authorNonces ?? {}).length < 3) throw new Error('Canary volume readback disagrees');
+  } finally { reopened.close(); }
+}
+if (hosted && status === 0) {
+  console.log(JSON.stringify({ foxxiCanary: 'pass', commit: process.env.FOXXI_CANARY_COMMIT_SHA,
+    signedAuthor: true, replayRefused: true, anonymousReportDenied: true, stableReplacement: true,
+    nativeScore100: true, sqliteReopen: true, externalBrowser: false }));
+}
+if (directory && !hosted) {
   await rm(join(directory, 'standalone-learning-links.sqlite'), { force: true });
   await rm(join(directory, 'standalone-learning-links.sqlite-journal'), { force: true });
   await rmdir(directory);
