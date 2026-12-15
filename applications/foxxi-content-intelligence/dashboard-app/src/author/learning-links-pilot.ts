@@ -130,3 +130,24 @@ export function validatedList(config: PilotConfig, data: Record<string, unknown>
   if (data.next !== null && links.at(-1)?.linkId !== data.next) throw new PilotUiError('Invalid next link cursor.');
   return { links, next: data.next };
 }
+
+/** Summarize returned attempts, not learners. Completion and passing are independent flags. */
+export function summarizePilotAttempts(attempts: readonly PilotAttempt[]) {
+  const totals = new Map<number, {
+    version: number; launches: number; noResult: number; completed: number; passed: number
+  }>();
+  for (const { version, outcome } of attempts) {
+    let row = totals.get(version);
+    if (!row) {
+      row = { version, launches: 0, noResult: 0, completed: 0, passed: 0 };
+      totals.set(version, row);
+    }
+    row.launches++;
+    if (!outcome) row.noResult++;
+    else {
+      if (outcome.completed) row.completed++;
+      if (outcome.passed) row.passed++;
+    }
+  }
+  return [...totals.values()].sort((a, b) => a.version - b.version);
+}

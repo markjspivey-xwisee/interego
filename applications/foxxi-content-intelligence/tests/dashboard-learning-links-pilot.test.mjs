@@ -6,7 +6,7 @@ import { getAddress, verifyMessage, Wallet } from 'ethers';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { LearningLinksPilot, PilotAttributionStatus } from '../dashboard-app/src/author/LearningLinksPilot.tsx';
-import { pilotConfig, isPilotOwner, commandArgs, downloadPilotCsv, sendPilotCommand, validatedLink, validatedList, validatedReport } from '../dashboard-app/src/author/learning-links-pilot.ts';
+import { pilotConfig, isPilotOwner, commandArgs, downloadPilotCsv, sendPilotCommand, validatedLink, validatedList, validatedReport, summarizePilotAttempts } from '../dashboard-app/src/author/learning-links-pilot.ts';
 
 const wallet = new Wallet('0x' + '22'.repeat(32));
 const owner = 'did:ethr:' + getAddress(wallet.address);
@@ -106,4 +106,19 @@ test('owner report makes clear it cannot identify a learner or correlate repeat 
   assert.match(markup, /cannot tell if two launches came from the same person/);
   assert.match(markup, /Verified learner tracking is not available/);
   assert.doesNotMatch(markup, /<input|<form|<a\s/);
+});
+test('summaries preserve independent outcome flags, zero scores, and original revision', () => {
+  const attempts = validatedReport({ attempts: [
+    { version: 2, outcome: null },
+    { version: 1, outcome: { completed: false, passed: false, score: 0 } },
+    { version: 2, outcome: { completed: false, passed: true, score: 1 } },
+    { version: 1, outcome: { completed: true, passed: true, score: 1 } },
+    { version: 2, outcome: { completed: true, passed: false, score: 0 } }
+  ] });
+  assert.deepEqual(summarizePilotAttempts(attempts), [
+    { version: 1, launches: 2, noResult: 0, completed: 1, passed: 1 },
+    { version: 2, launches: 3, noResult: 1, completed: 1, passed: 1 }
+  ]);
+  assert.equal(attempts[1].outcome.score, 0);
+  assert.deepEqual(summarizePilotAttempts([]), []);
 });

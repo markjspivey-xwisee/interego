@@ -2,7 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { learningLinkQr, learningLinkQrSvg } from './learning-link-qr.js';
 import { extensionSigner, walletExtension, type SigningIdentity } from '../auth/signer.js';
 import {
-  isPilotOwner, pilotConfig, downloadPilotCsv, sendPilotCommand, validatedLink, validatedReport, validatedList, PilotUiError,
+  isPilotOwner, pilotConfig, downloadPilotCsv, sendPilotCommand, validatedLink, validatedReport, validatedList, summarizePilotAttempts, PilotUiError,
   type PilotAttempt, type PilotCommand, type PilotConfig, type PilotLink, type PilotSelection, type PilotListEntry,
 } from './learning-links-pilot.js';
 
@@ -140,10 +140,25 @@ function OwnerPanel({ config, address }: { config: PilotConfig; address: string 
     </>}
     {attempts && <div aria-label="Test attempt report">
       <PilotAttributionStatus />
-      <p>{attempts.length} test launches</p>
-      <ul>{attempts.map((attempt, idx) => <li key={idx}>Revision {attempt.version}: {attempt.outcome
-        ? (attempt.outcome.completed ? 'Completed' : 'Ended') + ', ' + Math.round(attempt.outcome.score * 100) + '%'
-        : 'No recorded result'}</li>)}</ul>
+      <p>{attempts.length} launches in this report</p>
+      {attempts.length === 0 ? <p>No launches yet.</p> : <>
+        <table>
+          <caption>Launches by course revision</caption>
+          <thead><tr><th scope="col">Revision</th><th scope="col">Launches</th>
+            <th scope="col">No result yet</th><th scope="col">Completed</th><th scope="col">Passed</th></tr></thead>
+          <tbody>{summarizePilotAttempts(attempts).map(row => <tr key={row.version}>
+            <th scope="row">{row.version}</th><td>{row.launches}</td>
+            <td>{row.noResult}</td><td>{row.completed}</td><td>{row.passed}</td>
+          </tr>)}</tbody>
+        </table>
+        <p>Completed and passed can overlap. A launch with no result is not a failed attempt.</p>
+        <details><summary>Individual launch results</summary><ul>
+          {attempts.map((attempt, idx) => <li key={idx}>Revision {attempt.version}: {attempt.outcome
+            ? (attempt.outcome.completed ? 'Completed' : 'Not completed') + ', ' +
+              (attempt.outcome.passed ? 'passed' : 'did not pass') + ', ' + Math.round(attempt.outcome.score * 100) + '%'
+            : 'No recorded result'}</li>)}
+        </ul></details>
+      </>}
     </div>}
     <p role="status">{state}</p>
     {error && <p role="alert">{error}</p>}
