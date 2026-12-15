@@ -21,8 +21,13 @@ if (hosted) {
   const deadline = Number(process.env.FOXXI_CANARY_DEADLINE_UNIX);
   const now = Math.floor(Date.now() / 1000);
   if (process.platform !== 'linux' || process.env.FOXXI_CANARY_HOSTED_LOOPBACK !== 'true' ||
-      process.env.RAILWAY_ENVIRONMENT_NAME !== 'xcl-canary' || process.env.RAILWAY_SERVICE_NAME !== 'foxxi-xcl-canary' ||
-      process.env.RAILWAY_PUBLIC_DOMAIN || !/^[0-9a-f]{40}$/.test(sha ?? '') || process.env.RAILWAY_GIT_COMMIT_SHA !== sha ||
+      process.env.RAILWAY_PROJECT_ID !== 'b88ceabb-7461-4949-81d7-3d29132e7806' ||
+      process.env.RAILWAY_ENVIRONMENT_NAME !== 'foxxi-xcl-canary' ||
+      process.env.RAILWAY_ENVIRONMENT_ID !== '706bc4c1-2722-4fa4-87b2-348373053720' ||
+      process.env.RAILWAY_SERVICE_NAME !== 'foxxi-xcl-canary' ||
+      process.env.RAILWAY_SERVICE_ID !== 'b7c6fdcb-a3b6-41e6-9b8f-29f13e2a793f' ||
+      process.env.RAILWAY_PUBLIC_DOMAIN || process.env.RAILWAY_TCP_PROXY_DOMAIN || process.env.RAILWAY_TCP_PROXY_PORT ||
+      !/^[0-9a-f]{40}$/.test(sha ?? '') || process.env.RAILWAY_GIT_COMMIT_SHA !== sha ||
       !Number.isSafeInteger(deadline) || deadline <= now || deadline - now > 1800 ||
       process.env.RAILWAY_VOLUME_MOUNT_PATH !== hostedMount) throw new Error('Canary launch controls refused');
   const mounts = await readFile('/proc/self/mountinfo', 'utf8');
