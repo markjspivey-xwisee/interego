@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { Server } from 'node:net';
+import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+
+// Run in a credential-free environment exactly like tools/smoke-foxxi-container.mjs.
+// The bridge starts its own default-off listener; the disposable fixture mounts
+// the Learning Links routes on a different loopback listener. No remote I/O.
+if (process.env.NODE_ENV !== 'test' ||
+    process.env.FOXXI_LRS_BACKEND !== 'memory' ||
+    process.env.FOXXI_TENANT_POD_URL !== 'http://127.0.0.1:9/container-smoke/' ||
+    process.env.FOXXI_BRIDGE_PRIVATE_KEY !== '0x' + '11'.repeat(32) ||
+    process.env.BRIDGE_DEPLOYMENT_URL !== 'http://127.0.0.1:' + process.env.PORT) {
+  throw new Error('Run only in the credential-free loopback fixture environment');
+}
+const deadline = setTimeout(() => { console.error('Native HTTP fixture timed out'); process.exit(1); }, 45_000);
+
+const listen = Server.prototype.listen;
+Server.prototype.listen = function (port, ...rest) {
+  if (typeof port !== 'number') throw new Error('Unexpected fixture server bind');
+  if (typeof rest[0] === 'string') rest.shift();
+  return listen.call(this, port, '127.0.0.1', ...rest);
+};
+const rawFetch = globalThis.fetch;
+globalThis.fetch = (input, options) => {
+  const to = new URL(input instanceof Request ? input.url : input);
+  if (to.protocol !== 'http:' || to.hostname !== '127.0.0.1') throw new Error('Fixture fetch escaped loopback');
+  return rawFetch(input, { ...options, redirect: 'manual' });
+};
+const [{ createFoxxiStandaloneScormEngine }, { StandaloneLearningLinks }, { standaloneLinkHandler }] = await Promise.all([
+  import('../bridge/server.ts'), import('../src/standalone-learning-links.ts'),
+  import('../src/standalone-learning-link-routes.ts'),
+]);
+const owner = { tenant: 'fixture', owner: 'did:web:fixture.invalid' };
+const state = { links: {}, attempts: {} };
+const links = new StandaloneLearningLinks({ async transact(action) { return action(state); } }, async () => true);
+const course = (revision) => ({
+  courseId: 'native-fixture-' + revision, title: 'Synthetic Foxxi Native Engine', masteryScore: 0.5, authoredBy: owner.owner,
+  scos: [{ id: 'intro', title: 'Intro', body: 'Synthetic launch timing.', assessment: [{ question: 'What timer?', answerHash: createHash('sha256').update('37 seconds').digest('hex') }] }],
+});
+const pins = new Map([['v1', course('v1')], ['v2', course('v2')]]);
+const player = createFoxxiStandaloneScormEngine(links, async pin => pins.get(pin) ?? null);
+const urls = [];
+let dispatch;
+const server = createServer(async (req, res) => {
+  let body;
+  if (req.method === 'POST') {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    body = Buffer.concat(chunks);
+  }
+  const reqUrl = new URL(req.url, urls[0]);
+  try {
+    let reply;
+    if (reqUrl.pathname.startsWith('/learning-play/')) {
+      reply = Response.json(await player.submit(reqUrl.pathname.split('/').at(-1), JSON.parse(body.toString() || '[]')));
+    } else {
+      reply = await dispatch(new Request(reqUrl, { method: req.method, headers: req.headers, ...(body ? { body } : {}) }));
+    }
+    res.writeHead(reply.status, Object.fromEntries(reply.headers));
+    res.end(Buffer.from(await reply.arrayBuffer()));
+  } catch (err) { res.writeHead(500).end('Fixture failure'); console.error(err); }
+});
+server.listen(0, '127.0.0.1');
+await once(server, 'listening');
+const origin = 'http://127.0.0.1:' + server.address().port;
+urls.push(origin);
+dispatch = standaloneLinkHandler({
+  enabled: true, origin, links, startEngine: player.startEngine,
+  async authenticateAuthor(req) { return req.headers.get('authorization') === 'Bearer fixture' ? owner : null; },
+  async resolvePublishedRevision(scope, selected) { return scope.tenant === owner.tenant && pins.has(selected) ? selected : null; },
+  async allowLaunch() { return true; },
+});
+const author = (verb, payload) => fetch(origin + '/agent/learning-links/' + verb, { method: 'POST', headers: {
+  authorization: 'Bearer fixture', 'content-type': 'application/json',
+}, body: JSON.stringify(payload) });
+try {
+  const create = await author('create', { course: 'v1' });
+  assert.equal(create.status, 201);
+  const link = await create.json();
+  assert.equal((await fetch(link.href)).status, 200);
+  assert.equal(Object.keys(state.attempts).length, 0);
+  const start = await fetch(link.href + '/launch', { method: 'POST', redirect: 'manual', headers: { origin } });
+  assert.equal(start.status, 303);
+  const replace = await author('replace', { linkId: link.linkId, course: 'v2', expectedVersion: 1 });
+  assert.equal((await replace.json()).href, link.href);
+  const attempt = await fetch(new URL(start.headers.get('location'), origin), { method: 'POST', body: JSON.stringify(['37 seconds']) });
+  assert.equal(attempt.status, 200);
+  const ended = await attempt.json();
+  assert.equal(ended.done, true);
+  assert.equal(ended.completed, true);
+  assert.equal(ended.passed, true);
+  assert.equal(ended.score, 1);
+  const report = await (await author('report', { linkId: link.linkId })).json();
+  assert.equal(report.attempts[0].version, 1);
+  assert.equal(report.attempts[0].outcome.completed, true);
+  const second = await fetch(link.href + '/launch', { method: 'POST', redirect: 'manual', headers: { origin } });
+  assert.equal(second.status, 303);
+  const v2 = await (await author('report', { linkId: link.linkId })).json();
+  assert.equal(v2.attempts[1].version, 2);
+  assert.equal(v2.attempts[1].outcome, null);
+  const off = await fetch('http://127.0.0.1:' + process.env.PORT + '/learning-link/' + link.linkId);
+  assert.equal(off.status, 404);
+  console.log('Native Foxxi learning links: HTTP replacement, v1 SCORM completion, v2 launch, default-off bridge passed.');
+} finally {
+  server.close();
+}
+clearTimeout(deadline);
+process.exit(0);
