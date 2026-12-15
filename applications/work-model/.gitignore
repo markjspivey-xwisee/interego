@@ -1,0 +1,10 @@
+.private/
+__pycache__/
+*.pyc
+*.batch
+*.json
+*.html.tmp
+*.log
+*.sqlite*
+.env*
+!config.example.json

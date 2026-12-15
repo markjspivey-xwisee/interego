@@ -1,0 +1,704 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light">
+<title>Work model · Interego</title>
+<style>
+:root{
+  --paper:#f4f5ef;--white:#fff;--ink:#112f30;--muted:#536867;--rule:#d9e0d8;
+  --green:#065f53;--wash:#e7f0e8;--night:#103937;--lime:#c5f695;--warning:#ffdb95;
+  --mono:ui-monospace,"Cascadia Mono","SFMono-Regular",Consolas,monospace;
+  --serif:Georgia,Cambria,"Times New Roman",serif
+}
+*{box-sizing:border-box}
+html{scroll-padding-top:18px}
+body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.5 "Segoe UI",system-ui,-apple-system,sans-serif;font-variant-numeric:tabular-nums}
+button,select{font:inherit;color:inherit;min-width:0;min-height:36px;border:1px solid #bfcfc6;border-radius:9px;background:#fff;padding:6px 11px;font-weight:600;cursor:pointer}
+button:disabled{cursor:default;opacity:.44}
+select{padding-inline-end:23px;max-width:100%;text-overflow:ellipsis}
+button:hover:not(:disabled),select:hover{border-color:var(--green);background:#eff6ee}
+summary{cursor:pointer;font-size:13px;font-weight:650;color:var(--green)}
+summary:hover,a:hover{text-decoration:underline}
+button:focus-visible,a:focus-visible,summary:focus-visible,select:focus-visible{outline:3px solid #0089b1;outline-offset:3px}
+a{color:var(--green);font-weight:650;text-underline-offset:3px}
+h1,h2,h3,p,ol,ul,figure,dl,dd{margin:0}
+h1{font:normal clamp(32px,3.6vw,46px)/1.12 var(--serif);letter-spacing:-.04em}
+h2{font-size:19px;letter-spacing:-.032em;line-height:1.28}
+h3{font-size:15px;letter-spacing:-.01em}
+p,li,dd,strong,span,td,h1,h2,h3{overflow-wrap:anywhere}
+small,.small{font-size:12px}
+[hidden]{display:none!important}
+.muted{color:var(--muted)}
+.wrap{width:min(1200px,94%);margin:0 auto}
+.row{display:flex;align-items:center;gap:12px}
+.between{justify-content:space-between;flex-wrap:wrap}
+.top{background:var(--white);border-bottom:1px solid var(--rule)}
+.top .wrap{padding-block:13px}
+.logo{gap:9px;font-size:17px;font-weight:740;letter-spacing:-.045em}
+.logo span{font-size:13px;color:var(--muted);font-weight:500;border-left:1px solid var(--rule);padding-left:12px;margin-left:6px;letter-spacing:normal}
+.pill{font-size:12px;font-weight:630;border-radius:30px;color:#36504e;background:#eef1ed;padding:5px 11px;display:inline-flex;align-items:center;gap:6px}
+.ok{background:#e0f4e4;color:#145537}
+.ok:before{content:"✓";font-weight:750}
+.top .small{font-weight:600}
+.intro{padding:29px 0 21px;align-items:flex-end}
+.intro p{margin-top:8px;max-width:750px}
+.intro strong{font-weight:680;color:var(--ink)}
+.eyebrow{font:600 11px/1.4 var(--mono);text-transform:uppercase;letter-spacing:.095em}
+.stamp{text-align:right;max-width:330px;color:var(--muted)}
+.stamp .eyebrow{margin-bottom:3px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:17px}
+.card{min-width:0;border:1px solid var(--rule);border-radius:17px;background:var(--white);padding:23px 25px;box-shadow:0 2px 4px rgb(21 55 45 / .035)}
+.forecast{position:relative;background:var(--night);border-color:var(--night);color:#fff;display:flex;flex-direction:column}
+.forecast .eyebrow{color:var(--lime)}
+.switch{display:inline-flex;gap:2px;border:1px solid #48706a;background:#0a302e;border-radius:10px;padding:3px}
+.switch button{font-size:12px;line-height:1.3;min-height:29px;padding:6px 11px;background:transparent;border:0;color:#d1e7df;border-radius:6px}
+.switch button:hover:not(:disabled){background:#214d47;color:#fff}
+.switch button[aria-pressed=true],.switch button[aria-pressed=true]:hover{background:var(--lime);color:var(--ink)}
+.switch button:focus-visible{outline-color:#fff}
+.prediction{margin:16px 0 0;display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.prediction h2{font-size:clamp(25px,2.6vw,36px);line-height:1.15;letter-spacing:-.043em;font-weight:600}
+.prediction strong{color:var(--lime);white-space:nowrap;font:normal clamp(33px,3.6vw,46px)/1 var(--serif);letter-spacing:-.04em}
+.track{overflow:hidden;border-radius:4px;height:8px;background:#e8ede8}
+.fill{display:block;height:100%;border-radius:4px;background:var(--green)}
+.forecast .track{margin:13px 0 17px;background:#365d59;height:9px}
+.forecast .fill{background:var(--lime)}
+.alt{display:flex;flex-wrap:wrap;gap:9px 18px;font-size:13px;padding:0;list-style:none;margin-bottom:18px;color:#d7ece4}
+.alt li{display:flex;gap:7px;align-items:baseline;max-width:100%}
+.alt strong{font-weight:600;white-space:nowrap;color:white}
+.footnote{color:#c6ddd7;font-size:13px;margin-top:auto;border-top:1px solid #3c615d;padding-top:13px}
+.footnote b{font-weight:650;color:#fff}
+.performance{display:flex;flex-direction:column}
+.performance .eyebrow{color:var(--green)}
+.performance h2{margin-top:9px;font-size:20px;font-weight:650}
+.performance .caption{font-size:13px;margin-top:6px}
+.scores{display:grid;gap:12px;margin:18px 0}
+.score{display:grid;grid-template-columns:134px minmax(25px,1fr) 55px;align-items:center;column-gap:10px;font-size:13px}
+.score strong{font-weight:620;text-align:right}
+.score:first-child{color:var(--green);font-weight:700}
+.score:not(:first-child) .fill{background:#8fa9a2}
+.explain{display:grid;gap:7px;font-size:13px;color:var(--muted);margin-top:10px}
+#verdict{font-size:13px;color:var(--green);font-weight:650;margin-bottom:9px}
+#verdict.caution{color:#84510e}
+.performance details{margin-top:auto}
+#future{font-size:12px;color:var(--muted);margin:1px 0 10px}
+#pathPanel{margin-top:17px}
+#pathPanel p{font-size:13px;color:var(--muted)}
+.pathHead{display:grid;grid-template-columns:minmax(240px,1fr) minmax(320px,1.2fr);align-items:end;gap:14px}
+.pathHead p{margin-top:5px}
+.pathHead .filters{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr)}
+.pathHead .filters label{max-width:none}
+.pathHead select{width:100%}
+#pathTabs{display:flex;gap:6px;flex-wrap:wrap}
+#pathTabs button{font-size:12px;min-height:32px}
+#pathTabs [aria-pressed=true]{color:white;background:var(--green);border-color:var(--green)}
+.pathBar{margin-top:17px;padding:12px 0;border-block:1px solid var(--rule)}
+#pathTotals strong{color:var(--ink);font-weight:650}
+#pathResults{padding:0;list-style:none}
+.pathLine{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(140px,1fr) minmax(0,140px);gap:15px;align-items:center;padding:10px 0;border-bottom:1px solid #edf0ed;font-size:13px}
+.pathLine .sequence{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.sequence .step{max-width:100%}
+.sequence .step b{font-weight:650}
+.pathLine .distribution{display:grid;grid-template-columns:1fr 48px 44px;align-items:center;gap:5px;text-align:right;font-size:12px}
+.pathLine .duration{color:var(--muted);text-align:right;font-size:12px}
+#pathDetail{margin-top:11px;font-size:12px!important}
+#projectForecast{margin-top:17px;background:#edf5ef;padding:17px;border-radius:12px;line-height:1.55}
+#projectForecast h3{font-size:15px;margin:0 0 5px}
+#projectForecast p{margin:4px 0}
+#projectForecast strong{color:var(--ink)}
+#pathMore{margin-top:10px;font-size:12px}
+#pathEmpty{padding:10px 0}
+@media(max-width:895px){
+  .pathHead{grid-template-columns:minmax(0,1fr)}
+  #pathPanel{margin-top:13px}
+}
+@media(max-width:605px){
+  .pathHead .filters{grid-template-columns:minmax(0,1fr)}
+  .pathLine{grid-template-columns:minmax(0,1fr) auto;gap:7px 9px}
+  .pathLine .sequence{grid-column:1/-1}
+  #pathTabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%}
+  #pathTabs button{padding:5px 3px;font-size:11px}
+  .pathLine .distribution{grid-template-columns:minmax(0,1fr) 38px 35px}
+}
+.history{margin-top:17px}
+.history p{font-size:13px;margin-top:4px}
+.filters{display:flex;align-items:flex-end;flex-wrap:wrap;gap:9px}
+.filters label{display:grid;gap:4px;min-width:0;max-width:190px;font-size:12px;font-weight:650;color:var(--muted)}
+.filters select{color:var(--ink);font-size:13px}
+.filters button{font-size:13px}
+.activity{margin-top:15px;padding:12px 0 17px;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule)}
+.timeline{display:grid;align-items:stretch;gap:3px;margin:11px 0 0}
+.column,.column:hover:not(:disabled){padding:0 3px 0;border:0;min-height:0;background:transparent;border-radius:5px;display:flex;flex-direction:column;justify-content:flex-end;align-items:stretch;height:91px}
+.column:hover:not(:disabled),.column[aria-pressed=true]{background:#e8f3e9}
+.column[aria-pressed=true]{box-shadow:0 0 0 2px var(--green)}
+.column:disabled{opacity:1}
+.stack{border-radius:4px 4px 1px 1px;display:flex;flex-direction:column-reverse;overflow:hidden;max-width:42px;width:100%;margin:0 auto}
+.stack span{display:block}
+.tick{height:3px;border-radius:3px;background:#dae2dc;max-width:42px;width:100%;margin:0 auto}
+.axis{border-top:1px solid var(--rule);margin-top:4px;color:var(--muted);font-size:11px;padding-top:5px;font-variant-numeric:tabular-nums}
+.legend{display:flex;gap:8px 19px;flex-wrap:wrap;list-style:none;padding:0;font-size:12px}
+.legend li,.app{display:flex;align-items:center;gap:7px}
+.dot{display:inline-block;width:9px;height:9px;border-radius:3px;flex-shrink:0;background:var(--green)}
+.legend strong{font-weight:650}
+#dayHint{color:var(--muted);font-size:12px}
+#recordsTitle{margin-top:19px}
+#clearDay{font-size:12px;min-height:30px;background:var(--wash);color:var(--green);border:0}
+table{border-collapse:collapse;width:100%;table-layout:fixed;text-align:left;font-size:13px}
+th{font-size:11px;color:var(--muted);font-weight:620;padding:12px 12px 7px 0;line-height:1.4}
+td{padding:10px 12px 10px 0;border-top:1px solid #e6ece6;vertical-align:middle}
+td:last-child,th:last-child{padding-right:0}
+td:first-child{color:var(--muted);font-size:12px}
+td:nth-child(2){font-weight:640}
+th:first-child{width:20%}
+th:nth-child(2){width:23%}
+th:nth-child(3){width:20%}
+th:nth-child(4){width:21%}
+#pageNav{margin-top:7px;padding-top:12px;border-top:1px solid var(--rule)}
+#pageNav button{font-size:12px;min-height:33px}
+.empty{font-size:14px;margin:14px 0;padding:12px;background:var(--wash);color:var(--muted);border-radius:9px}
+#conditions{margin-top:17px}
+#conditions p{margin-top:6px;font-size:13px}
+#conditions table th:first-child{width:22%}
+#conditions table th:nth-child(2){width:21%}
+#conditions table th:nth-child(3){width:20%}
+#conditions table th:nth-child(4){width:12%}
+#controls{margin:22px 0 0;padding:12px 4px 24px}
+#controls h2{font-size:17px;margin-bottom:11px}
+#controls h3{font-size:13px;margin-bottom:5px}
+#controls p,#controls li{color:var(--muted);font-size:13px}
+#controls strong{color:var(--ink);font-weight:600}
+#notes{margin:12px 0 0;padding-left:18px}
+#notes li{margin-top:4px}
+footer{padding:12px 0 27px;border-top:1px solid var(--rule);color:var(--muted);font-size:12px}
+@media(max-width:895px){
+  .intro{gap:9px;flex-direction:column;align-items:flex-start;padding-top:23px}
+  .stamp{display:flex;align-items:baseline;gap:7px;max-width:none;text-align:left}
+  .stamp .eyebrow{font-size:10px}
+  .grid{grid-template-columns:1fr;gap:13px}
+  .card{padding:19px}
+  .history,#conditions{margin-top:13px}
+  .prediction h2{font-size:30px}
+  .timeline{gap:1px}
+  .column,.column:hover:not(:disabled){padding-inline:2px}
+  .filters{width:100%}
+  .filters label{flex:1;max-width:none}
+}
+@media(max-width:605px){
+  .wrap{width:calc(100% - 26px)}
+  .top .wrap{padding-block:11px;gap:10px}
+  .logo{font-size:16px}
+  .logo span{font-size:12px;padding-left:9px;margin-left:1px}
+  .top .right{gap:8px}
+  .pill{font-size:11px;padding:4px 8px}
+  .top .small{font-size:11px}
+  .card{border-radius:14px;padding:16px}
+  .intro{padding:20px 1px 16px}
+  .intro p{font-size:13px;line-height:1.65}
+  .stamp{font-size:12px}
+  .switch button{padding:6px 10px}
+  .prediction{margin-top:16px}
+  .prediction h2{font-size:26px}
+  .prediction strong{font-size:34px}
+  .alt{gap:6px 14px}
+  .score{grid-template-columns:112px minmax(15px,1fr) 47px;gap:7px;font-size:12px}
+  .history .filters{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .filters button{grid-column:1/-1;min-height:31px}
+  .timeline{gap:1px}
+  .column,.column:hover:not(:disabled){padding:0 1px;height:73px}
+  .legend{gap:6px 13px}
+  table,thead,tbody,tr,th,td{display:block}
+  thead{position:absolute;clip:rect(0,0,0,0);width:1px;height:1px;overflow:hidden}
+  tr{display:grid;grid-template-columns:1fr 1fr;gap:3px 9px;padding:11px 0;border-top:1px solid var(--rule)}
+  tbody tr:first-child{margin-top:11px}
+  td{border:0;padding:0}
+  #records td:first-child{grid-column:1/-1;margin-bottom:2px}
+  #records td:nth-child(2){font-size:14px}
+  #records td:nth-child(3),#records td:last-child{text-align:right}
+  #records .app{justify-content:flex-end}
+  #records td:nth-child(4),#records td:last-child{color:var(--muted)}
+  #conditions td:first-child{font-size:14px;font-weight:630;color:var(--ink)}
+  #conditions td:nth-child(2){text-align:right;font-weight:500}
+  #conditions td:nth-child(4){text-align:right}
+  #conditions td:nth-child(5){grid-column:1/-1;color:var(--muted)}
+  #pageNav .row{gap:6px}
+}
+@media(max-width:435px){
+  .top .wrap{display:grid;grid-template-columns:1fr}
+  .top .right{justify-content:space-between}
+  .switch{width:100%}.switch button{flex:1}
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap row between">
+    <div class="logo row">
+      <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#103937"/><g stroke="#c5f695" stroke-width="1.7" fill="none" stroke-linejoin="round" stroke-linecap="round"><path d="M5.5 10.6 16 4.7l10.5 5.9L16 16.5Z"/><path opacity=".78" d="m5.5 15.7 10.5 6 10.5-6"/><path opacity=".57" d="m5.5 21 10.5 5.9L26.5 21"/></g></svg>
+      Interego <span>Work model</span>
+    </div>
+    <div class="row right"><span id="verification" class="pill"></span><a class="small" href="#controls">Sources &amp; controls</a></div>
+  </div>
+</header>
+<main class="wrap">
+  <div class="intro row between">
+    <div>
+      <h1>Your work across apps</h1>
+      <p class="muted" id="scope"></p>
+    </div>
+    <div class="stamp small">
+      <div class="eyebrow">Snapshot</div>
+      <div id="updated"></div>
+    </div>
+  </div>
+  <section class="grid" aria-label="Prediction and evaluation">
+    <div class="card forecast">
+      <div class="row between">
+        <span class="eyebrow" id="forecastLabel">Next recorded project</span>
+        <div class="switch" role="group" aria-label="Choose a prediction">
+          <button type="button" id="chooseProject" aria-pressed="true">Project</button>
+          <button type="button" id="chooseApp" aria-pressed="false">App</button>
+          <button type="button" id="chooseAction" aria-pressed="false">Action</button>
+        </div>
+      </div>
+      <div aria-live="polite" aria-atomic="true">
+        <div class="prediction"><h2 id="lead"></h2><strong id="probability"></strong></div>
+        <div class="track" id="forecastBar" aria-hidden="true"><span class="fill" id="confidence"></span></div>
+        <ul class="alt" id="others"></ul>
+      </div>
+      <p class="footnote" id="interpretation"></p>
+    </div>
+    <div class="card performance">
+      <span class="eyebrow">Historical check</span>
+      <h2 id="accuracyTitle">How often was it right?</h2>
+      <p class="muted caption" id="scoring"></p>
+      <div class="scores" id="scores"></div>
+      <p id="verdict" aria-live="polite"></p>
+      <p id="future"></p>
+      <details id="methods">
+        <summary>How was this measured?</summary>
+        <div class="explain">
+          <p id="comparison"></p>
+          <p id="quality"></p>
+          <p>Records may come from the same work session or automated changes. A high hit rate can reflect repeated activity on one project.</p>
+        </div>
+      </details>
+    </div>
+  </section>
+  <section class="card" id="pathPanel" aria-labelledby="pathTitle" hidden>
+    <div class="pathHead">
+      <div>
+        <h2 id="pathTitle">What happened next?</h2>
+        <p>Choose a starting event to explore the next 24 hours of recorded activity on that project.</p>
+      </div>
+      <div class="filters">
+        <label>Project<select id="pathProject"></select></label>
+        <label>Starting event<select id="pathStart"></select></label>
+      </div>
+    </div>
+    <div class="row between pathBar">
+      <div id="pathTabs" role="group" aria-label="Follow-up type">
+        <button id="pathNext" type="button" aria-pressed="true">Next event</button>
+        <button id="pathCross" type="button" aria-pressed="false">Different app</button>
+        <button id="pathSteps" type="button" aria-pressed="false">Longer paths</button>
+      </div>
+      <p id="pathTotals" aria-live="polite" aria-atomic="true"></p>
+    </div>
+    <ul id="pathResults" aria-label="Recorded follow-ups"></ul>
+    <p id="pathEmpty" hidden>No matching follow-ups were recorded for this selection.</p>
+    <button id="pathMore" type="button" hidden aria-expanded="false" aria-controls="pathResults">Show all</button>
+    <p id="pathDetail"></p>
+    <div id="projectForecast" hidden aria-live="polite">
+      <h3>If this event happened again</h3>
+      <p><strong id="projectBest"></strong></p>
+      <p id="projectEvidence"></p>
+      <p id="projectTest"></p>
+    </div>
+  </section>
+  <section class="card history" aria-labelledby="historyTitle">
+    <div class="row between">
+      <div>
+        <h2 id="historyTitle">Recorded work</h2>
+        <p class="muted">Filter the history below. The forecast above always uses the full set.</p>
+      </div>
+      <div class="filters">
+        <label>Project<select id="project"></select></label>
+        <label>App<select id="app"></select></label>
+        <button type="button" id="reset">Reset filters</button>
+      </div>
+    </div>
+    <figure class="activity" id="activity">
+      <figcaption class="row between"><ul class="legend" id="legend"></ul><span id="dayHint"></span></figcaption>
+      <div class="timeline" id="days" role="group" aria-label="Choose a day to see its activity"></div>
+      <div class="axis row between" id="axis"></div>
+    </figure>
+    <div class="row between" id="recordsTitle">
+      <h3 id="recordCount" aria-live="polite"></h3>
+      <button type="button" id="clearDay" hidden>Show all dates</button>
+    </div>
+    <table id="records">
+      <thead><tr><th scope="col">Date and time · ET</th><th scope="col">Project</th><th scope="col">App</th><th scope="col">Action</th><th scope="col">Outcome</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <p class="empty" id="empty" hidden></p>
+    <div id="pageNav" class="row between">
+      <span id="range" class="muted small"></span>
+      <div class="row">
+        <button type="button" id="newer">Newer</button>
+        <button type="button" id="older">Older</button>
+      </div>
+    </div>
+  </section>
+  <section class="card" id="conditions" hidden>
+    <h2>Outcomes by action</h2>
+    <p class="muted">These estimates use records with known outcomes. They describe associations. Choosing an action may have a different result.</p>
+    <table>
+      <thead><tr><th scope="col">Project</th><th scope="col">App</th><th scope="col">Action</th><th scope="col">Records</th><th scope="col">Estimated outcomes</th></tr></thead>
+      <tbody id="conditionRows"></tbody>
+    </table>
+    <p id="conditionHint" class="muted"></p>
+  </section>
+  <section id="controls" tabindex="-1" aria-labelledby="controlsTitle">
+    <h2 id="controlsTitle">Sources &amp; controls</h2>
+    <div class="grid">
+      <div><h3>What the model sees</h3><p id="sourceList"></p><p id="limits">The model learns from recorded changes. Gaps in the history are possible. These counts cannot measure time spent or productivity.</p></div>
+      <div><h3>Updates</h3><p id="schedule"></p><p>To pause collection, open your scheduled tasks in ChatGPT and pause <strong>Interego work model</strong>. Pausing leaves existing records intact.</p></div>
+    </div>
+    <ul id="notes"></ul>
+  </section>
+</main>
+<footer class="wrap row between"><span id="checkpoint"></span><span>All times shown in Eastern Time.</span></footer>
+<script>
+'use strict';
+const BOOT=__BOOT__;
+const $=id=>document.getElementById(id);
+const write=(id,value)=>{$(id).textContent=String(value??'')};
+const show=(id,state)=>{$(id).hidden=!state};
+function el(tag,value,cls){
+  const e=document.createElement(tag);
+  if(value!=null)e.textContent=String(value);
+  if(cls)e.className=cls;
+  return e;
+}
+const list=x=>Array.isArray(x)?x:[];
+const number=n=>Number.isFinite(n)?Math.max(0,Math.trunc(n)):0;
+const fmt=n=>number(n).toLocaleString('en-US');
+const noun=(n,s)=>fmt(n)+' '+s+(n===1?'':'s');
+const prob=p=>Number.isFinite(p)&&p>=0&&p<=1;
+const percent=p=>!prob(p)?'—':p>0&&p<.005?'<1%':p<1&&p>.995?'>99%':Math.round(p*100)+'%';
+const exact=p=>prob(p)?(p*100).toFixed(1).replace(/\.0$/,'')+'%':'—';
+const pointGap=p=>(p<.0005?'less than 0.1':(p*100).toFixed(1).replace(/\.0$/,''))+' percentage '+(Math.abs(p-.01)<1e-9?'point':'points');
+const nice=s=>{
+  if(s==null||s==='')return '—';
+  const value=String(s).replace(/_/g,' ').trim();
+  const known={github:'GitHub',interego:'Interego',flint:'FLINT',chatgpt:'ChatGPT','google drive':'Google Drive',foxxi:'Foxxi'};
+  return Object.hasOwn(known,value.toLowerCase())?known[value.toLowerCase()]:value.charAt(0).toUpperCase()+value.slice(1);
+};
+const zone='America/New_York';
+const eastern=o=>new Intl.DateTimeFormat('en-US',{timeZone:zone,...o});
+const dateParts=eastern({year:'numeric',month:'2-digit',day:'2-digit'});
+const dateLong=eastern({month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'});
+const dateShort=eastern({month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+const dateDay=new Intl.DateTimeFormat('en-US',{timeZone:'UTC',month:'short',day:'numeric'});
+const parse=s=>typeof s==='string'?Date.parse(s):NaN;
+const day=t=>{
+  const parts=Object.fromEntries(dateParts.formatToParts(t).map(p=>[p.type,p.value]));
+  return Date.UTC(+parts.year,+parts.month-1,+parts.day)/86400000;
+};
+const stamp=d=>dateDay.format(d*86400000);
+const rangeLabel=(a,b)=>stamp(a)+(b>a?' – '+stamp(b):'');
+const sourceCounts=Object.entries(BOOT.sources||{}).filter(([,v])=>Number.isFinite(v));
+const events=list(BOOT.events).filter(e=>e&&Number.isFinite(parse(e.ts))).map((e,i)=>{
+  const time=parse(e.ts);
+  return {...e,time,day:day(time),i,app:String(e.app||'Unknown'),project:String(e.project||'Unknown')};
+}).sort((a,b)=>a.time-b.time||a.i-b.i);
+const values=k=>[...new Set(events.map(e=>e[k]))].sort((a,b)=>a.localeCompare(b));
+const apps=values('app'), projects=values('project');
+const palette=['#106b5c','#5479ae','#d39139','#916796','#548893','#be6754','#7f8f43','#53656d'];
+const colors=new Map(apps.map((a,i)=>[a,palette[i%palette.length]]));
+function dot(a){
+  const d=el('span',null,'dot');
+  d.style.backgroundColor=colors.get(a)||palette[0];
+  d.setAttribute('aria-hidden','true');
+  return d;
+}
+const count=number(BOOT.count??events.length);
+const verified=BOOT.verified===true;
+const when=parse(BOOT.updated);
+write('updated',Number.isFinite(when)?dateLong.format(when):'Time unavailable');
+write('verification',verified?'Checkpoint verified':'Unverified snapshot');
+$('verification').classList.toggle('ok',verified);
+write('checkpoint','Interego · '+(BOOT.revision?'Revision '+fmt(BOOT.revision)+' · ':'')+(verified?'Checkpoint verified at capture':'Checkpoint verification unavailable'));
+const appCount=sourceCounts.filter(([,n])=>n>0).length||apps.length;
+$('scope').append(el('strong',noun(count,'recorded event')),' across ',el('strong',noun(appCount,'app')));
+if(events.length){
+  $('scope').append(' · '+noun(projects.length,'project')+' · '+rangeLabel(events[0].day,events.at(-1).day));
+}
+write('sourceList',sourceCounts.length?sourceCounts.map(([s,n])=>nice(s)+' ('+fmt(n)+')').join(' · ')+'.':'No source counts recorded.');
+write('schedule',BOOT.schedule||'No refresh schedule was included in this snapshot.');
+for(const note of list(BOOT.notes))if(typeof note==='string'&&note.trim())$('notes').append(el('li',note));
+if(count!==events.length)$('notes').append(el('li','The table contains '+noun(events.length,'dated record')+' from this snapshot.'));
+show('notes',$('notes').childElementCount>0);
+const dimensions={project:'Project',app:'App',action:'Action'};
+function forecast(key){
+  for(const [k,label] of Object.entries(dimensions))$('choose'+label).setAttribute('aria-pressed',String(k===key));
+  write('forecastLabel','Next recorded '+key);
+  const ranking=list(BOOT.prediction?.[key]).filter(r=>r&&r.label&&prob(r.p)).sort((a,b)=>b.p-a.p);
+  const first=ranking[0];
+  write('lead',first?nice(first.label):'Waiting for more records');
+  write('probability',first?percent(first.p):'');
+  $('confidence').style.width=((first?.p||0)*100)+'%';
+  show('forecastBar',!!first);
+  $('others').replaceChildren();
+  const alt=(label,p)=>{
+    const li=el('li');
+    li.append(el('span',label),el('strong',percent(p)));
+    $('others').append(li);
+  };
+  ranking.slice(1,5).forEach(r=>alt(nice(r.label),r.p));
+  const rest=1-ranking.slice(0,5).reduce((s,r)=>s+r.p,0);
+  if(first&&rest>.00005)alt('Other or unseen',rest);
+  const phrase=first?(first.p<.5?'No clear majority. ':first.p<.75?'Leading possibility. ':'Strongest signal. '):'No estimate yet. ';
+  $('interpretation').replaceChildren(el('b',phrase),first?'The percentage estimates which '+key+' will appear in the next recorded event. It cannot tell what you intend to do.':'The forecast needs a sequence of dated events.');
+  const m=BOOT.metrics?.[key]||{};
+  const n=number(m.model?.n??BOOT.metrics?.scored);
+  const acc=m.model?.accuracy;
+  const baselines=[['repeat','Repeat the last'],['frequency','Most frequent']];
+  write('accuracyTitle','How often did it predict the '+key+'?');
+  write('scoring',n?'Each prediction came before the corresponding update. '+noun(n,'prediction')+' scored.':'No earlier predictions are available to check yet.');
+  $('scores').replaceChildren();
+  for(const [k,title] of [['model','Work model'],...baselines]){
+    const a=m[k]?.accuracy;
+    const row=el('div',null,'score'),bar=el('div',null,'track'),fill=el('span',null,'fill');
+    fill.style.width=(prob(a)?a*100:0)+'%';
+    bar.setAttribute('aria-hidden','true');
+    bar.append(fill);
+    row.append(el('span',title),bar,el('strong',exact(a)));
+    $('scores').append(row);
+  }
+  const best=baselines.filter(([k])=>prob(m[k]?.accuracy)).sort(([a],[b])=>m[b].accuracy-m[a].accuracy)[0];
+  let verdict='',negative=false;
+  if(best&&prob(acc)&&n){
+    const gap=acc-m[best[0]].accuracy;
+    const how=best[0]==='repeat'?'repeating the last '+key:'choosing the most frequent '+key;
+    verdict=Math.abs(gap)<1e-9?'The model tied '+how+'.':'The model scored '+pointGap(Math.abs(gap))+(gap>0?' above ':' below ')+how+'.';
+    negative=gap<0;
+  }
+  if(n>0&&n<20)verdict+=' Only a few predictions have been scored.';
+  write('verdict',verdict.trim());
+  const f=BOOT.forward||{};
+  const tested=number(f.tested);
+  write('future',tested?'After capture, the project forecast was right '+fmt(f.correct)+' of '+fmt(tested)+' times. Repeating the last project got '+fmt(f.repeat)+' right and the most frequent got '+fmt(f.frequency)+' right.':'Later project forecasts have not been checked yet. The figures above come from replaying the history.');
+  show('future',key==='project');
+  $('verdict').classList.toggle('caution',negative);
+  show('verdict',!!verdict.trim());
+  write('comparison','A hit means the highest-ranked '+key+' matched the next event. The comparisons reuse the previous '+key+' or choose the most frequent one seen so far. Events with the same time are scored as a group before any of them are learned.');
+  const brier=m.model?.brier;
+  const b2=best?m[best[0]]?.brier:null;
+  write('quality',Number.isFinite(brier)?'The Brier score checks all assigned probabilities. Lower is better. The model scored '+brier.toFixed(3)+(Number.isFinite(b2)?' versus '+b2.toFixed(3)+' for the most accurate simple comparison':'')+'.':'');
+  show('quality',Number.isFinite(brier));
+}
+for(const [key,label] of Object.entries(dimensions))$('choose'+label).onclick=()=>forecast(key);
+const paths=list(BOOT.paths).filter(p=>p&&p.project&&p.app&&p.action&&p.anchors>0);
+const startLabel=p=>nice(p.app)+' · '+nice(p.action)+(p.outcome&&!String(p.action).includes(p.outcome)?' · '+nice(p.outcome):'');
+const failed=p=>/\b(failed|failure)\b/i.test(startLabel(p));
+const orderedStarts=paths.map((p,i)=>i).sort((a,b)=>Number(failed(paths[b]))-Number(failed(paths[a]))||paths[b].anchors-paths[a].anchors||startLabel(paths[a]).localeCompare(startLabel(paths[b])));
+const minuteLabel=t=>!Number.isFinite(t)?'':t<1?'<1 min':t<60?Math.round(t)+' min':Math.floor(Math.round(t)/60)+' h'+(Math.round(t)%60?' '+Math.round(t)%60+' min':'');
+const pathModes={next:'pathNext',cross_app:'pathCross',paths:'pathSteps'};
+let mode='next',expanded=false;
+function renderPaths(){
+  const p=paths[Number($('pathStart').value)];
+  if(!p)return;
+  const projection=p.projection,advisor=BOOT.advisor;
+  show('projectForecast',!!projection);
+  if(projection){
+    const next=list(projection.steps).slice(0,3).map(s=>[nice(s.app)+' · '+nice(s.action),s.p]);
+    if(prob(projection.quiet_p))next.push(['No recorded follow-up in 24 hours',projection.quiet_p]);
+    next.sort((a,b)=>b[1]-a[1]);
+    write('projectBest',next.length?next.slice(0,2).map(([label,p])=>label+'  '+percent(p)).join('   /   '):'No resolved examples yet');
+    write('projectEvidence',fmt(projection.support)+' resolved starts on this project. '+(projection.low_support?'Very little local evidence. ':'')+
+      'The forecast also uses other projects and this project’s recent steps. It does not predict the effect of intervening.');
+    write('projectTest',advisor?.scored?'Across '+fmt(advisor.scored)+' completed historical comparisons, the next step on the same project matched '+
+      (advisor.model.accuracy*100).toFixed(1)+'% of forecasts. Repeating the current step matched '+(advisor.repeat.accuracy*100).toFixed(1)+'%.':'');
+  }
+  for(const [key,id] of Object.entries(pathModes))$(id).setAttribute('aria-pressed',String(mode===key));
+  const longer=mode==='paths',stats=p[mode]||{};
+  const rows=list(longer?p.paths:stats.rows);
+  const tally=longer?noun(number(p.support?.['2']),'two-step path')+' · '+noun(number(p.support?.['3']),'three-step path'):
+    fmt(stats.observed)+' of '+fmt(p.anchors)+' starts matched';
+  $('pathTotals').replaceChildren(el('strong',tally),!longer&&Number.isFinite(stats.median_minutes)?' · Median gap '+minuteLabel(stats.median_minutes):'');
+  $('pathResults').replaceChildren();
+  for(const r of rows.slice(0,expanded?rows.length:4)){
+    const steps=longer?list(r.steps):[r];
+    const line=el('li',null,'pathLine'),sequence=el('div',null,'sequence');
+    for(const [index,s] of steps.entries()){
+      if(index)sequence.append(el('span','→','muted'));
+      const item=el('span',null,'step');
+      item.append(el('b',nice(s.app)),' · '+nice(s.action));
+      sequence.append(item);
+    }
+    const distribution=el('div',null,'distribution');
+    const track=el('div',null,'track'),fill=el('span',null,'fill');
+    fill.style.width=(prob(r.p)?r.p*100:0)+'%';
+    track.setAttribute('aria-hidden','true');track.append(fill);
+    const volume=el('span','×'+fmt(r.n),'muted');
+    volume.title=noun(r.n,'occurrence');
+    distribution.append(track,el('strong',percent(r.p)),volume);
+    const duration=el('span',Number.isFinite(r.median_minutes)?'Median '+minuteLabel(r.median_minutes):'','duration');
+    line.append(sequence,distribution,duration);
+    $('pathResults').append(line);
+  }
+  show('pathEmpty',!rows.length);
+  show('pathMore',rows.length>4);
+  write('pathMore',expanded?'Show fewer':'Show all '+rows.length+' listed results');
+  $('pathMore').setAttribute('aria-expanded',String(expanded));
+  const parts=[];
+  if(mode==='cross_app')parts.push('Only the first later event in a different app counts.');
+  if(longer)parts.push('Each percentage uses matches of the same length. A two-step path can also begin a three-step path. The five most common paths of each length are shown when available.');
+  else{
+    if(stats.uncertain)parts.push(fmt(stats.uncertain)+' with simultaneous matches.');
+    if(stats.censored)parts.push(fmt(stats.censored)+' with incomplete follow-up.');
+    if(stats.no_match)parts.push(fmt(stats.no_match)+' with no recorded match.');
+    parts.push('Percentages use clear matches only.');
+    if(rows.reduce((n,r)=>n+number(r.n),0)<stats.observed)parts.push('Only the most common matches are listed.');
+  }
+  parts.push('Median gaps run from the starting event. Recorded order alone cannot establish cause.');
+  write('pathDetail',parts.join(' '));
+}
+function selectStarts(){
+  const selected=orderedStarts.filter(i=>paths[i].project===$('pathProject').value);
+  $('pathStart').replaceChildren();
+  for(const i of selected)$('pathStart').add(new Option(startLabel(paths[i])+' ('+fmt(paths[i].anchors)+')',String(i)));
+  $('pathStart').value=String(selected[0]);
+  expanded=false;renderPaths();
+}
+show('pathPanel',!!paths.length);
+if(paths.length){
+  const options=[...new Set(paths.map(p=>p.project))].sort((a,b)=>a.localeCompare(b));
+  for(const project of options)$('pathProject').add(new Option(nice(project),project));
+  $('pathProject').value=paths[orderedStarts[0]].project;
+  $('pathProject').onchange=selectStarts;
+  $('pathStart').onchange=()=>{expanded=false;renderPaths()};
+  for(const [key,id] of Object.entries(pathModes))$(id).onclick=()=>{mode=key;expanded=false;renderPaths()};
+  $('pathMore').onclick=()=>{expanded=!expanded;renderPaths()};
+  selectStarts();
+}
+for(const [k,options] of [['project',projects],['app',apps]]){
+  $(k).add(new Option('All '+k+'s',''));
+  for(const option of options)$(k).add(new Option(nice(option),option));
+  $(k).value='';
+  $(k).onchange=()=>{chosen=null;page=0;renderHistory()};
+}
+const pageSize=8;
+let chosen=null,page=0;
+function matches(e){
+  return (!$('project').value||$('project').value===e.project)&&(!$('app').value||$('app').value===e.app);
+}
+const byDay=e=>!chosen||(e.day>=chosen[0]&&e.day<=chosen[1]);
+const countByApp=rows=>apps.map(a=>[a,rows.filter(e=>e.app===a).length]).filter(([,n])=>n>0);
+function activity(filtered){
+  $('legend').replaceChildren();
+  $('days').replaceChildren();
+  $('axis').replaceChildren();
+  show('activity',events.length>0&&filtered.length>0);
+  if(!filtered.length)return;
+  const first=events[0].day,last=events.at(-1).day;
+  const step=Math.max(1,Math.ceil((last-first+1)/28));
+  const buckets=[];
+  for(let from=first;from<=last;from+=step){
+    const to=Math.min(last,from+step-1);
+    const rows=filtered.filter(e=>e.day>=from&&e.day<=to);
+    buckets.push({from,to,rows,counts:countByApp(rows)});
+  }
+  const max=Math.max(1,...buckets.map(b=>b.rows.length));
+  $('days').style.gridTemplateColumns='repeat('+buckets.length+',minmax(0,1fr))';
+  for(const [app,n] of countByApp(filtered)){
+    const li=el('li');li.append(dot(app),el('span',nice(app)),el('strong',fmt(n)));$('legend').append(li);
+  }
+  const hint=chosen?rangeLabel(...chosen)+' selected · Select again to clear':'Select '+(step>1?'a date range':'a day')+' to see its records';
+  write('dayHint',hint);
+  for(const [index,b] of buckets.entries()){
+    const button=el('button',null,'column');
+    button.type='button';
+    button.disabled=b.rows.length===0;
+    const label=rangeLabel(b.from,b.to)+' · '+noun(b.rows.length,'event');
+    const details=b.counts.map(([a,n])=>nice(a)+' '+fmt(n)).join(', ');
+    button.title=label+(details?' · '+details:'');
+    button.setAttribute('aria-label',button.title);
+    const active=!!chosen&&chosen[0]===b.from;
+    button.setAttribute('aria-pressed',String(active));
+    if(b.rows.length){
+      const stack=el('span',null,'stack');
+      stack.style.height=Math.max(6,100*b.rows.length/max)+'%';
+      for(const [a,n] of b.counts){
+        const segment=el('span');
+        segment.style.backgroundColor=colors.get(a);
+        segment.style.height=(100*n/b.rows.length)+'%';
+        stack.append(segment);
+      }
+      button.append(stack);
+    }else button.append(el('span',null,'tick'));
+    button.onfocus=button.onmouseenter=()=>write('dayHint',label);
+    button.onblur=button.onmouseleave=()=>write('dayHint',hint);
+    button.onclick=()=>{
+      chosen=active?null:[b.from,b.to];page=0;
+      renderHistory();
+      $('days').children[index]?.focus({preventScroll:true});
+    };
+    $('days').append(button);
+  }
+  const marks=buckets.length>5?5:buckets.length;
+  for(let i=0;i<marks;i++){
+    const index=marks===1?0:Math.round(i*(buckets.length-1)/(marks-1));
+    $('axis').append(el('span',stamp(i===marks-1?last:buckets[index].from)));
+  }
+}
+function conditions(){
+  const rows=list(BOOT.conditional).filter(e=>e&&matches(e)&&e.n>0&&list(e.outcomes).some(o=>prob(o.p))).sort((a,b)=>b.n-a.n);
+  show('conditions',rows.length>0&&!chosen);
+  $('conditionRows').replaceChildren();
+  if(!rows.length||chosen)return;
+  for(const entry of rows.slice(0,6)){
+    const tr=el('tr');
+    const outcomes=entry.outcomes.filter(o=>prob(o.p)).map(o=>nice(o.label)+' '+percent(o.p)).join(' · ');
+    for(const field of [nice(entry.project),nice(entry.app),nice(entry.action),fmt(entry.n),outcomes])tr.append(el('td',field));
+    $('conditionRows').append(tr);
+  }
+  write('conditionHint',(rows.length>6?'Showing the six largest groups. ':'')+'Small samples can give unstable estimates.');
+}
+function renderHistory(){
+  const filtered=events.filter(matches);
+  const items=filtered.filter(byDay).reverse();
+  $('reset').disabled=!($('project').value||$('app').value||chosen);
+  activity(filtered);
+  write('recordCount',noun(items.length,'event')+(chosen?' · '+rangeLabel(...chosen):' · Latest first'));
+  show('clearDay',!!chosen);
+  const start=page*pageSize,end=Math.min(items.length,start+pageSize);
+  $('rows').replaceChildren();
+  for(const e of items.slice(start,end)){
+    const tr=el('tr');
+    const app=el('span',null,'app');app.append(dot(e.app),el('span',nice(e.app)));
+    const a=el('td');a.append(app);
+    const date=el('td',dateShort.format(e.time));date.title=dateLong.format(e.time);
+    tr.append(date,el('td',nice(e.project)),a,el('td',nice(e.action)),el('td',nice(e.outcome)));
+    $('rows').append(tr);
+  }
+  show('records',items.length>0);
+  show('empty',items.length===0);
+  write('empty',events.length?'No records match these filters. Try a different project or app.':'No dated events are available in this snapshot.');
+  show('pageNav',items.length>pageSize);
+  write('range',fmt(start+1)+'–'+fmt(end)+' of '+fmt(items.length));
+  $('newer').disabled=page===0;
+  $('older').disabled=end>=items.length;
+  conditions();
+}
+$('reset').onclick=()=>{$('project').value='';$('app').value='';chosen=null;page=0;renderHistory()};
+$('clearDay').onclick=()=>{chosen=null;page=0;renderHistory()};
+$('newer').onclick=()=>{if(page){page--;renderHistory()}};
+$('older').onclick=()=>{if(!$('older').disabled){page++;renderHistory()}};
+forecast('project');
+renderHistory();
+</script>
+</body>
+</html>

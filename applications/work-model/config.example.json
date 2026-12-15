@@ -1,0 +1,11 @@
+{
+  "owner": "replace-with-your-github-login",
+  "repos": {
+    "example-repo": "Interego"
+  },
+  "sites": {},
+  "railway": {},
+  "artifacts": {
+    "JEPA-": "JEPA"
+  }
+}
