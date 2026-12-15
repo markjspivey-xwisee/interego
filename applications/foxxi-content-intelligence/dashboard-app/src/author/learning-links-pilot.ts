@@ -10,7 +10,7 @@ export type PilotSelection = 'v1' | 'v2';
 export type PilotCommand =
   | { action: 'create'; course: PilotSelection }
   | { action: 'replace'; course: PilotSelection; linkId: string; expectedVersion: number }
-  | { action: 'report' | 'revoke'; linkId: string };
+  | { action: 'report' | 'revoke' | 'export'; linkId: string };
 export type PilotLink = { linkId: string; href: string; version: number };
 export type PilotAttempt = { version: number; outcome: { completed: boolean; passed: boolean; score: number } | null };
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -36,7 +36,7 @@ export function isPilotOwner(config: PilotConfig | null, identity: SigningIdenti
 
 export function commandArgs(command: PilotCommand, nonce: string) {
   const { action } = command;
-  if (action !== 'create' && action !== 'replace' && action !== 'report' && action !== 'revoke') throw new PilotUiError('Unknown pilot operation');
+  if (action !== 'create' && action !== 'replace' && action !== 'report' && action !== 'revoke' && action !== 'export') throw new PilotUiError('Unknown pilot operation');
   if (!uuid.test(nonce)) throw new PilotUiError('Invalid pilot nonce');
   if (action !== 'create' && !uuid.test(command.linkId)) throw new PilotUiError('Invalid learning link');
   if ((action === 'create' || action === 'replace') && command.course !== 'v1' && command.course !== 'v2') throw new PilotUiError('Invalid fictional course');
@@ -49,25 +49,55 @@ export function commandArgs(command: PilotCommand, nonce: string) {
   };
 }
 
-export async function sendPilotCommand(config: PilotConfig, signer: MessageSigner, command: PilotCommand,
-  send: typeof fetch = fetch, nonce = () => crypto.randomUUID()): Promise<Record<string, unknown>> {
+async function pilotResponse(config: PilotConfig, signer: MessageSigner, command: PilotCommand,
+  send: typeof fetch = fetch, nonce = () => crypto.randomUUID()): Promise<Response> {
   if (!isPilotOwner(config, { userId: '', signingMode: 'extension', extensionAddress: signer.address })) throw new PilotUiError('This wallet is not the configured pilot publisher.');
   const args = commandArgs(command, nonce());
   // No audience argument: don't request any reusable session-key grant.
   const envelope = await signAgentRequestAs(signer, args);
   const res = await send(config.origin + '/agent/learning-links/' + command.action, {
     method: 'POST', redirect: 'error', credentials: 'omit', cache: 'no-store',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(envelope),
+    headers: { 'Content-Type': 'application/json', Accept: command.action === 'export' ? 'text/csv' : 'application/json' }, body: JSON.stringify(envelope),
   });
   if (res.status === 401 || res.status === 403) throw new PilotUiError('The bridge did not authorize this publisher. Check the selected wallet.');
   if (res.status === 404) throw new PilotUiError('This pilot or link is unavailable, or its revision changed.');
   if (res.status === 429) throw new PilotUiError('Too many requests. Try again in a minute.');
   if (!res.ok) throw new PilotUiError('The pilot is temporarily unavailable.');
+  return res;
+}
+
+export async function sendPilotCommand(config: PilotConfig, signer: MessageSigner, command: PilotCommand,
+  send: typeof fetch = fetch, nonce = () => crypto.randomUUID()): Promise<Record<string, unknown>> {
+  if (command.action === 'export') throw new PilotUiError('Use the CSV export action.');
+  const res = await pilotResponse(config, signer, command, send, nonce);
   const data = await res.json();
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new PilotUiError('The bridge returned an unexpected response.');
   return data;
 }
 
+export async function downloadPilotCsv(config: PilotConfig, signer: MessageSigner, linkId: string,
+  send: typeof fetch = fetch, nonce = () => crypto.randomUUID()): Promise<Blob> {
+  const res = await pilotResponse(config, signer, { action: 'export', linkId }, send, nonce);
+  if (!/^text\/csv(?:\s*;|$)/i.test(res.headers.get('content-type') ?? '') || !res.body) {
+    throw new PilotUiError('The bridge returned an invalid export.');
+  }
+  const chunks: ArrayBuffer[] = [];
+  let size = 0;
+  const reader = res.body.getReader();
+  try {
+    for (;;) {
+      const part = await reader.read();
+      if (part.done) break;
+      size += part.value.byteLength;
+      if (size > 2 * 1024 * 1024) {
+        await reader.cancel();
+        throw new PilotUiError('The bridge returned an oversized export.');
+      }
+      chunks.push(Uint8Array.from(part.value).buffer);
+    }
+  } finally { reader.releaseLock(); }
+  return new Blob(chunks, { type: 'text/csv;charset=utf-8' });
+}
 export function validatedLink(config: PilotConfig, data: Record<string, unknown>, expectedId?: string): PilotLink {
   const linkId = expectedId ?? data.linkId;
   if (typeof linkId !== 'string' || !uuid.test(linkId) || data.href !== config.origin + '/learning-link/' + linkId ||

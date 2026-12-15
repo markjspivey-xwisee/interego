@@ -1,3 +1,4 @@
+import { renderLearningLinkExport } from './standalone-learning-link-export.js';
 import { LinkUnavailable, type StandaloneLearningLinks } from './standalone-learning-links.js';
 
 type Scope = { tenant: string; owner: string };
@@ -48,7 +49,7 @@ export function standaloneLinkHandler(deps: StandaloneLinkRouteDeps) {
     if (deps.enabled !== true) return missing();
     const path = new URL(request.url).pathname;
     const publicMatch = /^\/learning-link\/([^/]+)(\/launch)?$/.exec(path);
-    const authorMatch = /^\/agent\/learning-links\/(create|replace|revoke|report)$/.exec(path);
+    const authorMatch = /^\/agent\/learning-links\/(create|replace|revoke|report|export)$/.exec(path);
     try {
       if (publicMatch) {
         const [, id, launch] = publicMatch;
@@ -82,6 +83,14 @@ export function standaloneLinkHandler(deps: StandaloneLinkRouteDeps) {
         return json({ revoked: true });
       }
       if (action === 'report') return json({ attempts: await deps.links.report(who, id!) });
+      if (action === 'export') {
+        const attempts = await deps.links.report(who, id!);
+        if (attempts.length > 10_000) return json({ error: 'Export exceeds row limit' }, 413);
+        const csv = renderLearningLinkExport(attempts);
+        if (Buffer.byteLength(csv) > 2 * 1024 * 1024) return json({ error: 'Export exceeds byte limit' }, 413);
+        return new Response(csv, { headers: { ...headers, 'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': 'attachment; filename="foxxi-learning-link-outcomes.csv"', 'X-Content-Type-Options': 'nosniff' } });
+      }
       const selected = typeof data.course === 'string' && data.course.length <= 256 ? data.course : null;
       if (!selected) return bad();
       const pinned = await deps.resolvePublishedRevision(who, selected);

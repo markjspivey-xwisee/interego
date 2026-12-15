@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { extensionSigner, walletExtension, type SigningIdentity } from '../auth/signer.js';
 import {
-  isPilotOwner, pilotConfig, sendPilotCommand, validatedLink, validatedReport, PilotUiError,
+  isPilotOwner, pilotConfig, downloadPilotCsv, sendPilotCommand, validatedLink, validatedReport, PilotUiError,
   type PilotAttempt, type PilotCommand, type PilotConfig, type PilotLink, type PilotSelection,
 } from './learning-links-pilot.js';
 
@@ -28,7 +28,21 @@ function OwnerPanel({ config, address }: { config: PilotConfig; address: string 
     try {
       const provider = walletExtension();
       if (!provider) throw new PilotUiError('The wallet extension is not available.');
-      const data = await sendPilotCommand(config, extensionSigner(address, provider), command);
+      const signer = extensionSigner(address, provider);
+      if (command.action === 'export') {
+        const blob = await downloadPilotCsv(config, signer, command.linkId);
+        const location = URL.createObjectURL(blob);
+        const download = document.createElement('a');
+        download.href = location;
+        download.download = 'foxxi-learning-link-outcomes.csv';
+        document.body.append(download);
+        download.click();
+        download.remove();
+        setTimeout(() => URL.revokeObjectURL(location), 1000);
+        setState('CSV download requested.');
+        return;
+      }
+      const data = await sendPilotCommand(config, signer, command);
       switch (command.action) {
         case 'create':
         case 'replace': {
@@ -71,6 +85,7 @@ function OwnerPanel({ config, address }: { config: PilotConfig; address: string 
       <button type="button" disabled={pending || revoked}
         onClick={() => void act({ action: 'replace', course: selection, linkId: link.linkId, expectedVersion: link.version })}>Replace course</button>
       <button type="button" disabled={pending} onClick={() => void act({ action: 'report', linkId: link.linkId })}>Load report</button>
+      <button type="button" disabled={pending} onClick={() => void act({ action: 'export', linkId: link.linkId })}>Download CSV</button>
       <button type="button" disabled={pending || revoked} onClick={() => void act({ action: 'revoke', linkId: link.linkId })}>Revoke link</button>
     </>}
     {attempts && <div aria-label="Test attempt report">

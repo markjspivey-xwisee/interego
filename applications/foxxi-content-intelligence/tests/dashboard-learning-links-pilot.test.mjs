@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { getAddress, verifyMessage, Wallet } from 'ethers';
 import { createHash } from 'node:crypto';
 import { LearningLinksPilot } from '../dashboard-app/src/author/LearningLinksPilot.tsx';
-import { pilotConfig, isPilotOwner, commandArgs, sendPilotCommand, validatedLink, validatedReport } from '../dashboard-app/src/author/learning-links-pilot.ts';
+import { pilotConfig, isPilotOwner, commandArgs, downloadPilotCsv, sendPilotCommand, validatedLink, validatedReport } from '../dashboard-app/src/author/learning-links-pilot.ts';
 
 const wallet = new Wallet('0x' + '22'.repeat(32));
 const owner = 'did:ethr:' + getAddress(wallet.address);
@@ -66,4 +66,18 @@ test('scope denial and UI-safe failures; report distinguishes no result from sco
   assert.throws(() => validatedLink(config, { linkId: id, href: 'https://wrong.invalid', version: 1 }), /invalid learning link/);
   assert.deepEqual(validatedReport({ attempts: [{ version: 1, outcome: null }, { version: 2, outcome: { completed: true, passed: false, score: 0 } }] }),
     [{ version: 1, outcome: null }, { version: 2, outcome: { completed: true, passed: false, score: 0 } }]);
+});
+
+test('CSV owner client signs exact export path and rejects non-CSV responses', async () => {
+  const signer = { address: wallet.address, signMessage: message => wallet.signMessage(message) };
+  const pdf = async () => new Response('not csv', { headers: { 'content-type': 'application/pdf' } });
+  await assert.rejects(downloadPilotCsv(config, signer, id, pdf, nonce), /invalid export/);
+  const file = await downloadPilotCsv(config, signer, id, async (url, options) => {
+    assert.equal(url, origin + '/agent/learning-links/export');
+    const signed = JSON.parse(JSON.parse(options.body)._signed_payload);
+    assert.equal(signed.operation, 'POST /agent/learning-links/export');
+    assert.equal(signed.linkId, id);
+    return new Response('example', { headers: { 'content-type': 'text/csv; charset=utf-8' } });
+  }, nonce);
+  assert.equal(await file.text(), 'example');
 });

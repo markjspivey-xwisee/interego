@@ -3,7 +3,7 @@ import type { LearningLinkStore } from './standalone-learning-links.js';
 
 export type PilotScope = Readonly<{ tenant: string; owner: string }>;
 type Verify = (envelope: unknown) => Promise<{ ok: true; callerDid: string; payload: Record<string, unknown> } | { ok: false }>;
-const ROUTE = /^\/agent\/learning-links\/(create|replace|revoke|report)$/;
+const ROUTE = /^\/agent\/learning-links\/(create|replace|revoke|report|export)$/;
 const NONCE = /^[A-Za-z0-9_-]{24,96}$/;
 const WINDOW = 90_000;
 

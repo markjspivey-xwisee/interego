@@ -13880,7 +13880,7 @@ function mountStandaloneLinkPilot(): void {
     };
     app.get('/learning-link/:id', bridgeRequest);
     app.post('/learning-link/:id/launch', bridgeRequest);
-    app.post(/^\/agent\/learning-links\/(create|replace|revoke|report)$/, bridgeRequest);
+    app.post(/^\/agent\/learning-links\/(create|replace|revoke|report|export)$/, bridgeRequest);
     app.get('/learning-play/:id', (req, res) => {
       res.set('Cache-Control', 'no-store').set('Referrer-Policy', 'no-referrer').set('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
       const content = player.current(String(req.params.id));

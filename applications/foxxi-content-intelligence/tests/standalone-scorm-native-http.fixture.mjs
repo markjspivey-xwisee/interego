@@ -170,6 +170,12 @@ try {
     assert.equal(reports.attempts[0].version, 1);
     assert.equal(reports.attempts[0].outcome.score, 1);
     }
+    const exported = await call('export', { linkId });
+    assert.equal(exported.response.status, 200);
+    assert.match(exported.response.headers.get('content-type'), /^text\/csv/);
+    assert.match(await exported.response.text(), /"1","true","true","true","1"/);
+    const unsignedExport = await fetch(api + 'export', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ linkId }) });
+    assert.equal(unsignedExport.status, 401);
     console.log('Mounted pilot: real verified signature, replay refusal and browser-form 100% native outcome passed.');
   } else {
     const off = await fetch('http://127.0.0.1:' + process.env.PORT + '/learning-link/' + link.linkId);
