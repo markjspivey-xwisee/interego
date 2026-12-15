@@ -19,6 +19,9 @@
  *   FOXXI_AUDIENCE=both      → expose both (default)
  */
 
+import { standaloneScormEngine } from '../src/standalone-scorm-engine.js';
+import type { StandaloneLearningLinks } from '../src/standalone-learning-links.js';
+
 import { gatewayTransport } from '../src/gateway-transport.js';
 import { createDirectoryDemand } from '../src/directory-demand.js';
 import { loadConfiguredDirectory, readAdminPayload } from '../src/admin-payload-read.js';
@@ -13784,6 +13787,19 @@ const dispatchEngine: DispatchEngine<ScormPlay, AgentScormCourse> = {
   },
   courseTitle: (play) => play.course.title,
 };
+
+/** Factory only: callers must supply an approved private scope and exact immutable resolver.
+ * No standalone routes are mounted by the bridge's default configuration. */
+export function createFoxxiStandaloneScormEngine(
+  links: StandaloneLearningLinks,
+  openPinned: (pin: string) => Promise<AgentScormCourse | null>,
+) {
+  return standaloneScormEngine({
+    openPinned,
+    engine: dispatchEngine,
+    recordBoundOutcome: (launch, outcome) => links.recordEngineOutcome(launch.registration, outcome, launch),
+  });
+}
 
 attachScormDispatchRoutes(app, {
   baseUrl: bridgeBaseUrl,

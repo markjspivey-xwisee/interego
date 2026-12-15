@@ -45,14 +45,14 @@ export class StandaloneLearningLinks {
     });
   }
   /** Internal engine callback only. Do not expose a client-writable score endpoint. */
-  async recordEngineOutcome(registration: string, outcome: Outcome) {
+  async recordEngineOutcome(registration: string, outcome: Outcome, expectedRevision?: Revision) {
     if (typeof outcome.completed !== 'boolean' || typeof outcome.passed !== 'boolean' ||
         !Number.isFinite(outcome.score) || outcome.score < 0 || outcome.score > 1) {
       throw new TypeError('Invalid engine outcome');
     }
     return this.store.transact(state => {
       const attempt = Object.hasOwn(state.attempts, registration) ? state.attempts[registration] : undefined;
-      if (!attempt) throw new LinkUnavailable();
+      if (!attempt || (expectedRevision && (attempt.revision.courseId !== expectedRevision.courseId || attempt.revision.version !== expectedRevision.version))) throw new LinkUnavailable();
       if (attempt.outcome) return false;
       attempt.outcome = { completed: outcome.completed, passed: outcome.passed, score: outcome.score };
       return true;
