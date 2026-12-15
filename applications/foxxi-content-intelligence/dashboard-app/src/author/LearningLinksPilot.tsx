@@ -1,4 +1,5 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
+import { learningLinkQr, learningLinkQrSvg } from './learning-link-qr.js';
 import { extensionSigner, walletExtension, type SigningIdentity } from '../auth/signer.js';
 import {
   isPilotOwner, pilotConfig, downloadPilotCsv, sendPilotCommand, validatedLink, validatedReport, validatedList, PilotUiError,
@@ -22,6 +23,22 @@ function OwnerPanel({ config, address }: { config: PilotConfig; address: string 
   const [error, setError] = useState('');
   const inFlight = useRef(false);
   const [pending, setPending] = useState(false);
+  const qr = useMemo(() => {
+    if (!link || revoked) return null;
+    try { return learningLinkQr(config, link); } catch { return null; }
+  }, [config, link, revoked]);
+  function downloadQr() {
+    if (!qr || revoked) return;
+    const url = URL.createObjectURL(new Blob([learningLinkQrSvg(qr)], { type: 'image/svg+xml' }));
+    const download = document.createElement('a');
+    download.href = url;
+    download.download = 'foxxi-learning-link-qr.svg';
+    document.body.append(download);
+    download.click();
+    download.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setState('QR download requested.');
+  }
   async function act(command: PilotCommand) {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -96,6 +113,15 @@ function OwnerPanel({ config, address }: { config: PilotConfig; address: string 
     </div>}
     {!link ? <button type="button" disabled={pending} onClick={() => void act({ action: 'create', course: selection })}>Create learning link</button> : <>
       <label>Stable learning URL <input readOnly value={link.href} onFocus={event => event.currentTarget.select()} /></label>
+      {qr && <figure>
+        <svg viewBox={'0 0 ' + qr.size + ' ' + qr.size} width="180" height="180"
+          role="img" aria-label="QR code for the stable learning URL" shapeRendering="crispEdges">
+          <rect width={qr.size} height={qr.size} fill="white" />
+          <path d={qr.path} fill="black" />
+        </svg>
+        <figcaption>The QR code stays the same when the course is replaced.</figcaption>
+        <button type="button" onClick={downloadQr}>Download QR (SVG)</button>
+      </figure>}
       <p>Revision {link.version}{revoked ? ' (revoked)' : ''}</p>
       <button type="button" disabled={pending || revoked} onClick={() => void copy()}>Copy learning link</button>
       <button type="button" disabled={pending || revoked}
