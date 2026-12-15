@@ -8,6 +8,7 @@ export type PilotConfig = Readonly<{ origin: string; owner: string }>;
 type Env = Readonly<Record<string, string | boolean | undefined>>;
 export type PilotSelection = 'v1' | 'v2';
 export type PilotCommand =
+  | { action: 'list'; after?: string }
   | { action: 'create'; course: PilotSelection }
   | { action: 'replace'; course: PilotSelection; linkId: string; expectedVersion: number }
   | { action: 'report' | 'revoke' | 'export'; linkId: string };
@@ -36,14 +37,16 @@ export function isPilotOwner(config: PilotConfig | null, identity: SigningIdenti
 
 export function commandArgs(command: PilotCommand, nonce: string) {
   const { action } = command;
-  if (action !== 'create' && action !== 'replace' && action !== 'report' && action !== 'revoke' && action !== 'export') throw new PilotUiError('Unknown pilot operation');
+  if (action !== 'create' && action !== 'replace' && action !== 'report' && action !== 'revoke' && action !== 'export' && action !== 'list') throw new PilotUiError('Unknown pilot operation');
+  if (action === 'list' && command.after !== undefined && !uuid.test(command.after)) throw new PilotUiError('Invalid list cursor');
   if (!uuid.test(nonce)) throw new PilotUiError('Invalid pilot nonce');
-  if (action !== 'create' && !uuid.test(command.linkId)) throw new PilotUiError('Invalid learning link');
+  if (action !== 'create' && action !== 'list' && !uuid.test(command.linkId)) throw new PilotUiError('Invalid learning link');
   if ((action === 'create' || action === 'replace') && command.course !== 'v1' && command.course !== 'v2') throw new PilotUiError('Invalid fictional course');
   if (action === 'replace' && (!Number.isSafeInteger(command.expectedVersion) || command.expectedVersion < 1 || command.expectedVersion >= Number.MAX_SAFE_INTEGER)) throw new PilotUiError('Invalid revision');
   return {
     operation: 'POST /agent/learning-links/' + action, nonce,
-    ...(action !== 'create' ? { linkId: command.linkId } : {}),
+    ...(action !== 'create' && action !== 'list' ? { linkId: command.linkId } : {}),
+    ...(action === 'list' && command.after ? { after: command.after } : {}),
     ...(action === 'create' || action === 'replace' ? { course: command.course } : {}),
     ...(action === 'replace' ? { expectedVersion: command.expectedVersion } : {}),
   };
@@ -114,4 +117,16 @@ export function validatedReport(data: Record<string, unknown>): PilotAttempt[] {
       !Number.isFinite(outcome.score) || outcome.score < 0 || outcome.score > 1)) throw new PilotUiError('Invalid reported outcome.');
     return { version: attempt.version, outcome: outcome ? { completed: outcome.completed, passed: outcome.passed, score: outcome.score } : null };
   });
+}
+
+export type PilotListEntry = PilotLink & { revoked: boolean };
+export function validatedList(config: PilotConfig, data: Record<string, unknown>) {
+  if (!Array.isArray(data.links) || data.links.length > 25 ||
+    !(data.next === null || (typeof data.next === 'string' && uuid.test(data.next)))) throw new PilotUiError('Invalid learning link list.');
+  const links: PilotListEntry[] = data.links.map(entry => {
+    if (!entry || typeof entry !== 'object' || typeof entry.revoked !== 'boolean') throw new PilotUiError('Invalid learning link state.');
+    return { ...validatedLink(config, entry), revoked: entry.revoked };
+  });
+  if (data.next !== null && links.at(-1)?.linkId !== data.next) throw new PilotUiError('Invalid next link cursor.');
+  return { links, next: data.next };
 }

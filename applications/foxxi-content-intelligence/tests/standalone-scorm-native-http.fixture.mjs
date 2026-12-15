@@ -170,6 +170,11 @@ try {
     assert.equal(reports.attempts[0].version, 1);
     assert.equal(reports.attempts[0].outcome.score, 1);
     }
+    const listed = await call('list', {});
+    assert.equal(listed.response.status, 200);
+    assert.deepEqual(await listed.response.json(), { links: [{ linkId, href, version: 2, revoked: false }], next: null });
+    const unsignedList = await fetch(api + 'list', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    assert.equal(unsignedList.status, 401);
     const exported = await call('export', { linkId });
     assert.equal(exported.response.status, 200);
     assert.match(exported.response.headers.get('content-type'), /^text\/csv/);

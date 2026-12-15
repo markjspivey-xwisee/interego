@@ -49,7 +49,7 @@ export function standaloneLinkHandler(deps: StandaloneLinkRouteDeps) {
     if (deps.enabled !== true) return missing();
     const path = new URL(request.url).pathname;
     const publicMatch = /^\/learning-link\/([^/]+)(\/launch)?$/.exec(path);
-    const authorMatch = /^\/agent\/learning-links\/(create|replace|revoke|report|export)$/.exec(path);
+    const authorMatch = /^\/agent\/learning-links\/(create|replace|revoke|report|export|list)$/.exec(path);
     try {
       if (publicMatch) {
         const [, id, launch] = publicMatch;
@@ -76,6 +76,12 @@ export function standaloneLinkHandler(deps: StandaloneLinkRouteDeps) {
       if (!principal) return json({ error: 'Unauthorized' }, 401);
       const { scope: who, verified: data } = principal;
       const action = authorMatch[1];
+      if (action === 'list') {
+        const after = data.after;
+        if (after !== undefined && (typeof after !== 'string' || !UUID.test(after))) return bad();
+        const page = await deps.links.list(who, after);
+        return json({ links: page.links.map(link => ({ ...link, href: canonical(link.linkId) })), next: page.next });
+      }
       const id = typeof data.linkId === 'string' && UUID.test(data.linkId) ? data.linkId : null;
       if (action !== 'create' && !id) return bad();
       if (action === 'revoke') {

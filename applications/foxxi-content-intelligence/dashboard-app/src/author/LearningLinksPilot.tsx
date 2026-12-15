@@ -1,8 +1,8 @@
 import React, { useRef, useState } from 'react';
 import { extensionSigner, walletExtension, type SigningIdentity } from '../auth/signer.js';
 import {
-  isPilotOwner, pilotConfig, downloadPilotCsv, sendPilotCommand, validatedLink, validatedReport, PilotUiError,
-  type PilotAttempt, type PilotCommand, type PilotConfig, type PilotLink, type PilotSelection,
+  isPilotOwner, pilotConfig, downloadPilotCsv, sendPilotCommand, validatedLink, validatedReport, validatedList, PilotUiError,
+  type PilotAttempt, type PilotCommand, type PilotConfig, type PilotLink, type PilotSelection, type PilotListEntry,
 } from './learning-links-pilot.js';
 
 export function LearningLinksPilot({ identity }: { identity: SigningIdentity }) {
@@ -15,6 +15,7 @@ export function LearningLinksPilot({ identity }: { identity: SigningIdentity }) 
 function OwnerPanel({ config, address }: { config: PilotConfig; address: string }) {
   const [selection, setSelection] = useState<PilotSelection>('v1');
   const [link, setLink] = useState<PilotLink | null>(null);
+  const [saved, setSaved] = useState<{ links: PilotListEntry[]; next: string | null } | null>(null);
   const [attempts, setAttempts] = useState<PilotAttempt[] | null>(null);
   const [revoked, setRevoked] = useState(false);
   const [state, setState] = useState('');
@@ -44,10 +45,12 @@ function OwnerPanel({ config, address }: { config: PilotConfig; address: string 
       }
       const data = await sendPilotCommand(config, signer, command);
       switch (command.action) {
+        case 'list':
+          setSaved(validatedList(config, data)); setState('Links loaded.'); break;
         case 'create':
         case 'replace': {
           const next = validatedLink(config, data, command.action === 'replace' ? command.linkId : undefined);
-          setLink(next); setAttempts(null); setRevoked(false);
+          setLink(next); setAttempts(null); setSaved(null); setRevoked(false);
           setState(command.action === 'create' ? 'Link created.' : 'Course replaced. The URL did not change.');
           break;
         }
@@ -55,7 +58,7 @@ function OwnerPanel({ config, address }: { config: PilotConfig; address: string 
           setAttempts(validatedReport(data)); setState('Report loaded.'); break;
         case 'revoke':
           if (data.revoked !== true) throw new PilotUiError('The bridge did not confirm revocation.');
-          setRevoked(true); setState('Revoked. New launches are blocked.'); break;
+          setRevoked(true); setSaved(null); setState('Revoked. New launches are blocked.'); break;
       }
     } catch (err) {
       setState('');
@@ -73,11 +76,24 @@ function OwnerPanel({ config, address }: { config: PilotConfig; address: string 
 
   return <section aria-labelledby="foxxi-link-pilot-heading" style={{ margin: '16px 0', padding: 16, border: '1px solid currentColor' }}>
     <h2 id="foxxi-link-pilot-heading">Fictional Learning Link pilot</h2>
-    <p>Local only. This panel handles one test link in this session. Each change requires wallet approval.</p>
+    <p>Local only. This panel manages fictional links for this publisher. Each change requires wallet approval.</p>
     <label>Test course <select value={selection} disabled={pending}
       onChange={event => setSelection(event.target.value === 'v2' ? 'v2' : 'v1')}>
       <option value="v1">Test course v1</option><option value="v2">Test course v2</option>
     </select></label>
+    <button type="button" disabled={pending} onClick={() => void act({ action: 'list' })}>Load my links</button>
+    {saved && <div aria-label="Publisher learning links">
+      {saved.links.length === 0 ? <p>No links on this page.</p> : <ul>
+        {saved.links.map(entry => <li key={entry.linkId}>
+          <button type="button" disabled={pending} onClick={() => {
+            setLink(entry); setRevoked(entry.revoked); setAttempts(null);
+            setError(''); setState('Link selected.');
+          }}>Select {entry.linkId.slice(0, 8)} (revision {entry.version}{entry.revoked ? ', revoked' : ''})</button>
+        </li>)}
+      </ul>}
+      {saved.next && <button type="button" disabled={pending}
+        onClick={() => void act({ action: 'list', after: saved.next! })}>Next links</button>}
+    </div>}
     {!link ? <button type="button" disabled={pending} onClick={() => void act({ action: 'create', course: selection })}>Create learning link</button> : <>
       <label>Stable learning URL <input readOnly value={link.href} onFocus={event => event.currentTarget.select()} /></label>
       <p>Revision {link.version}{revoked ? ' (revoked)' : ''}</p>

@@ -58,6 +58,18 @@ export class StandaloneLearningLinks {
       return true;
     });
   }
+  list(scope: Scope, after?: string) {
+    return this.store.transact(state => {
+      const mine = Object.values(state.links).filter(link =>
+        link.tenant === scope.tenant && link.owner === scope.owner && (!after || link.id > after));
+      mine.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+      const page = mine.slice(0, 25);
+      return {
+        links: page.map(link => ({ linkId: link.id, version: link.active.version, revoked: link.revoked })),
+        next: mine.length > page.length ? page.at(-1)!.id : null,
+      };
+    });
+  }
   report(scope: Scope, id: string) {
     return this.store.transact(state => {
       this.owned(state, scope, id);

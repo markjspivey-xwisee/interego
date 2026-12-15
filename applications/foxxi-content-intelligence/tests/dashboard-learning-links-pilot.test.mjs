@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { getAddress, verifyMessage, Wallet } from 'ethers';
 import { createHash } from 'node:crypto';
 import { LearningLinksPilot } from '../dashboard-app/src/author/LearningLinksPilot.tsx';
-import { pilotConfig, isPilotOwner, commandArgs, downloadPilotCsv, sendPilotCommand, validatedLink, validatedReport } from '../dashboard-app/src/author/learning-links-pilot.ts';
+import { pilotConfig, isPilotOwner, commandArgs, downloadPilotCsv, sendPilotCommand, validatedLink, validatedList, validatedReport } from '../dashboard-app/src/author/learning-links-pilot.ts';
 
 const wallet = new Wallet('0x' + '22'.repeat(32));
 const owner = 'did:ethr:' + getAddress(wallet.address);
@@ -80,4 +80,20 @@ test('CSV owner client signs exact export path and rejects non-CSV responses', a
     return new Response('example', { headers: { 'content-type': 'text/csv; charset=utf-8' } });
   }, nonce);
   assert.equal(await file.text(), 'example');
+});
+
+test('owner list signs validated cursor only and refuses other-origin links', async () => {
+  const signer = { address: wallet.address, signMessage: message => wallet.signMessage(message) };
+  const data = await sendPilotCommand(config, signer, { action: 'list', after: id, tenant: 'other', owner: 'other' },
+    async (url, options) => {
+      assert.equal(url, origin + '/agent/learning-links/list');
+      const payload = JSON.parse(JSON.parse(options.body)._signed_payload);
+      assert.equal(payload.after, id);
+      assert.equal(payload.tenant, undefined);
+      assert.equal(payload.owner, undefined);
+      return Response.json({ links: [{ linkId: id, href: origin + '/learning-link/' + id, version: 2, revoked: true }], next: null });
+    }, nonce);
+  assert.equal(validatedList(config, data).links[0].revoked, true);
+  assert.throws(() => commandArgs({ action: 'list', after: 'forged' }, nonce()), /cursor/);
+  assert.throws(() => validatedList(config, { links: [{ ...data.links[0], href: 'https://wrong.invalid' }], next: null }), /invalid learning link/);
 });
