@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, rmdir } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, realpath, rm, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Wallet } from 'ethers';
@@ -34,6 +34,15 @@ if (hosted) {
   const mounts = await readFile('/proc/self/mountinfo', 'utf8');
   const mountedExactly = mounts.split('\n').some(line => line.split(' - ')[0]?.split(' ')[4] === hostedMount);
   if (!mountedExactly || (await realpath(hostedMount)) !== hostedMount) throw new Error('Dedicated volume unavailable');
+}
+if (hosted || process.argv.includes('--require-no-native-i2idlx')) {
+  for (const output of ['site-ts/app.html', 'dist-ts/native-verification.json', 'app/build-ts']) {
+    const path = 'applications/foxxi-content-intelligence/i2idlx/' + output;
+    let present = true;
+    try { await access(path); }
+    catch (error) { if (error?.code === 'ENOENT') present = false; else throw error; }
+    if (present) throw new Error('Loopback canary must omit native I2IDLX build outputs');
+  }
 }
 const fixtureRoot = hosted && localSqlite ? hostedMount : localSqlite ? await mkdtemp(join(tmpdir(), 'foxxi-native-private-')) : null;
 const directory = fixtureRoot ? join(fixtureRoot, 'synthetic-native') : null;
@@ -84,7 +93,7 @@ if (preflightOnly && status === 0) console.log('Foxxi canary default-off loopbac
 if (hosted && status === 0 && !preflightOnly) {
   console.log(JSON.stringify({ foxxiCanary: 'pass', commit: process.env.FOXXI_CANARY_COMMIT_SHA,
     signedAuthor: true, replayRefused: true, anonymousReportDenied: true, stableReplacement: true,
-    nativeScore100: true, sqliteReopen: true, externalBrowser: false }));
+    nativeScore100: true, sqliteReopen: true, nativeI2idlx: false, externalBrowser: false }));
 }
 if (directory && !hosted) {
   await rm(join(directory, 'standalone-learning-links.sqlite'), { force: true });

@@ -6,7 +6,21 @@ const live = 'CMD ["npx", "tsx", "applications/foxxi-content-intelligence/bridge
 for (const expected of [offline, live]) {
   if (base.split(expected).length !== 2) throw new Error('Production Dockerfile changed; review canary substitutions');
 }
-const canary = '# Generated canary counterpart: node tools/check-foxxi-canary-dockerfile.mjs --write\n' + base
+const upperStart = '# The pinned upper-ontology sources, already verified on the runner.';
+const runtimeStart = 'EXPOSE 6080';
+const upper = base.indexOf(upperStart);
+const runtime = base.indexOf(runtimeStart, upper);
+const cut = base.slice(upper, runtime);
+if (upper < 0 || runtime <= upper || !cut.includes('FROM scratch AS upper-seed') ||
+    !cut.includes('FROM bridge-base AS i2idlx-builder') ||
+    !cut.includes('FROM bridge-base AS runtime') ||
+    (cut.match(/^COPY --from=i2idlx-builder /gm) ?? []).length !== 3) {
+  throw new Error('Production glossary packaging changed; review canary exclusions');
+}
+const fixtureBase = base.slice(0, upper) +
+  '# The no-domain synthetic SCORM/SQLite canary does not build or validate native I2IDLX assets.\n' +
+  'FROM bridge-base AS runtime\n\n' + base.slice(runtime);
+const canary = '# Generated canary counterpart: node tools/check-foxxi-canary-dockerfile.mjs --write\n' + fixtureBase
   .replace(offline, '# Railway rejects RUN --network=none. The guarded startup runs loopback-only default-off and native checks.')
   .replace(live, 'CMD ["sh", "tools/foxxi-railway-canary-start.sh"]');
 const target = '../deploy/Dockerfile.foxxi-bridge-canary';
