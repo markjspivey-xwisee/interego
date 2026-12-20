@@ -63,6 +63,7 @@ import { latticeReadWhole, persistedLatticeArtifacts } from '../src/foundation-s
 import { profilePodStore } from '../src/xapi-profile-server/pod-store.js';
 import { recordNotReadWhole, servedInPart } from '../src/whole-record-gate.js';
 import express, { type RequestHandler } from 'express';
+import {FOXXI_LINKED_ASK,foxxiLinkedCourseRoute,provideLinkedBrowserIdentity} from '../src/linked-course-bridge-route.js';
 
 // ── Pod-write auth: attach Authorization: Bearer on writes that target
 // the configured tenant pod URL. The CSS deployment sits behind a
@@ -199,6 +200,7 @@ import {
 } from '../src/agentic-rag.js';
 import {
   fetchCoursePackage,
+  fetchFreshLinkedDirectory,
   fetchSection,
   invalidateTenantCache,
   isSectionAbsentError,
@@ -6155,7 +6157,7 @@ const app = createVerticalBridge({
   affordances: activeAffordances,
   handlers: instrumentedHandlers,
   defaultPodUrl: tenantPodUrl,
-  routeOwnedJsonPostPaths: [ltiPlatform.scoreRoutePath, ...(scopedLti ? [scopedLti.scoreRoutePath] : [])],
+  routeOwnedJsonPostPaths: [FOXXI_LINKED_ASK, ltiPlatform.scoreRoutePath, ...(scopedLti ? [scopedLti.scoreRoutePath] : [])],
   hypermediaLinks: [
     { label: 'Courses', href: `${bridgeBaseUrl}/agent/scorm/courses?format=markdown`, rel: 'collection', type: 'text/markdown' },
     { label: 'Job aids', href: `${bridgeBaseUrl}/agent/memories?format=markdown`, rel: 'collection', type: 'text/markdown' },
@@ -6164,6 +6166,25 @@ const app = createVerticalBridge({
   middleware: (a) => {
     // First, so every route's answer passes through it (src/compress-linked-data.ts).
     a.use(compressLinkedData());
+    a.post(FOXXI_LINKED_ASK, (_req, res, next)=>{
+      res.setHeader('Cache-Control','private, no-store');
+      next();
+    }, forwardedRateLimit({windowMs:60_000,limit:30,identifier:'linked-course-ask'}),
+    foxxiLinkedCourseRoute({
+      enabled: requireAuth && process.env.FOXXI_LINKED_CHAT === '1',
+      origin: process.env.FOXXI_LINKED_DASHBOARD_ORIGIN ?? '',
+      authenticate: provideLinkedBrowserIdentity({
+        tenantId: tenantIdOf(tenantPodUrl),
+        loadFreshUsers: async ()=>{
+          const directory = await fetchFreshLinkedDirectory({...fetcherConfig(),forceClosed:true}) as {users?:unknown};
+          if (!Array.isArray(directory?.users)) throw new Error('current directory unavailable');
+          return directory.users;
+        },
+      }),
+      // A trusted, private source-runtime composition must be explicitly wired
+      // here once durable peer/source consent/learner placement are verified.
+      // Do NOT supply an LTI, AGS, legacy chatbot, or cached fallback.
+    }));
     // CORS for the browser dashboard. The vertical owns its CORS
     // policy; the substrate-side vertical-bridge factory stays
     // CORS-agnostic so other deployments (server-to-server, MCP

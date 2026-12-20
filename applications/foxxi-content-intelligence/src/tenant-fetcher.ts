@@ -158,6 +158,7 @@ function resolveAdminKeyPair(config: TenantFetchConfig): EncryptionKeyPair | und
 async function findEntry(
   config: TenantFetchConfig,
   typeIri: IRI,
+  exactType = false,
 ): Promise<ManifestEntry | null> {
   // SSRF guard at the shared fetch layer: config.podUrl is caller-supplied on many
   // self-sovereign paths (autoFetchAdmin/autoFetchCourse/register/publish/ingest), so
@@ -171,11 +172,12 @@ async function findEntry(
   // pod data published under a legacy foxxi namespace stays readable.
   const localName = typeIri.split(/[#/]/).pop() ?? typeIri;
   const matching = entries.filter(e =>
-    (e.conformsTo ?? []).some(c => c === typeIri || c.split(/[#/]/).pop() === localName));
+    (e.conformsTo ?? []).some(c => c === typeIri || (!exactType && c.split(/[#/]/).pop() === localName)));
   if (matching.length === 0) return null;
   // Pick the most recent by validFrom; if absent, fall back to first
   // entry order in the manifest.
   matching.sort((a, b) => (b.validFrom ?? '').localeCompare(a.validFrom ?? ''));
+  if (exactType && matching.length > 1 && matching[0]?.validFrom === matching[1]?.validFrom) return null;
   // `?? null` rather than a non-null assertion: the length check above already proves this is
   // present, and under noUncheckedIndexedAccess the honest spelling costs nothing.
   return matching[0] ?? null;
@@ -321,6 +323,34 @@ export async function fetchSectionStamped(
   const payload = await fetchBundleJson(entry, config);
   setCached(key, payload, fetchedAt);
   return { value: payload, fetchedAt };
+}
+
+/**
+ * Isolated linked-course authorization read. It does not read/populate the
+ * existing section cache, and not one client-supplied pod or URL reaches it.
+ * Other enrollment/LTI directory behavior is unchanged.
+ */
+export async function fetchFreshLinkedDirectory(config: TenantFetchConfig): Promise<unknown> {
+  if (config.forceClosed !== true || !config.adminKeyPair) throw new Error('closed directory required');
+  const pod = new URL(config.podUrl);
+  if (pod.protocol !== 'https:' || pod.username || pod.password || pod.hash || pod.search) throw new Error('invalid directory root');
+  const path = pod.pathname.endsWith('/') ? pod.pathname : pod.pathname + '/';
+  if (path === '/') throw new Error('unscoped directory root');
+  const read = config.fetch ?? globalThis.fetch;
+  const bounded = AbortSignal.timeout(4000);
+  const opts: TenantFetchConfig = { ...config, fetch: (input, init) => {
+    const target = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+    // The shared guard still checks destination network/redirects. This additionally
+    // disallows descriptor/resource hops out of the trusted configured tenant pod.
+    if (target.origin !== pod.origin || !target.pathname.startsWith(path) ||
+        target.username || target.password || target.hash || target.search) throw new Error('directory hop out of scope');
+    const headers = new Headers(init?.headers);
+    headers.set('Cache-Control','no-cache, no-store');
+    return read(input,{...init,headers,cache:'no-store',signal:init?.signal?AbortSignal.any([bounded,init.signal]):bounded});
+  } };
+  const entry = await findEntry(opts,TENANT_TYPES.TenantDirectory,true);
+  if (!entry) throw new Error('current directory unavailable');
+  return fetchBundleJson(entry,opts);
 }
 
 /**
