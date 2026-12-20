@@ -1,0 +1,55 @@
+# Same-origin browser POST only; API ingress is here, not a general proxy.
+location = /api/linked-course/v1/ask {
+  access_log off;
+  error_log /dev/null crit;
+  if ($request_method != POST) { return 404; }
+  if ($request_uri != "/api/linked-course/v1/ask") { return 404; }
+  if ($http_authorization !~ "^Bearer [A-Za-z0-9_-]{1,4096}$") { return 404; }
+  if ($http_origin = "") { return 404; }
+  # The upstream validates this unchanged Origin against the exact configured
+  # HTTPS dashboard origin and verifies the ordinary session's signature.
+  resolver @@FOXXI_DNS@@ valid=10s;
+  resolver_timeout 2s;
+  set $foxxi_graph_stage_upstream "foxxi-graph-bridge.railway.internal:6080";
+  proxy_pass http://$foxxi_graph_stage_upstream/api/linked-course/v1/ask;
+  proxy_http_version 1.1;
+  proxy_pass_request_headers off;
+  proxy_set_header Host foxxi-graph-bridge.railway.internal;
+  proxy_set_header Origin $http_origin;
+  proxy_set_header Authorization $http_authorization;
+  proxy_set_header Content-Type $http_content_type;
+  proxy_set_header Accept application/json;
+  proxy_set_header Connection "";
+  client_max_body_size 6500;
+  client_body_buffer_size 8k;
+  proxy_connect_timeout 2s;
+  proxy_send_timeout 6s;
+  proxy_read_timeout 18s;
+  proxy_request_buffering off;
+  proxy_buffering off;
+  proxy_max_temp_file_size 0;
+  proxy_cache off;
+  proxy_next_upstream off;
+  proxy_hide_header Set-Cookie;
+  proxy_hide_header Cache-Control;
+  proxy_hide_header Referrer-Policy;
+  proxy_hide_header Strict-Transport-Security;
+  proxy_hide_header ETag;
+  proxy_hide_header Location;
+  proxy_intercept_errors on;
+  error_page 301 302 303 307 308 400 401 403 404 405 408 413 415 422 429 500 502 503 504 = @foxxi_graph_linked_unavailable;
+  add_header Cache-Control "private, no-store" always;
+  add_header Referrer-Policy "no-referrer" always;
+  add_header Strict-Transport-Security "max-age=31536000" always;
+  add_header X-Content-Type-Options "nosniff" always;
+}
+location @foxxi_graph_linked_unavailable {
+  access_log off;
+  error_log /dev/null crit;
+  default_type application/json;
+  add_header Cache-Control "private, no-store" always;
+  add_header Referrer-Policy "no-referrer" always;
+  add_header Strict-Transport-Security "max-age=31536000" always;
+  add_header X-Content-Type-Options "nosniff" always;
+  return 404 '{"status":"not-available"}';
+}

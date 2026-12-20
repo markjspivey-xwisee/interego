@@ -10,10 +10,19 @@
 # ────────────────────────────────────────────────────────────
 
 ARG NODE_BASE=node:20-slim
+ARG FOXXI_LINKED_STAGE=0
 FROM ${NODE_BASE} AS build
 
 WORKDIR /app
 
+ARG FOXXI_LINKED_STAGE
+ARG VITE_FOXXI_LINKED_PROVIDER_ORIGIN
+ARG VITE_FOXXI_PROTECTED_CITATION_BRIDGE
+ENV VITE_FOXXI_LINKED_CHAT=${FOXXI_LINKED_STAGE}
+ENV VITE_FOXXI_LINKED_PROVIDER_ORIGIN=${VITE_FOXXI_LINKED_PROVIDER_ORIGIN}
+ENV VITE_FOXXI_PROTECTED_CITATION_BRIDGE=${VITE_FOXXI_PROTECTED_CITATION_BRIDGE}
+COPY deploy/foxxi-linked/validate-vite.mjs /tmp/validate-foxxi-linked.mjs
+RUN node /tmp/validate-foxxi-linked.mjs
 ARG VITE_FOXXI_BRIDGE_URL
 ENV VITE_FOXXI_BRIDGE_URL=${VITE_FOXXI_BRIDGE_URL}
 RUN test -n "$VITE_FOXXI_BRIDGE_URL" || (echo "VITE_FOXXI_BRIDGE_URL build-arg is required (no hardcoded fallback — pass via --build-arg)" >&2 && exit 1)
@@ -55,6 +64,18 @@ FROM nginx:1.27-alpine
 # nginx config lives in deploy/nginx-spa.conf — a real file, not an escaped printf.
 # It 404s missing assets instead of returning the SPA shell with a 200, and sets HSTS.
 COPY deploy/nginx-spa.conf /etc/nginx/conf.d/default.conf
+ARG FOXXI_LINKED_STAGE
+COPY deploy/foxxi-linked/off.inc deploy/foxxi-linked/private.inc.in /etc/nginx/foxxi-linked/
+COPY --chmod=0755 deploy/foxxi-linked/24-foxxi-linked-private.sh /docker-entrypoint.d/24-foxxi-linked-private.sh
+# Insert only a Foxxi-dashboard include; do not touch the shared SPA template.
+RUN sed -i '/^[[:space:]]*index index\.html;$/a\  include /etc/nginx/foxxi-linked/active.inc;' /etc/nginx/conf.d/default.conf \
+    && test "$(grep -c 'include /etc/nginx/foxxi-linked/active.inc;' /etc/nginx/conf.d/default.conf)" = 1 \
+    && cp /etc/nginx/foxxi-linked/off.inc /etc/nginx/foxxi-linked/active.inc \
+    && if [ "$FOXXI_LINKED_STAGE" = "1" ]; then \
+      sed 's|@@FOXXI_DNS@@|127.0.0.1|' /etc/nginx/foxxi-linked/private.inc.in > /etc/nginx/foxxi-linked/active.inc \
+      && nginx -t && cp /etc/nginx/foxxi-linked/off.inc /etc/nginx/foxxi-linked/active.inc \
+      && touch /etc/nginx/foxxi-linked/approved-stage-image; \
+    fi
 # Bake the commit into /health so a redeploy of THIS image can be verified the same way
 # the relay is: GET /health and compare the sha. build-ghcr.yml already passes GIT_SHA to
 # every image; before this, only the relay consumed it and every static SPA answered

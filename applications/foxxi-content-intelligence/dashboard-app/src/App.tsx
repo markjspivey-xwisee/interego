@@ -42,6 +42,7 @@ import React, { useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useNavigate, useParams, useLocation } from 'react-router-dom';
 import { Login } from './components/Login.js';
 import { LearnerShell } from './components/LearnerShell.js';
+import { LinkedCourseChatPanel, linkedChatEnabled } from './components/LinkedCourseChatPanel.js';
 import { CatalogTab, PoliciesTab, CoverageTab, AccessTab, IntegrationsTab, AuditTab } from './components/AdminShell.js';
 import { LrsAdminPanel } from './components/LrsAdminPanel.js';
 import { ReportsPanel } from './components/ReportsPanel.js';
@@ -77,7 +78,75 @@ export function App() {
   );
 }
 
+const citationRoute = '/citations/:source/:revision/:section/:passage';
+const citationPath = /^\/citations\/([A-Za-z0-9_-]{1,128})\/([A-Za-z0-9_-]{1,128})\/([A-Za-z0-9_-]{1,128})\/([A-Za-z0-9_-]{1,128})$/;
+function protectedCitationOrigin(): string {
+  try {
+    const configured = import.meta.env.VITE_FOXXI_PROTECTED_CITATION_BRIDGE as unknown;
+    if (typeof configured !== 'string') return '';
+    const url = new URL(configured);
+    return url.protocol === 'https:' && configured === url.origin ? url.origin : '';
+  } catch { return ''; }
+}
+function ProtectedCitation({ session, transport }: { session: FoxxiSession; transport: 'bridge' | 'sample' | 'probing' }) {
+  const location = useLocation();
+  const [excerpt, setExcerpt] = useState('');
+  const [loading, setLoading] = useState(true);
+  const bridge = protectedCitationOrigin();
+  const { pathname, search, hash } = location;
+  const bearer = signsOnly(session) ? '' : session.bearerToken;
+  useEffect(() => {
+    setExcerpt('');
+    const match = !search && !hash && citationPath.exec(pathname);
+    if (!bridge || !match || !bearer || transport !== 'bridge') {
+      setLoading(transport === 'probing');
+      return;
+    }
+    const [, source, revision, section, passage] = match;
+    const ac = new AbortController();
+    let current = true;
+    setLoading(true);
+    const timer = window.setTimeout(() => ac.abort(), 8000);
+    async function load() {
+      try {
+        const response = await fetch(bridge + '/api/graph-federation/v1/view', {
+          method: 'POST', credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
+          headers: { Authorization: 'Bearer ' + bearer, 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ source, revision, section, passage }), signal: ac.signal
+        });
+        if (!response.ok || !/^application\/json(?:;|$)/i.test(response.headers.get('content-type') ?? '') || !response.body || !/(?:^|,)\s*no-store(?:,|$)/i.test(response.headers.get('cache-control') ?? '')) return;
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder('utf-8', { fatal: true });
+        let count = 0, body = '';
+        try {
+          while (true) {
+            const part = await reader.read();
+            if (part.done) break;
+            count += part.value.byteLength;
+            if (count > 16384) { await reader.cancel(); return; }
+            body += decoder.decode(part.value, { stream: true });
+          }
+          body += decoder.decode();
+        } finally { reader.releaseLock(); }
+        const record: unknown = JSON.parse(body);
+        if (!record || typeof record !== 'object' || Object.keys(record).length !== 1 || !('excerpt' in record) ||
+            typeof record.excerpt !== 'string' || record.excerpt.length < 1 || record.excerpt.length > 4000) return;
+        if (current) setExcerpt(record.excerpt);
+      } catch { /* No remote text or challenge details on failure. */ }
+      finally { if (current) setLoading(false); window.clearTimeout(timer); }
+    }
+    void load();
+    return () => { current = false; window.clearTimeout(timer); ac.abort(); };
+  }, [bridge, pathname, search, hash, bearer, transport]);
+  return <main aria-labelledby="citation-heading"><h1 id="citation-heading">Cited passage</h1>
+    {excerpt ? <p><mark>{excerpt}</mark></p> : <p role="status">{loading ? 'Opening passage…' : 'This passage is unavailable.'}</p>}
+  </main>;
+}
+
+const linkedChatPath = /^\/linked-courses\/[A-Za-z0-9_-]{1,128}\/[A-Za-z0-9_-]{1,128}\/chat$/;
 function AppRoutes() {
+  const location = useLocation();
+  const continuingCitation = Boolean(protectedCitationOrigin() && !location.search && !location.hash && citationPath.test(location.pathname));
   const [session, setSession] = useState<FoxxiSession | null>(loadSession());
   const [transport, setTransport] = useState<'bridge' | 'sample' | 'probing'>('probing');
   const navigate = useNavigate();
@@ -95,7 +164,9 @@ function AppRoutes() {
     // A wallet or a pasted key acts through signed requests alone, so it lands where it signs. A
     // roster identity lands at the root, which waits for the bridge to say whether it takes the
     // session's token, then goes on to the profile, or to Learn if it does not.
-    navigate(signsOnly(s) ? '/learn' : '/', { replace: true });
+    const resume = (location.state as {linkedCourseChat?: unknown}|null)?.linkedCourseChat;
+    const destination = linkedChatEnabled && typeof resume === 'string' && linkedChatPath.test(resume) ? resume : '/';
+    if (signsOnly(s) || !continuingCitation) navigate(signsOnly(s) ? '/learn' : destination, { replace: true });
   }
   function onLogout() {
     clearSession();
@@ -108,6 +179,11 @@ function AppRoutes() {
     return (
       <Routes>
         <Route path="/login" element={<Login onSignIn={onSignIn} />} />
+        {continuingCitation && <Route path={citationRoute} element={<Login onSignIn={onSignIn} />} />}
+        {linkedChatEnabled && linkedChatPath.test(location.pathname) &&
+          <Route path="/linked-courses/:placement/:selection/chat" element={
+            <Navigate to="/login" replace state={{linkedCourseChat:location.pathname}} />
+          } />}
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>
     );
@@ -147,6 +223,7 @@ function useTokenStanding(session: FoxxiSession): TokenStanding {
 }
 
 function SignedIn({ session, onLogout, transport }: { session: FoxxiSession; onLogout: () => void; transport: 'bridge' | 'sample' | 'probing' }) {
+  const citationLocationKey = useLocation().key;
   const standing = useTokenStanding(session);
   const alone = signsAloneBecause(session, standing);
   const settled = standingSettled(session, standing);
@@ -170,6 +247,10 @@ function SignedIn({ session, onLogout, transport }: { session: FoxxiSession; onL
 
           <Route path="/courses" element={<CoursesPage session={session} />} />
           <Route path="/courses/:courseId" element={<CourseDetailPage session={session} />} />
+          {linkedChatEnabled && <Route path="/linked-courses/:placement/:selection/chat" element={
+            !settled || transport === 'probing' ? <AskingBridge /> :
+              !alone && standing === 'taken' && transport === 'bridge' ? <LinkedCourseChatPanel session={session} /> : <NotFound />
+          } />}
 
           {isPriv && <Route path="/policies" element={<PoliciesPage />} />}
           {isPriv && <Route path="/policies/:policyId" element={<PoliciesPage />} />}
@@ -187,6 +268,11 @@ function SignedIn({ session, onLogout, transport }: { session: FoxxiSession; onL
           {isPriv && <Route path="/agent-performance" element={<AgentPerformancePage session={session} />} />}
           {isPriv && <Route path="/content" element={<ContentPage session={session} />} />}
           <Route path="/learn" element={<LearnPage session={session} />} />
+          {protectedCitationOrigin() && <Route path={citationRoute} element={
+            !settled || transport === 'probing' ? <AskingBridge /> :
+              !alone && standing === 'taken' && transport === 'bridge'
+                ? <ProtectedCitation key={citationLocationKey} session={session} transport={transport} /> : <NotFound />
+          } />}
           <Route path="/learn/:hash" element={<PlayPage session={session} />} />
           <Route path="/author" element={<AuthorPage session={session} />} />
           <Route path="/author/:hash" element={<EfficacyPage session={session} />} />
