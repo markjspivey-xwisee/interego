@@ -1,0 +1,42 @@
+name: Foxxi dashboard isolated container retry
+on:
+  push:
+    branches: [dot/foxxi-private-dashboard-stage-dec21]
+    paths: ['.github/workflows/foxxi-citation-dashboard-retry.yml']
+permissions:
+  contents: read
+jobs:
+  dashboard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: e2b74fa145fed02e2b51b21a2ca29e82366b0ab8
+          persist-credentials: false
+      - name: Build both dashboard modes without publishing and validate nginx
+        env:
+          DOCKER_BUILDKIT: '1'
+          EXPECTED_DASHBOARD_SHA: e2b74fa145fed02e2b51b21a2ca29e82366b0ab8
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/foxxi-dashboard"
+          mkdir -p "$evidence"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_DASHBOARD_SHA"
+          test "$(git cat-file -p HEAD | sed -n 's/^parent //p')" = c3cacbfd3b0cce187401ff46fb65582b4cbd860f
+          for mode in closed stage; do
+            args=(--build-arg "GIT_SHA=$EXPECTED_DASHBOARD_SHA" --build-arg VITE_FOXXI_BRIDGE_URL=https://foxxi-bridge.invalid)
+            if [ "$mode" = stage ]; then
+              args+=(--build-arg FOXXI_LINKED_STAGE=1 --build-arg VITE_FOXXI_LINKED_PROVIDER_ORIGIN=https://meridian.invalid --build-arg VITE_FOXXI_NATIVE_CITATION_ORIGIN=https://foxxi-dashboard.invalid)
+            fi
+            tag="local/foxxi-dashboard-citation:$mode"
+            timeout --signal=TERM --kill-after=30s 12m docker buildx build --load --progress=plain "${args[@]}" --iidfile "$evidence/$mode-image-id.txt" -t "$tag" -f deploy/Dockerfile.foxxi-dashboard . 2>&1 | tee "$evidence/$mode-build.log"
+            docker run --rm --network none --entrypoint nginx "$tag" -t 2>&1 | tee "$evidence/$mode-nginx.log"
+          done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: foxxi-dashboard-build-receipt
+          path: ${{ runner.temp }}/foxxi-dashboard/
+          if-no-files-found: warn
+          retention-days: 3
