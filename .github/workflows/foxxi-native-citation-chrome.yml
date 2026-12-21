@@ -1,0 +1,42 @@
+name: Foxxi private native citation Chrome fixture
+on:
+  push:
+    branches: [dot/foxxi-private-owner-stage-dec21]
+    paths: ['.github/workflows/foxxi-native-citation-chrome.yml']
+permissions:
+  contents: read
+jobs:
+  chrome:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: b44d2662727c8d5bb68b97377581a5931c9ae597
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: e2b74fa145fed02e2b51b21a2ca29e82366b0ab8
+          path: dashboard
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          path: qa
+          sparse-checkout: .github
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install locked candidate dependencies
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          cd dashboard/applications/foxxi-content-intelligence/dashboard-app
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Start private loopback fixture and use preinstalled Chrome
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = b44d2662727c8d5bb68b97377581a5931c9ae597
+          test "$(git -C dashboard rev-parse HEAD)" = e2b74fa145fed02e2b51b21a2ca29e82366b0ab8
+          test -x "$CHROMEWEBDRIVER/chromedriver"
+          cp qa/.github/foxxi-native-citation-chrome.mjs "$RUNNER_TEMP/foxxi-native-citation-chrome.mjs"
+          node "$RUNNER_TEMP/foxxi-native-citation-chrome.mjs"
