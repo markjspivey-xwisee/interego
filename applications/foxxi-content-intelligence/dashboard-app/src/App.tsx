@@ -82,10 +82,11 @@ const citationRoute = '/citations/:source/:revision/:section/:passage';
 const citationPath = /^\/citations\/([A-Za-z0-9_-]{1,128})\/([A-Za-z0-9_-]{1,128})\/([A-Za-z0-9_-]{1,128})\/([A-Za-z0-9_-]{1,128})$/;
 function protectedCitationOrigin(): string {
   try {
-    const configured = import.meta.env.VITE_FOXXI_PROTECTED_CITATION_BRIDGE as unknown;
+    const native = import.meta.env.VITE_FOXXI_NATIVE_CITATION_ORIGIN as unknown;
+    const configured = native || import.meta.env.VITE_FOXXI_PROTECTED_CITATION_BRIDGE;
     if (typeof configured !== 'string') return '';
     const url = new URL(configured);
-    return url.protocol === 'https:' && configured === url.origin ? url.origin : '';
+    return url.protocol === 'https:' && configured === url.origin && (!native || window.location.origin === url.origin) ? url.origin : '';
   } catch { return ''; }
 }
 function ProtectedCitation({ session, transport }: { session: FoxxiSession; transport: 'bridge' | 'sample' | 'probing' }) {
@@ -109,10 +110,13 @@ function ProtectedCitation({ session, transport }: { session: FoxxiSession; tran
     const timer = window.setTimeout(() => ac.abort(), 8000);
     async function load() {
       try {
-        const response = await fetch(bridge + '/api/graph-federation/v1/view', {
-          method: 'POST', credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
-          headers: { Authorization: 'Bearer ' + bearer, 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify({ source, revision, section, passage }), signal: ac.signal
+        const useNative = Boolean(import.meta.env.VITE_FOXXI_NATIVE_CITATION_ORIGIN);
+        const target = useNative ? '/api/foxxi/citations/v1/' + [source, revision, section, passage].join('/') : '/api/graph-federation/v1/view';
+        const response = await fetch(bridge + target, {
+          method: useNative ? 'GET' : 'POST', credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
+          headers: { Authorization: 'Bearer ' + bearer, Accept: 'application/json', ...(!useNative ? {'Content-Type':'application/json'} : {}) },
+          ...(!useNative ? {body:JSON.stringify({source, revision, section, passage})} : {}),
+          signal: ac.signal
         });
         if (!response.ok || !/^application\/json(?:;|$)/i.test(response.headers.get('content-type') ?? '') || !response.body || !/(?:^|,)\s*no-store(?:,|$)/i.test(response.headers.get('cache-control') ?? '')) return;
         const reader = response.body.getReader();
@@ -142,6 +146,8 @@ function ProtectedCitation({ session, transport }: { session: FoxxiSession; tran
     {excerpt ? <p><mark>{excerpt}</mark></p> : <p role="status">{loading ? 'Opening passage…' : 'This passage is unavailable.'}</p>}
   </main>;
 }
+
+
 
 const linkedChatPath = /^\/linked-courses\/[A-Za-z0-9_-]{1,128}\/[A-Za-z0-9_-]{1,128}\/chat$/;
 function AppRoutes() {

@@ -7,3 +7,9 @@ location = /api/linked-course/v1/ask {
   add_header Strict-Transport-Security "max-age=31536000" always;
   return 404;
 }
+
+location /api/foxxi/citations/v1/ {
+  access_log off;
+  add_header Cache-Control "private, no-store" always;
+  return 404;
+}
