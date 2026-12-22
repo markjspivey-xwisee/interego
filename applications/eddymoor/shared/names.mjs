@@ -1,0 +1,5 @@
+// A Still is given a name. Nobody types one, so nobody has to be anybody, and nobody can be rude.
+export const FIRST = ['Ansel', 'Bracken', 'Clem', 'Dorrit', 'Ebb', 'Fenn', 'Garnet', 'Haskel', 'Idony', 'Jory', 'Kit', 'Linnet', 'Marl', 'Nettle', 'Orrin', 'Posy', 'Rushby', 'Sorrel', 'Tarn', 'Una', 'Vesper', 'Wilmot', 'Yarrow', 'Zeal', 'Bram', 'Cress', 'Dunstan', 'Elowen', 'Flint', 'Hollis', 'Juniper', 'Lark', 'Merrit', 'Odd', 'Perrin', 'Quill', 'Reeve', 'Silas', 'Teasel', 'Wren'];
+export const LAST = ['Attwater', 'Banks', 'Coldwell', 'Dyke', 'Eelpie', 'Fallow', 'Gannet', 'Heathcote', 'Inchbald', 'Jessop', 'Kettlewell', 'Longacre', 'Marsh', 'Nightjar', 'Overy', 'Peat', 'Quarrel', 'Rainbird', 'Sedge', 'Thwaite', 'Underhay', 'Vane', 'Weir', 'Yelland', 'Ashdown', 'Brook', 'Causey', 'Drystone', 'Eddowes', 'Furlong', 'Greywell', 'Hithe', 'Lockyer', 'Moorhen', 'Osier', 'Pike', 'Reedham', 'Slater', 'Tidewell', 'Wake'];
+export const aName = (r = Math.random) => FIRST[Math.floor(r() * FIRST.length)] + ' ' + LAST[Math.floor(r() * LAST.length)];
+export const isName = n => { const [a, b, c] = String(n).split(' '); return !c && FIRST.includes(a) && LAST.includes(b); };
