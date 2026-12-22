@@ -9,14 +9,16 @@ import { Reach, passportId, LAWS } from './reach.mjs';
 
 const say = (...a) => process.stdout.write(a.join(' ') + '\n');
 import { openEnvelope } from './ethr.mjs';
-import { sense, openTo, freeBeings } from './sense.mjs';
+import { sense, openTo, freeBeings, mendsLeft, mended } from './sense.mjs';
+import { card } from './card.mjs';
 import * as ttl from './turtle.mjs';
 import { ACTIONS, NS, byVerb } from '../affordances.mjs';
 import { actText } from '../shared/chain.mjs';
 import { IS_DID, sign, verify } from '../shared/did.mjs';
 import { isName } from '../shared/names.mjs';
 import { canon, digest } from '../engine/hash.mjs';
-import { STILL_ACTS } from '../engine/world.mjs';
+import { STILL_ACTS, nearPlace } from '../engine/world.mjs';
+import { makeLand } from '../engine/land.mjs';
 
 const ROOT = path.join(path.dirname(new URL(import.meta.url).pathname), '..');
 const text = (n, max) => typeof n === 'string' && n.length <= max;
@@ -147,20 +149,24 @@ export async function serve({ data, port = 0, reaches, peers = [], origin = '', 
     if (verb === 'tell') { const p = plain(a.text); if (p.why) return { code: 400, happened: p.why }; said = p.text; delete a.text; a.h = digest(said).slice(0, 24); }
     if (verb === 'cast' && a.word) { a.word = a.word.toLowerCase().replace(/[^a-z]/g, '').slice(0, 14); if (a.word.length < 2) return { code: 400, happened: 'That is not a word anyone could say.' }; }
     if (verb === 'move' && a.p === undefined && (a.x === undefined || a.y === undefined)) return { code: 400, happened: 'Give a place by its number, or both x and y.' };
+    const land = makeLand(R.S.seed), was = R.S.beings.find(x => x.by === did), at = was ? nearPlace(land, was, 5) : -1, left = at >= 0 ? mendsLeft(R.S, land, at) : 0;
     if (A.act) { spent.set(o.env, Date.now()); why = (await R.submit(a, { env: o.env, sig: o.sig, text: said })).why; }
     const b = R.S.beings.find(x => x.by === did);
     let happened = why || null;
     if (!why && verb === 'cast' && b?.said) {
       const m = ['kindle', 'hush', 'call', 'mend', 'root', 'loosen'];
       happened = b.said[1] === b.said[2] ? `You said "${b.said[0]}", and it was taken as you meant it: ${m[b.said[1]]}.` : `You said "${b.said[0]}", meaning ${m[b.said[1]]}. They took it to mean ${m[b.said[2]]}, and that is what happened.`;
+      if (b.said[2] === 3) happened += mended(R.S, land, at, left);
     }
     happened ||= { look: b ? 'You look about you.' : 'You are nobody yet. These are the beings with room for a mind.', inhabit: b && `You are living in ${b.name}, a ${b.kind}.`, move: `You set off.`, tell: 'You said it.', ask: 'What you need can be seen now.', leave: 'You are gone from it. It goes on by instinct.' }[verb] || 'Done.';
-    const url = `${base}/door/${R.slug}`;
+    const url = `${base}/door/${R.slug}`, senses = b ? sense(R, b) : null, next = openTo(R, b);
     return {
       code: why ? 409 : 200, '@context': { em: NS, happened: 'em:happened' }, '@type': 'em:Answer', happened, done: !why,
-      ...(b ? { senses: sense(R, b) } : { beings: freeBeings(R.S) }),
-      next: openTo(R, b).map(n => ({ because: n.because, descriptor_url: url + '/api', action_iri: NS + byVerb(n.action).cls, payload: { world: R.slug, action: n.action, ...n.args }, sign_payload: true })),
+      ...(b ? { senses } : { beings: freeBeings(R.S) }),
+      next: next.map(n => ({ because: n.because, descriptor_url: url + '/api', action_iri: NS + byVerb(n.action).cls, payload: { world: R.slug, action: n.action, ...n.args }, sign_payload: true })),
       everyAct: url,
+      // The same answer as a card, for the person this mind plays for. A mind need not read it.
+      view: card(R, b, senses, happened, next, url),
     };
   }
 
@@ -237,7 +243,7 @@ export async function serve({ data, port = 0, reaches, peers = [], origin = '', 
     if (seg[0] === 'door' && R) {
       if (get && !seg[2]) return send(req, res, 200, 'text/markdown; charset=utf-8', ttl.door(R, base, all));
       if (get && seg[2] === 'api') return send(req, res, 200, 'text/turtle; charset=utf-8', ttl.api(R, base));
-      if (!get && seg[2]) { const { code, ...o } = await mindAct(R, seg[2], await read(req), base); return json(req, res, code, o); }
+      if (!get && seg[2]) { const { code, ...o } = await mindAct(R, seg[2], await read(req), base); return json(req, res, code, o.view ? o : { ...o, message: o.happened }); }
       return json(req, res, 404, { why: 'POST a signed Interego envelope to an act.', acts: ACTIONS.map(a => `${base}/door/${R.slug}/${a.verb}`), authority: `${base}/door/${R.slug}/api` });
     }
     if (seg[0] === 'r' && R) {
