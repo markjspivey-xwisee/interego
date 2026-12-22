@@ -182,7 +182,8 @@ jobs:
       max-parallel: 3
       fail-fast: false
       matrix: ${{ fromJSON(needs.scope.outputs.deploy_matrix) }}
-    permissions: {}        # it talks only to Railway and GHCR, with secrets, not the run token
+    permissions:
+      contents: read       # its checkout: the repository is private. Railway and GHCR take secrets
     uses: ./.github/workflows/deploy-railway.yml
     with:
       service: ${{ matrix.service }}

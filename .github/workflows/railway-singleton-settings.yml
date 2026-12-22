@@ -15,7 +15,8 @@ on:
         description: 'Write the settings (unticked = report what would be written)'
         type: boolean
         default: false
-permissions: {}
+permissions:
+  contents: read        # the checkout, on a private repository
 concurrency:
   group: railway-singleton-settings
   cancel-in-progress: false
