@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 const load = (f: string) => import(new URL(f, import.meta.url).href);
 /** The engine and the host are plain .mjs with no declarations, so what comes out of them has no type here. */
 type Loose = Awaited<ReturnType<typeof load>>;
-const { begin, step, act, stateHash, askOf, would, L, STILL_ACTS } = await load('../engine/world.mjs');
+const { begin, step, act, stateHash, askOf, would, fending, L, STILL_ACTS } = await load('../engine/world.mjs');
 const { makeLand } = await load('../engine/land.mjs');
 const { seeded, pick, sin1, order } = await load('../engine/num.mjs');
 const { sha256, canon } = await load('../engine/hash.mjs');
@@ -168,6 +168,31 @@ describe('eddymoor engine', () => {
     step(S);
     expect(b.by).toBeNull();
     expect(b.cd).toBeLessThan(400);
+  });
+  it('lets a being find its own food when its mind goes quiet, and gives it back at the next act', () => {
+    const S: Loose = begin(genesis), did = 'did:mind:x'; let seq = 0;
+    for (let t = 0; t < 5000; t++) step(S);
+    const land = makeLand(S.seed), near = (o: Loose, p: Loose) => Math.max(Math.abs(o.x - p.x), Math.abs(o.y - p.y)) <= 3;
+    const home = (b: Loose) => land.places.findIndex((p: Loose, i: number) => near(b, p) && S.places[i].s < 0.3);
+    const b = S.beings.find((x: Loose) => x.kind !== 'mirrel' && x.e > 600 && home(x) >= 0), k = home(b), say = (a: Loose) => step(S, [{ seq: seq++, act: { did, ...a } }]).done.at(-1).why;
+    expect(say({ k: 'inhabit', b: b.id })).toBeNull();
+    const at = [b.x, b.y];
+    for (let t = 0; t < 400; t++) { S.places[k].s = 0; S.places[k].l = 0; step(S); }
+    expect([b.x, b.y], 'fed where it was left, so it stays').toEqual(at);
+    const sour = () => { S.places[k].s = 3; S.places[k].l = 2; step(S); };
+    expect(say({ k: 'ask' })).toBeNull();
+    for (let t = 0; t < L.quiet - 5; t++) sour();
+    expect([b.x, b.y], 'its mind spoke a moment ago').toEqual(at);
+    for (let t = 0; t < 60 && b.x === at[0] && b.y === at[1]; t++) sour();
+    expect([b.x, b.y], 'unfed and unheard, it goes').not.toEqual(at);
+    expect(fending(S, land, b)).toBe(true);
+    expect(say({ k: 'ask' })).toBeNull();
+    const back = [b.x, b.y];
+    for (let t = 0; t < L.quiet - 5; t++) sour();
+    expect([b.x, b.y], 'its mind has it back').toEqual(back);
+    while (b.by) sour();
+    expect(S.beings).toContain(b);
+    expect(b.e).toBeGreaterThan(0);
   });
   it('writes down everything a person did, each thing under its own number', () => {
     const S: Loose = begin(genesis), did = 'did:key:zwitness'; let seq = 0;

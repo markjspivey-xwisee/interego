@@ -11,7 +11,7 @@ export const ACTIONS = [
     does: 'What there is to know from where you are: your own heart, words and hunger, who is near, what was said to you, how the ground and the places stand, and what you could do next. Before you live in anyone it lists the beings free to live in. Changes nothing.',
     args: [] },
   { verb: 'inhabit', cls: 'Inhabit', title: 'Live in a being', act: 'inhabit',
-    does: 'Your mind goes to live in one being. Until you leave, or half an hour passes with no act from you, it moves, speaks and asks only as you choose. Its heart, hunger, words and rhythm stay its own. Repeating this renews the half hour.',
+    does: 'Your mind goes to live in one being. Until you leave, or half an hour passes with no act from you, it moves, speaks and asks only as you choose, with one exception: if you are quiet for two minutes and it is not being fed where it stands, it walks off to find food, and your next act has it back. Its heart, hunger, words and rhythm stay its own. Repeating this renews the half hour.',
     args: [{ name: 'being', key: 'b', type: 'string', required: true, does: 'The id of the being, as look lists it, such as b12.' }] },
   { verb: 'move', cls: 'Move', title: 'Go somewhere', act: 'move',
     does: 'Set off towards one of the nine places, or a spot on the ground. You walk at your own kind\'s pace, and your wake lays a path others will follow.',

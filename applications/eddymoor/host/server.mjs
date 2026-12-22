@@ -17,7 +17,7 @@ import { actText } from '../shared/chain.mjs';
 import { IS_DID, sign, verify } from '../shared/did.mjs';
 import { isName } from '../shared/names.mjs';
 import { canon, digest } from '../engine/hash.mjs';
-import { STILL_ACTS, nearPlace } from '../engine/world.mjs';
+import { STILL_ACTS, fending, nearPlace } from '../engine/world.mjs';
 import { makeLand } from '../engine/land.mjs';
 
 const ROOT = path.join(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -149,7 +149,7 @@ export async function serve({ data, port = 0, reaches, peers = [], origin = '', 
     if (verb === 'tell') { const p = plain(a.text); if (p.why) return { code: 400, happened: p.why }; said = p.text; delete a.text; a.h = digest(said).slice(0, 24); }
     if (verb === 'cast' && a.word) { a.word = a.word.toLowerCase().replace(/[^a-z]/g, '').slice(0, 14); if (a.word.length < 2) return { code: 400, happened: 'That is not a word anyone could say.' }; }
     if (verb === 'move' && a.p === undefined && (a.x === undefined || a.y === undefined)) return { code: 400, happened: 'Give a place by its number, or both x and y.' };
-    const land = makeLand(R.S.seed), was = R.S.beings.find(x => x.by === did), at = was ? nearPlace(land, was, 5) : -1, before = at >= 0 ? placeState(R.S.places[at]) : null;
+    const land = makeLand(R.S.seed), was = R.S.beings.find(x => x.by === did), at = was ? nearPlace(land, was, 5) : -1, before = at >= 0 ? placeState(R.S.places[at]) : null, strayed = was && fending(R.S, land, was);
     if (A.act) { spent.set(o.env, Date.now()); why = (await R.submit(a, { env: o.env, sig: o.sig, text: said })).why; }
     const b = R.S.beings.find(x => x.by === did);
     let happened = why || null;
@@ -158,7 +158,7 @@ export async function serve({ data, port = 0, reaches, peers = [], origin = '', 
       happened = b.said[1] === b.said[2] ? `You said "${b.said[0]}", and it was taken as you meant it: ${m[b.said[1]]}.` : `You said "${b.said[0]}", meaning ${m[b.said[1]]}. They took it to mean ${m[b.said[2]]}, and that is what happened.`;
       if (b.said[2] === 3) happened += mended(R.S, land, at, before);
     }
-    happened ||= { look: b ? 'You look about you.' : 'You are nobody yet. These are the beings with room for a mind.', inhabit: b && `You are living in ${b.name}, a ${b.kind}.`, move: `You set off.`, tell: 'You said it.', ask: 'What you need can be seen now.', leave: 'You are gone from it. It goes on by instinct.' }[verb] || 'Done.';
+    happened ||= { look: b ? (strayed ? `You were quiet, and ${b.name} was not being fed, so it is looking for food by itself. Your next act has it back.` : 'You look about you.') : 'You are nobody yet. These are the beings with room for a mind.', inhabit: b && `You are living in ${b.name}, a ${b.kind}.`, move: `You set off.`, tell: 'You said it.', ask: 'What you need can be seen now.', leave: 'You are gone from it. It goes on by instinct.' }[verb] || 'Done.';
     const url = `${base}/door/${R.slug}`, senses = b ? sense(R, b) : null, next = openTo(R, b);
     return {
       code: why ? 409 : 200, '@context': { em: NS, happened: 'em:happened' }, '@type': 'em:Answer', happened, done: !why,

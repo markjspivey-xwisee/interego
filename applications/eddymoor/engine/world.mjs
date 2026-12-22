@@ -15,7 +15,7 @@ import { brew } from './cauldron.mjs';
 export const KINDS = ['wickerwight', 'lull', 'thrumble', 'quillet', 'cairnback', 'mirrel'];
 export const MARVELS = ['lantern', 'pool', 'bell', 'well', 'cairn', 'gate'];
 export const L = {
-  rain: 3, cap: 32, start: 20, eat: 3, feed: 11, niche: 1, fill: 1, castCost: 30, tire: 24000, harm: 0.16, birth: 0.06, rite: 0.94, long: 18, rest: 900,
+  rain: 3, cap: 32, start: 20, eat: 3, feed: 11, niche: 1, fill: 1, castCost: 30, tire: 24000, harm: 0.16, birth: 0.06, rite: 0.94, long: 18, rest: 900, quiet: 120,
   sour: 1, folds: [0.065, 0.258], hear: 6, listen: 7,
   attention: 6, attEvery: 60, marvelCap: 18, reach: 5,
   omenLife: 900, hold: 43200, foretell: 900, unisonOn: 0.42, unisonOff: 0.3, unisonAfter: 600, unisonMax: 10800,
@@ -300,7 +300,7 @@ function live(S, land, b, fx) {
   const nat = NATURE[b.kind];
   if (S.tick % nat.pace === 0) {
     if (b.path.length) goTo(S, b, b.path.shift(), nat);
-    else if (!b.by) wander(S, land, b, nat);
+    else if (!b.by || fending(S, land, b)) wander(S, land, b, nat);
   }
   if (b.by) return;
   if (--b.cd <= 0) {
@@ -308,6 +308,17 @@ function live(S, land, b, fx) {
     if (b.e > L.castCost + 40) cast(S, land, b, want(S, land, b, nat), fx);
   }
   if (S.tick >= b.askAt) { b.askAt = S.tick + 90 + pick(S.r, 60); b.ask = askOf(S, land, b); }
+}
+/**
+ * Is this being looking after itself, though a mind lives in it? A mind that has said nothing for
+ * two minutes is not there to notice hunger. Its being stays where it was left while it is fed
+ * there, and walks off to find food when it is not. It never speaks for the mind, and the mind's
+ * next act has it back.
+ */
+export function fending(S, land, b) {
+  if (!b.by || S.tick < b.until - LEASE + L.quiet) return false;
+  const k = nearPlace(land, b, 3);
+  return b.e < 400 || k < 0 || (S.places[k].s >= L.sour && b.kind !== 'mirrel'); // mirrels eat what is sour
 }
 function goTo(S, b, c, nat) {
   [b.x, b.y] = xy(c);
@@ -710,7 +721,7 @@ const BEING = {
     if (!inside(x, y)) return 'That is off the edge of the moor.';
     const d = field(land.type, [at(x, y)], b.kind === 'mirrel');
     if (d[at(b.x, b.y)] < 0 || (land.type[at(x, y)] === WATER && b.kind !== 'mirrel')) return 'There is no way there for you.';
-    b.path = descend(d, at(b.x, b.y)) || [];
+    b.path = descend(d, at(b.x, b.y)) || []; b.goal = -1; b.dwell = 0; // where instinct was going no longer matters
     return null;
   },
   cast(S, land, b, a, fx) {
@@ -758,7 +769,7 @@ export function act(S, land, a, fx = { casts: [] }) {
     const other = S.beings.find(x => x.by === a.did && x !== b);
     if (other) return 'You are already living in ' + other.name + '. Leave it first.';
     const fresh = b.by !== a.did;
-    b.by = a.did; b.until = S.tick + LEASE; b.cd = S.tick; b.path = [];
+    b.by = a.did; b.until = S.tick + LEASE; b.cd = S.tick; b.path = []; b.goal = -1; b.dwell = 0;
     if (fresh) note(S, 'inhabited', { b: b.id, name: b.name });
     return null;
   }
