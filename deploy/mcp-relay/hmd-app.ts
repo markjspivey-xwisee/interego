@@ -305,8 +305,11 @@ function renderControl(c,d,grid){
     return card;
   }
   var actions=el('div','actions');
-  var btn=grid?grid.button:el('button','go'+(kind==='mutate'?' secondary':''));
-  if(!grid)btn.textContent=(kind==='mutate'?'Review & '+(c.label||prettyAction(c.action)):(c.label||prettyAction(c.action)));
+  // The document chooses the method, so calling an act a read must not be enough to have it signed
+  // in the person's name unseen: whatever is signed is confirmed first.
+  var asks=kind!=='read'||signed;
+  var btn=grid?grid.button:el('button','go'+(asks?' secondary':''));
+  if(!grid)btn.textContent=(asks?'Review & '+(c.label||prettyAction(c.action)):(c.label||prettyAction(c.action)));
   btn.type='button';
   var status=el('div','status muted');
   status.setAttribute('role','status');status.setAttribute('aria-live','polite');
@@ -363,12 +366,12 @@ function renderControl(c,d,grid){
     confirmBox.style.display='none';
     var r=validateAll(); if(!r){ status.className='status err'; status.textContent='Please fix the highlighted fields.'; return; }
     var payload=fixed?declaredPayload(boundPayload):collectPayload(fields,r.values);
-    if(kind==='read'){ doExecute(payload); return; }
-    // mutation → explicit confirmation before any tools/call. Show the EXACT
+    if(!asks){ doExecute(payload); return; }
+    // mutation or signed → explicit confirmation before any tools/call. Show the EXACT
     // payload (textContent, so untrusted values stay inert) so consent is
     // informed: what you confirm is exactly what is submitted.
     confirmBox.innerHTML=''; confirmBox.style.display='block';
-    confirmBox.appendChild(el('div',null,'This will submit “'+(c.label||prettyAction(c.action))+'” action. It sends:'));
+    confirmBox.appendChild(el('div',null,'This will submit “'+(c.label||prettyAction(c.action))+'” action'+(signed?', signed with your Interego identity':'')+'. It sends:'));
     var pv=el('pre','src'); pv.style.margin='8px 0'; pv.style.maxHeight='none'; pv.textContent=JSON.stringify(payload,null,2); confirmBox.appendChild(pv);
     var row=el('div','actions');
     var yes=el('button','go'); yes.textContent='Confirm & submit';

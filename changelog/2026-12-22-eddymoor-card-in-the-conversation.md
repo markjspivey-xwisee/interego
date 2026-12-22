@@ -22,6 +22,9 @@ In the HyperMarkdown viewer, for every document:
 
 - a grid cell bound to an action that needs a signature is sent to be signed;
   the requirement was dropped, so it was sent unsigned and refused;
+- anything that will be signed is confirmed first and says so, even where the
+  document calls it a read: the document chooses that word, so it must not be
+  enough to have an act signed unseen;
 - a refusal that carries its own document is shown as that document;
 - words in a grid cell are set small enough to stay inside it on a phone;
 - the encryption panel is shown only where it has the client context it needs.

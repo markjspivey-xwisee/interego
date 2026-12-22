@@ -92,6 +92,29 @@ describe('generic descriptor-bound grid representation', () => {
     }]);
   });
 
+  it('never has an act signed on one press, even where the document calls it a read', async () => {
+    const signedRead = { ...binding, label: 'Look', method: 'GET', requires: ['https://relay.interego.xwisee.com/auth/relay-signature'] } as typeof binding;
+    const inGrid = documentView(); inGrid.controls[0] = signedRead;
+    const { cell, confirm, callTool, document } = mount(inGrid);
+    cell().click();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(callTool).not.toHaveBeenCalled();
+    expect(document.querySelector('.grid-detail .confirm')?.textContent).toContain('signed with your Interego identity');
+    expect(document.querySelector('.grid-detail .confirm pre')?.textContent).toBe(JSON.stringify(binding.payload, null, 2));
+    confirm().click();
+    await vi.waitFor(() => expect(callTool).toHaveBeenCalledTimes(1));
+    expect(callTool.mock.calls[0]![0]).toBe('act');
+
+    const alone = documentView(); alone.controls[0] = signedRead; alone.views = [];
+    const ordinary = mount(alone);
+    const button = ordinary.document.querySelector('#pane-enhanced .control button.go') as HTMLButtonElement;
+    expect(button.textContent).toBe('Review & Look');
+    button.click();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(ordinary.callTool).not.toHaveBeenCalled();
+    expect(ordinary.document.querySelector('#pane-enhanced .confirm')?.textContent).toContain('signed with your Interego identity');
+  });
+
   it('shows the document a refusal carries, pressed or delivered, and a bare refusal as a failure', async () => {
     const refused = { ...documentView(), title: 'Not yet' };
     const carrying = { structuredContent: { status: 409, body: JSON.stringify({ view: refused }) } };
