@@ -1,0 +1,63 @@
+{
+  "scope": "Private build-only verification. No image pushed or deployed. Docker IDs are runner-local image IDs, not registry manifests.",
+  "runs": [
+    {
+      "candidate": "2d067c23e6f85ff8135cd2c76a766c5cae65faac",
+      "candidateTree": "5e6952b86d5e28652ccff6ef3c771190c440a85b",
+      "workflow": "87b184bddae457c36b449a4db65cefd2468833c9",
+      "workflowPath": ".github/workflows/foxxi-native-private-bridge.yml",
+      "url": "https://github.com/markjspivey-xwisee/interego/actions/runs/50952152424",
+      "job": "https://github.com/markjspivey-xwisee/interego/actions/runs/50952152424/job/157293930427",
+      "started": "2026-12-22T02:15:18Z",
+      "finished": "2026-12-22T02:21:57Z",
+      "conclusion": "success",
+      "minutes": 7,
+      "evidence": [
+        "upper seed complete: all 21 pinned sources verified",
+        "containerStartupSmoke passed",
+        "BRIDGE buildx_id=sha256:2b0f2cba2d56614819d1cfd62de22c8b9040186394533a6cc72cb1f88179bfbf",
+        "BRIDGE source=2d067c23e6f85ff8135cd2c76a766c5cae65faac image=sha256:2b0f2cba2d56614819d1cfd62de22c8b9040186394533a6cc72cb1f88179bfbf",
+        "ok 1 - only fresh, scoped, admin-encrypted enrollment sections from the product publisher are accepted",
+        "ok 2 - isolated, exact tenant, separate roles and fixed deadline are mandatory",
+        "ok 3 - current direct event + membership + policy, never inferred public access",
+        "ok 4 - private HTTP adapter reads only after signed publication, consent and current assignment",
+        "# pass 4",
+        "# fail 0",
+        "BRIDGE reader disabled without configuration",
+        "BRIDGE command disabled without configuration"
+      ]
+    },
+    {
+      "candidate": "387a291031648aa07b85e830eed8df755c3633b0",
+      "candidateTree": "ab5aadb39e6b694c67ec61ab04f094b42fa0c1d0",
+      "workflow": "1e37f8bef52c4bd1b5fc418f018fc8d9a208a839",
+      "workflowPath": ".github/workflows/foxxi-native-private-dashboard.yml",
+      "url": "https://github.com/markjspivey-xwisee/interego/actions/runs/50952292098",
+      "job": "https://github.com/markjspivey-xwisee/interego/actions/runs/50952292098/job/157294376120",
+      "started": "2026-12-22T02:16:08Z",
+      "finished": "2026-12-22T02:17:45Z",
+      "conclusion": "success",
+      "minutes": 2,
+      "evidence": [
+        "✔ ordinary and legacy linked builds retain no native marker (151.532992ms)",
+        "✔ one native HTTPS origin selects the isolated dashboard (61.629975ms)",
+        "✔ reject mixed mode and alternate destinations (104.813714ms)",
+        "✔ reject unsafe and noncanonical native origins before Nginx interpolation (312.67713ms)",
+        "✔ no native route by default, with a conflicting runtime, or without private DNS (7.887645ms)",
+        "✔ gateway accepts exactly 64 lowercase hexadecimal characters (16.123487ms)",
+        "✔ native server allows only canonical four-part locators and same-origin authenticated GET (6.205518ms)",
+        "✔ citation HTML and API inherit privacy headers, suppress logs and bar third-party assets (5.678358ms)",
+        "ℹ pass 8",
+        "ℹ fail 0",
+        "DASHBOARD source=387a291031648aa07b85e830eed8df755c3633b0",
+        "DASHBOARD mode=native buildx_id=sha256:52eeed9770b2596665a6dc0c203e88cbf205092a41bee9973e90e01de5a119da image=sha256:52eeed9770b2596665a6dc0c203e88cbf205092a41bee9973e90e01de5a119da",
+        "DASHBOARD mode=closed buildx_id=sha256:72b3016c49316d1f73f3bf4734ce5da448b6f757b6bb3c852067d59ce36e97b2 image=sha256:72b3016c49316d1f73f3bf4734ce5da448b6f757b6bb3c852067d59ce36e97b2",
+        "CLOSED ordinary image cannot enable native routing",
+        "NATIVE default off and no credential denied",
+        "NATIVE gateway include active and syntax valid",
+        "NATIVE health SHA, citation shell, unauthorized and noncanonical route checks passed",
+        "NATIVE credential removal clears include for next startup"
+      ]
+    }
+  ]
+}
