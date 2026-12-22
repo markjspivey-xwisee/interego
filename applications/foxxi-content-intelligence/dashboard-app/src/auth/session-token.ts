@@ -110,10 +110,14 @@ export async function mintSessionTokenWithSigner(
   signer: MessageSigner,
   webId: string,
   ttlMs: number = TOKEN_TTL_MS,
+  citationURL?: string,
 ): Promise<string> {
   const now = new Date();
   const exp = new Date(now.getTime() + ttlMs);
-  const nonce = sha256Hex(`${signer.address}:${now.getTime()}:${Math.random()}`).slice(0, 16);
+  const originalNonce = sha256Hex(`${signer.address}:${now.getTime()}:${Math.random()}`).slice(0, 16);
+  // The private citation reader verifies the exact origin and pin again. The
+  // ordinary token format is unchanged for every caller without a citation.
+  const nonce = citationURL === undefined ? originalNonce : `citation:${citationURL}:${originalNonce}`;
   const body: Omit<SessionToken, 'sig'> = {
     sub: webId, iat: now.toISOString(), exp: exp.toISOString(), nonce, address: signer.address,
   };
