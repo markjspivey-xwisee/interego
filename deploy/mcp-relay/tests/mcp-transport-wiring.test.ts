@@ -37,7 +37,7 @@ import { createMcpHandler } from '@modelcontextprotocol/server';
 import type { AuthInfo, Tool } from '@modelcontextprotocol/server';
 import { Server } from '@modelcontextprotocol/server';
 import { toNodeHandler } from '@modelcontextprotocol/node';
-import { HMD_WIDGET_URI, readHmdWidgetResource } from '../hmd-resource.js';
+import { HMD_WIDGET_URI, VIEWER_EXTENSION, hmdWidgetMeta, readHmdWidgetResource } from '../hmd-resource.js';
 
 let failures = 0;
 const ok = (cond: boolean, name: string, detail = ''): void => {
@@ -71,7 +71,7 @@ function buildServerFor(ctx: { era: string; authInfo?: AuthInfo; requestInfo?: R
 
   const server = new Server(
     { name: 'wiring-test', version: '0.0.1' },
-    { capabilities: { tools: {}, resources: {} } },
+    { capabilities: { tools: {}, resources: {}, extensions: VIEWER_EXTENSION } },
   );
   server.setRequestHandler('tools/list', async () => ({ tools: [TOOL] }));
   server.setRequestHandler('resources/read', async (req) => {
@@ -258,6 +258,19 @@ try {
     && modernBody.result.supportedVersions.includes('2026-07-28'),
     'server/discover advertises 2026-07-28 from the same factory',
     modern.text.slice(0, 200));
+
+  // ── a host is told that there are views, in both eras ────────────────────
+  // A host that is not told may list the tools and never open their view.
+  const UI = 'io.modelcontextprotocol/ui';
+  ok(!!initBody?.result?.capabilities?.extensions?.[UI], 'initialize declares the MCP Apps extension',
+    JSON.stringify(initBody?.result?.capabilities));
+  ok(!!modernBody?.result?.capabilities?.extensions?.[UI], 'server/discover declares the MCP Apps extension',
+    JSON.stringify(modernBody?.result?.capabilities));
+  const pong = payload(await post('/mcp-correct', { jsonrpc: '2.0', id: 10, method: 'ping' }, ACCEPT_BOTH));
+  ok(!!pong?.result && !pong?.error, 'a ping is answered: a host may count a silent server as gone', JSON.stringify(pong));
+
+  // ── the view asks for nothing it does not use ────────────────────────────
+  ok(!('frameDomains' in hmdWidgetMeta().ui.csp), 'the view does not declare sites to embed');
 } finally {
   await server.close();
 }
