@@ -49,7 +49,14 @@ export class Reach {
     return R;
   }
 
+  /** A line cut off by a crash was never acknowledged. Take it out, or the next one written would be joined to it. */
+  mend(f) {
+    if (!fs.existsSync(this.file(f))) return;
+    const b = fs.readFileSync(this.file(f)), end = b.lastIndexOf(10) + 1;
+    if (end < b.length) fs.truncateSync(this.file(f), end);
+  }
   async restore() {
+    this.mend('log.jsonl'); this.mend('tale.jsonl');
     const sf = this.file('snapshot.json');
     let laws = this.genesis.laws;
     if (fs.existsSync(sf)) {
@@ -65,7 +72,7 @@ export class Reach {
     if (fs.existsSync(this.file('log.jsonl'))) {
       for await (const line of readline.createInterface({ input: fs.createReadStream(this.file('log.jsonl')) })) {
         if (!line) continue;
-        let e; try { e = JSON.parse(line); } catch { continue; } // a line cut off by a crash was never acknowledged
+        const e = JSON.parse(line);
         if (e.a?.n && String(e.a.did).startsWith('did:key:')) this.lastN.set(e.a.did, Math.max(e.a.n, this.lastN.get(e.a.did) || 0));
         if (e.seq >= this.seq) later.push(e);
       }

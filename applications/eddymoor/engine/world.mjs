@@ -99,7 +99,7 @@ export function load(S, x, y, rad) {
 }
 export const isUp = (S, m) => m.st === 'Asserted' || (m.st === 'Hypothetical' && S.tick < m.until);
 function note(S, k, o) {
-  S.events.push({ n: S.next++, t: S.tick, k, ...o });
+  S.events.push({ ...o, n: S.next++, t: S.tick, k }); // its own number last, so that nothing said can overwrite it
   if (S.events.length > 90) S.events.shift();
 }
 const trust = (b, did, by) => { b.trust[did] = clamp((b.trust[did] || 0) + by, -50, 1000); };
@@ -278,7 +278,7 @@ function turnHearts(S) {
 
 // ── the beings ────────────────────────────────────────────────────────────────────────────────
 function live(S, land, b, fx) {
-  if (b.by && S.tick >= b.until) { note(S, 'left', { b: b.id, name: b.name }); b.by = null; b.path = []; }
+  if (b.by && S.tick >= b.until) { note(S, 'left', { b: b.id, name: b.name }); b.by = null; b.path = []; b.cd = 60; }
   const k = nearPlace(land, b, 3), p = k >= 0 ? S.places[k] : null;
   if (S.tick % 3 === 0) {
     b.e -= (b.kind === 'cairnback' ? L.eat - L.niche : L.eat) + Math.floor((S.tick - b.tired) / L.tire); // slow things need less
@@ -556,7 +556,7 @@ const STILL = {
       const n = m.w.length;
       m.st = 'Asserted'; m.until = S.tick + L.hold * n * n;
       s.deeds.witnessed = (s.deeds.witnessed || 0) + 1;
-      note(S, 'witnessed', { s: s.name, m: m.id, mk: m.k, by: m.name, n, x: m.x, y: m.y });
+      note(S, 'witnessed', { s: s.name, m: m.id, mk: m.k, by: m.name, eyes: n, x: m.x, y: m.y });
       for (const b of S.beings) if (gap(b, m) <= 7) trust(b, s.did, 10);
       done(S, s, 'witness', m.id);
       return null;
@@ -579,7 +579,7 @@ const STILL = {
       if (S.grain[i] > 1) { took += S.grain[i] - 1; S.lost += S.grain[i] - 1; S.grain[i] = 1; }
     }
     s.deeds.grounded = (s.deeds.grounded || 0) + took;
-    note(S, 'grounded', { s: s.name, n: took, x: s.x, y: s.y });
+    note(S, 'grounded', { s: s.name, took, x: s.x, y: s.y });
     return null;
   },
   gather(S, land, s) {
@@ -656,7 +656,7 @@ const STILL = {
     const ks = Object.keys(s.pots); if (ks.length > 60) delete s.pots[ks[0]];
     if (b.took) { s.flasks.push([b.effect, b.strength]); s.deeds.brewed = (s.deeds.brewed || 0) + 1; }
     else { const k = nearPlace(land, s, 4); if (k >= 0) S.places[k].l = q6(S.places[k].l + 0.01); }
-    note(S, 'brewed', { s: s.name, food, took: b.took, d: b.took ? b.effect : -1, n: b.raf.length });
+    note(S, 'brewed', { s: s.name, food, took: b.took, d: b.took ? b.effect : -1, fed: b.raf.length });
     return null;
   },
   pour(S, land, s, a) {

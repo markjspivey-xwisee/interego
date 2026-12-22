@@ -231,3 +231,24 @@ describe('what may be said', () => {
     expect(plain('It is 12 paces. Go north.').text).toBeTruthy();
   });
 });
+describe('a host that was cut off mid-write', () => {
+  it('drops the half-written line and keeps every act it accepted afterwards', async () => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'eddymoor-cut-')), at = { data: d, reaches: [{ slug: 'a', name: 'A', seed: 'cut', past: 30 }], clock: 50 }, log = path.join(d, 'a', 'log.jsonl'), snap = path.join(d, 'a', 'snapshot.json');
+    const up = async () => { const h: Loose = await serve(at); for (let i = 0; i < 200 && !h.all[0].ready; i++) await new Promise(r => setTimeout(r, 25)); return h; };
+    try {
+      let h = await up(); await h.close();
+      fs.appendFileSync(log, '{"seq":9999,"t":12,"prev":"ab');
+      h = await up();
+      const w = await newKey(), act = { did: w.did, w: h.all[0].id, n: ++n, k: 'arrive', name: 'Idony Overy' }, before = fs.readFileSync(snap);
+      const r = await fetch(`http://127.0.0.1:${h.port}/r/a/act`, { method: 'POST', body: JSON.stringify({ act, sig: await sign(w.key, actText(act)) }) });
+      expect(r.status).toBe(200);
+      for (let i = 0; i < 100 && !h.all[0].S.stills[w.did]; i++) await new Promise(q => setTimeout(q, 25));
+      await h.close();
+      fs.writeFileSync(snap, before); // it was killed before it could save
+      h = await up();
+      expect(h.all[0].S.stills[w.did]?.name).toBe('Idony Overy');
+      for (const line of fs.readFileSync(log, 'utf8').trim().split('\n')) expect(() => JSON.parse(line)).not.toThrow();
+      await h.close();
+    } finally { fs.rmSync(d, { recursive: true, force: true }); }
+  });
+});

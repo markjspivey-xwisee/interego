@@ -145,4 +145,26 @@ describe('eddymoor engine', () => {
       for (const i of raf) { const [a, b, , cat] = chem.rx[i]; expect(have.has(a) && have.has(b) && cat.some((x: number) => have.has(x))).toBe(true); }
     }
   });
+  it('gives a being its voice back when a mind falls silent without leaving', () => {
+    const S: Loose = begin(genesis); let seq = 0;
+    for (let t = 0; t < 5000; t++) step(S);
+    const b = S.beings.find((x: Loose) => !x.fading);
+    expect(step(S, [{ seq: seq++, act: { did: 'did:mind:x', k: 'inhabit', b: b.id } }]).done.at(-1).why).toBeNull();
+    while (S.tick < b.until) step(S);
+    step(S);
+    expect(b.by).toBeNull();
+    expect(b.cd).toBeLessThan(400);
+  });
+  it('writes down everything a person did, each thing under its own number', () => {
+    const S: Loose = begin(genesis), did = 'did:key:zwitness'; let seq = 0;
+    const go = (a: Loose) => step(S, [{ seq: seq++, act: { did, ...a } }]);
+    go({ k: 'arrive', name: 'Idony Overy' });
+    const s = S.stills[did];
+    S.marvels.push({ id: 'm99', k: 'bell', x: s.x, y: s.y, p: 0, name: 'Osper', word: 'x', of: 4, r: 0.95, st: 'Hypothetical', born: S.tick, until: S.tick + 500, w: [] });
+    const fx = go({ k: 'witness', of: 'm99' });
+    expect(fx.notes.map((n: Loose) => n.k)).toContain('witnessed');
+    expect(go({ k: 'ground' }).notes.map((n: Loose) => n.k)).toContain('grounded');
+    const numbers = S.events.map((e: Loose) => e.n);
+    expect(numbers).toEqual([...new Set(numbers)].sort((a: Loose, b: Loose) => a - b));
+  });
 });
