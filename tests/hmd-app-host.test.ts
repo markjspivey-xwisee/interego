@@ -136,7 +136,10 @@ describe('generic HMD viewer host lifecycle', () => {
     const notify = (actor: string) => deliver({ jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: {
       structuredContent: { ...initial, clientEncryption: { actor, relay: 'https://relay.example' } },
     } });
+    const panel = dom.window.document.getElementById('private-content') as HTMLElement;
+    expect(panel.hidden, 'without a client context the panel could only fail').toBe(true);
     notify('did:example:alice');
+    expect(panel.hidden).toBe(false);
     const note = dom.window.document.querySelector('[aria-label="Private note"]') as HTMLTextAreaElement;
     note.value = 'private draft belonging to Alice';
     notify('did:example:bob');

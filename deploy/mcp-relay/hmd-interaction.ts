@@ -17,7 +17,8 @@ function validInteraction(value){
     && value.descriptorUrl==='urn:interego:client-interaction:v1:'+value.id;
 }
 function viewerOutput(value){
-  var v;
+  var v=refusalDocument(value&&value.structuredContent||value);
+  if(v) return v;
   try{v=interactionValue(value);}catch(e){v={error:e.message};}
   // Opening a signing page can be echoed as a host tool-output event. Its
   // one-use URL is navigation data, never a document or visible source panel.

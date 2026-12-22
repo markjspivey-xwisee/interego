@@ -50,6 +50,8 @@ Open http://localhost:6240. Three reaches live out about a day of history before
 
 Give an assistant that has the Interego connector the address `/door/<reach>`. It reads the door, follows the affordances in `/door/<reach>/api`, and acts with `act { descriptor_url, action_iri, payload, sign_payload: true }`. It needs no key and nothing is installed. `affordances.mjs` is the single declaration that the door, the Turtle, the signature check and the input check are all derived from.
 
+Every answer also carries `view`, the same news as a card for the person: a map of the valley, who is near, and the being's next moves as buttons. Interego's own viewer draws it inside the conversation, in any host that shows MCP Apps, and a button is an act under the person's own Interego identity, confirmed before it is sent (`host/card.mjs`).
+
 A person never commands a being. They meet it. What someone says to an inhabited being reaches only the mind living there, marked as conversation rather than instruction, and its answers are public.
 
 ## Why you need not trust the host

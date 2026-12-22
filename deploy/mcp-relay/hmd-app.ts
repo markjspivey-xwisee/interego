@@ -77,12 +77,13 @@ button.go:disabled{opacity:.55;cursor:default}
 .empty{color:var(--muted);font-size:13px}
 .representation-grid{width:100%;max-width:480px;table-layout:fixed;border-spacing:6px;margin:16px 0}
 .representation-grid caption{text-align:left;font-weight:650;margin:0 0 6px}
-.representation-grid td{padding:0;vertical-align:middle}
+.representation-grid td{padding:0;vertical-align:middle;height:1px}
 .grid-cell{display:flex;align-items:center;justify-content:center;min-height:64px;aspect-ratio:1;width:100%;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--fg);font:inherit;font-size:20px;font-weight:600;overflow-wrap:anywhere;text-align:center}
 button.grid-cell{cursor:pointer;background:var(--bg)}
 button.grid-cell:hover{border-color:var(--accent)}
 button.grid-cell:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 button.grid-cell:disabled{cursor:default;opacity:.55}
+.grid-cell.words{aspect-ratio:auto;height:100%;font-size:14px;line-height:1.35;padding:10px 6px}
 .grid-cell.emphasis{border:2px solid var(--ok);color:var(--ok)}
 .grid-detail:empty{display:none}
 `;
@@ -190,7 +191,9 @@ function selectTab(name){
 }
 function render(){
   var d=DATA||{};
-  q('private-content').hidden=!!d.interaction||d.toolResult!==undefined;
+  // The encryption panel works from the context render_hmd supplies. Where there is none, as for a
+  // document another service answered an act with, everything in it would fail, so it is not shown.
+  q('private-content').hidden=!!d.interaction||d.toolResult!==undefined||!d.clientEncryption;
   q('title').textContent=d.title||'HyperMarkdown';
   var prov=q('prov'); var a=d.authorship||{}; prov.removeAttribute('title');
   // ★ "Authorship verified" ALONE IS THE OVERCLAIM THIS BADGE USED TO MAKE. The signature
@@ -247,7 +250,7 @@ function renderGrid(view,d){
   var body=el('tbody'),row,detail=el('div','grid-detail');
   view.cells.forEach(function(cell,index){
     if(index%view.columns===0){row=el('tr');body.appendChild(row);}
-    var td=el('td'),button=el(cell.control?'button':'span','grid-cell'+(cell.emphasis?' emphasis':''),cell.label);
+    var td=el('td'),button=el(cell.control?'button':'span','grid-cell'+(cell.label.length>4?' words':'')+(cell.emphasis?' emphasis':''),cell.label);
     button.setAttribute('aria-label',cell.label||'Cell '+(index+1));
     if(cell.control){button.type='button';renderControl(cell.control,d,{button:button,host:detail});}
     td.appendChild(button);row.appendChild(td);
@@ -340,6 +343,8 @@ function renderControl(c,d,grid){
         transportError=result.status>=400;
         try{result=JSON.parse(result.body);}catch(e){result={message:result.body};}
       }
+      // A refusal that carries its own document is shown as that document.
+      if(transportError&&result&&isHmdDoc(result.view)){hydrate(result.view);return;}
       if((res&&res.isError)||transportError||(result&&result.error)){
         if(card.isConnected){var failure=el('pre','src result'); failure.textContent=JSON.stringify(result,null,2); card.appendChild(failure);}
         throw new Error(String(result.message||result.error||'Operation refused'));
