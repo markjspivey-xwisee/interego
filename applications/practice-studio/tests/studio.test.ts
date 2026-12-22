@@ -8,6 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { Wallet, type HDNodeWallet } from 'ethers';
+import { inspectRegistration } from '../../foxxi-content-intelligence/src/cmi5-lms.js';
 import { whyNotAProfile } from '../../foxxi-content-intelligence/src/xapi-profile-supplied.js';
 import { phoneRoleplayProfile } from '../src/profile.js';
 import { createStudioApp } from '../src/server.js';
@@ -251,6 +252,9 @@ describe('practice studio', () => {
     open();
     expect(book.snapshot(unopened.snapshotId)).toBeUndefined();
     expect(book.snapshot(played.snapshotId)).toBeDefined();
+    // The LMS record goes with it, and the same learner's other launch keeps its own.
+    expect(inspectRegistration(unopened.registration)).toBeNull();
+    expect(inspectRegistration(played.registration)).not.toBeNull();
     expect(() => open()).toThrow('limit of launches');
     now += 24 * 60 * 60_000; // past the opened launch's credential
     open();

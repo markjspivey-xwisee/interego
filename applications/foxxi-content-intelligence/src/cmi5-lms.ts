@@ -1206,6 +1206,22 @@ export function forgetCmi5Learner(tenant: TenantId, learnerId: string): Forgotte
   return removed;
 }
 
+/**
+ * Drop one registration: its launch record, its open session and its fetch tokens. The auth token an
+ * AU still holds for it stops working. The learner's other launches and satisfied activities stay.
+ * For a caller that keeps its own bounded set of launches and has let this one go.
+ */
+export function forgetCmi5Registration(registration: string): boolean {
+  const launch = launches.get(registration);
+  if (!launch) return false;
+  const openKey = openLaunchKey(launch);
+  if (openKey && openByKey.get(openKey) === registration) openByKey.delete(openKey);
+  launches.delete(registration);
+  for (const [token, rec] of fetchTokens) if (rec.registration === registration) fetchTokens.delete(token);
+  cmi5PodDirty();
+  return true;
+}
+
 /** Copy satisfied activities from one learner's lens into another's. The source lens is unchanged. */
 export function copyLearnerSatisfaction(fromTenant: TenantId, fromLearnerId: string, toTenant: TenantId, toLearnerId: string): string[] {
   const ids = learnerSatisfiedAus(fromTenant, fromLearnerId);

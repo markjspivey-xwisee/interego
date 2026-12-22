@@ -10,7 +10,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { CMI5_AUTH_TOKEN_TTL_MS } from '../../foxxi-content-intelligence/src/cmi5-auth-token.js';
-import { buildCmi5Launch, cmi5BearerActor, cmi5BearerRegistration, FETCH_TOKEN_TTL_MS, redeemFetchToken } from '../../foxxi-content-intelligence/src/cmi5-lms.js';
+import { buildCmi5Launch, cmi5BearerActor, cmi5BearerRegistration, FETCH_TOKEN_TTL_MS, forgetCmi5Registration, redeemFetchToken } from '../../foxxi-content-intelligence/src/cmi5-lms.js';
 import { readLaunchedCall, type LaunchVocabulary } from '../../practice-evidence/src/launched-import.js';
 import type { ScenarioSpec } from '../../practice-evidence/src/practice.js';
 import { rubricHashOf, type ScenarioDoc } from './score.js';
@@ -81,6 +81,7 @@ export class LaunchBook {
       if (now - held.openedAt <= (held.redeemed ? CMI5_AUTH_TOKEN_TTL_MS : FETCH_TOKEN_TTL_MS)) continue;
       this.held.delete(registration);
       this.snapshots.delete(held.launch.snapshotId);
+      forgetCmi5Registration(registration); // the LMS module keeps a record of its own for every launch it builds
     }
   }
 
