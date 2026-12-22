@@ -1,0 +1,5 @@
+[
+  { "slug": "overfall", "name": "Overfall", "seed": "overfall", "past": 86400, "upstream": "backwater" },
+  { "slug": "longslack", "name": "Long Slack", "seed": "longslack", "past": 79200, "upstream": "overfall" },
+  { "slug": "backwater", "name": "Backwater", "seed": "backwater", "past": 93600, "upstream": "longslack" }
+]

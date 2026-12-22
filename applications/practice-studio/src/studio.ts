@@ -8,7 +8,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { LaunchBook } from './launch.js';
-import { type ScenarioDoc } from './score.js';
+import { isMintedRubricIri, rubricIriFor, type ScenarioDoc } from './score.js';
 import { canonicalXapi, closesAwaitingReview } from './statements.js';
 
 const SEEDED = new URL('../../../docs/applications/practice-evidence/roleplay-player/scenarios/double-charged-subscription.json', import.meta.url);
@@ -80,7 +80,8 @@ function prepare(doc: ScenarioDoc, seeded: boolean): ScenarioDoc {
   if (!next.activity) next.activity = { name: next.title, description: next.situation || next.title };
   if (!next.source) next.source = `urn:studio:scenario:${next.scenarioKey}`;
   if (next.assessmentUse === 'pass-gate' && next.resultAfterReview === undefined) next.resultAfterReview = true;
-  if (next.resultAfterReview && !next.rubricRef) next.rubricRef = `${next.source}#rubric`;
+  // The player puts rubricRef on every scored statement, and Practice Evidence refuses scores that name no rubric.
+  if (!next.rubricRef || isMintedRubricIri(next.rubricRef)) next.rubricRef = rubricIriFor(next.rubric);
   if (!next.turnLimit) next.turnLimit = next.personas[0]?.stages.length ?? 1;
   next.seeded = seeded;
   return next;
@@ -153,8 +154,9 @@ export class Studio {
     const scenarioKey = typeof input['scenarioKey'] === 'string' ? input['scenarioKey'] : '';
     const doc = this.scenarios.get(scenarioKey);
     if (!doc) return refusal(404, `no scenario ${scenarioKey}`);
-    const place = input['learnerPlace'] === undefined ? 'person' : input['learnerPlace'];
-    if (place !== 'person' && place !== 'agent') return refusal(400, 'learnerPlace is person or agent');
+    // No default. Every caller signs with a key, so an omitted place would make an agent's run read as a person's attempt.
+    const place = input['learnerPlace'];
+    if (place !== 'person' && place !== 'agent') return refusal(400, 'learnerPlace is required and is person or agent: say who is in the learner\'s place');
     const personaId = typeof input['personaId'] === 'string' && doc.personas.some((p) => p.id === input['personaId'])
       ? input['personaId']
       : doc.personas[0]!.id;

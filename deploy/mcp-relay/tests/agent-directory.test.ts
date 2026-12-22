@@ -382,6 +382,31 @@ console.log('\nagent directory: own card, public projection, work routed to the 
   check('revoke_agent removes the pod\'s directory card', again.includes(GEORGIO));
   const after = JSON.parse(await directory.getAgentCard({ agent_id: GEORGIO })) as { error?: string };
   check('the revoked card is not messageable from the directory', after.error === 'no_such_agent');
+  await directory.publishCard(georgioArgs());
+  const other = await directory.forgetRevoked(GEORGIO, ['did:web:id.example/an-old-surface']);
+  const kept = JSON.parse(await directory.getAgentCard({ agent_id: GEORGIO })) as { agentId?: string };
+  check('revoking another of the pod\'s agents leaves the card its publisher wrote', other.length === 0 && kept.agentId === GEORGIO);
+}
+
+{
+  let release: () => void = () => {};
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  let calls = 0;
+  const directory = createAgentDirectory({
+    publicBaseUrl: BASE,
+    notifyTarget: `${BASE}/tool/notify_agent`,
+    callerOf: args => ({ agentId: String(args['_session_user_id']) }),
+    contactFor: agentId => ({ relayAddress: `${BASE}/agents/${agentId}` }),
+    async publish() { if (++calls === 1) await hold; return JSON.stringify({ published: true, status: 'committed' }); },
+    notify: async () => '{}',
+  });
+  const publishing = directory.publishCard({ _session_user_id: GEORGIO, name: 'Georgio', description: 'First card.' });
+  await new Promise(resolve => setTimeout(resolve, 5));
+  const withdrawing = directory.withdrawCard({ _session_user_id: GEORGIO });
+  release();
+  await publishing;
+  const answer = JSON.parse(await withdrawing) as { withdrawn?: boolean };
+  check('a withdrawal sent during the first publish withdraws the card it lands', answer.withdrawn === true && directory.list().length === 0);
 }
 
 {

@@ -679,6 +679,43 @@ async function main(): Promise<void> {
       }
     }
 
+    // ── 6. THE VIEWER'S SANDBOX DOMAIN GOES ONLY TO THE HOST WHOSE FORMAT IT IS ──
+    //
+    // `_meta.ui.domain` is host-dependent. ChatGPT takes the relay's own origin. Claude accepts
+    // only a name derived from the connector URL, and for anything else shows "There was a problem
+    // displaying content" in place of the viewer, which is what every tool that opens the viewer
+    // did there. Omitted, a host uses its default sandbox, which is all this viewer needs.
+    console.log('\n6. the viewer names a sandbox domain to ChatGPT alone');
+    {
+      type Meta = { ui?: { domain?: unknown; csp?: unknown }; 'openai/widgetCSP'?: unknown };
+      type Entry = { uri?: string; mimeType?: string; _meta?: Meta };
+      const viewer = async (bearer?: string) => {
+        const list = (await rpc('resources/list', {}, bearer)).body?.result as { resources?: Entry[] } | undefined;
+        const listed = list?.resources?.find(r => r.mimeType === 'text/html;profile=mcp-app');
+        const reads: Entry[] = [];
+        // The current address, and the unversioned one an older chat may still hold.
+        for (const uri of [listed?.uri ?? '', 'ui://widget/hmd.html']) {
+          const read = (await rpc('resources/read', { uri }, bearer)).body?.result as { contents?: Entry[] } | undefined;
+          reads.push(read?.contents?.[0] ?? {});
+        }
+        return [listed ?? {}, ...reads];
+      };
+      const forChatGpt = await viewer(await oauthBearer('ChatGPT', 'https://chatgpt.com/connector_platform_oauth_redirect'));
+      ok(forChatGpt.every(e => e._meta?.ui?.domain === base), 'ChatGPT is given the relay origin, listed and read',
+        JSON.stringify(forChatGpt.map(e => e._meta)));
+      for (const [who, bearer] of [
+        ['Claude', await oauthBearer('Claude', 'https://claude.ai/api/mcp/auth_callback')],
+        ['a client that only calls itself ChatGPT', await oauthBearer('ChatGPT')],
+        ['a session with no OAuth client', undefined],
+      ] as Array<[string, string | undefined]>) {
+        const entries = await viewer(bearer);
+        ok(entries.every(e => e._meta?.ui !== undefined && !('domain' in e._meta.ui)), `${who}: no domain is named, listed or read`,
+          JSON.stringify(entries.map(e => e._meta)));
+        ok(entries.every(e => e._meta?.ui?.csp !== undefined && e._meta['openai/widgetCSP'] !== undefined),
+          `${who}: the empty content policy is still declared`);
+      }
+    }
+
     // ── A notification through the booted relay: sealed in the store, read back by its owner ──
     //
     // Last, so the fifty fixture notifications the sections above count are not disturbed. This

@@ -267,7 +267,7 @@ import { ingestVault, VAULT_LD_PROFILE } from '@interego/mdvault';
 // Private-note HyperMarkdown projection (extracted for unit-testability; server.ts is self-starting).
 import { noteToHyperMarkdown, inlineRenderedForDescriptor, viewerControls, publishableAuthority } from './note-view.js';
 // The generic HyperMarkdown MCP-App renderer (served as a ui:// resource).
-import { HMD_WIDGET_URI, readHmdWidgetResource } from './hmd-resource.js';
+import { HMD_WIDGET_URI, hmdWidgetMeta, readHmdWidgetResource } from './hmd-resource.js';
 import { signedActPayload } from './signed-act.js';
 import { loadRequestObservers } from './request-observers.js';
 import { CLIENT_CHECK_HTML, CLIENT_CHECK_CSP } from './client-check.js';
@@ -9918,7 +9918,7 @@ async function handleRevokeAgent(args: ToolArgs): Promise<string> {
   const revokedSubjects = equivalentDelegationSubjects(String(args.agent_id), profile.authorizedAgents, IDENTITY_URL);
   for (const target of revokedSubjects) profile = removeAuthorizedAgent(profile, target as IRI);
   await writeAgentRegistry(profile, podUrl, { fetch: solidFetch });
-  const directoryRemoved = await agentDirectory.forgetRevoked(podName, [podName, String(args.agent_id), ...revokedSubjects.map(String)]);
+  const directoryRemoved = await agentDirectory.forgetRevoked(podName, [String(args.agent_id), ...revokedSubjects.map(String)]);
   relayProfileCache.delete(podUrl);
   for (const target of revokedSubjects) {
     agentScopeCache.delete(`${podUrl}|${target}`);
@@ -12519,7 +12519,7 @@ const TOOL_SCHEMAS = [
   },
   {
     name: 'withdraw_agent_card',
-    description: 'Withdraw YOUR directory card. Supersedes the signed public document with a withdrawal and removes you from search and request_agent_work. revoke_agent on your pod does the same removal. Does not delete the federation row or set_reachability channels.',
+    description: 'Withdraw YOUR directory card. Supersedes the signed public document with a withdrawal and removes you from search and request_agent_work. revoke_agent removes the card from search only when the revoked agent is the one that published it, and leaves the signed document standing. Does not delete the federation row or set_reachability channels.',
     inputSchema: { type: 'object', properties: {} },
     outputSchema: GENERIC_OUTPUT_SCHEMA,
     annotations: { title: 'Withdraw your agent card', readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -13206,6 +13206,13 @@ function buildMcpServer(authContext: { agentId: string; ownerWebId?: string; own
     _meta: { [TOOL_SURFACE_META_KEY]: TOOL_SURFACE_DIGEST },
   }));
 
+  // The viewer's sandbox domain, in the format of the host that is asking. Only ChatGPT takes
+  // this relay's origin, and the OAuth client says whether it is calling (resultOptionsForClient:
+  // its name AND its redirect hosts). Any other host is given none and uses its own default.
+  const viewerDomain = async (): Promise<string | undefined> =>
+    (await resultOptionsForClient(authContext?.clientId)).modelReadsStructuredContent
+      ? PUBLIC_BASE_URL || 'https://relay.interego.xwisee.com' : undefined;
+
   // ── Resources: doc:// URIs serve protocol documentation ────
   server.setRequestHandler('resources/list', async () => ({
     resources: [
@@ -13227,14 +13234,9 @@ function buildMcpServer(authContext: { agentId: string; ownerWebId?: string; own
         // MCP Apps widget metadata (required for ChatGPT app submission): an empty
         // CSP — the widget is fully self-contained (inline HTML/CSS/JS, no external
         // scripts/styles/fonts/images/fetch; the only cross-frame message is the
-        // tools/call postMessage to the trusted host) — and a unique app domain.
-        _meta: {
-          ui: {
-            csp: { connectDomains: [], resourceDomains: [], frameDomains: [] },
-            domain: (PUBLIC_BASE_URL || 'https://relay.interego.xwisee.com'),
-          },
-          'openai/widgetCSP': { connect_domains: [], resource_domains: [] },
-        },
+        // tools/call postMessage to the trusted host) — and, for ChatGPT alone, a
+        // unique app domain (see viewerDomain).
+        _meta: hmdWidgetMeta(await viewerDomain()),
       },
     ],
   }));
@@ -13264,7 +13266,7 @@ function buildMcpServer(authContext: { agentId: string; ownerWebId?: string; own
   server.setRequestHandler('resources/read', async (req) => {
     // The generic HyperMarkdown viewer (MCP App UI). Static HTML, no content —
     // the render_hmd tool supplies the document at call time.
-    const widget = readHmdWidgetResource(req.params.uri, PUBLIC_BASE_URL || 'https://relay.interego.xwisee.com');
+    const widget = readHmdWidgetResource(req.params.uri, await viewerDomain());
     if (widget) return widget;
 
     const ns = /^interego:\/\/ns\/([^/]+)\/([^/?#]+)$/.exec(req.params.uri);
