@@ -177,11 +177,18 @@ jobs:
             });
             dns.bind(53,ip);await once(dns,'listening');t.after(()=>dns.close());
             const cert=file('tls.crt'), key=file('tls.key');
+            // The reader deliberately cancels 404 bodies. Hash on the wire before Chromium drops them.
+            const bodies=[];
             const front=createServer({cert,key},(req,res)=>{
               const headers={'x-forwarded-proto':'https',host:req.headers.host};
               for(const name of ['accept','authorization','sec-fetch-site','origin','content-length','content-type','cookie','referer'])
                 if(req.headers[name]!==undefined) headers[name]=req.headers[name];
               const upstream=request({host:ip,port:8080,path:req.url,method:req.method,headers},reply=>{
+                if(req.url.startsWith('/api/foxxi/citations/v1/')){
+                  const hash=createHash('sha256');
+                  reply.on('data',chunk=>hash.update(chunk));
+                  reply.on('end',()=>bodies.push(hash.digest('hex')));
+                }
                 res.writeHead(reply.statusCode,reply.headers);
                 reply.pipe(res);
               });
@@ -243,7 +250,7 @@ jobs:
             };
             async function openPin(rev,excerpt,label,actor='learner'){
               signer=actor;
-              const n=proxied,s=signatures;
+              const n=proxied,s=signatures,seen=bodies.length;
               const nav=await page.goto(pinURL(rev));
               assert.equal(nav.status(),200);
               await privateResponse(nav);
@@ -259,14 +266,13 @@ jobs:
               assert.equal(signatures,s+1);assert.equal(proxied,n+1);assert.ok(resolutions>0);
               assert.equal(response.request().method(),'GET');
               if(excerpt!==null){
-                assert.ok((await response.text())===JSON.stringify({excerpt}));
                 await page.locator('mark').waitFor();
                 assert.ok((await page.locator('mark').textContent())===excerpt);
                 await noCopy();
                 await page.evaluate(()=>window.disconnectForTest());
-              } else {
-                assert.equal(await response.text(),'{"status":"not-available"}');
               }
+              assert.equal(bodies.length,seen+1);
+              assert.equal(bodies[seen],digest(excerpt===null?'{"status":"not-available"}':JSON.stringify({excerpt})));
               await page.getByText('This passage is unavailable.',{exact:true}).waitFor();
               assert.equal(await page.locator('mark').count(),0);
               const html=await page.content();
