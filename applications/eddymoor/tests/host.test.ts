@@ -17,8 +17,8 @@ const { digest } = await load('../engine/hash.mjs');
 const { step, stateHash } = await load('../engine/world.mjs');
 const { makeLand } = await load('../engine/land.mjs');
 const { ACTIONS, NS } = await load('../affordances.mjs');
-const { secp256k1 } = await import('@noble/curves/secp256k1.js' as string).catch(() => load('../node_modules/@noble/curves/secp256k1.js'));
-const { keccak_256 } = await load('../node_modules/@noble/hashes/sha3.js');
+const { secp256k1 } = await import('@noble/curves/secp256k1.js' as string);
+const { keccak_256 } = await import('@noble/hashes/sha3.js' as string);
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'eddymoor-'));
 const reaches = [{ slug: 'up', name: 'Up', seed: 'u', past: 400, upstream: 'down' }, { slug: 'down', name: 'Down', seed: 'd', past: 400, upstream: 'up' }, { slug: 'fair', name: 'Fair', seed: 'f', past: 400 }];
