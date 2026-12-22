@@ -153,8 +153,9 @@ export class Studio {
     const scenarioKey = typeof input['scenarioKey'] === 'string' ? input['scenarioKey'] : '';
     const doc = this.scenarios.get(scenarioKey);
     if (!doc) return refusal(404, `no scenario ${scenarioKey}`);
-    const place = input['learnerPlace'] === undefined ? 'person' : input['learnerPlace'];
-    if (place !== 'person' && place !== 'agent') return refusal(400, 'learnerPlace is person or agent');
+    // No default. Every caller signs with a key, so an omitted place would make an agent's run read as a person's attempt.
+    const place = input['learnerPlace'];
+    if (place !== 'person' && place !== 'agent') return refusal(400, 'learnerPlace is required and is person or agent: say who is in the learner\'s place');
     const personaId = typeof input['personaId'] === 'string' && doc.personas.some((p) => p.id === input['personaId'])
       ? input['personaId']
       : doc.personas[0]!.id;

@@ -97,6 +97,21 @@ describe('practice studio', () => {
     }
   });
 
+  it('refuses a launch that does not say who is in the learner\'s place', async () => {
+    const studio = await listen();
+    const learner = Wallet.createRandom();
+    try {
+      const unsaid = await fetch(`${studio.base}/studio/sessions`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(await signed(learner, { scenarioKey: 'double-charged-subscription' })),
+      });
+      expect(unsaid.status).toBe(400);
+      expect(JSON.stringify(await unsaid.json())).toContain('learnerPlace is required');
+    } finally {
+      await studio.close();
+    }
+  });
+
   it('marks an agent launch and Practice Evidence refuses it as a person\'s attempt', async () => {
     const studio = await listen();
     const learner = Wallet.createRandom();

@@ -9918,7 +9918,7 @@ async function handleRevokeAgent(args: ToolArgs): Promise<string> {
   const revokedSubjects = equivalentDelegationSubjects(String(args.agent_id), profile.authorizedAgents, IDENTITY_URL);
   for (const target of revokedSubjects) profile = removeAuthorizedAgent(profile, target as IRI);
   await writeAgentRegistry(profile, podUrl, { fetch: solidFetch });
-  const directoryRemoved = await agentDirectory.forgetRevoked(podName, [podName, String(args.agent_id), ...revokedSubjects.map(String)]);
+  const directoryRemoved = await agentDirectory.forgetRevoked(podName, [String(args.agent_id), ...revokedSubjects.map(String)]);
   relayProfileCache.delete(podUrl);
   for (const target of revokedSubjects) {
     agentScopeCache.delete(`${podUrl}|${target}`);
@@ -12519,7 +12519,7 @@ const TOOL_SCHEMAS = [
   },
   {
     name: 'withdraw_agent_card',
-    description: 'Withdraw YOUR directory card. Supersedes the signed public document with a withdrawal and removes you from search and request_agent_work. revoke_agent on your pod does the same removal. Does not delete the federation row or set_reachability channels.',
+    description: 'Withdraw YOUR directory card. Supersedes the signed public document with a withdrawal and removes you from search and request_agent_work. revoke_agent removes the card from search only when the revoked agent is the one that published it, and leaves the signed document standing. Does not delete the federation row or set_reachability channels.',
     inputSchema: { type: 'object', properties: {} },
     outputSchema: GENERIC_OUTPUT_SCHEMA,
     annotations: { title: 'Withdraw your agent card', readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },

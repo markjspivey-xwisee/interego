@@ -46,7 +46,7 @@ export const studioAffordances: readonly Affordance[] = [
       { name: '_signature', type: 'string', required: true, description: 'ECDSA signature over sha256:<hex of the payload>.' },
       { name: 'scenarioKey', type: 'string', required: true, description: 'Inside the signed payload. A scenarioKey from studio.list_scenarios.' },
       { name: 'personaId', type: 'string', required: false, description: 'Inside the signed payload. Which persona plays the other person. Defaults to the first.' },
-      { name: 'learnerPlace', type: 'string', required: false, description: 'Inside the signed payload. person or agent. Omitted means person.', enum: ['person', 'agent'] },
+      { name: 'learnerPlace', type: 'string', required: true, description: 'Inside the signed payload. person or agent: who is in the learner\'s place. Required; a launch that does not say is refused.', enum: ['person', 'agent'] },
     ],
     annotations: { ...write, title: 'Start a practice session' },
   },

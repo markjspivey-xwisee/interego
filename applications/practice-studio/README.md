@@ -30,7 +30,7 @@ package already publishes them.
 |---|---|
 | `studio.list_scenarios` | Library. No signature. |
 | `studio.create_scenario` | Author a scenario. Signed. Only that author can replace it. |
-| `studio.start_session` | cmi5 launch of the hosted player for the signer. |
+| `studio.start_session` | cmi5 launch of the hosted player for the signer. The payload must say `learnerPlace`: `person` or `agent`. |
 | `studio.list_progress` | Practice Evidence's read of one registration the signer launched. |
 
 `GET /` and `GET /affordances` are the discovery documents.
