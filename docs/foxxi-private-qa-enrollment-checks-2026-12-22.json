@@ -1,0 +1,61 @@
+{
+  "scope": "Private build and isolated network-free operator tests on synthetic data only. No QA pod was enrolled. No session tokens, grants, secrets, images or deployment were exported.",
+  "bridge": "c4fb0d92cd88ff88362a94505e4bbbbedfe2a38a",
+  "tree": "22a51a4b4d275d977b9f5791c725098fc1edf96d",
+  "parent": "2d067c23e6f85ff8135cd2c76a766c5cae65faac",
+  "integrationLimits": "The publisher and fresh decrypting reader are real. Identity, storage transport and head responses were simulated. Existing Chrome evidence is from the prior bridge pin. Hosted acceptance requires controlled issuer sessions and storage, authenticated authoring to the exact identity pod, live revocation, separate signed grants, and the original private Meridian endpoint. See the companion operator procedure.",
+  "runs": [
+    {
+      "workflow": "7c4c69f158aec9de64d6f84eb8ee996655fd6075",
+      "workflowPath": ".github/workflows/foxxi-citation-enrollment-private.yml",
+      "url": "https://github.com/markjspivey-xwisee/interego/actions/runs/50960022672/job/157319890793",
+      "start": "2026-12-22T03:06:22Z",
+      "finish": "2026-12-22T03:07:12Z",
+      "minutes": 1,
+      "conclusion": "success",
+      "artifacts": 0,
+      "evidence": [
+        "ENROLL source=c4fb0d92cd88ff88362a94505e4bbbbedfe2a38a",
+        "ok 1 - ordinary account bindings, exact admin assignment, create-only encrypted readback, no implicit consent",
+        "ok 2 - no writes for public ingress, guest, expired session, wallet mismatch, prior object or foreign scope",
+        "ok 3 - a concurrent creation stops without replacing any object or publishing a manifest",
+        "ok 4 - head check requests no records and rejects missing or inconsistent signed head results",
+        "# pass 4",
+        "# fail 0",
+        "ENROLL enroll closed without configuration",
+        "ENROLL preflight closed without configuration",
+        "ENROLL reader closed without configuration",
+        "ENROLL command closed without configuration"
+      ]
+    },
+    {
+      "workflow": "d6c7d381631416b889c8e4c6f59e2a050b8ab195",
+      "workflowPath": ".github/workflows/foxxi-citation-enrollment-image.yml",
+      "url": "https://github.com/markjspivey-xwisee/interego/actions/runs/50960266020/job/157320695074",
+      "start": "2026-12-22T03:08:03Z",
+      "finish": "2026-12-22T03:15:13Z",
+      "minutes": 8,
+      "conclusion": "success",
+      "artifacts": 0,
+      "evidence": [
+        "upper seed complete: all 21 pinned sources verified in /home/runner/work/_temp/foxxi-upper",
+        "BRIDGE buildx_id=sha256:d07df0947495bb26c1b181a01591b3a785bc5103118579e0184d34fdc2f144f2",
+        "BRIDGE source=c4fb0d92cd88ff88362a94505e4bbbbedfe2a38a image=sha256:d07df0947495bb26c1b181a01591b3a785bc5103118579e0184d34fdc2f144f2",
+        "ok 1 - ordinary account bindings, exact admin assignment, create-only encrypted readback, no implicit consent",
+        "ok 2 - no writes for public ingress, guest, expired session, wallet mismatch, prior object or foreign scope",
+        "ok 3 - a concurrent creation stops without replacing any object or publishing a manifest",
+        "ok 4 - head check requests no records and rejects missing or inconsistent signed head results",
+        "# pass 4",
+        "# fail 0",
+        "BRIDGE reader disabled without configuration",
+        "BRIDGE command disabled without configuration",
+        "BRIDGE enroll disabled without configuration",
+        "BRIDGE preflight disabled without configuration",
+        "BRIDGE runner-local image removed",
+        "containerStartupSmoke passed"
+      ]
+    }
+  ],
+  "estimatedCostBeforeIncludedMinutesUSD": 0.054,
+  "costScope": "Both listed CI jobs at the standard GitHub Linux rate. Actual billing was not verified."
+}
