@@ -1,0 +1,45 @@
+name: Private Foxxi provisioning and preflight checks
+on:
+  push:
+    branches: [dot/foxxi-ci-private-enrollment-dec22]
+    paths: ['.github/workflows/foxxi-citation-enrollment-private.yml']
+permissions:
+  contents: read
+jobs:
+  enrollment:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: c4fb0d92cd88ff88362a94505e4bbbbedfe2a38a
+          persist-credentials: false
+      - name: Verify immutable source and compile the publisher dependencies
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = c4fb0d92cd88ff88362a94505e4bbbbedfe2a38a
+          test "$(git rev-parse HEAD^{tree})" = 22a51a4b4d275d977b9f5791c725098fc1edf96d
+          echo "ENROLL source=$(git rev-parse HEAD)"
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build:core
+          npm run build --workspace @interego/pgsl
+          npm run build --workspace @interego/solid
+          root=applications/foxxi-content-intelligence
+          ./node_modules/.bin/esbuild "$root/bridge/private-citation.mts" --bundle --packages=external --platform=node --format=esm --outfile="$RUNNER_TEMP/private-reader.mjs"
+          node --check "$RUNNER_TEMP/private-reader.mjs"
+      - name: Verify the actual publisher and account binding without network access
+        run: |
+          set -euo pipefail
+          offline() {
+            sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups env -i HOME="$HOME" PATH="$PATH" timeout --kill-after=4s 60s "$(command -v node)" --import tsx "$@"
+          }
+          root=applications/foxxi-content-intelligence
+          offline --test "$root/tests/private-citation-enrollment.test.mjs"
+          for mode in enroll preflight reader command; do
+            status=0
+            offline "$root/bridge/private-citation.mts" "$mode" >"$RUNNER_TEMP/out" 2>"$RUNNER_TEMP/err" || status=$?
+            test "$status" = 1
+            test ! -s "$RUNNER_TEMP/out"
+            grep -Fxq "Citation stage unavailable" "$RUNNER_TEMP/err"
+            echo "ENROLL $mode closed without configuration"
+          done
