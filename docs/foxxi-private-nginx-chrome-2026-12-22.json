@@ -1,0 +1,69 @@
+{
+  "scope": "Foxxi only. Isolated Chrome rehearsal against the two pinned sources using the actual Nginx runtime, entrypoint, and configuration. Prior image builds left no downloadable artifacts. This test prepared Vite assets and ran the reader from source. Neither product image was rebuilt or published.",
+  "bridge": {
+    "commit": "2d067c23e6f85ff8135cd2c76a766c5cae65faac",
+    "tree": "5e6952b86d5e28652ccff6ef3c771190c440a85b"
+  },
+  "dashboard": {
+    "commit": "387a291031648aa07b85e830eed8df755c3633b0",
+    "tree": "ab5aadb39e6b694c67ec61ab04f094b42fa0c1d0"
+  },
+  "priorImageEvidence": "https://github.com/markjspivey-xwisee/interego/blob/da2fcfeb6481aac7d8e43262616e39c622213acd/docs/foxxi-native-private-ci-receipt-2026-12-22.json",
+  "nginx": "nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10",
+  "workflowPath": ".github/workflows/foxxi-native-private-chrome.yml",
+  "workflow": "https://github.com/markjspivey-xwisee/interego/blob/567dc46860a6867d6e9f42ce5a563c13d2254070/.github/workflows/foxxi-native-private-chrome.yml",
+  "isolation": "Private GitHub Actions on ubuntu-24.04, contents read only and checkout credentials discarded. Chrome, TLS proxy, Nginx, DNS and the reader shared a network namespace limited to loopback. No port was published. The wallet provider, records, DNS, issuer, TLS termination and permissions were simulated. All keys were disposable.",
+  "initialAttempt": "Chrome discarded the denied response before Playwright could read it. The revised workflow compared the exact response body digest in transit and verified the rendered state independently.",
+  "attempts": [
+    {
+      "workflow": "67c8d7db7ad1cd874a9ee2247e7a7f53168c7180",
+      "url": "https://github.com/markjspivey-xwisee/interego/actions/runs/50954348021/job/157301275242",
+      "started": "2026-12-22T02:29:06Z",
+      "finished": "2026-12-22T02:30:05Z",
+      "minutes": 1,
+      "conclusion": "failure",
+      "retainedArtifacts": 0,
+      "edge": [
+        "EDGE pins bridge=2d067c23e6f85ff8135cd2c76a766c5cae65faac dashboard=387a291031648aa07b85e830eed8df755c3633b0",
+        "EDGE isolated network=none ports=none",
+        "EDGE loopback-only real-nginx health=200 dashboard=387a291031648aa07b85e830eed8df755c3633b0 Chrome=158.0.8127.88",
+        "EDGE teardown container=absent ephemeral-keys=absent"
+      ]
+    },
+    {
+      "workflow": "567dc46860a6867d6e9f42ce5a563c13d2254070",
+      "url": "https://github.com/markjspivey-xwisee/interego/actions/runs/50954610660/job/157302125798",
+      "started": "2026-12-22T02:30:42Z",
+      "finished": "2026-12-22T02:31:47Z",
+      "minutes": 2,
+      "conclusion": "success",
+      "retainedArtifacts": 0,
+      "edge": [
+        "EDGE pins bridge=2d067c23e6f85ff8135cd2c76a766c5cae65faac dashboard=387a291031648aa07b85e830eed8df755c3633b0",
+        "EDGE isolated network=none ports=none",
+        "EDGE loopback-only real-nginx health=200 dashboard=387a291031648aa07b85e830eed8df755c3633b0 Chrome=158.0.8127.88",
+        "EDGE pre-assignment status=404 signed=1 private=yes",
+        "EDGE first-passage status=200 signed=1 private=yes",
+        "EDGE new-revision status=200 signed=1 private=yes",
+        "EDGE retained-old-revision status=200 signed=1 private=yes",
+        "EDGE nonlearner-wallet status=404 signed=1 private=yes",
+        "EDGE wrong-tenant-binding status=404 signed=1 private=yes",
+        "EDGE no-active-event status=404 signed=1 private=yes",
+        "EDGE unassigned-pin status=404 signed=1 private=yes",
+        "EDGE retained-after-other-unassigned status=200 signed=1 private=yes",
+        "EDGE signed-owner-withdrawal-during-read status=404 signed=1 private=yes",
+        "EDGE withdrawn-next-open status=404 signed=1 private=yes",
+        "EDGE blocked-before-bridge=5 signed-opens=11 browser-storage=empty ledger-copy=absent off-origin=0",
+        "EDGE teardown container=absent ephemeral-keys=absent"
+      ]
+    }
+  ],
+  "estimatedRunnerCost": {
+    "rateReference": "https://docs.github.com/en/billing/reference/actions-runner-pricing",
+    "roundedMinutes": 3,
+    "estimatedUSDAtStandardLinuxRateBeforeIncludedMinutes": 0.018,
+    "scope": "Chrome jobs only. Actual billed amount was not verified."
+  },
+  "limits": "No hosted acceptance. The tenant mismatch used a foreign peer tenant in the local revision binding. Persistence checks covered this browser's web storage, cookies, Cache Storage, IndexedDB and the synthetic metadata ledger. Neither hosted consumer, remote index, product-issued assignment, real owner signature, Meridian nor LTI was exercised.",
+  "nextDependency": "An approved protected QA pod with an encrypted admin directory and a product-issued test operator, fictional course owner and learner. The exact placement requires current consent and assignment. An isolated Meridian origin from the original editor is required for hosted two-way checks."
+}
