@@ -159,8 +159,9 @@ jobs:
   # count, not by time, and both had landed in the first half: 310 to 435 s each, about half of a
   # part that took 19 to 27 minutes while the second half took 9 to 16. On a runner about a third
   # slower than usual that part met the 30-minute limit and was cancelled with no test failing,
-  # twice in one day. By the per-file times of six runs, taking the two out leaves each half at 11
-  # to 16 minutes and the pair at 13 to 15, and no part over 19 on the slowest of them. When a part
+  # twice in one day. On the first run cut this way the pair took 13.0 minutes and the halves 16.1
+  # and 16.9, on runners 16% and 38% slower than usual; by the per-file times of six earlier runs
+  # no part passes 19 even on the slowest of them. When a part
   # nears the limit again, read the per-file times in its log and name the slowest here; raising
   # `timeout-minutes` only hides the imbalance.
   #
