@@ -1,0 +1,15 @@
+{
+  "name": "@interego/eddymoor",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A living, decentralised magical moor on Interego. A vertical application, not part of the protocol.",
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node host/server.mjs",
+    "verify": "node host/verify.mjs",
+    "experiments": "node experiments/all.mjs"
+  },
+  "dependencies": { "@noble/curves": "2.5.1", "@noble/hashes": "2.5.1" }
+}
