@@ -1,0 +1,384 @@
+name: Foxxi private Chrome through Nginx
+on:
+  push:
+    branches: [dot/foxxi-ci-private-chrome-dec22]
+    paths: ['.github/workflows/foxxi-native-private-chrome.yml']
+permissions:
+  contents: read
+jobs:
+  chrome:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      DASH_PIN: 387a291031648aa07b85e830eed8df755c3633b0
+      IMAGE: nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 2d067c23e6f85ff8135cd2c76a766c5cae65faac
+          path: bridge
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 387a291031648aa07b85e830eed8df755c3633b0
+          path: dashboard
+          persist-credentials: false
+      - name: Match both source histories and prepare the browser dependencies
+        run: |
+          set -euo pipefail
+          test "$(git -C bridge rev-parse HEAD)" = 2d067c23e6f85ff8135cd2c76a766c5cae65faac
+          test "$(git -C bridge rev-parse HEAD^{tree})" = 5e6952b86d5e28652ccff6ef3c771190c440a85b
+          test "$(git -C dashboard rev-parse HEAD)" = "$DASH_PIN"
+          test "$(git -C dashboard rev-parse HEAD^{tree})" = ab5aadb39e6b694c67ec61ab04f094b42fa0c1d0
+          echo "EDGE pins bridge=$(git -C bridge rev-parse HEAD) dashboard=$DASH_PIN"
+          google-chrome --version
+          node -v
+          docker pull "$IMAGE"
+          mkdir -m 700 "$RUNNER_TEMP/qa"
+          npm install --prefix "$RUNNER_TEMP/qa" --ignore-scripts --no-audit --no-fund playwright-core@1.60.0
+          (cd bridge && npm ci --ignore-scripts --no-audit --no-fund)
+          cd dashboard/applications/foxxi-content-intelligence/dashboard-app
+          npm ci --ignore-scripts --no-audit --no-fund
+          ln -s "$PWD/node_modules" ../node_modules
+      - name: Prepare native Vite assets and the exact pinned Nginx configuration
+        env:
+          VITE_FOXXI_LINKED_CHAT: '0'
+          VITE_FOXXI_NATIVE_CITATION_ORIGIN: https://foxxi.qa.test
+        run: |
+          set -euo pipefail
+          qa="$RUNNER_TEMP/qa"
+          cfg="$PWD/dashboard/deploy/foxxi-linked"
+          mkdir -m 700 "$qa/linked"
+          cp "$cfg"/{citation-private.inc.in,render-citation.sh} "$qa/linked/"
+          node "$cfg/validate-vite.mjs" > "$qa/linked/citation-host"
+          test "$(cat "$qa/linked/citation-host")" = foxxi.qa.test
+          sed "s|@@FOXXI_HOST@@|$(cat "$qa/linked/citation-host")|g;s|__BUILD_SHA__|$DASH_PIN|g" "$cfg/citation-stage.conf" > "$qa/site.conf"
+          cd dashboard/applications/foxxi-content-intelligence/dashboard-app
+          ./node_modules/.bin/vite build
+          sed -i '/<link .*href="https:\/\/fonts\./d' dist/index.html
+          if grep -Eiq '<(link|script|img)[^>]+(src|href)="(https?:)?//' dist/index.html; then exit 1; fi
+      - name: Exercise Chrome and the private reader in a loopback-only namespace
+        run: |
+          set -euo pipefail
+          qa="$RUNNER_TEMP/qa"
+          cfg="$PWD/dashboard/deploy/foxxi-linked"
+          dist="$PWD/dashboard/applications/foxxi-content-intelligence/dashboard-app/dist"
+          harness="$PWD/bridge/applications/foxxi-content-intelligence/tests/edge-ci-only.mjs"
+          test ! -e "$harness"
+          trap 'docker rm -f citation-edge >/dev/null 2>&1 || true; rm -f "$qa/key" "$qa/tls.key" "$qa/linked/active.inc" "$harness"' EXIT
+          cat > "$harness" <<'NODE_TEST'
+          import {test} from 'node:test';
+          import assert from 'node:assert/strict';
+          import {once} from 'node:events';
+          import {request} from 'node:http';
+          import {createHash,randomBytes,randomUUID} from 'node:crypto';
+          import {Wallet} from 'ethers';
+          import express from 'express';
+          
+          import {authoredPublicationDigest} from '../src/linked-native-runtime.mjs';
+          import {preparePrivateStage,installPrivateReader} from '../src/private-citation-stage.mjs';
+          
+          // Test-only keys are generated in memory. No production account, hosted access or lease.
+          const actors = {operator:Wallet.createRandom(),owner:Wallet.createRandom(),learner:Wallet.createRandom()};
+          const principal = subject => ({subject,webId:'did:ethr:'+actors[subject].address});
+          const wallet = name => actors[name].address.toLowerCase();
+          const digest = s => createHash('sha256').update(s).digest('hex');
+          const iso = t=>new Date(t).toISOString();
+          const now = Date.now(), start = now-1000, end = now+600000;
+          const tenant = 'https://gate.qa.test/campus';
+          const viewerOrigin = 'https://foxxi.qa.test';
+          const identityIssuer = 'https://reader.qa.test';
+          const peerOrigin = 'https://meridian.qa.test';
+          const peer = {tenant,issuer:peerOrigin+'/',audience:identityIssuer+'/',kid:'learnerQa',fingerprint:digest('peer'),
+            client:'client',deployment:'deployment',context:'context',resource:'resource'};
+          const c = {mode:'isolated-synthetic', enabled:true,requireAuth:true,tenant,tenantPod:tenant+'/',start,end,
+            viewerOrigin,identityIssuer,peerOrigin,operator:principal('operator'),owner:principal('owner'),learner:principal('learner'),
+            groupId:'fiction',eventId:'event',policyId:'policy',source:'lesson',courseId:'stage',
+            ownPod:'https://gate.qa.test/eth-'+wallet('owner').slice(2,14)+'/',peer};
+          const users = Object.keys(actors).map(subject=>({user_id:subject,web_id:principal(subject).webId,
+            status:'active',wallet_address:actors[subject].address}));
+          const facts = {directory:{users,groups:[{group_id:c.groupId,member_ids:['learner']}]},
+            policies:[{enabled:true,policy_id:c.policyId,course_id:c.courseId,audience_group_id:c.groupId}],
+            events:[{event_id:c.eventId,user_id:c.learner.subject,policy_id:c.policyId,course_id:c.courseId,
+              assigned_at:iso(start),due_at:iso(end),status:'pending'}]};
+          import fs from 'node:fs';
+          import os from 'node:os';
+          import {createSocket} from 'node:dgram';
+          import {createServer} from 'node:https';
+          import {X509Certificate} from 'node:crypto';
+          import {createRequire} from 'node:module';
+          const file = name=>fs.readFileSync(process.env.QA+'/'+name);
+          const {chromium}=createRequire(process.env.QA+'/package.json')('playwright-core');
+          const ip='127.0.0.1';
+          const pinURL=rev=>viewerOrigin+'/citations/lesson/'+rev+'/page/line';
+          const api=rev=>viewerOrigin+'/api/foxxi/citations/v1/lesson/'+rev+'/page/line';
+          const names=Object.keys(os.networkInterfaces());
+          assert.deepEqual(names,['lo']);
+          assert.ok(Object.values(os.networkInterfaces()).flat().every(x=>x.internal));
+          test('current Foxxi pins | real Nginx | synthetic local browser and records', {timeout:95000}, async t=>{
+            const db = new Map();
+            const store = {
+              getResource:async (k,id)=>structuredClone(db.get(k+id)??null),
+              updateResource:async(k,id,mutate)=>{
+                const {value,result}=mutate(structuredClone(db.get(k+id)??null));
+                db.set(k+id,structuredClone(value));
+                return result;
+              },
+            };
+            let reads=0, afterRead, live = structuredClone(facts);
+            const sections = {TenantDirectory:'directory',AssignmentPolicySet:'policies',EnrollmentEventStream:'events'};
+            const original = 'The small violet sail.';
+            const artifacts = [];
+            const stage = preparePrivateStage(c,{
+              nativeFor:tenantId=>tenantId===tenant?store:null,
+              readSection:async k=>structuredClone(live[sections[k]]),
+              readPersistedSource:async (pod,type,name)=>{
+                assert.deepEqual([pod,type,name],[c.ownPod,'foxxi:Course','shared-lattice']);
+                ++reads;
+                if (afterRead) await afterRead();
+                return structuredClone(artifacts);
+              },
+            });
+            const sign = async (actor,payload)=>{
+              const _signed_payload = JSON.stringify({...payload,service:identityIssuer+'/private/citation-command',
+                agent_id:'did:ethr:'+wallet(actor),timestamp:iso(Date.now()),placement:peer});
+              return {_signed_payload,_signature:await actors[actor].signMessage('sha256:'+digest(_signed_payload))};
+            };
+            const invoke = async(actor,payload)=>stage.command(await sign(actor,payload));
+            const gateway = file('key').toString().trim();
+            const app = express();
+            let proxied=0, badGateway=false;
+            app.use((req,res,next)=>{
+              proxied++;
+              if(req.get('X-Foxxi-Citation-Gateway')!==gateway || req.get('Cookie') || req.get('Referer') ||
+                !req.get('Authorization')?.startsWith('Bearer ') || req.get('Sec-Fetch-Site')!=='same-origin') badGateway=true;
+              next();
+            });
+            installPrivateReader(app,stage,gateway);
+            const listen=async(server,port)=>{
+              server.listen(port,ip);
+              await once(server,'listening');
+              t.after(()=>{server.closeAllConnections();server.close();});
+            };
+            await listen((await import('node:http')).createServer(app),6080);
+            // The namespace has no external resolver. Answer only the exact upstream name.
+            const dns=createSocket('udp4');
+            const qname=Buffer.from('\x12foxxi-graph-bridge\x07railway\x08internal\0','binary');
+            let resolutions=0;
+            dns.on('message',(query,r)=>{
+              if (r.address!==ip || !query.subarray(12,12+qname.length).equals(qname)) return;
+              const end=12+qname.length+4, ty=query.readUInt16BE(end-4);
+              if (![1,28].includes(ty) || query.readUInt16BE(end-2)!==1) return;
+              const head=Buffer.from(query.subarray(0,end));
+              head.writeUInt16BE(0x8180,2);head.writeUInt16BE(ty===1?1:0,6);head.fill(0,8,12);
+              const answer=Buffer.from('c00c000100010000000a00047f000001','hex');
+              dns.send(ty===1?Buffer.concat([head,answer]):head,r.port,ip);
+              if(ty===1) resolutions++;
+            });
+            dns.bind(53,ip);await once(dns,'listening');t.after(()=>dns.close());
+            const cert=file('tls.crt'), key=file('tls.key');
+            const front=createServer({cert,key},(req,res)=>{
+              const headers={'x-forwarded-proto':'https',host:req.headers.host};
+              for(const name of ['accept','authorization','sec-fetch-site','origin','content-length','content-type','cookie','referer'])
+                if(req.headers[name]!==undefined) headers[name]=req.headers[name];
+              const upstream=request({host:ip,port:8080,path:req.url,method:req.method,headers},reply=>{
+                res.writeHead(reply.statusCode,reply.headers);
+                reply.pipe(res);
+              });
+              upstream.on('error',()=>{res.writeHead(502);res.end();});
+              req.pipe(upstream);
+            });
+            await listen(front,443);
+            const spki=createHash('sha256').update(new X509Certificate(cert).publicKey.export({type:'spki',format:'der'})).digest('base64');
+            const browser=await chromium.launch({executablePath:process.env.CHROME,headless:true,args:[
+              '--no-proxy-server','--host-resolver-rules=MAP foxxi.qa.test 127.0.0.1, EXCLUDE localhost',
+              '--ignore-certificate-errors-spki-list='+spki,'--disable-background-networking']});
+            t.after(()=>browser.close());
+            const context=await browser.newContext({serviceWorkers:'block'});
+            const page=await context.newPage();
+            page.setDefaultTimeout(8000);
+            let offsite=0, pageErrors=0, signer='learner', signatures=0;
+            const messages=new Set();
+            page.on('request',r=>{if(new URL(r.url()).origin!==viewerOrigin) offsite++;});
+            page.on('pageerror',()=>{pageErrors++});
+            await page.exposeFunction('testWallet',async({method,params})=>{
+              const actor=actors[signer];
+              if (method==='eth_chainId') return '0x1';
+              if (method==='eth_requestAccounts'||method==='eth_accounts') return [actor.address];
+              if (method!=='personal_sign'||params[1].toLowerCase()!==actor.address.toLowerCase()) throw Error('wallet request');
+              const msg=Buffer.from(params[0].slice(2),'hex').toString();
+              if (!msg.startsWith('Foxxi session\n  sub: did:ethr:'+actor.address+'\n') ||
+                !msg.includes('\n  nonce: citation:'+page.url()+':') || messages.has(msg)) throw Error('session scope');
+              messages.add(msg);signatures++;
+              return actor.signMessage(msg);
+            });
+            await page.addInitScript(()=>{
+              const events=new Map();
+              window.ethereum={request:args=>window.testWallet(args),
+                on:(name,cb)=>events.set(name,cb),removeListener:name=>events.delete(name)};
+              window.disconnectForTest=()=>events.get('disconnect')?.();
+            });
+            const health=await page.goto(viewerOrigin+'/health');
+            assert.equal(health.status(),200);
+            assert.equal((await health.json()).build,process.env.DASH_PIN);
+            console.log('EDGE loopback-only real-nginx health=200 dashboard='+process.env.DASH_PIN+' Chrome='+browser.version());
+          
+            const privateResponse=async response=>{
+              const headers=response.headers();
+              assert.equal(headers['cache-control'],'private, no-store');
+              assert.equal(headers['referrer-policy'],'no-referrer');
+              assert.equal(headers['x-frame-options'],'DENY');
+              assert.ok(!['location','etag','set-cookie','authorization','x-foxxi-citation-gateway','access-control-allow-origin'].some(k=>k in headers));
+              assert.ok(!JSON.stringify(headers).includes(gateway));
+            };
+            const changed='An orange sail.';
+            const noCopy=async()=>{
+              const empty=await page.evaluate(async()=>!localStorage.length && !sessionStorage.length &&
+                !(await indexedDB.databases()).length && !(await caches.keys()).length && !document.cookie);
+              assert.ok(empty);
+              assert.equal((await context.cookies()).length,0);
+              const ledger=JSON.stringify([...db]);
+              assert.ok(![original,changed].some(p=>ledger.includes(p)));
+              assert.equal(offsite,0);assert.equal(pageErrors,0);assert.equal(badGateway,false);
+            };
+            async function openPin(rev,excerpt,label,actor='learner'){
+              signer=actor;
+              const n=proxied,s=signatures;
+              const nav=await page.goto(pinURL(rev));
+              assert.equal(nav.status(),200);
+              await privateResponse(nav);
+              assert.ok(nav.headers()['content-security-policy'].includes("connect-src 'self'"));
+              await page.getByRole('button',{name:'Sign in with wallet'}).waitFor();
+              assert.equal(proxied,n);
+              assert.equal(await page.locator('mark').count(),0);
+              const resp=page.waitForResponse(r=>r.url()===api(rev));
+              await page.getByRole('button',{name:'Sign in with wallet'}).click();
+              const response=await resp;
+              assert.equal(response.status(),excerpt===null?404:200,label);
+              await privateResponse(response);
+              assert.equal(signatures,s+1);assert.equal(proxied,n+1);assert.ok(resolutions>0);
+              assert.equal(response.request().method(),'GET');
+              if(excerpt!==null){
+                assert.ok((await response.text())===JSON.stringify({excerpt}));
+                await page.locator('mark').waitFor();
+                assert.ok((await page.locator('mark').textContent())===excerpt);
+                await noCopy();
+                await page.evaluate(()=>window.disconnectForTest());
+              } else {
+                assert.equal(await response.text(),'{"status":"not-available"}');
+              }
+              await page.getByText('This passage is unavailable.',{exact:true}).waitFor();
+              assert.equal(await page.locator('mark').count(),0);
+              const html=await page.content();
+              assert.ok(![original,changed,gateway].some(p=>html.includes(p)));
+              await noCopy();
+              console.log('EDGE '+label+' status='+response.status()+' signed=1 private=yes');
+            }
+            const reg={action:'register',expected:0,expires:end};
+            assert.equal(await invoke('owner',reg),null);
+            const {peerReceipt}=await invoke('operator',reg);
+            const enroll = async (revision,body,expected)=>{
+              const locator={source:c.source,revision,section:'page',passage:'line'};
+              const contentAtomUri='urn:fictional:'+revision;
+              artifacts.push({contentAtomUri,contentType:'foxxi:Course',content:{authoredBy:c.owner.webId,
+                courseId:c.courseId,scos:[{id:'chapter',body}]}});
+              const pins=[{section:'page',passage:'line',resourceName:'shared-lattice',contentAtomUri,
+                courseId:c.courseId,scoId:'chapter',startUtf16:0,endUtf16:body.length,bodySha256:digest(body)}];
+              const pin={source:c.source,revision,digest:authoredPublicationDigest({tenant,source:c.source,revision,
+                owner:c.owner.webId,ownerKey:wallet('owner'),provenance:'native-authored-v1',pins})};
+              const publish={action:'record-publication',pin,pins};
+              assert.equal(await invoke('operator',publish),null);
+              assert.deepEqual(await invoke('owner',publish),{recorded:true});
+              assert.equal(await invoke('owner',publish),null);
+              const grant={action:'grant',expected,pin,peerReceipt,expires:end};
+              assert.equal(await invoke('operator',grant),null);
+              const {grantReceipt}=await invoke('owner',grant);
+              const assign={action:'assign',pin,peerReceipt,grantReceipt,learner:{id:'learner',key:wallet('learner')},
+                expected:0,locator,eventId:c.eventId,policyId:c.policyId,expires:end};
+              assert.equal(await invoke('operator',{...assign,grantReceipt:randomUUID()}),null);
+              assert.equal(await invoke('learner',assign),null);
+              if (revision==='R1') await openPin('R1',null,'pre-assignment');
+              assert.deepEqual(await invoke('operator',assign),{epoch:1});
+              return assign;
+            };
+            const r1 = await enroll('R1',original,1);
+            await openPin('R1',original,'first-passage');
+            const r2=await enroll('R2',changed,2);
+            await openPin('R2',changed,'new-revision');
+            await openPin('R1',original,'retained-old-revision');
+            const prior=reads;
+            await openPin('R1',null,'nonlearner-wallet','owner');
+            const version=[...db.keys()].find(k=>k.startsWith('foxxi-citation-version-v1')&&db.get(k).pin.revision==='R1');
+            const originalBinding=db.get(version);
+            db.set(version,{...originalBinding,peer:{...originalBinding.peer,tenant:'https://gate.qa.test/other'}});
+            await openPin('R1',null,'wrong-tenant-binding');
+            db.set(version,originalBinding);
+            live.events[0].status='withdrawn';
+            await openPin('R1',null,'no-active-event');
+            live=structuredClone(facts);
+            const {expires,...fields}=r2;
+            assert.deepEqual(await invoke('operator',{...fields,action:'unassign',expected:1}),{epoch:2});
+            await openPin('R2',null,'unassigned-pin');
+            assert.equal(reads,prior);
+            await openPin('R1',original,'retained-after-other-unassigned');
+            let revoked=false;
+            afterRead=async()=>{
+              afterRead=null;
+              revoked=!!(await invoke('owner',{action:'revoke-grant',expected:3,pin:r1.pin,peerReceipt,grantReceipt:r1.grantReceipt}));
+            };
+            await openPin('R1',null,'signed-owner-withdrawal-during-read');
+            assert.ok(revoked);
+            const last=reads;
+            await openPin('R1',null,'withdrawn-next-open');
+            assert.equal(reads,last);
+            const count=proxied;
+            const denied=await page.evaluate(async url=>{
+              const cases=[[url,{}],[url+'?extra',{headers:{Authorization:'Bearer sample'}}],
+                ['/private/citation-command',{method:'POST'}],['/api/ask',{}],['/lti/launch',{}]];
+              return Promise.all(cases.map(async([path,init])=>{
+                const res=await fetch(path,init);
+                return res.status===404 && res.headers.get('cache-control')==='private, no-store' &&
+                  (await res.text())==='{"status":"not-available"}';
+              }));
+            },api('R1'));
+            assert.ok(denied.every(Boolean));assert.equal(count,proxied);
+            await noCopy();
+            console.log('EDGE blocked-before-bridge='+denied.length+' signed-opens='+signatures+' browser-storage=empty ledger-copy=absent off-origin=0');
+          });
+          NODE_TEST
+          node --check "$harness"
+          printf 'nameserver 127.0.0.1\n' > "$qa/resolver"
+          umask 077
+          openssl rand -hex 32 > "$qa/key"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=foxxi.qa.test -addext subjectAltName=DNS:foxxi.qa.test -keyout "$qa/tls.key" -out "$qa/tls.crt" 2>/dev/null
+          docker run -d --name citation-edge --network none --sysctl net.ipv4.ip_unprivileged_port_start=0 \
+            -v "$qa/linked:/etc/nginx/foxxi-linked" -v "$qa/site.conf:/etc/nginx/conf.d/default.conf:ro" \
+            -v "$cfg/24-foxxi-linked-private.sh:/docker-entrypoint.d/24-foxxi-linked-private.sh:ro" \
+            -v "$dist:/usr/share/nginx/html:ro" -v "$qa/resolver:/etc/resolv.conf:ro" \
+            -v "$qa/key:/run/test-key:ro" --entrypoint sh "$IMAGE" -ec '
+              export FOXXI_NATIVE_CITATION_RUNTIME=1 FOXXI_CITATION_GATEWAY_TOKEN="$(cat /run/test-key)"
+              sh /docker-entrypoint.d/24-foxxi-linked-private.sh
+              test -s /etc/nginx/foxxi-linked/active.inc
+              unset FOXXI_CITATION_GATEWAY_TOKEN
+              nginx -t
+              exec nginx -g "daemon off;"'
+          sleep 2
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' citation-edge)" = none
+          test -z "$(docker port citation-edge)"
+          test "$(docker inspect -f '{{.State.Running}}' citation-edge)" = true
+          pid="$(docker inspect -f '{{.State.Pid}}' citation-edge)"
+          test "$pid" -gt 1
+          echo "EDGE isolated network=none ports=none"
+          cd bridge
+          sudo nsenter --target "$pid" --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups \
+            env -i HOME="$HOME" PATH="$PATH" QA="$qa" DASH_PIN="$DASH_PIN" CHROME="$(command -v google-chrome)" \
+            timeout --kill-after=5s 125s "$(command -v node)" --import tsx --test "$harness"
+      - name: Verify container removal and disposable key cleanup
+        if: always()
+        run: |
+          set -euo pipefail
+          test -z "$(docker ps -aq --filter name=^/citation-edge$)"
+          for file in key tls.key linked/active.inc; do
+            test ! -e "$RUNNER_TEMP/qa/$file"
+          done
+          echo "EDGE teardown container=absent ephemeral-keys=absent"
