@@ -31,7 +31,7 @@
     "@interego/solid": "*",
     "@interego/pod-federation": "*",
     "@interego/workspace-client": "*",
-    "ws": "^8.20.0"
+    "ws": "^8.23.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

@@ -132,7 +132,7 @@
     "siwe": "^3.0.0",
     "tweetnacl": "^1.0.3",
     "tweetnacl-util": "^0.15.1",
-    "ws": "^8.20.0"
+    "ws": "^8.23.0"
   },
   "overrides": {
     "@comunica/expression-evaluator": {

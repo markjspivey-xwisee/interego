@@ -33,7 +33,7 @@
     "@interego/compliance": "*",
     "@interego/privacy": "*",
     "@modelcontextprotocol/server": "^2.0.0",
-    "ws": "^8.19.0",
+    "ws": "^8.23.0",
     "zod": "^4.2.0"
   },
   "devDependencies": {
