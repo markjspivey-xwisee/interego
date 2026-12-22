@@ -19,7 +19,7 @@ export const KIND_IS = {
 const far = (a, b) => { const d = gap(a, b); return d <= 2 ? 'beside you' : d <= 7 ? 'in earshot' : d <= 16 ? 'a short walk off' : 'far off'; };
 const way = (a, b) => (b.y < a.y - 2 ? 'north' : b.y > a.y + 2 ? 'south' : '') + (b.x > a.x + 2 ? 'east' : b.x < a.x - 2 ? 'west' : '');
 export const placeState = p => (p.s >= L.sour ? 'sour' : p.s > 0.5 ? 'turning' : p.s > 0.3 ? 'uneasy' : 'sweet');
-const askText = (S, land, a) => !a ? 'nothing just now' : a.k === 'hold' ? 'to be held: it is coming apart, and only a Still can hold it' : a.k === 'witness' ? 'a Still to witness what was raised here before it comes undone' : a.k === 'beat' ? 'a steady beat at ' + land.places[a.p].name + ', from a Still' : a.k === 'sweeten' ? land.places[a.p].name + ' sweetened before it turns' : a.k === 'gift' ? 'some ' + THINGS[a.g] : a.k === 'carry' ? 'its word "' + a.w + '" (' + MEANINGS[a.m] + ') carried to ' + a.name : a.k;
+const askText = (S, land, a) => !a ? 'nothing just now' : a.k === 'hold' ? 'to be held: it is coming apart, and only a Still can hold it' : a.k === 'witness' ? 'a Still to witness what was raised here before it comes undone' : a.k === 'beat' ? 'a steady beat at ' + land.places[a.p].name + ', from a Still' : a.k === 'sweeten' ? land.places[a.p].name + (S.places[a.p].s >= L.sour ? ' sweetened: it has gone sour' : ' steadied before it turns') : a.k === 'gift' ? 'some ' + THINGS[a.g] : a.k === 'carry' ? 'its word "' + a.w + '" (' + MEANINGS[a.m] + ') carried to ' + a.name : a.k;
 
 export function freeBeings(S) {
   return S.beings.filter(b => !b.by).map(b => ({ id: b.id, name: b.name, kind: b.kind, mood: moodName(landscape(b.heart).moods.get(moodOf(b)).feel), fading: !!b.fading, needs: askText(S, makeLand(S.seed), b.ask) }));

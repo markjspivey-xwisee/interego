@@ -22,11 +22,13 @@ export function speak(S, land, b) {
   const V = OWN[b.kind], a = b.ask, n = parseInt(b.id.slice(1), 10) + Math.floor(S.tick / 90);
   if (b.fading) return V.hold;
   if (S.unison) return pick(['We are well. We are all well. We are all well.', 'Everyone agrees. It is so easy now.', 'Yes. Yes. Yes. Yes.'], n);
+  const sour = i => `${land.places[i].name} used to be sweet. Now nothing will grow until it lets go. Clearwater would loosen its grip.`;
+  if (a?.k === 'sweeten' && S.places[a.p].s >= L.sour) return sour(a.p);
   if (a) return fill(V[a.k], { p: a.p >= 0 ? land.places[a.p].name : '', g: a.g >= 0 ? THINGS[a.g] : '', w: a.w, m: MEANINGS[a.m], n: a.name });
   if (b.e < 180) return V.hungry;
   if (b.said && S.tick - b.said[3] < 25 && b.said[1] !== b.said[2]) return `I said “${b.said[0]}”. I meant ${MEANINGS[b.said[1]]}. They heard ${MEANINGS[b.said[2]]}. Look at the state of it.`;
   const k = nearPlace(land, b, 5);
-  if (k >= 0 && S.places[k].s >= L.sour) return `${land.places[k].name} used to be sweet. Now nothing will grow until it lets go.`;
+  if (k >= 0 && S.places[k].s >= L.sour) return sour(k);
   return pick(V.idle, n);
 }
 export const mood = b => moodName(landscape(b.heart).moods.get(moodOf(b)).feel);

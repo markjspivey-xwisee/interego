@@ -47,7 +47,7 @@ function need(b) {
   if (a.k === 'hold') return { rank: 0, o: b, say: `${N} is coming apart. Only a Still can hold them together.`, act: near(b) ? btn('Hold ' + esc(b.name), { act: { k: 'witness', of: b.id } }, 'do') : go(b, 'Hurry over'), close: near(b) };
   if (a.k === 'witness') { const m = S().marvels.find(x => x.id === a.m); return m && { rank: 1, o: m, say: `${N} helped raise a ${m.k}. If no one witnesses it, it is gone in ${mins(m.until - S().tick)}.`, act: near(m) ? btn('Witness the ' + m.k, { act: { k: 'witness', of: m.id } }, 'do') : go(m), close: near(m) }; }
   if (a.k === 'beat') return { rank: 2, o: P, say: `${a.n} beings at ${esc(P.name)} are almost in step. A steady beat would do it.`, act: near(P) ? btn('Keep a beat', { see: { k: 'beat' } }, 'do') : go(P), close: near(P) };
-  if (a.k === 'sweeten') { const f = y.flasks.findIndex(x => x[0] === 0); return { rank: 4, o: P, say: `${esc(P.name)} is about to turn. Clearwater would steady it${f < 0 ? ', if you can brew some' : ''}.`, act: f < 0 ? btn('Look in your bag', { see: { k: 'bag' } }) : near(P) ? btn('Pour clearwater', { act: { k: 'pour', i: f } }, 'do') : go(P), close: near(P) }; }
+  if (a.k === 'sweeten') { const f = y.flasks.findIndex(x => x[0] === 0); return { rank: 4, o: P, say: `${esc(P.name)} ${S().places[a.p].s >= L.sour ? 'has gone sour. Clearwater would help bring it back' : 'is about to turn. Clearwater would steady it'}${f < 0 ? ', if you can brew some' : ''}.`, act: f < 0 ? btn('Look in your bag', { see: { k: 'bag' } }) : near(P) ? btn('Pour clearwater', { act: { k: 'pour', i: f } }, 'do') : go(P), close: near(P) }; }
   if (a.k === 'gift') { const has = y.bag[a.g], at = growsAt(a.g); return { rank: 3, o: b, say: `${N} wants ${THINGS[a.g]}.${has ? '' : at ? ` It grows at ${esc(at.name)}.` : ' None is growing anywhere just now.'}`, act: has ? (near(b) ? btn(`Give ${THINGS[a.g]}`, { act: { k: 'gift', to: b.id, g: a.g } }, 'do') : go(b)) : at ? (near(at, 3) ? btn('Gather here', { act: { k: 'gather' } }, 'do') : go(at, 'Go and gather it')) : '', close: near(b) }; }
   if (a.k === 'carry') { const t = S().beings.find(x => x.id === a.to), k = known(a.w, a.m); return t && { rank: 5, o: k ? t : b, say: `${N} wants “<span class="word">${esc(a.w)}</span>” (${MEANINGS[a.m]}) carried to ${esc(t.name)}.`, act: !k ? go(b, 'Go and hear it') : near(t) ? btn('Teach it to ' + esc(t.name), { act: { k: 'teach', to: t.id, word: a.w, m: a.m } }, 'do') : go(t, 'Walk to ' + esc(t.name)), close: near(k ? t : b) }; }
   return null;
@@ -55,16 +55,26 @@ function need(b) {
 /** The best few things to do now. All of them are true of the world at this breath. */
 function openings() {
   const out = [], seen = new Set(), y = you();
-  for (const b of S().beings) { const n = need(b); if (!n) continue; const key = b.ask.k + (b.ask.m ?? b.ask.p ?? b.id); if (seen.has(key)) continue; seen.add(key); out.push({ ...n, d: gap(n.o, y) }); }
+  for (const b of S().beings) { const n = need(b); if (!n) continue; const key = b.ask.k + (b.ask.m ?? b.ask.p ?? b.id); if (seen.has(key)) continue; seen.add(key); out.push({ ...n, key, d: gap(n.o, y) }); }
   // Nearness matters, urgency matters more, and a kind of thing you have never done comes first.
   const D = y.deeds, novel = { 0: !D.held, 1: !D.witnessed, 2: !D.rites, 3: !D.gladdened, 4: false, 5: !D.carried };
   return out.sort((a, b) => (a.d + a.rank * 4 - (novel[a.rank] ? 8 : 0)) - (b.d + b.rank * 4 - (novel[b.rank] ? 8 : 0)));
 }
 
+// Lists are sorted by distance, and beings wander. While a hand is on the sheet a list keeps its order, so that nothing slides away under a finger.
+let orders = new Map(), touched = -1e9;
+function steady(k, list, id) {
+  const o = orders.get(k), now = new Map(list.map(x => [id(x), x]));
+  const ids = o && performance.now() - touched < 4000 ? [...o.filter(i => now.has(i)), ...[...now.keys()].filter(i => !o.includes(i))] : [...now.keys()];
+  orders.set(k, ids);
+  return ids.map(i => now.get(i));
+}
+for (const k of ['pointermove', 'pointerdown', 'wheel', 'touchmove']) $('#sheet').addEventListener(k, () => (touched = performance.now()), { passive: true });
+
 // ── the sheets ──
 const SHEET = {
   here() {
-    const y = you(), s = S(), open = openings(), beings = s.beings.slice().sort((a, b) => gap(a, y) - gap(b, y)), close = beings.filter(b => gap(b, y) <= 9), k = nearPlace(land(), y, 5), ms = s.marvels.filter(m => isUp(s, m) && gap(m, y) <= 12);
+    const y = you(), s = S(), open = steady('open', openings(), x => x.key), beings = s.beings.slice().sort((a, b) => gap(a, y) - gap(b, y)), close = steady('close', beings.filter(b => gap(b, y) <= 9), b => b.id), k = nearPlace(land(), y, 5), ms = s.marvels.filter(m => isUp(s, m) && gap(m, y) <= 12);
     const talk = close.length === 0 && !Object.keys(y.deeds).length;
     const first = talk ? { say: `The nearest being is <b>${esc(beings[0].name)}</b>, a ${beings[0].kind}, ${paces(beings[0])}${dir(beings[0])}. Go and stand near. You will hear how they talk.`, act: go(beings[0]) } : open[0];
     const q = load(s, y.x, y.y, 2);
@@ -224,7 +234,7 @@ function patch(a, b) {
   if (a.nodeType === 3) { if (a.data !== b.data) a.data = b.data; return; }
   if (a.nodeType !== 1) return;
   for (const { name: n } of [...a.attributes]) if (!b.hasAttribute(n)) a.removeAttribute(n);
-  for (const { name: n, value: v } of b.attributes) if (a.getAttribute(n) !== v && !(a.nodeName === 'INPUT' && n === 'value')) a.setAttribute(n, v);
+  for (const { name: n, value: v } of b.attributes) if (a.getAttribute(n) !== v && !(a.nodeName === 'INPUT' && n === 'value')) { if (n === 'data-do') a.turned = performance.now(); a.setAttribute(n, v); }
   if (a.nodeName === 'OUTPUT') return;
   const A = [...a.childNodes], B = [...b.childNodes];
   B.forEach((n, i) => (A[i] ? patch(A[i], n) : a.append(n))); A.slice(B.length).forEach(n => n.remove());
@@ -237,7 +247,7 @@ function show(fresh2) {
   chart.pick = view.k === 'being' || view.k === 'marvel' ? view : null;
   $('#tools').querySelectorAll('button').forEach(b => { const on = b.dataset.t === view.k && !el.classList.contains('shut'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
 }
-function see(v) { view = v; $('#sheet').classList.remove('shut'); insets(); show(true); }
+function see(v) { view = v; orders = new Map(); $('#sheet').classList.remove('shut'); insets(); show(true); }
 function insets() { const phone = innerWidth <= 860, shut = $('#sheet').classList.contains('shut'); chart.inset = !inside ? { l: 0, r: 0, t: 0, b: 0 } : phone ? { l: 0, r: 0, t: 62, b: shut ? 64 : 64 + innerHeight * 0.47 } : { l: 0, r: 396, t: 0, b: 0 }; }
 function top() {
   const y = you(); if (!y) return; const s = S(), P = Object.values(s.stills).filter(x => x.here).length, m = s.beings.filter(b => b.by).length;
@@ -278,7 +288,10 @@ async function command(o) {
   if (o.enter) return enter();
   if (o.reach) { await w.open(o.reach); keep.set('reach', o.reach); return gate(); }
 }
-addEventListener('click', async e => { const b = e.target.closest('[data-do]'); if (!b || busy) return; busy = true; b.disabled = true; try { await command(JSON.parse(b.dataset.do)); } finally { busy = false; if (b.isConnected) b.disabled = false; show(); } });
+// A button does what it said when the finger went down. One that turned into something else a moment before does nothing.
+let press = null;
+addEventListener('pointerdown', e => { const b = e.target.closest('[data-do]'); press = b && { b, does: b.dataset.do, sure: !(performance.now() - b.turned < 250) }; }, true);
+addEventListener('click', async e => { const b = e.target.closest('[data-do]'), p = press?.b === b ? press : null; press = null; if (!b || busy || (p && !p.sure)) return; busy = true; b.disabled = true; try { await command(JSON.parse(p ? p.does : b.dataset.do)); } finally { busy = false; if (b.isConnected) b.disabled = false; show(); } });
 addEventListener('input', e => { const t = e.target; if (t.dataset.q !== undefined) { q[t.dataset.q] = +t.value; const o = t.parentElement.querySelector('output'); if (o) o.textContent = t.value; } if (t.dataset.say) saidYet = t.value; });
 addEventListener('keydown', e => { if (e.target.dataset?.say && e.key === 'Enter') { command({ say: e.target.dataset.say }); return; } if (e.target.matches?.('input')) return; if (e.code === 'Space' && view.k === 'beat' && inside && !e.repeat) { e.preventDefault(); tap(); } if (e.key === '+' || e.key === '=') chart.zoomAt(...chart.mid(), 1.2); if (e.key === '-') chart.zoomAt(...chart.mid(), 1 / 1.2); if (e.key === 'Escape' && inside) see({ k: 'here' }); });
 addEventListener('pointerdown', e => { if (e.target.closest('[data-tap]')) { e.preventDefault(); tap(); } });

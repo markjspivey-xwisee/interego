@@ -11,7 +11,7 @@ Every kind of magic here is a small model from complexity science, and each make
 | A fresh foreign word outdoes a worn one | Power gained 2.72. p=0.0035, 10 crowds. |
 | Hearts sit at the edge of order and chaos | One flipped switch becomes 1.028 on the next beat, where 1 is critical. 1,500 hearts. |
 | Moods are real basins | 2.7 moods a heart. 75% of single gifts leave a mood where it was. |
-| A being that asks for something is telling the truth | The asked-for gift gladdens 96% of the time, any other 13%. |
+| A being that asks for something is telling the truth | The asked-for gift gladdens 97% of the time, any other 12%. |
 | Keeping time brings a choir into step | Order 0.76 alone, 0.94 with a beat. p=0.0002, 24 choirs. |
 | Keeping time raises marvels | A marvel within 75 breaths 13% of the time alone, 88% with a beat. p=0.0002. |
 | A valley left alone does not fall into Unison | 0 of 6 in 3.9 hours. |

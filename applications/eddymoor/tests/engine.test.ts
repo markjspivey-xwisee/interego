@@ -129,6 +129,20 @@ describe('eddymoor engine', () => {
     }
     expect(seen).toBeGreaterThan(50);
   });
+  it('lets a request go once it is no longer true', () => {
+    const S: Loose = begin(genesis); let seen = 0;
+    for (let t = 0; t < 12000; t++) {
+      const before = new Map(S.beings.map((b: Loose) => [b.id, b.ask]));
+      step(S);
+      for (const b of S.beings) {
+        const a = b.ask; if (!a || before.get(b.id) !== a) continue; // asked earlier, and still asking
+        seen++;
+        if (a.k === 'hold' && !b.fading) throw new Error(`${b.name} asks to be held at ${S.tick} and is not coming apart`);
+        if (a.k === 'carry' && !S.beings.some((o: Loose) => o.id === a.to)) throw new Error(`${b.name} sends word to someone who is gone`);
+      }
+    }
+    expect(seen).toBeGreaterThan(1000);
+  });
   it('knows a heart whole: every gift leads where the map says', () => {
     const S: Loose = begin(genesis);
     for (const b of S.beings) {

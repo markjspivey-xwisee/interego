@@ -134,6 +134,7 @@ export function step(S, entries = []) {
   if (S.tick % 12 === 0) for (let i = 0; i < N; i++) if (S.wake[i]) S.wake[i] -= (S.wake[i] >> 7) + 1;
   if (S.tick % 60 === 0) watch(S);
   if (S.tick % 300 === 0) hearths(S);
+  for (const b of S.beings) if (b.ask && !stillTrue(S, b)) b.ask = null;
   fx.notes = S.events.filter(e => e.n >= n0);
   return fx;
 }
@@ -265,8 +266,6 @@ function turnHearts(S) {
       if (o && gap(o, b) < 9) { const k = pick(S.r, SWITCHES); b.bits = (b.bits & ~(1 << k)) | (o.bits & (1 << k)); }
     }
     b.bits = beat(b.heart, b.bits);
-    // A heart that has moved on no longer wants what it asked for.
-    if (b.ask && b.ask.k === 'gift' && moodOf(b) !== b.ask.mood) b.ask = null;
     if (moodOf(b) === b.seek) b.seek = newSeek(S.r, b);
     for (let d = 0; d < 5; d++) {
       const on = 50 * (((b.bits >> (2 * d)) & 1) + ((b.bits >> (2 * d + 1)) & 1));
@@ -488,6 +487,16 @@ export function askOf(S, land, b) {
     }
   }
   return null;
+}
+/** Whether what a being asked for is still wanted. It lets a request go the moment it is not. */
+function stillTrue(S, b) {
+  const a = b.ask;
+  if (a.k === 'hold') return !!b.fading;
+  if (a.k === 'gift') return moodOf(b) === a.mood;
+  if (a.k === 'witness') return S.marvels.some(m => m.id === a.m && m.st === 'Hypothetical' && S.tick < m.until);
+  if (a.k === 'beat') return S.places[a.p].rite >= 0;
+  if (a.k === 'sweeten') return S.places[a.p].s > 0.5;
+  return S.beings.some(o => o.id === a.to);
 }
 function done(S, s, k, x) {
   for (const b of S.beings) {
