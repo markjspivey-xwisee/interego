@@ -194,6 +194,7 @@ COPY deploy/mcp-relay/note-view.ts ./
 COPY deploy/mcp-relay/hmd-app.ts ./
 COPY deploy/mcp-relay/hmd-interaction.ts ./
 COPY deploy/mcp-relay/client-encryption-bundle.ts ./
+COPY deploy/mcp-relay/hmd-source-bundle.ts ./
 COPY deploy/mcp-relay/client-check.ts ./
 COPY deploy/mcp-relay/hmd-resource.ts ./
 COPY deploy/mcp-relay/session-actor.ts ./
