@@ -19,7 +19,7 @@ const { digest } = await load('../engine/hash.mjs');
 const { step, stateHash, act } = await load('../engine/world.mjs');
 const { makeLand } = await load('../engine/land.mjs');
 const { ACTIONS, NS, RELAY_AUTH, byVerb } = await load('../affordances.mjs');
-const { sense, mendsLeft } = await load('../host/sense.mjs');
+const { sense, openTo, mendsLeft } = await load('../host/sense.mjs');
 const { card } = await load('../host/card.mjs');
 const { secp256k1 } = await import('@noble/curves/secp256k1.js' as string);
 const { keccak_256 } = await import('@noble/hashes/sha3.js' as string);
@@ -147,6 +147,30 @@ describe('a mind', () => {
     expect(count(0.3, 0.1)).toBe(0);
     expect(count(2.2, 0.4)).toBeLessThan(count(2.6, 0.9));
     expect(count(3, 4)).toBe(null);
+  });
+  it('suggests a word only if it would carry the vote, whoever else takes it another way', () => {
+    // Seven listen. "plain": one hears mend, the rest split evenly, so the speaker's own voice carries it.
+    // "loud": two hear mend, but five hear hush, so it would hush.
+    const heard = (suggest: boolean) => {
+      const S = structuredClone(s.all[2].S), land = makeLand(S.seed), at = land.places[4], [b, ...rest] = S.beings.filter((x: Loose) => !x.fading);
+      for (const x of S.beings) { x.x = land.landing.x; x.y = land.landing.y; x.path = []; x.by = null; }
+      const ear = rest.slice(0, 7);
+      for (const x of [b, ...ear]) { x.x = at.x; x.y = at.y; x.e = 1000; }
+      b.lex = [['plain', 3, 900], ['loud', 3, 300]];
+      ear.forEach((o: Loose, i: number) => { o.lex = [['plain', [3, 0, 0, 1, 1, 2, 2][i], 900], ['loud', i < 2 ? 3 : 1, 900]]; });
+      S.places[4].s = 2.4; S.places[4].l = 0.6;
+      const R = { S, slug: 'fair', genesis: { name: 'Fair' }, heardBy: () => [], tale: [] };
+      const offer = openTo(R, b).find((o: Loose) => o.args.meaning === 'mend'), word = sense(R, b).words[3];
+      expect(act(S, land, { did: 'm', k: 'inhabit', b: b.id })).toBe(null);
+      const fx: Loose = { casts: [] }, say = suggest ? offer.args.word ?? 'plain' : 'loud';
+      expect(act(S, land, { did: 'm', k: 'cast', m: 3, word: say }, fx)).toBe(null);
+      return { offer, word, meaning: fx.casts[0].meaning };
+    };
+    expect(heard(false).meaning, 'what the wrong suggestion would have done').toBe(1);
+    const { offer, word, meaning } = heard(true);
+    expect(offer.args.word).not.toBe('loud');
+    expect(word.betterHere).toBeUndefined();
+    expect(meaning).toBe(3);
   });
   it('brings a card the person can read and press, in Interego\'s own viewer', async () => {
     const door = await go('look');

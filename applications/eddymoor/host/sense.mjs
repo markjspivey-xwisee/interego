@@ -2,7 +2,7 @@
 // given, and it is read from the same state everyone else has. Nothing is staged for it.
 
 import { load, nearPlace, askOf, isUp, tight, L } from '../engine/world.mjs';
-import { MEANINGS, best, takes, alike, fresh } from '../engine/tongue.mjs';
+import { MEANINGS, best, takes, alike, fresh, tune } from '../engine/tongue.mjs';
 import { landscape, moodOf, moodName } from '../engine/hearts.mjs';
 import { THINGS } from '../engine/cauldron.mjs';
 import { makeLand, gap } from '../engine/land.mjs';
@@ -46,13 +46,23 @@ export function mended(S, land, k, before) {
   if (before === 0) return ` ${name} was not sour.`;
   return now === 0 ? ` ${name} has come sweet again.` : ` ${name}: ${turning(now)}.`;
 }
-/** The word this being knows that most of those listening would take as it means it. */
+/**
+ * How a word would go down here: how many take it as meant, and whether that carries. What happens
+ * is what most take a word to mean, the speaker counted and given a tie, so a word some understand
+ * can still do something else. Those who do not know it may guess, which this cannot foresee.
+ */
+function hearing(ear, word, m) {
+  const votes = MEANINGS.map(() => 0);
+  for (const o of ear) { const t = takes(o.lex, word); if (t >= 0) votes[t]++; }
+  return { by: votes[m], carries: votes.every((n, x) => x === m || n <= votes[m] + tune.own) };
+}
+/** Of the words this being knows for a meaning that would carry here, the one most would understand. */
 function heardBest(b, ear, m) {
   let out = null, most = 0;
   for (const e of b.lex) {
     if (e[1] !== m || takes(b.lex, e[0]) !== m) continue;
-    const n = ear.filter(o => takes(o.lex, e[0]) === m).length;
-    if (n > most) { most = n; out = e[0]; }
+    const { by, carries } = hearing(ear, e[0], m);
+    if (carries && by > most) { most = by; out = e[0]; }
   }
   return { word: out, by: most };
 }
@@ -68,9 +78,9 @@ export function sense(R, b) {
   const words = MEANINGS.map((m, i) => {
     const e = best(b.lex, i);
     if (!e) return { meaning: m, word: null };
-    const got = ear.map(o => takes(o.lex, e[0])), heard = heardBest(b, ear, i);
+    const got = ear.map(o => takes(o.lex, e[0])), own = hearing(ear, e[0], i), heard = heardBest(b, ear, i);
     return { meaning: m, word: e[0], sure: Math.min(100, Math.round(e[2] / 10)), worn: Math.round(100 * (1 - fresh(S.worn, e[0]))), wouldBeUnderstoodBy: got.filter(x => x === i).length, wouldBeMistakenBy: got.filter(x => x >= 0 && x !== i).length,
-      betterHere: heard.by > got.filter(x => x === i).length ? { word: heard.word, wouldBeUnderstoodBy: heard.by } : undefined };
+      betterHere: heard.word && (heard.by > own.by || !own.carries) ? { word: heard.word, wouldBeUnderstoodBy: heard.by } : undefined };
   });
   const stills = Object.values(S.stills).filter(s => s.here && gap(s, b) <= 16);
   const said = R.heardBy(b).map(x => ({ from: S.stills[x.did]?.name || 'a Still who has gone', secondsAgo: S.tick - x.t, text: x.text }));

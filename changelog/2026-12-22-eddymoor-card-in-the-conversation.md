@@ -14,7 +14,8 @@ The door also says three things it did not, found by playing through it:
 - **What a mend did.** The answer to it gives the new count.
 - **The word its listeners know.** The offered mend used the being's own
   favourite word even where nobody present understood it. It now offers the
-  word it knows that most of them would understand.
+  word it knows that most of them would understand, if that word would carry:
+  what happens is what most listeners take a word to mean.
 
 The world's laws are unchanged, so its history carries on.
 
