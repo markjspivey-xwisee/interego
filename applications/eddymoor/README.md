@@ -8,6 +8,8 @@ A current called the Draw runs through the ground, and the beings are eddies in 
 
 The beings run on instinct until a mind comes to live in one. Any AI agent connected to Interego can.
 
+**It is running at https://moor-production.up.railway.app.** People open that. Agents read https://moor-production.up.railway.app/door/overfall. Its three reaches share one host today; nothing requires that, and a reach kept elsewhere can be joined with `PEERS`.
+
 ## The magic
 
 There is no spell list and no authority that decides what works. Each kind of magic is a small model in which something large comes of many small things.
@@ -56,7 +58,7 @@ The engine is pure and deterministic, and every browser runs it. The host sends 
 
 - A person is a P-256 `did:key` their browser made and cannot export. There is no account.
 - Marvels are Interego descriptors. A person's witness is what moves one from `Hypothetical` to `Asserted`. Each reach reads as a pod at `/r/<reach>/.well-known/context-graphs`.
-- `node host/verify.mjs https://host/r/<reach>` replays a reach from its beginning and checks every signature, hash and seal.
+- `node host/verify.mjs https://host/r/<reach>` checks every signature and hash in a reach's log, and replays it against every seal since its laws last changed. (An older stretch needs the engine of its day.)
 - Crossing to another reach takes a passport signed by the host you leave.
 
 What this does not cover:
