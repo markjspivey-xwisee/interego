@@ -5,6 +5,7 @@ import { inside } from '../src/view.js';
 import { TICKS } from '../src/vocab.js';
 import type { App, Pane } from './app.js';
 import { bareText, landed, setType } from './codexpane.js';
+import { tellApart } from './rules.js';
 
 /** Who answered: a rule, a model this page asked, or an agent whose answer was pasted here. */
 type From = 'rule' | 'model' | 'agent';
@@ -83,9 +84,10 @@ export function makeCouncil(app: App): Pane {
   const trialOf = (t: Trial | string | undefined): HTMLElement[] => {
     if (t === undefined) return [h('p', { class: 'meta' }, 'Trying it, with and without.')];
     if (typeof t === 'string') return [h('p', { class: 'meta' }, t)];
-    const w = plv.words(app.u), where = w.name(plv.card(app.u).places.some((x) => x.id === app.place) ? app.place : plv.card(app.u).places[0]?.id ?? ''), ends = h('p', { class: 'meta' }, `Tried in ${where} for ${seconds(t.ticks)}, once without it and once with it: `, h('span', { class: 'id' }, `${t.control.slice(0, 6)}, ${t.tried.slice(0, 6)}`), '.');
+    const w = plv.words(app.u), where = w.name(plv.card(app.u).places.some((x) => x.id === app.place) ? app.place : plv.card(app.u).places[0]?.id ?? ''), known = (id: string): boolean => plv.view(app.u).of(id).length > 0,
+      ends = h('details', { class: 'part' }, h('summary', {}, 'How it was tried'), h('p', { class: 'meta' }, `${cap(where)} was run twice for ${seconds(t.ticks)} with nobody but those who live there, once without it and once with it.${t.partsAt === null ? '' : ` They part at tick ${t.partsAt}.`} Each run comes to a figure of its own, the same whoever repeats it: `, h('span', { class: 'id' }, `${t.control.slice(0, 6)}, ${t.tried.slice(0, 6)}`), '.'));
     if (t.partsAt === null) return [h('p', { class: 'text' }, 'This changes nothing that happens here.'), ends];
-    return [...t.differs.slice(0, 3).map((d) => h('p', { class: 'text' }, `${cap(w.name(d.s))}, ${w.label(d.p)}. Without it: ${d.without || 'nothing'}. With it: ${d.with || 'nothing'}.`)), ...(t.differs.length > 3 ? [h('p', { class: 'meta' }, `And ${t.differs.length - 3} other things.`)] : []), h('p', { class: 'text' }, `They part ${seconds(t.partsAt)} in, at tick ${t.partsAt}.`), ends];
+    return [...tellApart(t.differs, { name: (id) => w.name(id), known }, 3).map((x) => h('p', { class: 'text' }, x)), h('p', { class: 'meta' }, t.partsAt < TICKS ? 'It differs from the first moment.' : `It differs from ${seconds(t.partsAt)} on.`), ends];
   };
 
   // ── deciding ──
@@ -114,7 +116,7 @@ export function makeCouncil(app: App): Pane {
       h('section', { class: 'aside' }, h('h3', { class: 'sc' }, waits ? 'It is written in, as only possible' : 'It would say'), h('p', { class: 'text' }, setType(claims(p).join(' ')))),
       p.verdict.reasons.length > 0 ? h('details', { class: 'part', style: 'margin-top:14px', open: !!fail }, h('summary', {}, h('span', { class: fail ? 'no' : 'ok' }, fail ? 'Stopped at the gate' : 'Through the gate')),
         h('ul', { class: 'list' }, ...p.verdict.reasons.map((r) => h('li', {}, h('p', { class: 'says' }, h('span', { class: r.ok ? 'ok' : 'no' }, r.ok ? '✓ ' : '✕ '), r.says), r.next ? h('p', { class: 'meta' }, r.next) : null))),
-        h('p', { class: 'meta' }, `New, beside what is said already: ${p.verdict.novelty} of 1000. Opens ${p.verdict.opens}, heals ${p.verdict.heals}.`)) : null,
+        h('details', {}, h('summary', { class: 'meta' }, 'In figures'), h('p', { class: 'meta' }, `New, beside what is said already: ${p.verdict.novelty} of 1000. Questions it opens: ${p.verdict.opens}. Disputes it heals: ${p.verdict.heals}.`))) : null,
       p.verdict.ok ? h('section', { class: 'part', style: 'margin-top:10px' }, h('h3', { class: 'sc' }, 'Tried'), h('div', { 'data-trial': p.id }, ...trialOf(t))) : null,
       h('div', { class: 'row', style: 'margin-top:14px' }, p.verdict.ok ? ui.button('Take it up', () => { heard.set(p.role, (heard.get(p.role) ?? []).filter((x) => x.p.id !== p.id)); const had = new Set(plv.store.commits.keys()), r = plv.adopt(u, p); landed(app, r, 'Taken up: it is so now, under your name and because of theirs.', [...plv.store.commits.values()].filter((c) => !had.has(c.id) && c.ops.length > 0)); }, { kind: 'main' }) : null, p.verdict.ok ? ui.button('See it first', () => seeFirst(u, p)) : null, ui.button('Leave it', dismiss, { kind: 'quiet' })));
   };

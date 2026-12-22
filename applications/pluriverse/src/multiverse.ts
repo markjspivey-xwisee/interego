@@ -6,7 +6,7 @@ import { join } from './store.js';
 import { GRAMMAR, LIMITS, PREDICATES, WORLD } from './vocab.js';
 import { inside, viewOf } from './view.js';
 import { canon } from './lens.js';
-import { again, lapse, worldOf } from './settle.js';
+import { accountOf, again, backers, lapse, worldOf } from './settle.js';
 export { Refusal } from './bytes.js';
 
 export interface SayMeta {
@@ -83,8 +83,23 @@ export function say(store: Store, keys: Keys, u: UniverseId, ops: readonly Op[],
 
 const less = <T extends { readonly k: string }>(a: readonly T[], b: View): readonly T[] => a.filter((f) => !b.fact(f.k));
 const hard = (v: View): readonly Paradox[] => v.paradoxes.filter((p) => !p.soft);
-/** What would happen if `from` converged into `into`. Changes nothing. */
-export function preview(store: Store, into: UniverseId, from: UniverseId): Preview {
+const COUNT = ['no names', 'one name', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+/** Whose names each account of a dispute would gain or lose. `me`: who is told of it. */
+function namesOver(a: View, b: View, me: Id | undefined): Preview['names'] {
+  const w = inside(b).words, out: Preview['names'][number][] = [], seen = new Set<string>(), met = (who: Id): boolean => !b.of(who, 'state').some((f) => f.m === 'Asserted' && f.in === undefined && f.o === 'unmet');
+  for (const p of hard(b)) for (const k of p.facts) {
+    const f = b.fact(k);
+    if (!f || f.m !== 'Asserted' || p.about === undefined || f.s !== p.about || seen.has(k)) continue;
+    seen.add(k);
+    const was = (backers(a, f.s).get(k) ?? []).filter(met), now = (backers(b, f.s).get(k) ?? []).filter(met), come = now.filter((x) => !was.includes(x)), go = was.filter((x) => !now.includes(x));
+    if (come.length + go.length === 0) continue;
+    const it = accountOf(b, f, now.filter((x) => x !== me)), will = `${it} will have ${COUNT[now.length] ?? String(now.length)}`, list = (xs: readonly Id[]): string => w.capital(xs.map((x) => (x === me ? 'your name' : `the name of ${w.name(x)}`)).sort((x, y) => Number(y === 'your name') - Number(x === 'your name')).join(' and '));
+    out.push({ on: f.s, fact: k, come, go, count: now.length, says: `${come.length > 0 ? `${list(come)} ${come.length > 1 ? 'come' : 'comes'} with it${go.length > 0 ? `, and ${list(go).replace(/^\w/, (c) => c.toLowerCase())} ${go.length > 1 ? 'do' : 'does'} not stay` : ''}` : `${list(go)} ${go.length > 1 ? 'do' : 'does'} not stay, since one of the two has let go of it`}: ${will}.` });
+  }
+  return out;
+}
+/** What would happen if `from` converged into `into`. Changes nothing. `me`: who is told of it, whose own name is called theirs. */
+export function preview(store: Store, into: UniverseId, from: UniverseId, me?: Id): Preview {
   const mine = standing(store, into), theirs = standing(store, from), heads = join(store, mine, theirs), a = viewOf(store, into), b = viewOf(store, into, heads), after = inside(b);
   const had = new Map(hard(a).map((p) => [p.id, p])), has = new Map(hard(b).map((p) => [p.id, p])), gained = less(b.facts, a);
   // A dispute that has only gained a side has not been healed.
@@ -100,6 +115,7 @@ export function preview(store: Store, into: UniverseId, from: UniverseId): Previ
     turns: gained.filter((f) => f.s === WORLD && f.m === 'Asserted' && f.in === undefined && !a.of(WORLD, f.p).some((g) => g.m === 'Asserted' && g.in === undefined)),
     asks: b.asks.filter((x) => !asked.has(x.dot)),
     newKeys: keys(other).filter((k) => !heard.has(k)),
+    names: namesOver(a, b, me),
     strangers: ![...other].some((id) => id !== grammar && ours.has(id)),
   };
 }

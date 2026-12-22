@@ -1,6 +1,6 @@
 /** Canonical bytes, hashes, keys and signatures. Everything that decides an id is here. */
 import { getNostrPubkey, schnorrSign, schnorrVerify, sha256Hex } from '@interego/core/crypto';
-import type { Charter, CharterBody, Commit, CommitBody, Head, HeadBody, Hex, Keys, Pubkey } from './types.js';
+import type { Charter, CharterBody, Commit, CommitBody, Head, HeadBody, Hex, Intent, Keys, PlayRecord, Pubkey } from './types.js';
 import { GRAMMAR, ID_SHAPE, LIMITS, P_SHAPE, PREDICATES, WORLD } from './vocab.js';
 
 /** Why something was not done, and what to do about it. The only error the engine throws on purpose. */
@@ -196,7 +196,7 @@ const op = (v: unknown, i: number): void => {
 
 const POINT = (v: unknown, what: string, n: number): void => { for (const x of list(v, what, n, n)) whole(x, what, -Number.MAX_SAFE_INTEGER); };
 const DRIVERS = ['person', 'model', 'rule'], CAUSES = ['chance', 'law', 'love'], RELATIONS = ['extends', 'forks', 'merges', 'redefines', 'references', 'translates', 'reuses'];
-const PLAY = fields('engine u heads place year through out from clock cast ticks log did to'), CAST = fields('who driver at carries name wears did');
+const PLAY = fields('engine u heads place year through out from clock cast ticks log did to part'), CAST = fields('who driver at carries name wears did by');
 const INTENT: Readonly<Record<string, ReadonlySet<string>>> = { walk: fields('do x z'), look: fields('do on'), go: fields('do to'), stop: fields('do'), deed: fields('do deed on') };
 const intent = (v: unknown): void => {
   const o = obj(v, 'An intent'), k = o['do'], known = typeof k === 'string' && Object.hasOwn(INTENT, k) ? INTENT[k] : undefined;
@@ -220,7 +220,9 @@ const play = (v: unknown): void => {
     some(m, 'carries', (y) => { for (const z of list(y, 'What one of the cast carries', LIMITS.bodies)) id(z, 'What one of the cast carries'); });
     some(m, 'wears', (y) => { const w = obj(y, 'What one of the cast wears'); for (const k of Object.keys(w)) value(w[k], 'What one of the cast wears', 1); });
     some(m, 'did', (y) => { for (const z of list(y, 'What one of the cast had done', LIMITS.ops)) text(z, 'What one of the cast had done', LIMITS.id * 2 + 1); });
+    some(m, 'by', (y) => { hex(y, 'Whose key drove one of the cast'); });
   }
+  some(p, 'part', (x) => { id(x, 'Whose part of the run it is'); });
   let last = 0;
   for (const x of list(p['log'], 'The log of the run', LIMITS.logEntries)) {
     const e = list(x, 'An entry of the log', 3, 3), at = whole(e[0], 'The tick of an entry', 0, ticks); id(e[1], 'Who an entry is about'); intent(e[2]);
@@ -229,6 +231,12 @@ const play = (v: unknown): void => {
   }
   for (const x of list(p['did'], 'The deeds of the run', LIMITS.logEntries)) { const d = list(x, 'A deed of the run', 3, 3); id(d[0], 'Who did a deed'); id(d[1], 'A deed'); if (d[2] !== null) id(d[2], 'What a deed was done to'); }
 };
+
+const passes = (check: () => void): boolean => { try { check(); return true; } catch (e) { if (e instanceof Wrong) return false; throw e; } };
+/** Whether what came from outside is one intent and nothing else. */
+export const isIntent = (v: unknown): v is Intent => passes(() => { intent(v); });
+/** Whether what came from outside has the shape of a run. It says nothing of whether the run is true. */
+export const isPlay = (v: unknown): v is PlayRecord => passes(() => { play(v); });
 
 const COMMIT = fields('v parents author ops note cause driver director links play'), CHARTER = fields('v name by keepers quorum public from how why salt'), HEAD = fields('v u heads seq by'), LINK = fields('rel to'), FROM = fields('u heads');
 const version = (o: Obj): void => { if (o['v'] !== 1) bad(`This is written in version ${show(o['v'])} of the format.`, 'Only version 1 can be read here. Look for a newer copy of the engine.'); };

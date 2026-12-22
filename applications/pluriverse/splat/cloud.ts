@@ -3,7 +3,8 @@
  *
  * Right-handed, metres, y up, the eye looks down -z: the frame glTF, three.js and .spz use. No DOM, so it runs in Node and in a worker.
  */
-import { Refusal } from '../src/multiverse.js';
+import { Refusal } from '../src/bytes.js';
+import { LIMITS } from '../src/vocab.js';
 
 /**
  * GAUSS is haze, smoke and cloud. CORE is a blob with an opaque middle: leaves, cloth, limbs. STROKE is a flat brush mark seen only
@@ -296,17 +297,46 @@ function mergeInto(out: Cloud, c: Cloud, at: readonly number[]): void {
   out.push([mu[0]!, mu[1]!, mu[2]!], out2, r.s, [rgb[0]!, rgb[1]!, rgb[2]!], Math.min(1, W / (r.s[0] * r.s[1])),
     { obj: c.obj[best]!, uni: c.uni[best]!, rand: c.rand[best]!, kind: c.kind[best]! as Kind, glow: glow / W, ao: ao / W, sway: sway / W, hard: hard / W, sun: sun / W });
 }
-/** The same scene with fewer splats: everything in a cell becomes one. Never merges across objects, universes or kinds. */
-export function coarser(c: Cloud, cell: number): Cloud {
-  const cells = new Map<string, number[]>();
+/**
+ * Which cell each splat falls in, numbered as they are first met; -1 for one that cannot be seen. A splat of another object, universe or kind is in another cell.
+ * An open table of whole numbers, since a capture has a million splats and a name for every cell would cost more than the merging.
+ */
+function cellsOf(c: Cloud, cell: number): { readonly of: Int32Array; readonly n: number } {
+  let size = 1024; while (size < c.n * 2) size *= 2;
+  const table = new Int32Array(size).fill(-1), first = new Uint32Array(c.n), of = new Int32Array(c.n).fill(-1), at = (i: number, k: number): number => Math.floor(c.pos[i * 3 + k]! / cell), sort = (i: number): number => c.kind[i]! * 2 + (c.hard[i] === 0 ? 1 : 0);
+  let n = 0;
   for (let i = 0; i < c.n; i++) {
     if (c.rgba[i * 4 + 3] === 0) continue;
-    const k = [Math.floor(c.pos[i * 3]! / cell), Math.floor(c.pos[i * 3 + 1]! / cell), Math.floor(c.pos[i * 3 + 2]! / cell), c.obj[i], c.uni[i], c.kind[i]! * 2 + (c.hard[i] === 0 ? 1 : 0)].join();
-    const a = cells.get(k); if (a) a.push(i); else cells.set(k, [i]);
+    const x = at(i, 0), y = at(i, 1), z = at(i, 2), k = sort(i);
+    for (let slot = (hash3(x, y, z) ^ Math.imul(c.obj[i]! * 1024 + c.uni[i]! * 8 + k, 0x9e3779b1)) & (size - 1); ; slot = (slot + 1) & (size - 1)) {
+      const m = table[slot]!;
+      if (m < 0) { table[slot] = n; first[n] = i; of[i] = n++; break; }
+      const j = first[m]!;
+      if (at(j, 0) === x && at(j, 1) === y && at(j, 2) === z && c.obj[j] === c.obj[i] && c.uni[j] === c.uni[i] && sort(j) === k) { of[i] = m; break; }
+    }
   }
-  const out = new Cloud(cells.size);
-  for (const at of cells.values()) mergeInto(out, c, at);
+  return { of, n };
+}
+/** The same scene with fewer splats: everything in a cell becomes one. Never merges across objects, universes or kinds. */
+export function coarser(c: Cloud, cell: number): Cloud {
+  const { of, n } = cellsOf(c, cell), from = new Uint32Array(n + 1), at = new Uint32Array(c.n), out = new Cloud(n);
+  for (const m of of) if (m >= 0) from[m + 1]!++;
+  for (let m = 0; m < n; m++) from[m + 1]! += from[m]!;
+  const next = from.slice(0, n);
+  for (let i = 0; i < c.n; i++) { const m = of[i]!; if (m >= 0) at[next[m]!++] = i; }
+  for (let m = 0; m < n; m++) mergeInto(out, c, Array.from(at.subarray(from[m]!, from[m + 1]!)));
   return out;
+}
+/** At most so many splats, and as near to that as whole cells allow. What is there already is left as it is when it will do. */
+export function thinned(c: Cloud, most: number): Cloud {
+  const seen = live(c);
+  if (seen.n <= most) return seen;
+  const { lo, hi } = boundsOf(seen), wide = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2], 1e-6);
+  let fine = wide / 8192, coarse = wide;
+  // Cells of several objects never merge, so there may be more things than the splats allowed. Then it is as thin as it can be.
+  for (let k = 0; k < 8 && cellsOf(seen, coarse).n > most; k++) coarse *= 2;
+  for (let k = 0; k < 14 && coarse / fine > 1.01; k++) { const mid = Math.sqrt(fine * coarse), n = cellsOf(seen, mid).n; if (n > most) fine = mid; else { coarse = mid; if (n > most * 0.97) break; } }
+  return coarser(seen, coarse);
 }
 
 // ── turning one cloud into another ──────────────────────────────────────────────────────
@@ -398,12 +428,17 @@ const live = (c: Cloud): Cloud => { const at: number[] = []; for (let i = 0; i <
 const quatAt = (c: Cloud, i: number): Quat => normQ([c.quat[i * 4]!, c.quat[i * 4 + 1]!, c.quat[i * 4 + 2]!, c.quat[i * 4 + 3]!]);
 
 /** Other viewers have no sun: this gives a copy with the light painted in, for files that leave. */
-export function litCopy(c: Cloud, light: { readonly sun: Vec3; readonly sunColour: Vec3; readonly sky: Vec3; readonly ground: Vec3 }): Cloud {
-  const at = new Uint32Array(c.n); for (let i = 0; i < c.n; i++) at[i] = i;
+export function litCopy(c: Cloud, light: { readonly sun: Vec3; readonly sunColour: Vec3; readonly sky: Vec3; readonly ground: Vec3; readonly lamps?: readonly { readonly at: Vec3; readonly radius: number; readonly colour: Vec3 }[] }): Cloud {
+  const at = new Uint32Array(c.n), near = [0, 0, 0]; for (let i = 0; i < c.n; i++) at[i] = i;
   const out = c.gather(at), sun = unit(light.sun);
   for (let i = 0; i < c.n; i++) {
     const m = matQ(quatAt(c, i)), n: Vec3 = [m[2], m[5], m[8]], d = dot(n, sun), s = (c.kind[i] === KIND.STROKE ? Math.max(0, d) : Math.max(0, d * 0.6 + 0.4)) * (c.sun[i]! / 15), g = c.glow[i]! / 255;
-    for (let k = 0; k < 3; k++) out.rgba[i * 4 + k] = byte(c.rgba[i * 4 + k]! * lerp(lerp(light.ground[k]!, light.sky[k]!, n[1] * 0.5 + 0.5) * (c.ao[i]! / 255) + light.sunColour[k]! * s, 1.35, g));
+    near.fill(0);
+    for (const l of light.lamps ?? []) {
+      const e: Vec3 = [l.at[0] - c.pos[i * 3]!, l.at[1] - c.pos[i * 3 + 1]!, l.at[2] - c.pos[i * 3 + 2]!], q = dot(e, e) / (l.radius * l.radius); if (q >= 1) continue;
+      const w = ((1 - q) * (1 - q) / (1 + 6 * q)) * (0.55 + 0.45 * dot(n, unit(e))) * (0.4 + 0.6 * (c.ao[i]! / 255)); for (let k = 0; k < 3; k++) near[k]! += l.colour[k]! * w;
+    }
+    for (let k = 0; k < 3; k++) out.rgba[i * 4 + k] = byte(c.rgba[i * 4 + k]! * lerp(lerp(light.ground[k]!, light.sky[k]!, n[1] * 0.5 + 0.5) * (c.ao[i]! / 255) + light.sunColour[k]! * s + near[k]!, 1.35, g));
   }
   return out;
 }
@@ -417,6 +452,26 @@ export function flip(c: Cloud): Cloud {
   return c;
 }
 
+/**
+ * A copy in plain Gaussians, which is all that other viewers know: a mark with an opaque heart is widened until it covers what it covered here, and light, which
+ * only adds, is laid on thinner. The number of whoever a splat belongs to stays with it.
+ */
+export function plainCopy(c: Cloud): Cloud {
+  const at = new Uint32Array(c.n); for (let i = 0; i < c.n; i++) at[i] = i;
+  const out = c.gather(at);
+  for (let i = 0; i < c.n; i++) {
+    const x = (c.hard[i]! / 15) * 0.75, wider = Math.sqrt(4 * (x * x + ((1 - x) * (1 - x)) / 4 + 0.886 * x * (1 - x)));
+    for (let k = 0; k < 3; k++) out.scale[i * 3 + k]! *= k === 2 && c.kind[i] === KIND.STROKE ? 1 : wider;
+    if (c.kind[i] === KIND.GLOW) out.rgba[i * 4 + 3] = byte(c.rgba[i * 4 + 3]! * 0.6);
+    out.kind[i] = KIND.GAUSS; out.hard[i] = 0;
+  }
+  return out;
+}
+
+/** What a reader will take on, whoever the file comes from: more is refused before any room is made for it. The page's own user may bring this much; a scan from somebody else may hold LIMITS.scanSplats. */
+export const MOST_SPLATS = 2_500_000;
+const tooMany = (n: number, most: number): void => { if (n > most) refuse('too-large', `This file says it holds ${String(n)} splats, and ${most} is the most that can be read here.`, 'Thin it first with the tool it was made in.'); };
+
 /** antimatter15's .splat: 32 bytes a splat, no header. */
 export function writeSplat(cloud: Cloud): Uint8Array {
   const c = live(cloud), u = new Uint8Array(c.n * 32), v = new DataView(u.buffer);
@@ -427,9 +482,15 @@ export function writeSplat(cloud: Cloud): Uint8Array {
   }
   return u;
 }
-export function readSplat(b: Uint8Array): Cloud {
-  if (b.length % 32 !== 0) refuse('format', 'This is not a .splat file: its length is not a multiple of 32 bytes.', 'Check that the whole file arrived, or give a .ply or .spz.');
-  const n = b.length / 32, v = new DataView(b.buffer, b.byteOffset, b.length), c = new Cloud(n), f = (o: number): number => v.getFloat32(o, true), q = (o: number): number => (v.getUint8(o) - 128) / 128;
+export function readSplat(b: Uint8Array, most = MOST_SPLATS): Cloud {
+  const n = b.length / 32, v = new DataView(b.buffer, b.byteOffset, b.length), f = (o: number): number => v.getFloat32(o, true), q = (o: number): number => (v.getUint8(o) - 128) / 128;
+  if (n === 0 || !Number.isInteger(n)) refuse('format', 'This is not a .splat file: its length is not a multiple of 32 bytes.', 'Check that the whole file arrived, or give a .ply or .spz.');
+  tooMany(n, most);
+  // It has no mark of its own to know it by, so it is known by making sense.
+  let sane = 0; const look = Math.min(n, 512);
+  for (let k = 0; k < look; k++) { const o = Math.floor((k * n) / look) * 32; if ([0, 4, 8].every((x) => Math.abs(f(o + x)) < 1e6) && [12, 16, 20].every((x) => f(o + x) >= 0 && f(o + x) < 1e5)) sane++; }
+  if (sane < look / 2) refuse('format', 'This is not a file of splats that this page knows.', 'Give a binary .ply of Gaussians, a .splat or an .spz.');
+  const c = new Cloud(n);
   for (let i = 0, o = 0; i < n; i++, o += 32) c.push([f(o), f(o + 4), f(o + 8)], normQ([q(o + 29), q(o + 30), q(o + 31), q(o + 28)]), [f(o + 12), f(o + 16), f(o + 20)], [b[o + 24]! / 255, b[o + 25]! / 255, b[o + 26]! / 255], b[o + 27]! / 255);
   return c;
 }
@@ -453,36 +514,57 @@ const PLY_TYPES: Readonly<Record<string, readonly [number, (v: DataView, o: numb
   const i4 = [4, (v: DataView, o: number) => v.getInt32(o, true)] as const, u4 = [4, (v: DataView, o: number) => v.getUint32(o, true)] as const, f4 = [4, (v: DataView, o: number) => v.getFloat32(o, true)] as const, f8 = [8, (v: DataView, o: number) => v.getFloat64(o, true)] as const;
   return { char: i1, int8: i1, uchar: u1, uint8: u1, short: i2, int16: i2, ushort: u2, uint16: u2, int: i4, int32: i4, uint: u4, uint32: u4, float: f4, float32: f4, double: f8, float64: f8 };
 })();
-/** Reads by property name, so any tool's order will do. Light that depends on where you stand is dropped. */
-export function readPly(b: Uint8Array): Cloud {
-  const text = new TextDecoder('latin1').decode(b.subarray(0, 65536)), end = text.indexOf('end_header');
-  if (!text.startsWith('ply') || end < 0) refuse('format', 'This is not a .ply file.', 'Give a binary .ply of Gaussians, a .splat or an .spz.');
-  if (!text.includes('format binary_little_endian')) refuse('format', 'This .ply is written as text or big-endian.', 'Save it again as binary little-endian.');
-  const v = new DataView(b.buffer, b.byteOffset, b.length), props = new Map<string, (i: number) => number>();
-  let at = text.indexOf('\n', end) + 1, step = 0, n = 0, inVertex = false, before = true;
-  const list: { name: string; off: number; read: (v: DataView, o: number) => number }[] = [];
-  let skipN = 0, skipStep = 0;
-  for (const line of text.slice(0, end).split(/\r?\n/)) {
-    const t = line.trim().split(/\s+/);
-    if (t[0] === 'element') { if (inVertex) before = false; if (before) at += skipN * skipStep; inVertex = t[1] === 'vertex'; skipN = inVertex ? 0 : Number(t[2]); skipStep = 0; if (inVertex) n = Number(t[2]); }
-    if (t[0] !== 'property') continue;
-    const type = PLY_TYPES[t[1] ?? ''];
-    if (inVertex) { if (!type) return refuse('format', 'This .ply has a property this reader does not know: ' + line.trim() + '.', 'Save it again with plain numbers for each vertex.'); list.push({ name: t[2] ?? '', off: step, read: type[1] }); step += type[0]; }
-    else if (before) skipStep += type?.[0] ?? refuse('format', 'This .ply has lists before its points.', 'Save it again as Gaussians only.');
+interface Element { readonly name: string; readonly n: number; step: number; from: number; readonly props: Map<string, { readonly off: number; readonly read: (v: DataView, o: number) => number }> }
+/**
+ * Reads by property name, so any tool's order will do. Light that depends on where you stand is dropped. Also takes the packed kind PlayCanvas and SuperSplat
+ * write, where each 256 splats share a box they are measured in.
+ */
+export function readPly(b: Uint8Array, most = MOST_SPLATS): Cloud {
+  const text = new TextDecoder('latin1').decode(b.subarray(0, 65536)), end = text.search(/(?:^|\n)end_header[ \t]*\r?\n/);
+  if (!/^ply\s/.test(text) || end < 0) refuse('format', 'This is not a .ply file.', 'Give a binary .ply of Gaussians, a .splat or an .spz.');
+  if (!/\nformat\s+binary_little_endian\s/.test(text)) refuse('format', 'This .ply is written as text or big-endian.', 'Save it again as binary little-endian.');
+  const v = new DataView(b.buffer, b.byteOffset, b.length), elements: Element[] = [], head = text.slice(0, end).split(/\r?\n/);
+  let from = text.indexOf('\n', text.indexOf('end_header', end)) + 1;
+  if (head.length > 1000) refuse('format', 'The beginning of this .ply is far too long.', 'Save it again as Gaussians only.');
+  for (const line of head) {
+    const t = line.trim().split(/\s+/), now = elements[elements.length - 1];
+    if (t[0] === 'element') { if (!/^\d{1,12}$/.test(t[2] ?? '')) refuse('format', 'This .ply does not say how many of something it has.', 'Save it again, or fetch the file again.'); elements.push({ name: t[1] ?? '', n: Number(t[2]), step: 0, from: 0, props: new Map() }); }
+    if (t[0] !== 'property' || !now) continue;
+    const type = Object.hasOwn(PLY_TYPES, t[1] ?? '') ? PLY_TYPES[t[1] ?? ''] : undefined;
+    // What comes after the points may be anything: it is not read.
+    if (!type) { if (elements.some((e) => e.name === 'vertex') && now.name !== 'vertex') { now.step = NaN; continue; } return refuse('format', `This .ply has a property this reader does not know: ${line.trim().slice(0, 80)}.`, 'Save it again as Gaussians only, with plain numbers for each.'); }
+    now.props.set(t[2] ?? '', { off: now.step, read: type[1] }); now.step += type[0];
   }
-  if (at + n * step > b.length) refuse('format', 'This .ply ends before its last point.', 'Fetch the file again.');
-  for (const p of list) props.set(p.name, (i) => p.read(v, at + i * step + p.off));
-  const get = (name: string, i: number, otherwise: number): number => props.get(name)?.(i) ?? otherwise, c = new Cloud(n), dc = props.has('f_dc_0');
-  if (!props.has('x') || !(props.has('scale_0') || props.has('red'))) refuse('format', 'This .ply holds no Gaussians that this reader knows.', 'If it came from SuperSplat, export it uncompressed.');
+  for (const e of elements) { e.from = from; from += e.n * e.step; }
+  const points = elements.find((e) => e.name === 'vertex'), chunks = elements.find((e) => e.name === 'chunk');
+  if (!points || points.n === 0 || !points.props.size) return refuse('format', 'This .ply has no points in it.', 'Give a .ply of Gaussians.');
+  tooMany(points.n, most);
+  if (points.from + points.n * points.step > b.length) refuse('format', 'This .ply ends before its last point.', 'Fetch the file again.');
+  const n = points.n, reader = (e: Element, name: string, otherwise: number): ((i: number) => number) => { const p = e.props.get(name); return p ? (i) => p.read(v, e.from + i * e.step + p.off) : () => otherwise; };
+  if (points.props.has('packed_position')) {
+    if (!chunks || chunks.n < Math.ceil(n / 256) || chunks.from + chunks.n * chunks.step > b.length || !['min_x', 'max_x', 'min_scale_x', 'max_scale_x'].every((p) => chunks.props.has(p))) return refuse('format', 'This packed .ply is damaged.', 'Export it again, uncompressed if you can.');
+    const c = new Cloud(n), at = ['position', 'rotation', 'scale', 'color'].map((x) => reader(points, 'packed_' + x, 0)) as [(i: number) => number, (i: number) => number, (i: number) => number, (i: number) => number];
+    const range = (name: string, otherwise: readonly [number, number]): ((k: 0 | 1 | 2, i: number, t: number) => number) => { const colour = name === 'rgb', axes = colour ? 'rgb' : 'xyz', before = colour ? '' : name, lo = [...axes].map((x) => reader(chunks, `min_${before}${x}`, otherwise[0])), hi = [...axes].map((x) => reader(chunks, `max_${before}${x}`, otherwise[1])); return (k, i, t) => lerp(lo[k]!(i >> 8), hi[k]!(i >> 8), t); };
+    const place = range('', [0, 0]), size = range('scale_', [0, 0]), tone = range('rgb', [0, 1]), wide = (w: number, k: 0 | 1 | 2): number => (k === 0 ? (w >>> 21) / 2047 : k === 1 ? ((w >>> 11) & 1023) / 1023 : (w & 2047) / 2047);
+    for (let i = 0; i < n; i++) {
+      const p = at[0](i), s = at[2](i), t = at[3](i), r = unpackQ(at[1](i));
+      c.push([place(0, i, wide(p, 0)), place(1, i, wide(p, 1)), place(2, i, wide(p, 2))], normQ([r[1], r[2], r[3], r[0]]), [Math.exp(size(0, i, wide(s, 0))), Math.exp(size(1, i, wide(s, 1))), Math.exp(size(2, i, wide(s, 2)))], [tone(0, i, (t >>> 24) / 255), tone(1, i, ((t >>> 16) & 255) / 255), tone(2, i, ((t >>> 8) & 255) / 255)], (t & 255) / 255);
+    }
+    return c;
+  }
+  const has = (p: string): boolean => points.props.has(p), get = (name: string, otherwise: number): ((i: number) => number) => reader(points, name, otherwise);
+  if (!['x', 'y', 'z'].every(has) || !(has('scale_0') || has('red'))) refuse('format', 'This .ply holds no Gaussians that this reader knows.', 'Give one with a place, a size and a colour for each: what training tools write, and what SuperSplat exports.');
+  const x = get('x', 0), y = get('y', 0), z = get('z', 0), s = [0, 1, 2].map((k) => get('scale_' + k, -4.6)), q = [0, 1, 2, 3].map((k) => get('rot_' + k, k === 0 ? 1 : 0)), dc = has('f_dc_0'), tone = dc ? [0, 1, 2].map((k) => get('f_dc_' + k, 0)) : ['red', 'green', 'blue'].map((k) => get(k, 255)), alpha = get('opacity', 9), id = has('object_id') ? get('object_id', 0) : null;
+  const c = new Cloud(n), colour = (k: number, i: number): number => (dc ? 0.5 + SH * tone[k]!(i) : tone[k]!(i) / 255);
   for (let i = 0; i < n; i++) {
-    const colour = (k: number): number => (dc ? 0.5 + SH * get('f_dc_' + k, i, 0) : get(['red', 'green', 'blue'][k]!, i, 255) / 255), s = (k: number): number => Math.exp(get('scale_' + k, i, -4.6)), id = props.has('object_id') ? get('object_id', i, 0) : -1;
-    c.push([get('x', i, 0), get('y', i, 0), get('z', i, 0)], normQ([get('rot_1', i, 0), get('rot_2', i, 0), get('rot_3', i, 0), get('rot_0', i, 1)]), [s(0), s(1), s(2)], [colour(0), colour(1), colour(2)], 1 / (1 + Math.exp(-get('opacity', i, 9))),
-      id < 0 ? {} : { obj: id & 65535, uni: (id >>> 16) & 255, kind: ((id >>> 24) & 3) as Kind });
+    const o = id ? id(i) : -1;
+    c.push([x(i), y(i), z(i)], normQ([q[1]!(i), q[2]!(i), q[3]!(i), q[0]!(i)]), [Math.exp(s[0]!(i)), Math.exp(s[1]!(i)), Math.exp(s[2]!(i))], [colour(0, i), colour(1, i), colour(2, i)], 1 / (1 + Math.exp(-alpha(i))),
+      o < 0 ? {} : { obj: o & 65535, uni: (o >>> 16) & 255, kind: ((o >>> 24) & 3) as Kind });
   }
   return c;
 }
 
-const through = async (b: Uint8Array, s: CompressionStream | DecompressionStream): Promise<Uint8Array> => new Uint8Array(await new Response(new Blob([b as BlobPart]).stream().pipeThrough(s as unknown as ReadableWritablePair<Uint8Array, Uint8Array>)).arrayBuffer());
+const through = async (b: Uint8Array, s: CompressionStream): Promise<Uint8Array> => new Uint8Array(await new Response(new Blob([b as BlobPart]).stream().pipeThrough(s as unknown as ReadableWritablePair<Uint8Array, Uint8Array>)).arrayBuffer());
 /** Niantic's .spz, version 3: about 15 bytes a splat, and every .spz reader takes it. */
 export async function writeSpz(cloud: Cloud, bits = 12): Promise<Uint8Array> {
   const c = live(cloud), n = c.n, d = new Uint8Array(16 + n * 20), v = new DataView(d.buffer);
@@ -504,13 +586,34 @@ export async function writeSpz(cloud: Cloud, bits = 12): Promise<Uint8Array> {
   }
   return through(d, new CompressionStream('gzip'));
 }
+/** Unpacks no more than is needed. The first sixteen bytes say how much that is, and nothing after it is ever unpacked: a small file that swells without end costs no more than an honest one. */
+async function unpacked(b: Uint8Array, need: (head: DataView) => number): Promise<Uint8Array> {
+  const from = new Blob([b as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip') as unknown as ReadableWritablePair<Uint8Array, Uint8Array>).getReader();
+  let all = new Uint8Array(16), n = 0, known = false;
+  try {
+    while (n < all.length) {
+      const { done, value } = await from.read(); if (done) break;
+      let at = 0;
+      while (at < value.length && n < all.length) {
+        const k = Math.min(all.length - n, value.length - at); all.set(value.subarray(at, at + k), n); n += k; at += k;
+        if (!known && n === 16) { known = true; const bigger = new Uint8Array(Math.max(16, need(new DataView(all.buffer)))); bigger.set(all); all = bigger; }
+      }
+    }
+  } catch (e) { if (e instanceof Refusal) throw e; refuse('format', 'This .spz is damaged.', 'Fetch the file again.'); } finally { void from.cancel().catch(() => undefined); }
+  if (!known || n < all.length) refuse('format', 'This .spz is cut short, or is not one.', 'Fetch the file again.');
+  return all;
+}
 /** Reads versions 2 and 3. Version 4 is packed with zstd, which browsers cannot open yet. */
-export async function readSpz(b: Uint8Array): Promise<Cloud> {
+export async function readSpz(b: Uint8Array, most = MOST_SPLATS): Promise<Cloud> {
   if (b[0] === 0x4e && b[1] === 0x47) refuse('format', 'This .spz is version 4, which is packed in a way a browser cannot open.', 'Convert it to version 3, or give the .ply.');
   if (b[0] !== 0x1f || b[1] !== 0x8b) refuse('format', 'This is not an .spz file.', 'Give an .spz of version 2 or 3, a .ply or a .splat.');
-  const d = await through(b, new DecompressionStream('gzip')).catch(() => refuse('format', 'This .spz is damaged.', 'Fetch the file again.')), v = new DataView(d.buffer);
-  const ok = d.length >= 16 && v.getUint32(0, true) === 0x5053474e, version = ok ? v.getUint32(4, true) : 0, n = ok ? v.getUint32(8, true) : 0, qb = version === 3 ? 4 : 3;
-  if (version < 2 || version > 3 || d.length < 16 + n * (16 + qb)) refuse('format', 'This .spz is damaged or of a version this reader does not know.', 'Convert it to version 3.');
+  let version = 0, n = 0;
+  const d = await unpacked(b, (h) => {
+    version = h.getUint32(4, true); n = h.getUint32(8, true);
+    if (h.getUint32(0, true) !== 0x5053474e || version < 2 || version > 3 || h.getUint8(13) > 23 || n === 0) refuse('format', 'This .spz is damaged or of a version this reader does not know.', 'Convert it to version 3.');
+    tooMany(n, most);
+    return 16 + n * (version === 3 ? 20 : 19);
+  }), v = new DataView(d.buffer);
   const one = 1 / (1 << d[13]!), A = 16 + n * 9, C = A + n, E = C + n * 3, Q = E + n * 3, c = new Cloud(n);
   const fixed = (o: number): number => (((d[o]! | (d[o + 1]! << 8) | (d[o + 2]! << 16)) << 8) >> 8) * one, rgb = (o: number): number => 0.5 + (SH * (d[o]! / 255 - 0.5)) / 0.15, s = (o: number): number => Math.exp(d[o]! / 16 - 10);
   for (let i = 0; i < n; i++) {
@@ -523,4 +626,117 @@ export async function readSpz(b: Uint8Array): Promise<Cloud> {
     c.push([fixed(16 + i * 9), fixed(19 + i * 9), fixed(22 + i * 9)], normQ([q[0]!, q[1]!, q[2]!, q[3]!]), [s(E + i * 3), s(E + i * 3 + 1), s(E + i * 3 + 2)], [rgb(C + i * 3), rgb(C + i * 3 + 1), rgb(C + i * 3 + 2)], d[A + i]! / 255);
   }
   return c;
+}
+
+// ── a scan ──────────────────────────────────────────────────────────────────────────────
+
+/** The corners of the box all its splats stand in, by their middles. */
+export function boundsOf(c: Cloud): { readonly lo: Vec3; readonly hi: Vec3 } {
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < c.n; i++) for (let k = 0; k < 3; k++) { const v = c.pos[i * 3 + k]!; if (v < lo[k]!) lo[k] = v; if (v > hi[k]!) hi[k] = v; }
+  return { lo: [lo[0]!, lo[1]!, lo[2]!], hi: [hi[0]!, hi[1]!, hi[2]!] };
+}
+/** How wide one splat may be beside the whole, and how many times over all of them together may cover the box they stand in. Painted bodies come to a tenth of this. */
+const WIDEST = 0.2, COATS = 40;
+/**
+ * Only what can be drawn and is worth drawing: nothing that is no number, nothing unseen, no crumbs far from everything else, no splat wider than a fifth of the whole,
+ * and no more paint than a screen can bear. Whatever a stranger wrote, what comes out of here costs what an honest scan costs.
+ */
+export function tamed(c: Cloud): Cloud {
+  const keep: number[] = [];
+  for (let i = 0; i < c.n; i++) {
+    let ok = c.rgba[i * 4 + 3]! > 2;
+    for (let k = 0; k < 3 && ok; k++) ok = Math.abs(c.pos[i * 3 + k]!) < 1e7 && c.scale[i * 3 + k]! >= 0 && c.scale[i * 3 + k]! < Infinity;
+    for (let k = 0; k < 4 && ok; k++) ok = Math.abs(c.quat[i * 4 + k]!) <= 1.01;
+    if (ok) keep.push(i);
+  }
+  // Nearly all of a capture lies together, and a few specks lie far out where the cameras saw sky. Beyond as much again as the whole is wide, it is a speck.
+  const step = Math.max(1, Math.floor(keep.length / 20_000)), lo = [0, 0, 0], hi = [0, 0, 0]; let wide = 0;
+  for (let k = 0; k < 3; k++) {
+    const xs = new Float32Array(Math.ceil(keep.length / step)); for (let i = 0; i < xs.length; i++) xs[i] = c.pos[keep[i * step]! * 3 + k]!;
+    xs.sort(); lo[k] = xs[Math.floor(xs.length * 0.01)] ?? 0; hi[k] = xs[Math.floor(xs.length * 0.99)] ?? 0; wide = Math.max(wide, hi[k]! - lo[k]!);
+  }
+  const near = keep.filter((i) => [0, 1, 2].every((k) => { const v = c.pos[i * 3 + k]!; return v >= lo[k]! - wide && v <= hi[k]! + wide; }));
+  if (near.length === 0) return refuse('format', 'There is nothing in this file that can be seen.', 'Give another file, or fetch it again.');
+  const out = c.gather(near), b = boundsOf(out), edge = Math.max(b.hi[0] - b.lo[0], b.hi[1] - b.lo[1], b.hi[2] - b.lo[2]);
+  if (!(edge > 1e-6)) return refuse('format', 'Everything in this file is at one spot.', 'Give another file, or fetch it again.');
+  let paint = 0;
+  for (let i = 0; i < out.n; i++) {
+    const s = [0, 1, 2].map((k) => Math.min(edge * WIDEST, Math.max(edge * 1e-5, out.scale[i * 3 + k]!)));
+    out.scale.set(s, i * 3); paint += Math.PI * s[0]! * s[1]! * s[2]! / Math.min(...s);
+  }
+  const over = paint / (6 * edge * edge * COATS);
+  if (over > 1) for (let i = 0; i < out.n * 3; i++) out.scale[i]! /= Math.sqrt(over);
+  return out;
+}
+/** Turns each splat's thinnest side out, away from the middle of the whole, so that light falls on a scan as on anything else. A captured splat has no front of its own. */
+function faced(c: Cloud): Cloud {
+  const { lo, hi } = boundsOf(c), mid = [(lo[0] + hi[0]) / 2, lo[1] + (hi[1] - lo[1]) * 0.35, (lo[2] + hi[2]) / 2];
+  for (let i = 0; i < c.n; i++) {
+    const s = [c.scale[i * 3]!, c.scale[i * 3 + 1]!, c.scale[i * 3 + 2]!], m = matQ(quatAt(c, i)), thin = s[2]! <= s[0]! && s[2]! <= s[1]! ? 2 : s[1]! <= s[0]! ? 1 : 0, a = (thin + 1) % 3, b = (thin + 2) % 3;
+    const col = (k: number): Vec3 => [m[k]!, m[3 + k]!, m[6 + k]!], z = col(thin), out = z[0] * (c.pos[i * 3]! - mid[0]!) + z[1] * (c.pos[i * 3 + 1]! - mid[1]!) + z[2] * (c.pos[i * 3 + 2]! - mid[2]!) < 0;
+    // The other two change places with it when it is turned about, which keeps the frame right-handed.
+    const [u, v] = out ? [b, a] : [a, b], x = col(u), y = col(v), w: Vec3 = out ? [-z[0], -z[1], -z[2]] : z;
+    c.quat.set(quatM([x[0], y[0], w[0], x[1], y[1], w[1], x[2], y[2], w[2]]), i * 4); c.scale.set([s[u]!, s[v]!, s[thin]!], i * 3);
+  }
+  return c;
+}
+/** Moves it so that it stands on the ground in the middle, and makes its longest side `edge` metres long. */
+function stood(c: Cloud, edge: number): Cloud {
+  const { lo, hi } = boundsOf(c), k = edge / Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]), at = [(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2];
+  for (let i = 0; i < c.n; i++) for (let j = 0; j < 3; j++) { c.pos[i * 3 + j] = (c.pos[i * 3 + j]! - at[j]!) * k; c.scale[i * 3 + j]! *= k; }
+  return c;
+}
+/** Longest side of what is written down, metres. How big a thing is, is said by its `size` and not by its file; at this length the file loses nothing worth having. */
+const WRITTEN = 8;
+
+export type Layout = 'ply' | 'splat' | 'spz';
+export function layoutOf(b: Uint8Array): Layout {
+  if (b[0] === 0x70 && b[1] === 0x6c && b[2] === 0x79) return 'ply';
+  if ((b[0] === 0x1f && b[1] === 0x8b) || (b[0] === 0x4e && b[1] === 0x47 && b[2] === 0x53 && b[3] === 0x50)) return 'spz';
+  return 'splat';
+}
+/** Any file of splats somebody here has. Told by what is in it, whatever it is called. */
+export async function readAny(b: Uint8Array): Promise<Cloud> { const kind = layoutOf(b); return kind === 'ply' ? readPly(b) : kind === 'spz' ? readSpz(b) : readSplat(b); }
+
+export interface Capture {
+  /** The file to keep and to name: an .spz, y up, standing on the ground, within LIMITS. */
+  readonly bytes: Uint8Array;
+  /** What is in it, as anybody else will see it. Splats: `cloud.n`. */
+  readonly cloud: Cloud;
+  readonly from: { readonly layout: Layout; readonly splats: number; /** Left out: unseen, not numbers, or far from everything else. */ readonly crumbs: number };
+  /** Width, height and depth in the units of the file it came from. A phone's are metres; most others mean nothing. */
+  readonly size: Vec3;
+}
+/**
+ * A file somebody brought, made into one that can be handed on. `over`: turn it over, half a turn about x. Left out, it does what is usual for such a file: most .ply
+ * and .splat files are y-down, and .spz files are y-up. The page shows what came of it, and asks. Gives the page its turn between steps.
+ */
+export async function capture(file: Uint8Array, o: { readonly over?: boolean; readonly splats?: number } = {}): Promise<Capture> {
+  const rest = (): Promise<void> => new Promise((ok) => { setTimeout(ok, 0); }), layout = layoutOf(file), most = Math.min(o.splats ?? LIMITS.scanSplats, LIMITS.scanSplats);
+  const all = await readAny(file); await rest();
+  // Whose a splat was and what sort of mark it was means nothing elsewhere.
+  all.obj.fill(0); all.uni.fill(0); all.kind.fill(KIND.GAUSS); all.hard.fill(0);
+  const seen = tamed(all); if (o.over ?? layout !== 'spz') flip(seen);
+  const { lo, hi } = boundsOf(seen); await rest();
+  const thin = stood(thinned(seen, most), WRITTEN); await rest();
+  const bytes = await writeSpz(thin);
+  if (bytes.length > LIMITS.scanBytes) refuse('too-large', 'This is more than a scan may hold, however it is packed.', 'Thin it first with the tool it was made in.');
+  return { bytes, cloud: await openScan(bytes), from: { layout, splats: all.n, crumbs: all.n - seen.n }, size: [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]] };
+}
+/** Opens a scan, whoever it is from. It is an .spz within LIMITS or it is refused, and it takes no more room or time than an honest one of the most splats allowed. */
+export async function openScan(b: Uint8Array): Promise<Cloud> {
+  if (b.length > LIMITS.scanBytes) refuse('too-large', 'This file is longer than a scan may be.', 'Ask whoever made it for a thinner one.');
+  const c = faced(stood(tamed(await readSpz(b, LIMITS.scanSplats)), WRITTEN));
+  // The light it was taken in is in its colours. Falling on it twice, light would leave it in the dark, so dark colours are raised, and the sun here adds less to it
+  // than to a painted thing. A soft heart, not haze: a finger finds it.
+  for (let i = 0; i < c.n * 4; i++) if (i % 4 !== 3) { const v = c.rgba[i]! / 255; c.rgba[i] = byte(255 * v * (1 + 0.85 * (1 - v))); }
+  c.kind.fill(KIND.CORE); c.hard.fill(0); c.sun.fill(6); c.ao.fill(255); c.glow.fill(0); c.sway.fill(0);
+  return c;
+}
+/** One of those, made to stand in a body's box, metres: as large as fits, its sides kept in proportion. For someone alive the height decides, since arms may be held out. */
+export function fitted(c: Cloud, size: Vec3, byHeight = false): Cloud {
+  const { lo, hi } = boundsOf(c), wide = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]], ratio = (k: 0 | 1 | 2): number => size[k] / Math.max(wide[k]!, 1e-4);
+  const all = new Uint32Array(c.n); for (let i = 0; i < c.n; i++) all[i] = i;
+  return stood(c.gather(all), (byHeight ? ratio(1) : Math.min(ratio(0), ratio(1), ratio(2))) * Math.max(...wide));
 }

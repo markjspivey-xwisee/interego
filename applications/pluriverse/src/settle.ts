@@ -207,6 +207,23 @@ export function again(v: Inside, f: Fact, to: Changes = {}): Say {
   };
 }
 
+/** Who has sworn to each account of a thing, by the claim that account is: those whose word was said to rest on it. */
+export function backers(view: View, id: Id): ReadonlyMap<string, readonly Id[]> {
+  const v = inside(view), out = new Map<string, Id[]>();
+  for (const f of view.of(id, 'vouched')) {
+    if (f.m !== 'Asserted' || f.in !== undefined || !isRef(f.o)) continue;
+    for (const k of uniq(f.because.flatMap((b) => b.flatMap((d) => v.keyOf(d) ?? [])))) { const l = out.get(k), who = f.o.ref; if (!l) out.set(k, [who]); else if (!l.includes(who)) l.push(who); }
+  }
+  return out;
+}
+/** What one account of a thing goes by: the name said of that account alone, or the thing as somebody has it. */
+export function accountOf(view: View, f: Fact, names: readonly Id[] = []): string {
+  const v = inside(view), w = v.words, own = view.of(f.s, 'called').find((x) => x.m === 'Asserted' && typeof x.o === 'string' && x.because.some((b) => b.some((d) => v.keyOf(d) === f.k)))?.o;
+  return typeof own === 'string' ? own : names[0] !== undefined ? `${w.name(f.s)}, as ${w.name(names[0])} has it,` : `${w.name(f.s)} (${w.value(f.o, f.p)})`;
+}
+/** What whoever gives one account of a thing has said of it, in their words: where a bridge stands is two numbers in the claim, and somewhere to go in what they say. */
+const told = (view: View, v: Inside, f: Fact): string | undefined => view.of(f.s, 'says').find((x) => x.k !== f.k && x.m === 'Asserted' && typeof x.o === 'string' && x.because.some((b) => b.some((d) => v.keyOf(d) === f.k)))?.o as string | undefined;
+const AGAINST = 'Every account is kept, against the others, on purpose. It no longer counts as open.';
 export interface Way { readonly how: Settling; readonly label: string; readonly means: string; readonly side?: number }
 /** Which settlings make sense for this paradox, in words a player can choose between. */
 export function waysToSettle(view: View, p: Paradox): readonly Way[] {
@@ -227,19 +244,26 @@ export function waysToSettle(view: View, p: Paradox): readonly Way[] {
     return out;
   }
   if (RIVALS.has(p.kind)) {
-    const seen = new Set<string>(), said = fs.map((f) => `${v.valueOf(f)} ${f.m}`), times = new Map<string, number>();
+    // Who has sworn to each account. Somebody who swore to more than one does not tell them apart.
+    const seen = new Set<string>(), swore = p.about === undefined ? new Map<string, readonly Id[]>() : backers(view, p.about), sides = fs.map((f) => swore.get(f.k) ?? []);
+    const both = sides.filter((l) => l.length > 0).length > 1, only = sides.map((l, i) => l.filter((who) => !sides.some((o, j) => j !== i && o.includes(who))).slice(0, 2).map((who) => w.name(who)));
+    const picks: Way[] = [], keeps: Way[] = [], said = fs.map((f) => `${v.valueOf(f)} ${f.m}`), times = new Map<string, number>();
     for (const k of said) times.set(k, (times.get(k) ?? 0) + 1);
     fs.forEach((f, side) => {
       const k = said[side] as string, alone = times.get(k) === 1;
-      if (out.length >= LIMITS.rivals || (always(f.t) && seen.has(k))) return;
+      if (picks.length >= LIMITS.rivals || (always(f.t) && seen.has(k))) return;
       seen.add(k);
-      const label = p.kind === 'denial' ? (f.m === 'Asserted' ? 'It is so' : 'It is not so') : `${w.capital(w.value(f.o, f.p))}${alone ? '' : w.years(f.t)}`;
-      out.push({ how: 'choose', side, label, means: `${full(f)} What the others said stays in the history, and can be taken up again.` });
+      const names = only[side] as readonly string[], words = told(view, v, f);
+      const label = both && names.length > 0 ? `Only as ${names.join(' and ')} ${names.length > 1 ? 'have' : 'has'} it` : p.kind === 'denial' ? (f.m === 'Asserted' ? 'It is so' : 'It is not so') : `${w.capital(w.value(f.o, f.p))}${alone ? '' : w.years(f.t)}`;
+      picks.push({ how: 'choose', side, label, means: `${words === undefined ? full(f) : `\u201c${words}\u201d`} What the others said stays in the history, and can be taken up again.` });
     });
-    stand('Every account is kept, against the others, on purpose. It no longer counts as open.');
-    out.push({ how: 'retcon', label: 'Give a new account', means: 'You say what was really so, and the accounts before it become how people came to think otherwise.' });
-    if (p.kind !== 'denial' && p.about !== WORLD && seen.size <= LIMITS.rivals) out.push({ how: 'braid', label: 'There were always two', means: `${w.capital(about)} was ${new Set(fs.map((f) => v.valueOf(f))).size === 2 ? 'two things' : 'several things'} under one name. Each account gets its own, whole, with whoever swore to it.` });
-    if (fs.length <= LIMITS.rivals) out.push({ how: 'bridge', label: 'Each is true somewhere', means: 'Name in whose telling, or in which place, each account holds. None of them holds everywhere.' });
+    const retcon: Way = { how: 'retcon', label: 'Give a new account', means: 'You say what was really so, and the accounts before it become how people came to think otherwise.' };
+    // Where people have sworn to more than one account, what is there to be found out is how both can be so. The ways that keep them come first.
+    if (!both) { out.push(...picks); stand(AGAINST); out.push(retcon); }
+    if (p.kind !== 'denial' && p.about !== WORLD && seen.size <= LIMITS.rivals) keeps.push({ how: 'braid', label: 'There were always two', means: `${w.capital(about)} was ${new Set(fs.map((f) => v.valueOf(f))).size === 2 ? 'two things' : 'several things'} under one name. Each account gets its own, whole, with whoever swore to it.` });
+    if (fs.length <= LIMITS.rivals) keeps.push({ how: 'bridge', label: 'Each is true somewhere', means: 'Name in whose telling, or in which place, each account holds. None of them holds everywhere.' });
+    out.push(...keeps);
+    if (both) { stand(AGAINST); out.push(...picks, retcon); }
     return out;
   }
   if (fs.length === 1) out.push({ how: 'choose', side: 0, label: 'Take it back', means: `No longer: ${full(fs[0] as Fact)}` });

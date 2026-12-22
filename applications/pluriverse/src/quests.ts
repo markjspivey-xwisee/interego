@@ -1,12 +1,13 @@
 /** What to do next, and why it is worth doing. Threads first, then the wants of people a finished thread involved, paradoxes here, what people want, then gaps. Gaps never lead while a person here wants something. */
 import type { Cond, Effect, Id, Paradox, Place, Quest, V3, Val, World } from './types.js';
-import { heightAt, pointOf } from './ground.js';
-import { UNFORMED, isRef } from './vocab.js';
+import { cos1024, sin1024 } from './fixed.js';
+import { heightAt, outline, pointOf, toWorld } from './ground.js';
+import { FORM, UNFORMED, isRef } from './vocab.js';
 import { by } from './bytes.js';
 import { MARKER, fill, idOf, isTriple, named, plain, progress, readConds, readEffects, readWant, satisfy } from './deeds.js';
 import type { Bind, Scene } from './deeds.js';
 
-export interface Step { readonly text: string; /** Null: read, and not waited for. */ readonly done: readonly Cond[] | null; readonly at?: Val }
+export interface Step { readonly text: string; /** Null: read, and not waited for. */ readonly done: readonly Cond[] | null; /** When what was done no longer stands, and has to be done again. */ readonly undone: readonly Cond[] | null; readonly at?: Val }
 export interface Thread {
   readonly id: Id; readonly name: string; readonly first: boolean; readonly why: string;
   readonly steps: readonly Step[];
@@ -24,8 +25,8 @@ export function threads(world: World): readonly Thread[] {
     return {
       id, name: world.text(id, 'name', id), first: world.get(id, 'first') === true, why: world.text(id, 'stakes', world.text(id, 'says', '')),
       steps: list.map((v): Step => {
-        const m = mapOf(v), done = m['done'] === undefined ? null : readConds(m['done']);
-        return { text: typeof v === 'string' ? v : typeof m['text'] === 'string' ? m['text'] : '', done: done && done.length > 0 ? done : null, ...(m['at'] === undefined ? {} : { at: m['at'] }) };
+        const m = mapOf(v), conds = (k: string): readonly Cond[] | null => { const c = m[k] === undefined ? null : readConds(m[k]); return c && c.length > 0 ? c : null; };
+        return { text: typeof v === 'string' ? v : typeof m['text'] === 'string' ? m['text'] : '', done: conds('done'), undone: conds('undone'), ...(m['at'] === undefined ? {} : { at: m['at'] }) };
       }),
       after: readEffects(world.get(id, 'after')) ?? [],
       lost: when && when.length > 0 ? { when, then: readEffects(lost['then']) ?? [], says: typeof lost['says'] === 'string' ? lost['says'] : '' } : null,
@@ -37,18 +38,40 @@ export function threads(world: World): readonly Thread[] {
 const bindOf = (who: Id, place: Id): Bind => ({ '?me': { ref: who }, '?place': { ref: place } });
 /** `<thread>/<n>`, counted from 1; `<thread>/done` and `<thread>/lost` close it. */
 export const mark = (t: Thread, n: number | 'done' | 'lost'): string => `${t.id}/${n}`;
-const over = (t: Thread, did: readonly string[]): boolean => did.includes(mark(t, 'done')) || did.includes(mark(t, 'lost'));
-/** Steps whose pattern holds now and that were not done before, and how each thread that closes by it closes. A thread can be lost only once it has been begun. */
-export function advance(who: Id, scene: Scene, place: Id): readonly { readonly thread: Thread; readonly marks: readonly string[]; readonly end: 'done' | 'lost' | null }[] {
-  const did = scene.state.did[who] ?? [], bind = bindOf(who, place), out: { readonly thread: Thread; readonly marks: readonly string[]; readonly end: 'done' | 'lost' | null }[] = [];
+/** What a look at the threads comes to for one of them: marks to add, marks to take off again, and how it closes, if it does. */
+export interface Turn { readonly thread: Thread; readonly marks: readonly string[]; readonly off: readonly string[]; readonly end: 'done' | 'lost' | null }
+/**
+ * Steps whose pattern holds now and that were not done before, and how each thread that closes by it closes. A thread can be lost only once it has been begun, and it
+ * is open again wherever what lost it has not happened: in a morning that was held before.
+ */
+export function advance(who: Id, scene: Scene, place: Id): readonly Turn[] {
+  const did = scene.state.did[who] ?? [], bind = bindOf(who, place), holds = (c: readonly Cond[] | null | undefined): boolean => c != null && 'bind' in satisfy(c, bind, scene), out: Turn[] = [];
   for (const t of threads(scene.world)) {
-    if (over(t, did)) continue;
-    const marks = t.steps.flatMap((s, i) => (s.done && !did.includes(mark(t, i + 1)) && 'bind' in satisfy(s.done, bind, scene) ? [mark(t, i + 1)] : []));
-    const waits = t.steps.filter((s, i) => s.done && !did.includes(mark(t, i + 1))).length - marks.length, begun = t.steps.some((_, i) => did.includes(mark(t, i + 1)));
-    const end = waits === 0 && t.steps.some((s) => s.done) ? 'done' : begun && t.lost && 'bind' in satisfy(t.lost.when, bind, scene) ? 'lost' : null;
-    if (marks.length > 0 || end) out.push({ thread: t, marks: end ? [...marks, mark(t, end)] : marks, end });
+    const lost = did.includes(mark(t, 'lost')), had = (i: number): boolean => did.includes(mark(t, i + 1));
+    if (did.includes(mark(t, 'done')) || (lost && (!t.lost || holds(t.lost.when)))) continue;
+    const gone = t.steps.map((s, i) => had(i) && holds(s.undone)), off = [...(lost ? [mark(t, 'lost')] : []), ...t.steps.flatMap((_, i) => (gone[i] ? [mark(t, i + 1)] : []))];
+    const marks = t.steps.flatMap((s, i) => (!had(i) && holds(s.done) && !holds(s.undone) ? [mark(t, i + 1)] : []));
+    const waits = t.steps.filter((s, i) => s.done && (!had(i) || gone[i])).length - marks.length, begun = t.steps.some((_, i) => had(i));
+    const end = waits === 0 && t.steps.some((s) => s.done) ? 'done' : begun && holds(t.lost?.when) ? 'lost' : null;
+    if (marks.length > 0 || off.length > 0 || end) out.push({ thread: t, marks: end ? [...marks, mark(t, end)] : marks, off, end });
   }
   return out;
+}
+/** The place an entry is in: itself, or what it is within, or where it lives. */
+function placeOf(world: World, id: Id): Id | null {
+  let at: Id | null = id;
+  for (let k = 0; at !== null && k < 12; k++) { if (world.get(at, 'kind') === 'place') return at; at = idOf(world.get(at, 'within')) ?? idOf(world.get(at, 'lives')); }
+  return null;
+}
+/** The first way out of a place toward another, by the fewest places between. */
+function wayTo(place: Place, world: World, to: Id): Place['exits'][number] | undefined {
+  const seen = new Set<Id>([to]), line: Id[] = [to], leads = (p: Id, at: Id): boolean => world.all(p, 'leads').some((v) => idOf(v) === at || (typeof v === 'object' && v !== null && !Array.isArray(v) && Object.values(v).some((x) => idOf(x) === at)));
+  for (let at = line.shift(); at !== undefined; at = line.shift()) {
+    const turn = at, way = place.exits.find((e) => e.to === turn);
+    if (way) return way;
+    for (const p of world.kind('place')) if (!seen.has(p) && leads(p, turn)) { seen.add(p); line.push(p); }
+  }
+  return undefined;
 }
 
 const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
@@ -73,7 +96,7 @@ function towards(c: Cond, who: Id, scene: Scene): { readonly text: string; reado
   return { text: `Talk to ${them}`, on: who };
 }
 
-/** A step once done stays done: it is in state.did as `<thread>/<step>`. The sim adds it when the step's pattern first holds. A step with no `done` is read and not waited for. */
+/** A step once done stays done, until its `undone` holds: it is in state.did as `<thread>/<step>`. The sim adds it when the step's pattern first holds. A step with no `done` is read and not waited for. */
 export function questsFor(who: Id, scene: Scene, place: Place, open: readonly Paradox[], world: World): Quest[] {
   const { state } = scene, did = state.did[who] ?? [], out: Quest[] = [], closed: Quest[] = [], met = new Set<Id>(), g = place.ground;
   const spot = (id: Id): V3 | undefined => {
@@ -83,16 +106,47 @@ export function questsFor(who: Id, scene: Scene, place: Place, open: readonly Pa
     const holder = state.beings.find((x) => x.carries.includes(id)), way = scene.exit(id);
     return holder ? [holder.x, holder.y, holder.z] : way?.at;
   };
-  const where = (v: Val | undefined): V3 | undefined => { const p = pointOf(v), id = idOf(v); return p ? [p[0], heightAt(g, p[0], p[1]), p[1]] : id === null ? undefined : spot(id); };
+  const bind0 = bindOf(who, place.id), on = (x: number, z: number): V3 => [Math.round(x), heightAt(g, Math.round(x), Math.round(z)), Math.round(z)];
+  /** What a step points at when that depends: `{it: "?w", that: patterns, else: other}` is whatever the patterns find, and what `it` names or the other way when they find nothing. */
+  const turned = (v: Val | undefined): Val | undefined => {
+    const m = mapOf(v), c = m['that'] === undefined ? null : readConds(m['that']);
+    if (!c) return v;
+    const got = satisfy(c, bind0, scene), it = m['it'];
+    return 'bind' in got ? (typeof it === 'string' ? got.bind[it] : it) : m['else'];
+  };
+  const found = (v: Val | undefined): Id | null => { const x = turned(v); return idOf(mapOf(x)['to'] ?? x); };
+  /** Where a step points. A bridge is pointed at where one comes to it, or with `{to, in}` so many metres out along it; of a thing told two ways, `{to, other: true}` is the one `who` has not sworn to, or first the one their name has to come off. */
+  const where = (at: Val | undefined): V3 | undefined => {
+    const v = turned(at), p = pointOf(v), id = found(v), m = mapOf(v);
+    if (p) return on(p[0], p[1]);
+    if (id === null) return undefined;
+    const sides = place.sites.filter((s) => s.id === id && s.side), all = scene.accounts(id), next = all.findIndex((a) => !did.some((x) => x.startsWith(`stands:${id}|${a.key}|`))), had = all.findIndex((a) => a.now && scene.values(id, 'vouched').some((x) => idOf(x) === who));
+    const other = m['other'] === true ? sides[next >= 0 && had >= 0 && scene.word(who) > 0 ? had : next] : undefined;
+    const s = other ?? place.sites.find((x) => x.id === id && !x.side?.out), me = state.beings.find((b) => b.id === who);
+    if (!s || !me || (!other && !state.things[id]) || FORM.get(s.form)?.foot !== 'deck') return other ? on(other.at[0], other.at[2]) : spot(id);
+    // From the nearest of it, inward along its length.
+    const o = outline(s), c = cos1024(o.turn), n = sin1024(o.turn), dx = me.x - o.x, dz = me.z - o.z, lx = Math.round((dx * c + dz * n) / 1000), lz = Math.round((dz * c - dx * n) / 1000), far = typeof m['in'] === 'number' ? Math.round(m['in'] * 1000) : 500;
+    const long = o.hd >= o.hw, ends = (l: number, half: number): number => (l < 0 ? -1 : 1) * Math.max(0, half - far), [x, z] = toWorld(o, long ? 0 : ends(lx, o.hw), long ? ends(lz, o.hd) : 0);
+    return on(x, z);
+  };
   const placed = (at: V3 | undefined): { readonly at?: V3 } => (at ? { at } : {});
+  /** Which place a step is done in, going by where it points and then by what it names. What is in your own hands is wherever you are, and says nothing. */
+  const over = (s: Step): Id | null => {
+    const mine = state.beings.find((b) => b.id === who)?.carries ?? [], lies = (id: Id): Id | null => (state.things[id] || state.beings.some((b) => b.id === id || b.carries.includes(id)) ? place.id : placeOf(world, id));
+    const to = found(s.at), at = to === null ? null : lies(to), all = (s.done?.flatMap(named) ?? []).flatMap((id) => (id === who || mine.includes(id) ? [] : lies(id) ?? []));
+    return at ?? (all.includes(place.id) ? place.id : all[0] ?? null);
+  };
 
   for (const t of threads(world)) {
     const lost = did.includes(mark(t, 'lost')), done = did.includes(mark(t, 'done'));
-    let waiting = false;
+    let waiting = false, there: Id | null = null;
     const steps = t.steps.map((s, i) => {
-      const about = s.done?.flatMap(named).find((id) => spot(id) !== undefined && id !== who), ok = done || (s.done ? did.includes(mark(t, i + 1)) : !waiting);
+      there = over(s) ?? there;
+      // A spot in another place is no spot in this one: from here, what is pointed at is the way over there, and the line starts with it.
+      const far = there !== null && there !== place.id ? wayTo(place, world, there) ?? null : undefined;
+      const about = far === undefined ? s.done?.flatMap(named).find((id) => spot(id) !== undefined && id !== who) : undefined, ok = done || (s.done ? did.includes(mark(t, i + 1)) : !waiting);
       if (!ok) waiting = true;
-      return { text: plain(s.text, scene), done: ok, ...placed(where(s.at) ?? (about === undefined ? undefined : spot(about))), about: idOf(s.at) ?? about };
+      return { text: `${far ? `${far.name.replace(/[.\s]+$/, '')}. ` : ''}${plain(s.text, scene)}`, done: ok, ...placed(far === undefined ? where(s.at) ?? (about === undefined ? undefined : spot(about)) : far?.at), about: found(s.at) ?? about };
     });
     const next = steps.find((s) => !s.done);
     if (done || lost) for (const s of t.steps) for (const id of [...(s.done?.flatMap(named) ?? []), ...(isRef(s.at) ? [s.at.ref] : [])]) met.add(id);

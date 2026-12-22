@@ -4,19 +4,21 @@
  * Every thread starts from one light, because every world here starts from one identical commit. Time goes up. Where a universe parted from another its thread leaves in
  * amber; where two became one they run together in indigo. At the end of each thread hangs the place itself, small: the same splats that are walked in, fewer of them.
  */
-import type { Card } from '../src/engine.js';
+import type { Card, Landed } from '../src/engine.js';
 import type { Strand } from '../src/multiverse.js';
 import type { Act, Dot, Fact, Hex, Place, Preview, UniverseId } from '../src/types.js';
-import { TICKS } from '../src/vocab.js';
+import { TICKS, scanOf } from '../src/vocab.js';
 import { Refusal } from '../src/bytes.js';
+import { weight } from '../src/scans.js';
 import { Cloud, KIND, coarser, dice, facing, fbm3, litCopy, mix3, mulQ, quatM, unit } from '../splat/cloud.js';
 import type { Vec3 } from '../splat/cloud.js';
 import { lampsOf, lightOf, paintPlace, poseAll } from '../splat/paint.js';
 import type { Painting } from '../splat/paint.js';
 import { condense } from '../splat/renderer.js';
 import type { Light, ObjectState } from '../splat/renderer.js';
-import type { App, Pane, Quality } from './app.js';
-import type { Child } from './ui.js';
+import type { App, Pane, Quality, Road } from './app.js';
+import { takeAway } from './hands.js';
+import type { Child, Ui } from './ui.js';
 
 // ── where everything hangs ──────────────────────────────────────────────────────────────
 
@@ -224,12 +226,72 @@ const many = (n: number, one: string, more = `${one}s`): string => `${n.toLocale
 const listed = (xs: readonly string[]): string => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]!}`);
 const clock = (ticks: number): string => { const s = Math.round(ticks / TICKS); return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')}`; };
 
-export function makeLoom(app: App): Pane {
+// ── two becoming one ────────────────────────────────────────────────────────────────────
+
+const part = ({ h }: Ui, title: string, open: boolean, ...body: Child[]): HTMLElement => h('details', { class: 'part', open }, h('summary', {}, title), ...body);
+/** The first few, and the rest behind a tap. */
+const some = ({ h }: Ui, lines: readonly string[], cls: string, first1 = 6): Child => {
+  const list = h('ul', {}, ...lines.slice(0, first1).map((l) => h('li', { class: `${cls} says` }, l))); if (lines.length <= first1) return list;
+  let at = first1; const more = h('button', { type: 'button', class: 'word', onclick: () => { list.append(...lines.slice(at, at += 40).map((l) => h('li', { class: `${cls} says` }, l))); if (at >= lines.length) more.remove(); else more.textContent = left(); } }), left = (): string => `${(lines.length - at).toLocaleString('en')} more`; more.textContent = left();
+  return h('div', {}, list, more);
+};
+/** What a world would now live under, in a sentence. */
+const turned = (f: Fact, claim: string): string => {
+  const o = f.o, n = typeof o === 'number' ? o : 0, tide = typeof o === 'object' && o !== null && !Array.isArray(o) ? o as { readonly rise?: unknown; readonly seconds?: unknown } : {};
+  switch (f.p) {
+    case 'light': return n > 0 ? `Light will walk here, at ${n} metres a second. What you see will be out of date.` : 'Light will arrive at once here.';
+    case 'firm': return n > 0 ? `Nothing unsworn will hold. A thing will bear weight when ${n === 1 ? 'somebody swears' : `${n} swear`} to it.` : 'Things will hold here whether or not anybody swears to them.';
+    case 'word': return n > 0 ? `Nobody will be able to stand behind more than ${n === 1 ? 'one thing' : `${n} things`} at once.` : 'One name will go to as many things as you like.';
+    case 'tide': return typeof tide.rise === 'number' ? `The sea will rise ${tide.rise} metres and fall again${typeof tide.seconds === 'number' ? `, every ${clock(tide.seconds * TICKS)}` : ''}.` : `${claim}.`;
+    case 'day': return n > 0 ? `A day will last ${clock(n * TICKS)}.` : 'The sun will stop.';
+    case 'fade': return n > 0 ? 'Trails nobody walks will fade.' : 'Trails will never fade.';
+    case 'weather': return typeof o === 'string' ? `The weather will be ${o}.` : `${claim}.`;
+    case 'wind': return n > 0 ? 'A wind will blow.' : 'The air will be still.';
+    default: return `${claim}.`;
+  }
+};
+const PHYSICS: ReadonlySet<string> = new Set(['light', 'firm', 'word', 'tide', 'day', 'fade', 'weather', 'wind']);
+/** What is worth reading first: what somebody wrote, before where it stands and how wide it is. */
+const DULL: ReadonlySet<string> = new Set(['at', 'turn', 'size', 'look', 'form', 'stuff', 'within', 'kind', 'start', 'span', 'path', 'relief', 'salt', 'lies', 'wears', 'worn', 'light-of', 'stuff-of', 'vouched']);
+const FIRST = ['inversion', 'says', 'burden', 'wants', 'state', 'name', 'custom', 'tells'];
+const sorted = (fs: readonly Fact[]): readonly Fact[] => { const k = (f: Fact): number => (DULL.has(f.p) ? 99 : FIRST.indexOf(f.p) < 0 ? 50 : FIRST.indexOf(f.p)); return fs.map((f, i) => [f, i] as const).sort(([x, i], [y, j]) => k(x) - k(y) || i - j).map(([f]) => f); };
+/** Paths that feet have worn, and which moment a stone was left open on. They come over too, and nobody has to read them. */
+const TRACES: ReadonlySet<string> = new Set(['worn', 'leads-to']);
+/** What it would come to if one universe came into another. It is told in the same words on the Loom and at a stone in the place. `yes` does it, with whatever was allowed. */
+export function bringing(app: App, u: UniverseId, v: UniverseId): { readonly title: string; readonly body: readonly Child[]; /** What there is to say once it is done. */ readonly after: string; yes(): Landed } {
+  const { plv, ui } = app, { h } = ui, p: Preview = plv.preview(u, v), a = plv.card(u), b = plv.card(v), wa = plv.words(u), wb = plv.words(v), physics = p.turns.filter((f) => PHYSICS.has(f.p)), other = p.turns.filter((f) => !PHYSICS.has(f.p)), allowed = new Set<Dot>(), turns = new Set(p.turns.map((f) => f.k));
+  const gained = [...other, ...sorted(p.gained.filter((f) => !turns.has(f.k) && !TRACES.has(f.p)))], lost = sorted(p.lost.map((x) => x.fact).filter((f) => !TRACES.has(f.p)));
+  const asks = p.asks.map((x) => { const box = h('input', { type: 'checkbox', onchange: () => { if (box.checked) allowed.add(x.dot); else allowed.delete(x.dot); tally(); } }); return { x, box }; }), told = h('p', { class: 'meta', role: 'status' }), tally = (): void => { told.textContent = allowed.size === 0 ? 'All of it is left out unless you allow it.' : `${allowed.size} of ${asks.length} allowed.`; }; tally();
+  const all = asks.length > 3 ? h('button', { type: 'button', class: 'word', onclick: () => { const on1 = allowed.size < asks.length; for (const { x, box } of asks) { box.checked = on1; if (on1) allowed.add(x.dot); else allowed.delete(x.dot); } all!.textContent = on1 ? 'Leave all of it out' : 'Allow all of it'; tally(); } }, 'Allow all of it') : null;
+  const first = [...physics.map((f) => turned(f, wb.claim(f))), ...p.names.map((x) => x.says)], quiet = gained.length + lost.length + p.opened.length + p.healed.length === 0;
+  return {
+    title: `If ${b.name} came into ${a.name}`,
+    body: [
+      ...(first.length > 0 ? first : [p.strangers ? 'Two histories with nothing in common would become one.' : `The days, the tides and the light of ${a.name} stay as they are.`]).map((x) => h('p', { class: 'lede' }, x)),
+      h('p', { class: 'note' }, a.mine ? `Both histories become one in ${a.name}. ${b.name} stays as it is.` : `You do not keep ${a.name}, so this happens in a branch of your own. Both of these stay as they are.`),
+      quiet ? h('p', { class: 'note' }, `${first.length > 0 ? 'Nothing else changes.' : 'They say the same things.'} What comes over is who said them, and the paths that feet have worn.`) : null,
+      asks.length > 0 ? h('div', { class: 'part' }, h('h3', {}, `What ${b.name} asks to change about how things are read`), told, h('div', { class: 'pick' }, ...asks.slice(0, 40).map(({ x, box }) => h('label', {}, box, h('span', {}, `Allow: ${x.says.replace(/^Asks (for|that) /, (_, w: string) => (w === 'for' ? '' : 'that '))}`)))), all) : null,
+      p.opened.length > 0 ? part(ui, `${many(p.opened.length, 'thing')} would be told two ways`, true, h('p', { class: 'note' }, 'Both accounts are kept, side by side, until somebody settles them.'), some(ui, p.opened.map((x) => x.says), 'opens', 4)) : null,
+      p.healed.length > 0 ? part(ui, `${many(p.healed.length, 'dispute')} would be over`, true, some(ui, p.healed.map((x) => x.says), 'heals', 4)) : null,
+      gained.length > 0 ? part(ui, `${many(gained.length, 'claim')} would be gained`, p.opened.length === 0, some(ui, gained.map((f) => `${wb.claim(f)}.`), 'gain')) : null,
+      lost.length > 0 ? part(ui, `${many(lost.length, 'claim')} would no longer stand`, false, some(ui, lost.map((f) => `${wa.claim(f)}.`), 'loss')) : null,
+      p.newKeys.length > 0 ? h('p', { class: 'meta' }, `${many(p.newKeys.length, 'new voice')} would be heard: ${listed(p.newKeys.slice(0, 8).map((k) => plv.who(k).name))}${p.newKeys.length > 8 ? ' and others' : ''}.`) : null,
+    ],
+    after: `The two are one now. ${p.opened.length > 0 ? 'What they disagree about stands side by side.' : p.held.length > 0 ? 'What was told two ways in both of them still is.' : 'They agree about everything.'}`,
+    yes: () => plv.converge(u, v, allowed.size > 0 ? { ratify: [...allowed] } : {}),
+  };
+}
+
+export interface LoomPane extends Pane {
+  /** What it would come to if one universe came into another, with the button that does it. */
+  preview(into: UniverseId, from: UniverseId): void;
+}
+export function makeLoom(app: App): LoomPane {
   const { plv, ui, host } = app, { h } = ui, now = (): number => performance.now();
   const el = h('section', { class: 'pane', 'aria-label': 'Loom' }), tags = h('div', { style: 'position:absolute;inset:0;pointer-events:none' });
   const count = h('button', { type: 'button', class: 'word more', title: 'See all of them at once', onclick: () => { chosen = null; whole = true; aim(true); } });
   const key = h('p', { class: 'meta', style: 'color:#c9c5b8;margin-top:-4px' }, h('span', { style: 'color:#f5a21c' }, 'amber'), ' where one parted, ', h('span', { style: 'color:#949eff' }, 'blue'), ' where two became one');
-  const head = h('div', { style: 'position:absolute;left:0;top:0;padding:var(--t) 0 6px var(--l);text-shadow:0 0 10px #0c1218,0 0 4px #0c1218;max-width:100%' }, h('div', { class: 'row', style: 'gap:0 18px' }, count,
+  const head = h('div', { style: 'position:absolute;left:0;top:0;padding:var(--t) 0 6px var(--l);text-shadow:0 0 10px #0c1218,0 0 4px #0c1218;max-width:100%' }, h('div', { class: 'row', style: 'gap:0 20px' }, count,
     h('button', { type: 'button', class: 'word more', onclick: () => openList() }, 'List'), h('button', { type: 'button', class: 'word more', onclick: () => { void takeIn().catch(ui.wrong); } }, 'Take one in'), h('button', { type: 'button', class: 'word more', onclick: () => openCompany() }, 'Company')), key);
   el.append(tags, head);
 
@@ -320,10 +382,14 @@ export function makeLoom(app: App): Pane {
     }
     try { while (now() < until) if (work.run.next().done) { work = null; return; } } catch (e) { work = null; if (!(e instanceof Refusal)) reportError(e); }
   };
+  /** Scans the painters have been given. An island that was drawn without one of them is drawn again. */
+  const hung = new Set<Hex>(), scansOn = (p: Place): readonly Hex[] => [...new Set([...p.sites.map((s) => s.params['scan']), ...p.beings.map((b) => b.look['scan'])].flatMap((v) => { const s = scanOf(v); return s ? [s.hash] : []; }))];
+  app.onScan((hash, is) => { if (is && !hung.has(hash)) { hung.add(hash); for (const i of isles.values()) i.dirty = true; } });
   function* paintIsle(i: Isle): Generator<void, void> {
     let place: Place | null = null;
     try { place = plv.place(i.u, i.u === app.u ? app.place : undefined); } catch (e) { if (!(e instanceof Refusal)) throw e; }
-    const k = place ? [place.id, place.hash, place.sites.map((s) => `${s.focus}${s.side?.i ?? ''}`).join()].join('|') : `blank ${i.u}`; if (k === i.key) return;
+    const from = place ? scansOn(place) : []; for (const x of from) if (!hung.has(x)) void app.hang(x);
+    const k = place ? [place.id, place.hash, place.sites.map((s) => `${s.focus}${s.side?.i ?? ''}`).join(), from.filter((x) => hung.has(x)).join()].join('|') : `blank ${i.u}`; if (k === i.key) return;
     yield;
     let b = baked.get(k); if (!b) { b = place ? yield* bake(place, app.quality) : blank(i.u); baked.set(k, b); if (baked.size > 60) baked.delete(baked.keys().next().value!); }
     const c = new Cloud(1024); b.forEach((p, n) => { const from = c.n; c.append(p); c.obj.fill(i.obj + n, from, c.n); });
@@ -489,13 +555,6 @@ export function makeLoom(app: App): Pane {
     const b = ui.button(label, run ?? (() => app.act(a)), { kind, title: a.means }); if (!a.ready) b.setAttribute('aria-disabled', 'true');
     return [b, a.ready || !a.need ? null : h('p', { class: 'need' }, a.need)];
   };
-  const part = (title: string, open: boolean, ...body: Child[]): HTMLElement => h('details', { class: 'part', open }, h('summary', {}, title), ...body);
-  /** The first few, and the rest behind a tap. */
-  const some = (lines: readonly string[], cls: string, first1 = 6): Child => {
-    const list = h('ul', {}, ...lines.slice(0, first1).map((l) => h('li', { class: `${cls} says` }, l))); if (lines.length <= first1) return list;
-    let at = first1; const more = h('button', { type: 'button', class: 'word', onclick: () => { list.append(...lines.slice(at, at += 40).map((l) => h('li', { class: `${cls} says` }, l))); if (at >= lines.length) more.remove(); else more.textContent = left(); } }), left = (): string => `${(lines.length - at).toLocaleString('en')} more`; more.textContent = left();
-    return h('div', {}, list, more);
-  };
   const choose = (u: UniverseId): void => { try { openCard(u); } catch (e) { refused(e); } };
 
   function openCard(u: UniverseId): void {
@@ -514,11 +573,11 @@ export function makeLoom(app: App): Pane {
       view ? h('div', { class: 'part' }, h('h3', {}, 'What others ask to change about how it is read'), h('ul', { class: 'list' }, ...view.asks.slice(0, 12).map((a) => h('li', {}, h('p', { class: 'says' }, a.says), h('div', { class: 'row' }, ui.button('Allow it', () => { app.land(plv.say(u, [{ op: 'ratify', u, dots: [a.dot] }], { note: 'Allowed.' }), 'It counts here now.'); openCard(u); })))))) : null,
       h('div', { class: 'acts' }, ...walks.slice(1).flatMap((a) => doing(a)), ...acts.filter((a) => a.act === 'say' || a.act === 'propose').flatMap((a) => doing(a)),
         u !== app.u && app.session ? ui.button('Open a way to it where I stand', () => { app.openRift(u); }, { title: 'A rift is raised beside you, and this universe shows through it.' }) : null),
-      others.length > 0 ? part('With another universe', true, h('p', { class: 'note' }, 'Compare them, bring one into the other, or let two strangers touch.'), h('ul', { class: 'list' }, ...ranked(u, others).map((x) => h('li', {}, h('button', { type: 'button', class: 'word', style: 'display:block;width:100%;text-decoration:none', onclick: () => { try { openPair(u, x.u); } catch (e) { refused(e); } } }, h('span', { class: 'says' }, x.name), h('span', { class: 'meta', style: 'display:block' }, relation(u, x.u))))))) : null,
-      runs.length > 0 ? part(`${many(runs.length, 'run')} walked here and nearby`, false, h('ul', { class: 'list' }, ...runs.slice(-20).reverse().map((r) => runLine(u, r)))) : null,
-      history.length > 0 ? part(`Its own ${many(history.length, 'commit')}`, false, h('p', { class: 'note' }, 'Nothing said is ever taken out. To go back, begin a branch from an earlier moment.'), historyOf(u, history)) : null,
-      part('Hand it on', false, h('div', { class: 'acts' },
-        ui.button('Copy this universe', () => openCopy(u)), ...(elsewhere ? doing(elsewhere) : share ? doing(share) : []),
+      others.length > 0 ? part(ui, 'With another universe', true, h('p', { class: 'note' }, 'Compare them, bring one into the other, or let two strangers touch.'), h('ul', { class: 'list' }, ...ranked(u, others).map((x) => h('li', {}, h('button', { type: 'button', class: 'word', style: 'display:block;width:100%;text-decoration:none', onclick: () => { try { openPair(u, x.u); } catch (e) { refused(e); } } }, h('span', { class: 'says' }, x.name), h('span', { class: 'meta', style: 'display:block' }, relation(u, x.u))))))) : null,
+      runs.length > 0 ? part(ui, `${many(runs.length, 'run')} walked here and nearby`, false, h('ul', { class: 'list' }, ...runs.slice(-20).reverse().map((r) => runLine(u, r)))) : null,
+      history.length > 0 ? part(ui, `Its own ${many(history.length, 'commit')}`, false, h('p', { class: 'note' }, 'Nothing said is ever taken out. To go back, begin a branch from an earlier moment.'), historyOf(u, history)) : null,
+      part(ui, 'Hand it on', false, h('div', { class: 'acts' },
+        ui.button('Copy this universe', () => openCopy(u)), c.places.length > 0 ? ui.button('Take this place as splats', () => takeAway(app, u), { title: 'A file that splat viewers and other tools open.' }) : null, ...(elsewhere ? doing(elsewhere) : share ? doing(share) : []),
         host.pod ? ui.button('Keep it in my pod', async () => { const r = await host.pod!.publish(plv.publishArgs(u)); ui.tell(r.says, { tone: r.ok ? 'good' : 'refused' }); }) : null)),
     ], [...(main ? doing(main, 'main', walks.length > 1 ? main.label : main.label) : []), ...(fork ? doing(fork) : [])]);
   }
@@ -561,30 +620,14 @@ export function makeLoom(app: App): Pane {
   };
 
   // ── two universes ──
-  /** What a world would now live under, in a sentence. */
-  const turned = (f: Fact, claim: string): string => {
-    const o = f.o, n = typeof o === 'number' ? o : 0, tide = typeof o === 'object' && o !== null && !Array.isArray(o) ? o as { readonly rise?: unknown; readonly seconds?: unknown } : {};
-    switch (f.p) {
-      case 'light': return n > 0 ? `Light will walk here, at ${n} metres a second. What you see will be out of date.` : 'Light will arrive at once here.';
-      case 'firm': return n > 0 ? `Nothing unsworn will hold. A thing will bear weight when ${n === 1 ? 'somebody swears' : `${n} swear`} to it.` : 'Things will hold here whether or not anybody swears to them.';
-      case 'word': return n > 0 ? `Nobody will be able to stand behind more than ${n === 1 ? 'one thing' : `${n} things`} at once.` : 'One name will go to as many things as you like.';
-      case 'tide': return typeof tide.rise === 'number' ? `The sea will rise ${tide.rise} metres and fall again${typeof tide.seconds === 'number' ? `, every ${clock(tide.seconds * TICKS)}` : ''}.` : `${claim}.`;
-      case 'day': return n > 0 ? `A day will last ${clock(n * TICKS)}.` : 'The sun will stop.';
-      case 'fade': return n > 0 ? 'Trails nobody walks will fade.' : 'Trails will never fade.';
-      case 'weather': return typeof o === 'string' ? `The weather will be ${o}.` : `${claim}.`;
-      case 'wind': return n > 0 ? 'A wind will blow.' : 'The air will be still.';
-      default: return `${claim}.`;
-    }
-  };
-  const PHYSICS: ReadonlySet<string> = new Set(['light', 'firm', 'word', 'tide', 'day', 'fade', 'weather', 'wind']);
   function openPair(u: UniverseId, v: UniverseId): void {
     const acts = plv.acts(u).filter((a) => a.on === v), touch = acts.find((a) => a.act === 'contact'), bring = acts.find((a) => a.act === 'converge'), a = plv.card(u), b = plv.card(v), d = plv.compare(u, v), wa = plv.words(u), wb = plv.words(v);
     const line = (w: typeof wa) => (f: Fact): string => `${w.claim(f)}.`;
     lay(`${a.name} and ${b.name}`, [u, v], [
       h('p', { class: 'lede' }, touch ? 'They share no past, only the grammar both began from.' : d.same ? 'They have come to say the same thing.' : `They say ${many(d.shared, 'thing')} in common. ${many(d.onlyA.length, 'claim')} only in ${a.name}, ${d.onlyB.length.toLocaleString('en')} only in ${b.name}.`),
       touch ? h('p', { class: 'note' }, touch.means) : null,
-      !d.same && !touch ? part(`Only in ${a.name}`, false, d.onlyA.length ? some(sorted(d.onlyA).map(line(wa)), 'loss') : h('p', { class: 'note' }, 'Nothing.')) : null,
-      !d.same && !touch ? part(`Only in ${b.name}`, false, d.onlyB.length ? some(sorted(d.onlyB).map(line(wb)), 'gain') : h('p', { class: 'note' }, 'Nothing.')) : null,
+      !d.same && !touch ? part(ui, `Only in ${a.name}`, false, d.onlyA.length ? some(ui, sorted(d.onlyA).map(line(wa)), 'loss') : h('p', { class: 'note' }, 'Nothing.')) : null,
+      !d.same && !touch ? part(ui, `Only in ${b.name}`, false, d.onlyB.length ? some(ui, sorted(d.onlyB).map(line(wb)), 'gain') : h('p', { class: 'note' }, 'Nothing.')) : null,
       d.paradoxA.length + d.paradoxB.length > 0 && !touch ? h('p', { class: 'meta' }, `${many(d.paradoxA.length, 'paradox', 'paradoxes')} only in ${a.name}, ${d.paradoxB.length} only in ${b.name}.`) : null,
       bring && !bring.ready ? h('p', { class: 'need' }, bring.need) : null,
       h('div', { class: 'acts' }, h('button', { type: 'button', class: 'word', onclick: () => openPair(v, u) }, `The other way round: from ${b.name}`), h('button', { type: 'button', class: 'word', onclick: () => choose(u) }, `Back to ${a.name}`)),
@@ -593,10 +636,6 @@ export function makeLoom(app: App): Pane {
       ...(bring?.ready ? [ui.button(touch ? 'What if they became one?' : `See what ${a.name} would gain`, () => openPreview(u, v), { kind: touch ? 'quiet' : 'main' })] : []),
     ]);
   }
-  /** What is worth reading first: what somebody wrote, before where it stands and how wide it is. */
-  const DULL: ReadonlySet<string> = new Set(['at', 'turn', 'size', 'look', 'form', 'stuff', 'within', 'kind', 'start', 'span', 'path', 'relief', 'salt', 'lies', 'wears', 'worn', 'light-of', 'stuff-of', 'vouched']);
-  const FIRST = ['inversion', 'says', 'burden', 'wants', 'state', 'name', 'custom', 'tells'];
-  const sorted = (fs: readonly Fact[]): readonly Fact[] => { const k = (f: Fact): number => (DULL.has(f.p) ? 99 : FIRST.indexOf(f.p) < 0 ? 50 : FIRST.indexOf(f.p)); return fs.map((f, i) => [f, i] as const).sort(([x, i], [y, j]) => k(x) - k(y) || i - j).map(([f]) => f); };
   async function touching(a: Act, u: UniverseId, v: UniverseId): Promise<void> {
     const had = new Set(plv.cards().flatMap((c) => c.places.map((p) => `${c.u} ${p.id}`)));
     await app.act(a);
@@ -605,22 +644,9 @@ export function makeLoom(app: App): Pane {
       [ui.button(`Walk in ${seam.name}`, () => app.enter(at, seam.id), { kind: 'main' }), ui.button('Stay on the Loom', () => { ui.closeSheet(); }, { kind: 'quiet' })]);
   }
   function openPreview(u: UniverseId, v: UniverseId): void {
-    const p: Preview = plv.preview(u, v), a = plv.card(u), b = plv.card(v), wa = plv.words(u), wb = plv.words(v), physics = p.turns.filter((f) => PHYSICS.has(f.p)), other = p.turns.filter((f) => !PHYSICS.has(f.p)), allowed = new Set<Dot>(), turns = new Set(p.turns.map((f) => f.k)), gained = sorted(p.gained.filter((f) => !turns.has(f.k)));
-    const asks = p.asks.map((x) => { const box = h('input', { type: 'checkbox', onchange: () => { if (box.checked) allowed.add(x.dot); else allowed.delete(x.dot); tally(); } }); return { x, box }; }), told = h('p', { class: 'meta', role: 'status' }), tally = (): void => { told.textContent = allowed.size === 0 ? 'All of it is left out unless you allow it.' : `${allowed.size} of ${asks.length} allowed.`; }; tally();
-    const all = asks.length > 3 ? h('button', { type: 'button', class: 'word', onclick: () => { const on1 = allowed.size < asks.length; for (const { x, box } of asks) { box.checked = on1; if (on1) allowed.add(x.dot); else allowed.delete(x.dot); } all!.textContent = on1 ? 'Leave all of it out' : 'Allow all of it'; tally(); } }, 'Allow all of it') : null;
-    lay(`If ${b.name} came into ${a.name}`, [u, v], [
-      physics.length > 0 ? h('div', {}, ...physics.map((f) => h('p', { class: 'lede' }, turned(f, wb.claim(f))))) : h('p', { class: 'lede' }, p.strangers ? 'Two histories with nothing in common would become one.' : `The days, the tides and the light of ${a.name} stay as they are.`),
-      h('p', { class: 'note' }, a.mine ? `Both histories become one in ${a.name}. ${b.name} stays as it is.` : `You do not keep ${a.name}, so this happens in a branch of your own. Both of these stay as they are.`),
-      asks.length > 0 ? h('div', { class: 'part' }, h('h3', {}, `What ${b.name} asks to change about how things are read`), told, h('div', { class: 'pick' }, ...asks.slice(0, 40).map(({ x, box }) => h('label', {}, box, h('span', {}, `Allow: ${x.says.replace(/^Asks (for|that) /, (_, w: string) => (w === 'for' ? '' : 'that '))}`)))), all) : null,
-      p.opened.length > 0 ? part(`${many(p.opened.length, 'paradox', 'paradoxes')} would open`, true, h('p', { class: 'note' }, 'Both accounts are kept, side by side, until somebody settles them.'), some(p.opened.map((x) => x.says), 'opens', 4)) : null,
-      p.healed.length > 0 ? part(`${p.healed.length} would heal`, true, some(p.healed.map((x) => x.says), 'heals', 4)) : null,
-      other.length + gained.length > 0 ? part(`${many(p.gained.length, 'claim')} would be gained`, p.opened.length === 0, some([...other, ...gained].map((f) => `${wb.claim(f)}.`), 'gain')) : null,
-      p.lost.length > 0 ? part(`${many(p.lost.length, 'claim')} would no longer stand`, false, some(sorted(p.lost.map((x) => x.fact)).map((f) => `${wa.claim(f)}.`), 'loss')) : null,
-      p.newKeys.length > 0 ? h('p', { class: 'meta' }, `${many(p.newKeys.length, 'new voice')} would be heard: ${listed(p.newKeys.slice(0, 8).map((k) => plv.who(k).name))}${p.newKeys.length > 8 ? ' and others' : ''}.`) : null,
-    ], [
-      ui.button('Bring them together', () => {
-        const r = plv.converge(u, v, allowed.size ? { ratify: [...allowed] } : {}); app.land(r, `${b.name} is part of ${nameOf(r.u) || a.name} now.`); refresh(); if (shown) choose(r.u);
-      }, { kind: 'main' }),
+    const x = bringing(app, u, v);
+    lay(x.title, [u, v], x.body, [
+      ui.button('Bring them together', () => { const r = x.yes(); app.land(r, x.after); refresh(); if (shown) choose(r.u); }, { kind: 'main' }),
       ui.button('Leave them apart', () => openPair(u, v), { kind: 'quiet' }),
     ]);
   }
@@ -629,14 +655,16 @@ export function makeLoom(app: App): Pane {
   function openCopy(u: UniverseId): void {
     const c = plv.card(u), m = plv.manifest([u]), standing = (): UniverseId => plv.clean(u, `${c.name}, as it stands`);
     const give = async (w: UniverseId): Promise<void> => {
-      const text = plv.copyText([w]); if (await host.copy(text)) { ui.tell(`Copied: ${Math.max(1, Math.round(text.length / 1024)).toLocaleString('en')} KB of text. Whoever pastes it into Take one in has the whole of it.`, { tone: 'good' }); return; }
+      const text = plv.copyText([w]); if (await host.copy(text)) { ui.tell(`Copied: ${Math.max(1, Math.round(text.length / 1024)).toLocaleString('en')} KB of text. Whoever pastes it into Take one in has ${m.scans.files === 0 ? 'the whole of it' : `all that is said in it, and can ask you for the ${m.scans.files === 1 ? 'scan' : 'scans'}`}.`, { tone: 'good' }); return; }
       lay(`${nameOf(w)}, as text`, [w], [h('p', { class: 'note' }, 'This page could not reach the clipboard. Select it all and copy it by hand.'), h('textarea', { class: 'raw', readonly: true, rows: '10', 'aria-label': 'The universe as text', value: text, onfocus: (e: Event) => (e.target as HTMLTextAreaElement).select() })]);
     };
     lay(`Copy ${c.name}`, [u], [
       h('p', { class: 'lede' }, `It carries its whole past: ${many(m.commits, 'commit')} by ${many(m.keys, 'voice')}.`),
       m.universes.length > 1 ? h('p', { class: 'note' }, `With it go the universes it came from: ${listed(m.universes.filter((n) => n !== c.name))}.`) : null,
-      m.alarms.length > 0 ? h('div', { class: 'part' }, h('h3', { class: 'no' }, 'Look at these before you hand it to anyone'), some(m.alarms, 'opens', 8)) : null,
-      m.takenBack.length > 0 ? h('div', { class: 'part' }, h('h3', {}, 'Taken back since, and still in the history'), h('p', { class: 'note' }, 'Whoever has the copy can read these.'), some(m.takenBack, 'struck', 5)) : h('p', { class: 'note' }, 'Nothing in it has been taken back.'),
+      m.scans.says !== '' ? h('div', { class: 'part' }, h('h3', {}, m.scans.files === 1 ? 'A scan that stays behind' : 'Scans that stay behind'), h('p', { class: 'note' }, m.scans.says),
+        plv.shared().includes(u) ? null : h('p', { class: 'note' }, `Your page hands over ${m.scans.files === 1 ? 'the file' : 'the files'} only while ${c.name} is being given out, and it is not.`), plv.shared().includes(u) ? null : h('div', { class: 'row' }, ui.button('Give it out', async () => { await app.give(u, 'whoever is here'); if (plv.shared().includes(u)) openCopy(u); }))) : null,
+      m.alarms.length > 0 ? h('div', { class: 'part' }, h('h3', { class: 'no' }, 'Look at these before you hand it to anyone'), some(ui, m.alarms, 'opens', 8)) : null,
+      m.takenBack.length > 0 ? h('div', { class: 'part' }, h('h3', {}, 'Taken back since, and still in the history'), h('p', { class: 'note' }, 'Whoever has the copy can read these.'), some(ui, m.takenBack, 'struck', 5)) : h('p', { class: 'note' }, 'Nothing in it has been taken back.'),
     ], [ui.button('Copy all of it', () => give(u), { kind: 'main' }), m.takenBack.length > 0 ? ui.button('Copy only what stands', async () => { const w = standing(); refresh(); await give(w); }, { title: 'Begins a new universe, under your key, that says what still stands and nothing else, and copies that.' }) : null]);
   }
   async function takeIn(text?: string): Promise<void> {
@@ -652,24 +680,58 @@ export function makeLoom(app: App): Pane {
     ui.tell(`${fresh.length > 0 ? `${listed(fresh.slice(0, 3).map((c) => c.name))}${fresh.length > 3 ? ' and others' : ''}. ` : ''}${came}${trouble ? ` ${trouble}.` : ''}`, { tone: trouble ? 'refused' : 'good' });
     const last = fresh[fresh.length - 1]; if (last) { chosen = [last.u]; whole = false; aim(true); setTimeout(() => { if (shown && chosen?.[0] === last.u) choose(last.u); }, ui.reducedMotion ? 0 : 3600); }
   }
+  /** Where an asking stands, in words. The universe may still be on its way here. */
+  const whereIs = (u: UniverseId, place: string): string => { const c = plv.cards().find((x) => x.u === u), p = c?.places.find((x) => x.id === place); return c ? `${p ? `${p.name}, in ` : ''}${c.name}` : 'a universe that is on its way to you'; };
+  const cap1 = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1);
+  /** Asks the others on a channel to step in where you stand. They can only begin from what they are given, so it is given with it. */
+  async function askOut(r: Road): Promise<void> {
+    if (!await app.callMe()) return;
+    for (const c of app.company) c.together.withdraw();
+    if (app.session?.changed) app.keep();
+    const s = app.session; if (!s) throw new Refusal('nowhere', 'You are not in a place yet.', 'Walk into one first.');
+    const given = plv.shared().includes(s.u), alarms = given ? [] : plv.manifest([s.u]).alarms, others = new Set(r.peer.stats().here.flatMap((x) => (x.by && x.by !== plv.me.pub ? [x.by] : []))).size, most = Math.min(3, others);
+    const got = await ui.ask('Walk together', most > 1 ? [{ id: 'want', label: 'You set out when', need: true, value: '1', options: ['one of them has said yes', 'two of them have', 'three of them have'].slice(0, most).map((label, i) => ({ value: String(i + 1), label })) }] : [], 'Ask them',
+      `They are asked to step in beside you in ${whereIs(s.u, s.place.id)}. It is one world for all of you from then on, and each keeps what they themselves have done.${given ? '' : ` They are given ${plv.card(s.u).name} for it, with all of its past.`}${alarms.length > 0 ? ` Look at this first: something in it looks like a secret. ${alarms.slice(0, 5).join(' ')}` : ''}`);
+    if (!got) return; const now1 = app.session; if (!now1 || now1.u !== s.u || now1.place.id !== s.place.id) throw new Refusal('moved-on', 'You are somewhere else by now.', 'Ask again from here.');
+    if (!given) plv.share(s.u, true);
+    r.together.ask(now1, Number(got['want'] ?? '1')); r.peer.hello(); companySaid = ''; tellCompany();
+  }
+  const told1 = (): void => { companySaid = ''; tellCompany(); };
+  /** Those who walk, or would: on one channel. */
+  const walkLines = (r: Road): Child[] => {
+    const w = app.along, here = r.peer.stats().here.some((x) => x.by !== undefined && x.by !== plv.me.pub), names = (xs: readonly { readonly name: string }[]): string => listed(xs.map((x) => x.name));
+    if (w) return r.together.walk !== w ? [] : [h('div', { class: 'acts' }, h('p', { class: 'says' }, `You are walking with ${names(w.walkers.filter((x) => !x.you && x.here))} in ${whereIs(w.u, w.place.id)}. Time goes on there while you read.`), ui.button('Go back to them', () => app.go('walk'), { kind: 'main' }))];
+    const asks = r.together.asks(), mine = asks.find((a) => a.yours);
+    return [
+      ...asks.filter((a) => !a.yours).map((a) => h('div', { class: 'acts' }, h('p', { class: 'says' }, `${cap1(a.name)} asks who will walk with them in ${whereIs(a.u, a.place)}.`),
+        a.joined ? h('p', { class: 'note' }, a.need === null ? 'You have said you will come. It begins in a moment.' : `You have said you will come. ${a.need} It is on its way.`) : null,
+        a.joined ? ui.button('Stay here after all', () => { r.together.withdraw(); told1(); }, { kind: 'quiet' }) : ui.button('Go with them', async () => { await app.come(r, a.id); told1(); }, { kind: 'main' }))),
+      mine ? h('div', { class: 'acts' }, h('p', { class: 'says' }, `You have asked who will walk with you in ${whereIs(mine.u, mine.place)}.`), h('p', { class: 'note' }, mine.coming.length === 0 ? 'Nobody has said yes yet. You go there by yourself as soon as somebody has.' : `${cap1(names(mine.coming))} will come. ${mine.want - mine.coming.length} more, and you set out.`),
+        mine.coming.length > 0 ? ui.button('Set out now', () => { r.together.begin(); }, { kind: 'main' }) : null, ui.button('Ask no longer', () => { r.together.withdraw(); told1(); }, { kind: 'quiet' }))
+        : here && !asks.some((a) => a.joined) && app.session ? h('div', { class: 'acts' }, ui.button('Walk together', () => askOut(r), { kind: asks.length > 0 ? 'quiet' : 'main' }), h('p', { class: 'need' }, `Ask them to step in beside you in ${whereIs(app.session.u, app.session.place.id)}.`)) : null,
+    ];
+  };
   const companyLines = (): Child[] => {
-    const here = app.company.map(({ name: n, peer }) => ({ n, s: peer.stats() })), given = plv.shared();
+    const here = app.company.map((r) => ({ r, n: r.name, s: r.peer.stats() })), given = plv.shared(), parts = app.along ? [] : app.parts(), owing = app.along ? null : app.owing(), files = new Map(plv.scans(given).map((x) => [x.hash, x.bytes])), scans = { files: files.size, bytes: [...files.values()].reduce((a, b) => a + b, 0) }, spoilt = app.scans.refused().length;
     return [
       here.length === 0 ? h('p', { class: 'says' }, 'This page has no way to hear anyone at the moment. Copy a universe and hand it over instead.') : null,
-      ...here.map(({ n, s }) => h('div', { class: 'part' }, h('h3', {}, n), s.here.length === 0 ? h('p', { class: 'note' }, 'Nobody has answered yet.')
+      owing ? h('div', { class: 'part' }, h('p', { class: 'says' }, `Your part of the walk with ${listed(owing)} is in ${nameOf(app.u)}, and they cannot have it yet.`), h('div', { class: 'acts' }, ui.button(`Give it to ${listed(owing)}`, async () => { await app.give(app.u, listed(owing)); told1(); }, { kind: 'main' }))) : null,
+      ...parts.map((p) => h('div', { class: 'part' }, h('p', { class: 'says' }, `${cap1(p.name)}’s part of a walk you were in is here, in ${nameOf(p.u)}. ${cap1(nameOf(app.u))} does not hold it yet.`), h('div', { class: 'acts' }, ui.button('See the two together', () => openPreview(app.u, p.u))))),
+      ...here.map(({ r, n, s }) => h('div', { class: 'part' }, h('h3', {}, n), s.here.length === 0 ? h('p', { class: 'note' }, 'Nobody has answered yet.')
         : h('ul', { class: 'list' }, ...s.here.map((x) => h('li', {}, h('div', { class: 'spread' }, h('p', { class: 'says' }, x.by === plv.me.pub ? 'You, somewhere else' : x.name || 'someone', ' ', h('span', { class: 'mark' }, x.by ? plv.who(x.by).mark : '')), h('span', { class: `meta ${x.inStep ? 'ok' : 'wait'}` }, x.inStep ? 'in step' : s.waiting > 0 ? `waiting for ${s.waiting}` : 'catching up')), h('p', { class: 'meta' }, x.universes.length ? `Gives out ${listed(x.universes.slice(0, 5).map((y) => y.name))}${x.universes.length > 5 ? ' and others' : ''}.` : 'Gives nothing out.')))),
-        s.refused.length > 0 ? h('p', { class: 'need no' }, `${s.refused.length} things that came were refused: ${s.refused[0]!.why}`) : null)),
-      h('div', { class: 'part' }, h('h3', {}, 'What you give out'), h('p', { class: 'note' }, given.length === 0 ? 'Nothing yet. Nobody is given anything until you say so.' : 'Whoever is here is given these, with all of their past, and whatever is said in them next.'),
+        s.refused.length > 0 ? h('p', { class: 'need no' }, `${s.refused.length} things that came were refused: ${s.refused[0]!.why}`) : null, ...walkLines(r),
+        host.channels.some((c) => c.channel === r.channel) ? null : h('div', { class: 'row' }, ui.button('Leave this channel', async () => { if (app.along && r.together.walk === app.along && !await app.goAlone('You are about to leave the channel you walk over.')) return; app.quit(r); told1(); }, { kind: 'quiet' })))),
+      h('div', { class: 'part' }, h('h3', {}, 'What you give out'), h('p', { class: 'note' }, given.length === 0 ? 'Nothing yet. Nobody is given anything until you say so.' : 'Whoever is here is given these, with all of their past, and whatever is said in them next.'), scans.files > 0 ? h('p', { class: 'note' }, `${scans.files === 1 ? 'The file of one scan goes' : `The files of ${scans.files} scans go`} with them, ${weight(scans.bytes)}, to whoever asks while you are here.`) : null, spoilt > 0 ? h('p', { class: 'note' }, `${spoilt === 1 ? 'A file that was sent for a scan was' : `${spoilt} files that were sent for scans were`} not what had been asked for, and ${spoilt === 1 ? 'was' : 'were'} thrown away.`) : null,
         h('div', { class: 'pick' }, ...strands.filter((x) => x.tips.length > 0 && (given.includes(x.u) || plv.card(x.u).mine)).map((x) => { const box = h('input', { type: 'checkbox', checked: given.includes(x.u), onchange: () => { try { plv.share(x.u, box.checked); } catch (e) { refused(e); } } }); return h('label', {}, box, h('span', {}, x.name)); }))),
     ];
   };
   let companySaid = '';
   /** Who is here changes by itself. It is written again only when it has. */
-  const tellCompany = (): void => { const said = JSON.stringify([app.company.map((c) => [c.name, c.peer.stats().here, c.peer.stats().waiting]), plv.shared(), strands.length]); if (!companyBody || said === companySaid) return; companySaid = said; const at = document.activeElement; if (at instanceof HTMLInputElement && companyBody.contains(at) && companyBody.childElementCount > 0) at.blur(); companyBody.replaceChildren(...companyLines().filter((x): x is Node => x instanceof Node)); };
+  const tellCompany = (): void => { const said = JSON.stringify([app.company.map((c) => [c.name, c.peer.stats().here, c.peer.stats().waiting, c.together.asks(), c.together.walk === app.along]), app.along?.walkers.map((x) => x.here), app.u, app.parts(), app.owing(), plv.shared(), strands.length]); if (!companyBody || said === companySaid) return; companySaid = said; const at = document.activeElement; if (at instanceof HTMLInputElement && companyBody.contains(at) && companyBody.childElementCount > 0) at.blur(); companyBody.replaceChildren(...companyLines().filter((x): x is Node => x instanceof Node)); };
   function openCompany(): void {
-    companyBody = h('div', {}); companySaid = '';
+    companyBody = h('div', { class: 'those' }); companySaid = '';
     lay('Company', [], [h('p', { class: 'note' }, 'Anyone on the same channel is given what you give out, and you are given what they do. Nobody in the middle keeps any of it, and there is nobody to ask. Everything that comes is checked, and stands beside what is yours.'), companyBody],
-      host.relay ? [ui.button('Join a relay', async () => { const got = await ui.ask('Join a relay', [{ id: 'at', label: 'Its address', need: true, hint: 'It begins with wss://. A relay repeats to everyone else what each one sends, and knows nothing more.' }], 'Join'); if (!got) return; const r = await host.relay!(got['at']!); app.join(r.name, r.channel); companySaid = ''; tellCompany(); ui.tell(`Joined ${r.name}.`, { tone: 'good' }); })] : []);
+      host.relay ? [ui.button('Join a relay', async () => { const got = await ui.ask('Join a relay', [{ id: 'at', label: 'Its address', need: true, hint: 'It begins with wss://, or with ws:// when it runs on this machine. A relay repeats to everyone else what each one sends, and knows nothing more.' }], 'Join'); if (!got) return; const r = await host.relay!(got['at']!); app.join(r.name, r.channel); companySaid = ''; tellCompany(); ui.tell(`Joined ${r.name}.`, { tone: 'good' }); })] : []);
     for (const c of app.company) c.peer.hello(); tellCompany();
   }
   function openList(): void {
@@ -683,7 +745,7 @@ export function makeLoom(app: App): Pane {
   const refresh = (): void => { if (!shown) return; measure(); };
   let said = '';
   return {
-    el, refresh, frame,
+    el, refresh, frame, preview(into, from) { refresh(); openPreview(into, from); },
     show() {
       if (shown) return; shown = true; said = canvas.getAttribute('aria-label') ?? ''; canvas.setAttribute('aria-label', 'Every universe as an island on a thread. Arrow keys turn it, plus and minus come nearer; the List has them all in words.');
       for (const [k, f] of on) canvas.addEventListener(k, f as EventListener, { passive: false }); fingers.clear(); chosen = null; whole = false; diving = null; touched = now(); wide = size().w / Math.max(1, size().h) > 0.95; companyBody = null;

@@ -80,11 +80,14 @@ h2:focus-visible,.sheet-body:focus-visible{outline:none}
 #news.on{opacity:1;visibility:visible;transform:none;transition:opacity .22s,transform .28s;pointer-events:auto}
 #news p{font-size:.9375rem;line-height:1.42;text-wrap:pretty}
 #news[data-tone=good] p{color:#a9dccf}#news[data-tone=refused] p{color:#f2b39c}
-#news .word{min-height:36px;color:var(--ink)}
+#news .word{margin:-4px 0;color:var(--ink)}
 
 /* The world's own sentence. */
 #premise{position:absolute;z-index:1;left:var(--l);right:max(var(--r),var(--side));bottom:calc(var(--low) + 9vh);max-width:32rem;opacity:0;visibility:hidden;transition:opacity 1.1s,visibility 0s 1.1s;text-shadow:0 0 28px #0c1218,0 1px 12px #0c1218cc;pointer-events:none;isolation:isolate}
 #premise.on{opacity:1;visibility:visible;transition:opacity 1.6s}
+/* While a world says what it is, nothing else is said, and one thing can be done. */
+#now,#corner,#offer .more{transition:opacity .6s,visibility 0s}
+#premise.on~#now,#premise.on~#low #offer .more,#premise.on~#low #bar:empty+#corner{opacity:0;visibility:hidden}
 #premise::before{content:"";position:absolute;inset:-70px -90px -60px -60px;z-index:-1;background:radial-gradient(closest-side,#0c12188c,#0c121800)}
 #premise h1{font:400 .9375rem/1.4 var(--sans);color:var(--ink);margin-bottom:.5rem}
 #premise p{font:400 clamp(1.625rem,1.1rem + 2.1vw,2.5rem)/1.16 var(--serif);text-wrap:balance;letter-spacing:-.008em}
@@ -101,7 +104,7 @@ h2:focus-visible,.sheet-body:focus-visible{outline:none}
 .big.unready::before{background:#8d9498}.big.unready .big-note{color:#10171d}
 .big[aria-busy=true]::before,.btn[aria-busy=true]{opacity:.55}
 .big kbd{display:none;font:500 .75rem/1 var(--mono);border:1px solid #10171d80;border-radius:2px;padding:5px 7px}
-.word.more{color:#e8e2d2;text-shadow:0 0 10px #0c1218}
+.word.more{position:relative;min-width:0;color:#e8e2d2;text-shadow:0 0 10px #0c1218}.word.more::after{content:"";position:absolute;inset:0 -10px}
 #bar-row{display:flex;align-items:center;justify-content:space-between;align-self:stretch;gap:8px;min-height:44px;margin:0 -8px}
 #bar,#corner{display:flex;align-items:center}
 #corner{margin-left:auto}
@@ -130,7 +133,7 @@ h2:focus-visible,.sheet-body:focus-visible{outline:none}
 .btn:hover::before{opacity:.22}
 .btn.main{color:var(--ground);font-weight:600}.btn.main::before{opacity:1}.btn.main:hover::before{opacity:.88}
 .btn.danger{color:var(--refused)}.btn.danger::before{background:var(--refused);opacity:.16}.btn.danger:hover::before{opacity:.28}
-.btn.quiet,.word{min-height:44px;padding:0;color:var(--ink);font-size:.9375rem;line-height:1.3}
+.btn.quiet,.word{min-width:44px;min-height:44px;padding:0;color:var(--ink);font-size:.9375rem;line-height:1.3}
 .btn.quiet::before{display:none}
 .btn.quiet span:last-child,.word{text-decoration:underline;text-decoration-color:var(--line);text-decoration-thickness:1px;text-underline-offset:.28em}
 .btn.quiet:hover span:last-child,.word:hover{text-decoration-color:currentColor}
@@ -138,7 +141,7 @@ h2:focus-visible,.sheet-body:focus-visible{outline:none}
 .btn+.need,.need{color:var(--soft);font-size:.875rem;line-height:1.4}
 
 /* ── sheets ── */
-.sheet{position:absolute;left:0;right:0;bottom:0;display:flex;flex-direction:column;max-height:min(100% - var(--now) - 24px,82%);color:var(--ink);transform:translateY(var(--drag,0));transition:transform .2s,opacity .2s;isolation:isolate}
+.sheet{position:absolute;left:0;right:0;bottom:0;display:flex;flex-direction:column;max-height:min(100% - var(--now) - 24px,82%);color:var(--ink);transform:translateY(var(--drag,0));transition:transform .2s,opacity .2s,max-height .2s;isolation:isolate}
 .sheet::before{content:"";position:absolute;inset:-7px 0 0;z-index:-1;background:var(--ground);-webkit-mask:var(--torn) 0 0/320px 8px repeat-x,linear-gradient(#000,#000) 0 7.5px/100% 100% no-repeat;mask:var(--torn) 0 0/320px 8px repeat-x,linear-gradient(#000,#000) 0 7.5px/100% 100% no-repeat;filter:drop-shadow(0 -1px 0 #0003)}
 .sheet.drawn{transition:none}
 .sheet.coming{animation:rise .28s cubic-bezier(.2,.8,.3,1)}
@@ -146,14 +149,16 @@ h2:focus-visible,.sheet-body:focus-visible{outline:none}
 @keyframes rise{from{transform:translateY(102%)}}
 .sheet-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:14px var(--r) 4px var(--l);touch-action:none}
 .sheet-head h2{font:400 1.5rem/1.2 var(--serif);padding-top:7px;text-wrap:balance;overflow-wrap:anywhere}
-.close{flex:none}
+.close{flex:none;text-align:right}
 .sheet-body{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:4px var(--r) 22px var(--l);-webkit-overflow-scrolling:touch}
 .sheet-foot{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:10px var(--r) max(12px,env(safe-area-inset-bottom)) var(--l);border-top:1px solid var(--line)}
 .sheet:not(:has(.sheet-foot)) .sheet-body{padding-bottom:max(24px,env(safe-area-inset-bottom))}
 /* While a sheet is up on a phone it stands where the bar and the big button were, and news goes to the top of whatever is left. */
 @media (max-width:699px) and (min-height:501px){
   #frame.has-sheet #low{visibility:hidden}
-  #frame.has-sheet:not([data-surface=walk]) #news{bottom:auto;top:var(--t)}
+  #frame.has-sheet #news,#frame.has-sheet:not([data-surface=walk]) #news{bottom:auto;top:var(--t)}
+  #frame.has-sheet:has(#news.on) #now{opacity:0}
+  #frame.has-sheet:has(#news.on) .sheet{max-height:min(100% - var(--news) - var(--t) - 6px,82%)}
   #frame.has-sheet[data-surface=codex] #sheets,#frame.has-sheet[data-surface=council] #sheets{background:#0c121873}
 }
 @media (min-width:700px),(max-height:500px){
@@ -233,7 +238,9 @@ details[open]>summary::after{content:"Hide"}
 .loss{color:var(--soft)}.struck{text-decoration:line-through;color:var(--soft)}
 .ok{color:var(--resolves)}.no{color:var(--refused)}.wait{color:var(--pending)}.slate{color:var(--denotes)}
 .rel-extends{color:var(--extends)}.rel-forks{color:var(--forks)}.rel-merges{color:var(--merges)}.rel-redefines{color:var(--redefines)}.rel-references{color:var(--references)}.rel-translates{color:var(--translates)}.rel-reuses{color:var(--reuses)}
-.focus{display:inline-flex;align-items:center;gap:14px;max-width:100%}
+.focus{position:relative;display:inline-flex;align-items:center;min-height:32px;text-align:left;gap:14px;max-width:100%}
+/* A finger needs more than a line of type is high. */
+.focus::after{content:"";position:absolute;inset:-6px 0}
 .gauge{position:relative;flex:0 0 104px;height:20px;background:linear-gradient(90deg,transparent,var(--soft)) center/100% 1px no-repeat}
 .gauge i{position:absolute;top:3px;width:15px;height:14px;margin-left:-7px;border-radius:48% 52% 55% 45%/60% 48% 52% 40%;background:var(--ink);opacity:var(--weight);filter:blur(var(--blur))}
 .tag{position:absolute;left:0;top:0;padding:4px 10px;font:400 1rem/1.25 var(--serif);color:#e8e2d2;text-shadow:0 0 4px #0c1218,0 0 12px #0c1218,0 0 20px #0c1218;white-space:nowrap;text-align:center}
@@ -288,7 +295,7 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
 }
 @media (hover:hover) and (pointer:fine){.big kbd{display:block}}
 @media (max-width:359px){#bar button,#corner button{padding:0 6px;font-size:.875rem}#bar-row{gap:0}}
-@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important;transition-delay:0s!important}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition:none!important}}
 @media (forced-colors:active){.btn,.big{border:1px solid}}
 </style>
 </head>
@@ -298,8 +305,8 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
   <div id="panes" class="reads"></div>
   <div id="over">
     <div id="stick"></div>
-    <div id="now" role="region" aria-label="What to do next" hidden></div>
     <div id="premise"></div>
+    <div id="now" role="region" aria-label="What to do next" hidden></div>
     <div id="low" class="reads">
       <div id="offer" role="region" aria-label="What you can do here" hidden></div>
       <div id="bar-row"><nav id="bar" aria-label="Ways to see this world"></nav><div id="corner"></div></div>

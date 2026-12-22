@@ -21,6 +21,8 @@ export const STROLL = 70;
 export const LIMITS = {
   commitBytes: 262144, ops: 2000, parents: 16, over: 512, text: 8000, depth: 8, id: 120, keepers: 16,
   playTicks: 72000, logEntries: 20000, bindSteps: 20000, parked: 2000, rivals: 12, span: 400, bodies: 600,
+  /** The most a scan's file may weigh, and hold. A claim of more is no scan, and a file of more is not opened. */
+  scanBytes: 3_000_000, scanSplats: 60_000,
 } as const;
 /** An entity id, and a predicate. */
 export const ID_SHAPE = /^[a-z0-9@][a-z0-9:_~.-]{0,119}$/;
@@ -108,6 +110,8 @@ export const CHAPTERS: readonly Chapter[] = [
     ['roof', 'keeps off rain', 'site', 'yes', 0, 'Is what stands under it dry?'],
     ['leads-to', 'opens on', 'site', 'json', 0, 'Which universe is through it, and where in it? {universe, keeper, place}: a charter name and its keeper'],
     ['carried', 'light enough to carry', 'thing', 'yes', 0, 'Can one person lift it?'],
+    ['scan', 'scan', 'site thing person creature', 'json', 0, 'Which file of splats is it drawn from? {hash, splats, bytes}: the sha256 of the file, how many splats are in it, and how long it is. The file is not in here, and is handed over by itself.'],
+    ['credit', 'credited to', 'site thing person creature text', 'text', 1, 'Whose work or whose likeness is it, and on what terms may it be passed on?'],
   ]),
   chapter('life', 'Life', 'What grows and moves, and what eats what.', 'species creature', [
     ['species', 'species', 'creature', 'ref', 0, 'What is it one of?'],
@@ -329,6 +333,15 @@ export function asOf(v: Val | undefined): string | undefined {
 }
 /** What a visitor may be recorded as having done in a run. Tested by thread steps as [?me, did, x]; never written into history. */
 export const DID = ['look', 'talk', 'vouch', 'hold', 'cross', 'settle', 'converge', 'keep'] as const;
+
+/** A file of splats that a thing is drawn from: sha256 of its bytes, how many splats are in it, and how many bytes it is, as whoever claimed it says. */
+export interface Scan { readonly hash: string; readonly splats: number; readonly bytes: number }
+/** What a `scan` claim names, or null when it is no scan: a hash that is none, or a file of nothing, or of more than one may hold. */
+export function scanOf(v: Val | undefined): Scan | null {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return null;
+  const { hash, splats, bytes } = v as Readonly<Record<string, unknown>>, whole = (n: unknown, most: number): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0 && n <= most;
+  return typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash) && whole(splats, LIMITS.scanSplats) && whole(bytes, LIMITS.scanBytes) ? { hash, splats, bytes } : null;
+}
 
 export const isRef = (v: Val | undefined): v is { readonly ref: string } =>
   typeof v === 'object' && v !== null && !Array.isArray(v) && typeof (v as { ref?: unknown }).ref === 'string';

@@ -1,6 +1,6 @@
 /** Lore into a place: the compiler. Same world, same place, same bytes. */
 import type { Being, Dials, Exit, Fact, Id, Look, Modal, Paradox, Place, RGB, Site, V3, Val, View, World } from './types.js';
-import { BODY_KINDS, FORM, LIMITS, STROLL, STUFF, TICKS, UNFORMED, WORLD, isRef } from './vocab.js';
+import { BODY_KINDS, FORM, LIMITS, STROLL, STUFF, TICKS, UNFORMED, WORLD, isRef, scanOf } from './vocab.js';
 import { bearing, die, dist, mix, tag } from './fixed.js';
 import { Refusal, by, canonical, sha256 } from './bytes.js';
 import { CELL, DRY, JOINT, afloat, amount, cellAt, crowds, dial, fields, floats, heightAt, isHere, landAt, landOf, lay, meets, middle, nearest, open, outline, pathsOf, pointOf, reach, spanOf, toWorld, weightOf } from './ground.js';
@@ -24,9 +24,9 @@ interface Lore {
   readonly beside: ReadonlyMap<Id, readonly Id[]>;
 }
 /** Predicates a body is drawn from: the answer to why it looks as it does. */
-const DRAWN: readonly string[] = ['kind', 'name', 'form', 'stuff', 'at', 'turn', 'size', 'look', 'state', 'within', 'bears', 'wears', 'species', 'lives', 'built', 'born', 'roof'];
+const DRAWN: readonly string[] = ['kind', 'name', 'form', 'stuff', 'at', 'turn', 'size', 'look', 'state', 'within', 'bears', 'wears', 'species', 'lives', 'built', 'born', 'roof', 'scan'];
 /** Claims that give a body its shape. Two answers to one of these are two bodies in one place. */
-const SHAPE: readonly string[] = ['at', 'form', 'size', 'state', 'stuff', 'turn'];
+const SHAPE: readonly string[] = ['at', 'form', 'scan', 'size', 'state', 'stuff', 'turn'];
 
 const read = new WeakMap<World, Lore>();
 const bySubject = (facts: readonly Fact[]): Map<Id, Fact[]> => {
@@ -209,18 +209,21 @@ class Drawing {
     for (const p of DRAWN) take(id, p, home.m);
     // One of a kind takes after its kind.
     const kin = refOf(got['species']);
-    if (kin !== null) for (const p of ['form', 'look', 'name']) if (got[p] === undefined) take(kin, p, 'Asserted');
+    if (kin !== null) for (const p of ['form', 'look', 'name', 'scan']) if (got[p] === undefined) take(kin, p, 'Asserted');
     const word = got['form'];
     const form = typeof word === 'string' && FORM.has(word) ? word
       : living === 'person' ? 'person' : living === 'creature' && word === undefined ? 'beast' : UNFORMED.name;
     const like = FORM.get(form) ?? UNFORMED, at = pointOf(got['at']);
     const said = instead?.p === 'form' || word === undefined || world.get(id, 'form') !== undefined || world.all(id, 'form').length > 0 || (kin !== null && world.get(kin, 'form') !== undefined);
     const params: Record<string, Val> = { ...fields(got['wears']), ...fields(got['look']) };
-    delete params['carried-by']; delete params['mark-of'];
+    delete params['carried-by']; delete params['mark-of']; delete params['scan'];
     if (typeof got['state'] === 'string') params['state'] = got['state'];
     if (typeof got['bears'] === 'string') params['bears'] = got['bears'];
     if (got['roof'] === true) params['roof'] = true;
     if (home.hands !== null) params['carried-by'] = home.hands;
+    // Which file it is drawn from, for whoever paints it. What it blocks is its form and its size.
+    const scan = scanOf(got['scan']);
+    if (scan) params['scan'] = scan as unknown as Val;
     return {
       id, form, stuff: typeof got['stuff'] === 'string' ? got['stuff'] : like.stuff,
       at: [at?.[0] ?? 0, 0, at?.[1] ?? 0], told: at !== null, via: home.via,

@@ -25,11 +25,16 @@ export interface ObjectState {
    * sides. For the stones of a rift, whose size will do, and for whoever is walking through one, while they do. 0, as at first: windows cut it like anything else.
    */
   readonly door?: number;
+  /**
+   * It is put in order as if it stood this many metres nearer the eye. Ground is painted in strokes metres long, and one that lies a step in front of somebody would
+   * otherwise be laid over their feet. For whoever is walked, about one; for others less, or they would show through what they stand behind.
+   */
+  readonly fore?: number;
 }
 /** With `obj`, `at` is in that object's own frame: the lamp goes where the object goes, and dims as it dissolves. */
 export interface Lamp { readonly at: Vec3; readonly radius: number; readonly colour: Vec3; readonly obj?: number }
 /** Colours are 0..1 and may go above it. wind: 0 still, 1 a gale. fogK: share of light lost per metre. */
-export interface Light { readonly sun: Vec3; readonly sunColour: Vec3; readonly sky: Vec3; readonly ground: Vec3; readonly fog: Vec3; readonly fogK: number; readonly skyHigh: Vec3; readonly skyLow: Vec3; readonly wind: number; readonly lamps: readonly Lamp[] }
+export interface Light { readonly sun: Vec3; readonly sunColour: Vec3; readonly sky: Vec3; readonly ground: Vec3; readonly fog: Vec3; readonly fogK: number; readonly skyHigh: Vec3; readonly skyLow: Vec3; readonly wind: number; readonly lamps: readonly Lamp[]; /** How bright whatever shines of itself is: a flame, a window with somebody behind it. Absent: 1. */ readonly own?: number }
 /** An upright opening that one universe is seen through from another. It works from both faces. */
 export interface Through {
   /** Its middle, metres. */
@@ -70,6 +75,18 @@ export function underwater(l: Light, deep: number, water: Vec3): Light {
   const k = smooth(0, 0.3, deep), lit = (0.55 * bright(l.sky) + 0.5 * bright(l.sunColour)) * Math.exp(-0.1 * deep), body: Vec3 = [water[0] * 1.5 * lit, water[1] * 1.7 * lit, water[2] * 1.7 * lit], tinged = (c: Vec3): Vec3 => mix3(c, [c[0] * 0.35, c[1] * 0.85, c[2] * 0.95], k);
   return { ...l, sunColour: tinged(l.sunColour), sky: tinged(l.sky), ground: tinged(l.ground), fog: mix3(l.fog, body, k), fogK: l.fogK + (0.13 - l.fogK) * k, skyLow: mix3(l.skyLow, body, k), skyHigh: mix3(l.skyHigh, mix3(body, [lit, lit, lit], 0.3), k) };
 }
+/**
+ * The light as it is to eyes that have grown used to the dark. By day it is the light as it was. As the light goes, what is left of it counts for more, so that a
+ * phone held in the sun still shows the shape of the land; the air pales behind what stands in it; and lamps reach farther and lit windows burn, as they do by night.
+ */
+export function nightEyes(l: Light): Light {
+  const k = 1 - smooth(0.38, 0.72, bright(l.sky) + 0.45 * bright(l.sunColour)), air = 1 - smooth(0.13, 0.5, bright(l.skyLow)); if (k <= 0 && air <= 0) return l;
+  const up = (c: Vec3, n: number): Vec3 => [c[0] * n, c[1] * n, c[2] * n], plain = (c: Vec3): Vec3 => { const g = bright(c); return mix3(c, [g, g, g], 0.3 * k); };
+  return {
+    ...l, sunColour: up(plain(l.sunColour), 1 + k), sky: up(plain(l.sky), 1 + 0.65 * k), ground: up(l.ground, 1 + 0.5 * k), fog: up(l.fog, 1 + 1.1 * air), skyLow: up(l.skyLow, 1 + air), skyHigh: up(l.skyHigh, 1 + 0.55 * air), own: 1 + 0.7 * k,
+    lamps: l.lamps.map((o) => ({ ...o, radius: o.radius * (1 + 0.45 * k), colour: up(o.colour, 1 + 0.5 * k) })),
+  };
+}
 
 // ── shaders ─────────────────────────────────────────────────────────────────────────────
 
@@ -104,7 +121,7 @@ uniform sampler2D uObject;                   // eight texels an object: three ro
 uniform mat4 uView, uProj;
 uniform vec2 uSize;                          // drawn pixels
 uniform vec3 uSun[LIGHTS], uSunColour[LIGHTS], uSky[LIGHTS], uGround[LIGHTS], uFog[LIGHTS], uSkyHigh[LIGHTS], uSkyLow[LIGHTS];
-uniform float uFogK[LIGHTS], uWind[LIGHTS], uTime, uClip;
+uniform float uFogK[LIGHTS], uWind[LIGHTS], uOwn[LIGHTS], uTime, uClip;
 uniform vec4 uUniverse[16];                  // tint, and how much of it there is
 uniform vec4 uLamp[${LAMPS}], uLampColour[${LAMPS}]; // place and reach; colour, and whose light it is part of
 out vec4 vColour;
@@ -192,7 +209,7 @@ void main(){
   for(int k=0;k!=${LAMPS};k++){ int of=int(uLampColour[k].w); if(uLamp[k].w<=0.||(of!=l&&of!=l2)) continue; vec3 d=uLamp[k].xyz-p; float q=dot(d,d)/(uLamp[k].w*uLamp[k].w); if(q<1.) near+=uLampColour[k].rgb*(l==l2?1.:of==l?1.-both:both)*((1.-q)*(1.-q)/(1.+6.*q)*(.55+.45*dot(N,normalize(d)))); }
   L+=near*(.4+.6*ex.z);
   float own=clamp(ex.x+fx.z,0.,1.); if(light) own*=1.-ex.y*.45*(.5+.5*sin(uTime*(7.+5.*die.x)+arc.y)*sin(uTime*3.1+arc.z));
-  vec3 c=rgba.rgb*mix(L,vec3(1.35),own);
+  vec3 c=rgba.rgb*mix(L,vec3(1.35*uOwn[l]),own);
   if(wet){ vec3 e=eye/far, m=reflect(e,N); float f=.05+.75*pow(1.-clamp(-dot(e,N),0.,1.),3.5);
     c=mix(c,mix(uSkyLow[l],uSkyHigh[l],clamp(m.y*1.3,0.,1.)),f*.75); float g=max(0.,dot(m,sun)); c+=sunColour*(.9*pow(g,260.)+.10*pow(g,18.)); }
   c*=U.rgb;
@@ -438,6 +455,10 @@ export class SplatRenderer {
   private objectsDirty: [number, number] = [0, 0];
   private readonly universes = new Float32Array(64).fill(1);
   private readonly gone = new Uint8Array(16);
+  /** Universes whose window is out of view, or whose weight is nothing: neither put in order nor drawn. */
+  private readonly away = new Uint8Array(16);
+  /** Objects that are put in order nearer than they are, and by how much. */
+  private readonly fore = new Map<number, number>();
   private readonly windows = new Map<number, Through>();
   private readonly airs = new Map<number, Weather>();
   private spot: { readonly at: Vec3; readonly colour: Vec3; readonly strength: number; readonly tall: number } | null = null;
@@ -481,7 +502,7 @@ export class SplatRenderer {
   setCloud(c: Cloud): void {
     if (c !== this.cloud) {
       this.cloud = c; this.packedTo = 0; this.editsSeen = c.edits.length; this.epoch++; this.order = null; this.drawn = 0; this.sortedAt = [Infinity, 0, 0];
-      this.objects = new Float32Array(0); this.xf = new Float32Array(0); this.hide = new Uint8Array(0); this.roomFor(255);
+      this.objects = new Float32Array(0); this.xf = new Float32Array(0); this.hide = new Uint8Array(0); this.fore.clear(); this.roomFor(255);
       this.words = new Uint32Array(0); this.dirty = [0, 0]; if (this.gpu) { this.gpu.rows = 0; this.gpu.objectRows = 0; }
     }
     const need = Math.ceil(c.n / (TEXELS / 2)) * TEXELS * 4;
@@ -510,6 +531,7 @@ export class SplatRenderer {
     if (s.highlight !== undefined) d[o + 15] = s.highlight;
     if (s.focus !== undefined) d[o + 16] = s.focus;
     if (s.door !== undefined) d[o + 17] = s.door;
+    if (s.fore !== undefined && s.fore !== (this.fore.get(obj) ?? 0)) { if (s.fore > 0) this.fore.set(obj, s.fore); else this.fore.delete(obj); this.stale = true; }
     const hidden = d[o + 12]! >= 1 || d[o + 13]! <= 0.004 ? 1 : 0;
     if (hidden !== this.hide[obj]) { this.hide[obj] = hidden; this.stale = true; }
     this.objectsDirty = this.objectsDirty[1] > this.objectsDirty[0] ? [Math.min(this.objectsDirty[0], obj), Math.max(this.objectsDirty[1], obj + 1)] : [obj, obj + 1];
@@ -543,8 +565,14 @@ export class SplatRenderer {
   setWeather(w: Weather | null, i = 0): void { if (w && AIRS[w.kind]) this.airs.set(i & 15, w); else this.airs.delete(i & 15); }
   /** A light standing on a spot, to say: there. One at a time; null puts it out. It is hidden by what stands in front of it. */
   setMark(at: Vec3 | null, o: { readonly colour?: Vec3; readonly strength?: number; readonly tall?: number } = {}): void { this.spot = at ? { at, colour: o.colour ?? [1, 0.84, 0.5], strength: o.strength ?? 1, tall: o.tall ?? 14 } : null; }
-  /** Sets the drawing size. Asks for more than two pixels to a CSS pixel, or more than about two and a half million in all, are cut down. */
-  resize(cssW: number, cssH: number, pixelRatio: number): void {
+  /**
+   * Sets the drawing size, from the next frame on: a canvas is wiped as its size is changed, so it is changed only when the picture is about to be drawn again.
+   * Asks for more than two pixels to a CSS pixel, or more than about two and a half million in all, are cut down.
+   */
+  resize(cssW: number, cssH: number, pixelRatio: number): void { this.wanted = [cssW, cssH, pixelRatio]; if (this.last === 0) this.fit(); }
+  private wanted: readonly [cssW: number, cssH: number, pixelRatio: number] | null = null;
+  private fit(): void {
+    if (!this.wanted) return; const [cssW, cssH, pixelRatio] = this.wanted; this.wanted = null;
     const w = Math.max(1, cssW), h = Math.max(1, cssH);
     this.css = [w, h]; this.scale = Math.max(0.25, Math.min(pixelRatio, 2, Math.sqrt(2.5e6 / (w * h))));
     const W = Math.max(1, Math.round(w * this.scale)), H = Math.max(1, Math.round(h * this.scale));
@@ -556,10 +584,10 @@ export class SplatRenderer {
   render(cam: Camera, light: Light, seconds: number): Stats {
     const now = performance.now(), gap = now - this.last; this.last = now;
     this.ms = gap > 400 ? 0 : this.ms ? this.ms * 0.9 + gap * 0.1 : gap;
-    this.look(cam);
+    this.fit(); this.look(cam);
     const { gl, gpu } = this, stats = (): Stats => ({ splats: this.packedTo, drawn: this.drawn, ms: this.ms, sortMs: this.sortMs, scale: this.scale });
     if (!gpu || this.lost) return stats();
-    this.sort(cam.eye); this.send(gpu);
+    this.glance(cam); this.sort(cam.eye); this.send(gpu);
     const doors = this.through(cam.eye, light);
     const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, off = this.bloom || this.half, clip = this.half ? 0 : 1;
     if (off && (gpu.screen?.w !== w || gpu.screen.h !== h)) {
@@ -698,7 +726,9 @@ export class SplatRenderer {
   /** Where the windows are for an eye here, and what light each universe has. */
   private through(eye: Vec3, light: Light): Doors {
     const m = new Float32Array(DOORS * 9), is = new Float32Array(DOORS * 4), mid = new Float32Array(DOORS * 3), way = new Int32Array(32), lights: Light[] = [light, light, light, light, light], skies: { readonly k: number; readonly w: Through }[] = [];
-    const near = [...this.windows].filter(([i]) => !this.gone[i]).map(([i, w]) => ({ i, w, d: Math.hypot(w.at[0] - eye[0], w.at[1] - eye[1], w.at[2] - eye[2]) })).sort((a, b) => a.d - b.d);
+    const near = [...this.windows].filter(([i]) => !this.away[i]).map(([i, w]) => ({ i, w, d: Math.hypot(w.at[0] - eye[0], w.at[1] - eye[1], w.at[2] - eye[2]) })).sort((a, b) => a.d - b.d);
+    // One that is out of view hides all that is beyond it, until an order has come without them.
+    let out = 0; for (const i of this.windows.keys()) if (!this.gone[i] && this.away[i]) { way[i * 2] = -1; out = 1; }
     near.forEach(({ i, w }, k) => {
       if (k >= DOORS) { way[i * 2] = -1; return; }
       const a: Vec3 = [w.at[0] - eye[0], w.at[1] - eye[1], w.at[2] - eye[2]], c = Math.cos(w.turn), s = Math.sin(w.turn), off = a[0] * s - a[2] * c, face = off < 0 ? -1 : 1, G = Math.abs(off), n: Vec3 = [s * face, 0, -c * face], across = a[0] * c + a[2] * s, [hw, hh] = w.half;
@@ -706,7 +736,30 @@ export class SplatRenderer {
       is.set([w.light ? k + 1 : 0, G, shapeOf(w), 1 / Math.min(hw, hh)], k * 4); mid.set(a, k * 3); way[i * 2] = k + 1;
       if (w.light) { lights[k + 1] = w.light; way[i * 2 + 1] = k + 1; skies.push({ k, w }); }
     });
-    return { n: Math.min(DOORS, near.length), m, is, mid, way, lights, skies: skies.reverse() };
+    return { n: Math.min(DOORS, near.length + out), m, is, mid, way, lights, skies: skies.reverse() };
+  }
+  /**
+   * Notes which windows are behind the eye, so that nothing beyond them is put in order or drawn. A window comes back half a radian before it could be seen, which is
+   * longer than a new order takes however fast the eye is turned. One that is being stepped through is never away.
+   */
+  private glance(cam: Camera): void {
+    const v = this.view, wide = Math.atan(Math.hypot(1 / v.sx, 1 / v.sy)) + 0.5, least = Math.cos(Math.min(3, wide));
+    for (let i = 0; i < 16; i++) {
+      const w = this.windows.get(i); let away = this.gone[i]!;
+      if (!away && w) {
+        const d: Vec3 = [w.at[0] - cam.eye[0], w.at[1] - cam.eye[1], w.at[2] - cam.eye[2]], far = Math.hypot(...d), size = Math.hypot(...w.half);
+        // The whole of it is at least so far round: the bearing of its middle, less half of what it fills.
+        if (far > size * 1.6 + 1 && Math.acos(Math.max(-1, Math.min(1, -dot(d, v.z) / far))) - Math.asin(size / far) > Math.acos(least)) away = 1;
+      }
+      if (away !== this.away[i]) { this.away[i] = away; this.stale = true; }
+    }
+  }
+  /** Where everything is, for the order: as it is, but for what is to be drawn as if it were nearer. */
+  private placed(eye: Vec3): Float32Array {
+    if (this.fore.size === 0) return this.xf;
+    const x = this.xf.slice();
+    for (const [obj, by] of this.fore) { const o = obj * 12, d: Vec3 = [eye[0] - x[o + 3]!, eye[1] - x[o + 7]!, eye[2] - x[o + 11]!], k = Math.min(by, Math.hypot(...d) * 0.5) / (Math.hypot(...d) || 1); x[o + 3]! += d[0] * k; x[o + 7]! += d[1] * k; x[o + 11]! += d[2] * k; }
+    return x;
   }
   /** The part of the screen a window may fill, or null when it is out of view. */
   private frameOf(o: Through, w: number, h: number): [number, number, number, number] | null {
@@ -721,7 +774,7 @@ export class SplatRenderer {
   private lightUp(p: Program, all: readonly Light[], seconds: number, clip: number, w: number, h: number): void {
     const { gl } = this, three = (name: string, of: (l: Light) => Vec3): void => { const at = p.u[name]; if (at) gl.uniform3fv(at, all.flatMap(of)); }, one = (name: string, of: (l: Light) => number): void => { const at = p.u[name]; if (at) gl.uniform1fv(at, all.map(of)); };
     three('uSun', (l) => unit(l.sun)); three('uSunColour', (l) => l.sunColour); three('uFog', (l) => l.fog); three('uSkyHigh', (l) => l.skyHigh); three('uSkyLow', (l) => l.skyLow); three('uSky', (l) => l.sky); three('uGround', (l) => l.ground);
-    one('uWind', (l) => l.wind); one('uFogK', (l) => l.fogK);
+    one('uWind', (l) => l.wind); one('uFogK', (l) => l.fogK); one('uOwn', (l) => l.own ?? 1);
     // Time is wrapped where every slow wave above has turned many times, so a page left open for days keeps its precision.
     gl.uniform1f(p.u.uTime ?? null, seconds % 7200); gl.uniform1f(p.u.uClip ?? null, clip); gl.uniform2f(p.u.uSize ?? null, w, h);
   }
@@ -824,9 +877,9 @@ export class SplatRenderer {
     if (this.worker && !jump) {
       if (this.asked) return;
       this.asked = performance.now();
-      this.worker.postMessage({ n: this.packedTo, x, y, z, xf: this.xf, hide: this.hide, gone: this.gone, epoch: this.epoch });
+      this.worker.postMessage({ n: this.packedTo, x, y, z, xf: this.placed(eye), hide: this.hide, gone: this.away, epoch: this.epoch });
     } else {
-      const t = performance.now(), input: SortInput = { pos: c.pos, obj: c.obj, uni: c.uni, n: this.packedTo, xf: this.xf, hide: this.hide, gone: this.gone, x, y, z };
+      const t = performance.now(), input: SortInput = { pos: c.pos, obj: c.obj, uni: c.uni, n: this.packedTo, xf: this.placed(eye), hide: this.hide, gone: this.away, x, y, z };
       this.order = this.sorter(input); this.sortMs = performance.now() - t;
       if (this.asked) this.epoch++;                                            // whatever the worker is about to say is older than this
     }

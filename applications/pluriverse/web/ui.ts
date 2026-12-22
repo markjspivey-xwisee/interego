@@ -25,13 +25,13 @@ export interface Ui {
   wrong(e: unknown): void;
   /** Asks in a sheet, over the one that is open, which is there again afterwards. Null when it is closed without an answer. */
   ask(title: string, fields: readonly Field[], submit: string, means?: string): Promise<Record<string, string> | null>;
-  /** A focus bar: 0..1000, with the number and what it means for a screen reader. */
+  /** A focus bar: 0..1000, in words. The figure itself is there when it is tapped. */
   focus(n: number, who: number): HTMLElement;
   /**
    * The line at the top of the world: one thing to do next. `go` takes you there. `soon` is what is about to happen by itself: `left` runs from 1 to 0.
    * Safe to call every frame: only what is different is written.
    */
-  now(o: { readonly text: string; readonly go?: () => void; readonly soon?: { readonly text: string; readonly left: number; readonly grave?: boolean } } | null): void;
+  now(o: { readonly text: string; readonly go?: () => void; /** The big button goes there too, so the line does not offer it in words a second time. */ readonly below?: boolean; readonly soon?: { readonly text: string; readonly left: number; readonly grave?: boolean } } | null): void;
   /** The one big button above the thumb. Not ready: it stays, says what is missing, and pressing it says so in full. Safe to call every frame. */
   offer(o: { readonly label: string; readonly note?: string; readonly ready?: boolean; readonly run: () => void | Promise<void>; readonly more?: { readonly label: string; readonly run: () => void } } | null): void;
   /** The world's own sentence, large, until the first step or until null. */
@@ -192,8 +192,10 @@ export function makeUi(root: HTMLElement): Ui {
 
   const focus: Ui['focus'] = (n, who) => {
     const at = Math.max(0, Math.min(1000, Math.round(n))), dab = h('i', { style: `left:${at / 10}%;--blur:${((1 - at / 1000) * 5).toFixed(1)}px;--weight:${(0.35 + at / 1540).toFixed(2)}` });
-    return h('span', { class: 'focus', role: 'img', 'aria-label': `In focus ${at} of 1000, ${clarity(at)}: ${voices(who)}.` },
-      h('span', { class: 'gauge', 'aria-hidden': 'true' }, dab), h('span', { class: 'meta', 'aria-hidden': 'true' }, `${voices(who)}, ${clarity(at)} `, h('span', { class: 'id' }, String(at))));
+    const exact = h('span', { class: 'id', hidden: true }, ` ${at} of 1000`), b = h('button', { type: 'button', class: 'focus', 'aria-expanded': 'false', title: 'How settled it is, by who says so' },
+      h('span', { class: 'gauge', 'aria-hidden': 'true' }, dab), h('span', { class: 'meta' }, `${voices(who)}, ${clarity(at)}`, exact));
+    b.addEventListener('click', (e) => { e.stopPropagation(); exact.hidden = !exact.hidden; b.setAttribute('aria-expanded', String(!exact.hidden)); });
+    return b;
   };
 
   // ── over the world ──
@@ -204,12 +206,12 @@ export function makeUi(root: HTMLElement): Ui {
   nowButton.addEventListener('click', () => { try { go?.(); } catch (e) { wrong(e); } });
   const now: Ui['now'] = (o) => {
     go = o?.go;
-    const said = o ? JSON.stringify([o.text, !!o.go, o.soon?.text, o.soon ? Math.round(o.soon.left * 200) : 0, !!o.soon?.grave]) : '';
+    const said = o ? JSON.stringify([o.text, !!o.go, !!o.below, o.soon?.text, o.soon ? Math.round(o.soon.left * 200) : 0, !!o.soon?.grave]) : '';
     if (said === nowSaid) return;
     nowSaid = said; el.now.hidden = !o;
     if (!o) return;
     if (nowText.textContent !== o.text) nowText.textContent = o.text;
-    nowButton.disabled = !o.go; nowGo.hidden = !o.go; soon.hidden = !o.soon;
+    nowButton.disabled = !o.go; nowGo.hidden = !o.go || !!o.below; soon.hidden = !o.soon;
     if (o.soon) { if (soonText.textContent !== o.soon.text) soonText.textContent = o.soon.text; soon.classList.toggle('grave', !!o.soon.grave); soonLine.style.setProperty('--left', String(Math.max(0, Math.min(1, o.soon.left)))); }
   };
   const big = h('button', { type: 'button', class: 'big' }), bigLabel = h('span', { class: 'big-label' }), bigNote = h('span', { class: 'big-note' }), more = h('button', { type: 'button', class: 'word more' });

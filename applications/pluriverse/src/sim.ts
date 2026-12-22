@@ -25,6 +25,8 @@ const ASIDE: readonly (readonly [number, number])[] = [16, 32, 48, 64, 80, 96, 1
 const LIE = 2 * TICKS, THINK = 2 * TICKS;
 /** Ticks of getting nowhere before another way is looked for, and before it is given up. */
 const STUCK = 12, ENOUGH = 48;
+/** How near somebody comes before whoever they are coming to hears them, mm. */
+const CALL = 14_000;
 /** A deed longer than this is broken off by walking away; a shorter one is finished first. */
 const BRIEF = 3 * TICKS;
 /** Within this many mm a being is offered what can be done. It walks the last of the way by itself. */
@@ -95,8 +97,10 @@ function drawn(place: Place, world: World, cast: readonly CastMember[]): Map<Id,
 /** An offset as something turned by so much has it: across, and along. */
 function within(o: { readonly turn: number }, dx: number, dz: number): readonly [number, number] { const c = cos1024(o.turn), s = sin1024(o.turn); return [Math.round((dx * c + dz * s) / 1000), Math.round((dz * c - dx * s) / 1000)]; }
 
-/** One deed done, or law enacted, with what it changed and what it rested on. Kept beside the state and not in it: a replay makes the same one. */
-export interface Entry { readonly tick: number; readonly who: Id; readonly deed: Id; readonly on: Id | null; readonly driven: boolean; readonly sets: readonly (readonly [Id, string])[]; readonly uses: readonly (readonly [Id, string])[] }
+/** One deed done, or law enacted, with what it changed (and what was so before) and what it rested on. Kept beside the state and not in it: a replay makes the same one. */
+export interface Entry { readonly tick: number; readonly who: Id; readonly deed: Id; readonly on: Id | null; readonly driven: boolean; readonly sets: readonly Change[]; readonly uses: readonly (readonly [Id, string])[] }
+/** A slot that was changed, and what it held until then. A thing that was moved has nothing in the third place: where it was is in the state. */
+export type Change = readonly [s: Id, p: string, before?: readonly Val[]];
 export interface Ledger { readonly entries: readonly Entry[]; /** Footfalls of this run alone, by square. */ readonly feet: ReadonlyMap<string, number>; /** What was so at the start. */ first(s: Id, p: string): readonly Val[] }
 const ledgers = new WeakMap<Sim, Ledger>();
 /** What was done in a run, in order. */
@@ -104,6 +108,28 @@ export function ledgerOf(sim: Sim): Ledger {
   const l = ledgers.get(sim);
   if (!l) throw new Refusal('not-a-run', 'This run was not made by createSim, so there is no account of what was done in it.', 'Make it again from its record.');
   return l;
+}
+
+/**
+ * Puts a run where another one now stands that was begun alike: same place, world, cast and clock. It can then be stepped on from there with other intents, and
+ * comes to whatever a run given those from the start would have come to. The other is left as it is. Costs about as much as a tick.
+ */
+export function standWith(sim: Sim, other: Sim): void {
+  if (!(sim instanceof Run) || !(other instanceof Run) || sim.place.hash !== other.place.hash || sim.world !== other.world || sim.clock !== other.clock || (sim.cast !== other.cast && canonical(sim.cast) !== canonical(other.cast))) throw new Refusal('not-alike', 'These two runs were not begun alike, so one cannot stand where the other does.', 'Begin both from the same place, with the same people, at the same hour.');
+  sim.follow(other);
+}
+/** What was added to a list since it and its copy were last alike is put right, and the rest is left. */
+function followed<T>(to: T[], from: readonly T[]): void {
+  let n = Math.min(to.length, from.length);
+  while (n > 0 && to[n - 1] !== from[n - 1]) n--;
+  to.length = n;
+  for (; n < from.length; n++) to.push(from[n] as T);
+}
+/** A record copied as deep as a step may write in it, with no prototype, as the first was made. */
+function copied<T>(from: Readonly<Record<string, T>>, one: (x: T) => T = (x) => x): Record<string, T> {
+  const out = Object.create(null) as Record<string, T>;
+  for (const k of Object.keys(from)) out[k] = one(from[k] as T);
+  return out;
 }
 
 /** What a visitor who is no one in the lore is called, in a run and in the claims it leaves. */
@@ -139,8 +165,8 @@ const metres = (mm: number): number => Math.round(mm / 100) / 10;
  * Falling: on a deck short of names a being drops, lies `fallen` two seconds, and stands up at the nearest dry open cell to where it stepped off. What it
  * carried lies at the edge. The event names the thing, its count and the two remedies.
  */
-export function createSim(place: Place, world: World, opts: { readonly cast?: readonly CastMember[]; readonly clock?: number } = {}): Sim {
-  return new Run(place, world, opts.cast ?? [], Math.max(0, whole(opts.clock ?? 0, Number.MAX_SAFE_INTEGER)));
+export function createSim(place: Place, world: World, opts: { readonly cast?: readonly CastMember[]; readonly clock?: number; /** Whom events are told to, where more than one is driven: the others are told of by name. Changes only the words. */ readonly ear?: Id | undefined } = {}): Sim {
+  return new Run(place, world, opts.cast ?? [], Math.max(0, whole(opts.clock ?? 0, Number.MAX_SAFE_INTEGER)), opts.ear);
 }
 
 type Pose = [x: number, y: number, z: number, turn: number, act: number];
@@ -172,12 +198,12 @@ class Run implements Sim {
   private readonly horizon: number;
   private readonly entries: Entry[] = [];
   private readonly feet = new Map<string, number>();
-  private sets: (readonly [Id, string])[] = [];
+  private sets: Change[] = [];
   private readonly views = new Map<Id, { readonly raw: Readonly<Record<string, readonly Val[]>>; readonly flat: Readonly<Record<string, Val>> }>();
   private readonly scene: Scene;
   private events: SimEvent[] = [];
 
-  constructor(readonly place: Place, readonly world: World, readonly cast: readonly CastMember[], readonly clock: number) {
+  constructor(readonly place: Place, readonly world: World, readonly cast: readonly CastMember[], readonly clock: number, private readonly ear?: Id) {
     const { ground: g, dials } = place;
     this.driven = new Set(cast.filter((m) => m.driver !== 'rule').map((m) => m.who));
     for (const b of place.beings) this.bodyOf.set(b.id, b);
@@ -187,6 +213,7 @@ class Run implements Sim {
       if (s.side && !s.side.paradox.startsWith('passed:')) { const l = this.sides.get(s.id); if (l) l.push(s); else this.sides.set(s.id, [s]); }
     }
     this.lore = new Lore(world, place, drawn(place, world, cast));
+    this.beyond = place.sites.filter((s) => s.form === 'waystone' && isHere(s)).flatMap((s) => this.lore.values(s.id, 'leads-to')).flatMap((v) => (typeof v === 'object' && v !== null && !Array.isArray(v) && typeof (v as Readonly<Record<string, Val>>)['universe'] === 'string' ? [String((v as Readonly<Record<string, Val>>)['universe'])] : [])).sort(by).join(' + ');
     this.deeds = readDeeds(world);
     this.known = new Map([...this.deeds, TELL].map((d) => [d.id, d]));
     this.laws = this.deeds.filter(byItself);
@@ -220,6 +247,22 @@ class Run implements Sim {
     for (const b of this.state.beings) b.y = this.floor(b.x, b.z);
     if (dials.light > 0) this.trace(true);
     ledgers.set(this, { entries: this.entries, feet: this.feet, first: (s, p) => (p === 'carrying' ? this.held(s, hands) : this.lore.values(s, p)) });
+  }
+  /** See standWith. The state object stays the one it was, since whoever looks at a run holds on to it. */
+  follow(o: Run): void {
+    const from = o.state, to = this.state;
+    to.tick = from.tick;
+    to.beings = from.beings.map((b) => ({ ...b, path: [...b.path] }));
+    to.things = copied(from.things, (t) => [...t]);
+    to.facts = copied(from.facts, (f) => copied(f));
+    to.worn = copied(from.worn); to.touched = [...from.touched]; to.did = copied(from.did, (l) => [...l]); to.tried = copied(from.tried);
+    to.trail = copied(from.trail, (l) => [...l]); to.was = [...from.was];
+    followed(this.log, o.log); followed(this.entries, o.entries);
+    this.feet.clear();
+    for (const [k, n] of o.feet) this.feet.set(k, n);
+    this.sets = [...o.sets]; this.events = []; this.views.clear();
+    this.bears.set(o.bears); this.stale = o.stale;
+    this.water();
   }
   private held(who: Id, hands: ReadonlyMap<Id, Id>): readonly Val[] { return [...hands].filter(([, h]) => h === who).map(([x]) => x).sort(by).map((ref) => ({ ref })); }
 
@@ -266,7 +309,9 @@ class Run implements Sim {
   private readonly called = (id: Id): string => { const v = this.values(id, 'name')[0]; return typeof v === 'string' ? v : this.place.exits.find((e) => e.to === id)?.name ?? this.world.text(id, 'name', id); };
   private dial(p: 'firm' | 'word'): number { const f = this.state.facts, v = (f[this.place.id]?.[p] ?? f[WORLD]?.[p])?.[0]; return typeof v === 'number' ? v : this.place.dials[p]; }
   private word(who: Id, own: readonly Val[]): number { const v = own[0]; return typeof v === 'number' ? v : this.dial('word'); }
-  private names(id: Id): number { const vs = this.values(id, 'vouched'); return vs.length < 2 ? vs.length : new Set(vs.map(idOf)).size; }
+  private names(id: Id): number { return this.count(this.values(id, 'vouched')); }
+  /** How many have sworn, each counted once. Someone nobody has met has no name to give. */
+  private count(vs: readonly Val[]): number { let n = 0; const had = new Set<Id | null>(); for (const v of vs) { const who = idOf(v); if (had.has(who)) continue; had.add(who); if (who === null || this.values(who, 'state')[0] !== 'unmet') n++; } return n; }
   private readonly accounts = (id: Id): readonly Account[] => {
     const l = this.sides.get(id);
     if (!l || l.length < 2) return [];
@@ -324,9 +369,9 @@ class Run implements Sim {
       },
       changing: (s, p, before) => {
         this.views.delete(s);
-        this.sets.push([s, p]);
+        this.sets.push([s, p, before]);
         if (this.horizon > 0) this.state.was.push([this.state.tick, s, p, [...before]]);
-        if (p === 'vouched' || p === 'firm' || p === GONE) this.stale = true;
+        if (p === 'vouched' || p === 'firm' || p === GONE || (p === 'state' && this.bodyOf.has(s))) this.stale = true;
       },
       moved: (id) => {
         this.stale = true;
@@ -361,7 +406,7 @@ class Run implements Sim {
     return (i) => {
       const had = seen.get(i);
       if (had !== undefined) return had;
-      const s = this.place.sites[i], as = s && this.seen(s.id, b.x, b.z), ok = s !== undefined && as != null && (s.params['mark-of'] !== undefined || new Set((as.facts['vouched'] ?? []).map(idOf)).size >= need);
+      const s = this.place.sites[i], as = s && this.seen(s.id, b.x, b.z), ok = s !== undefined && as != null && (s.params['mark-of'] !== undefined || this.count(as.facts['vouched'] ?? []) >= need);
       seen.set(i, ok);
       return ok;
     };
@@ -399,20 +444,23 @@ class Run implements Sim {
       const took = this.heed(b, i, false) ?? (JSON.stringify(b) === was ? null : i);
       if (took) this.log.push([given, who, took]);
     }
-    for (const b of state.beings) if (!this.driven.has(b.id) && (state.tick + tag(b.id)) % THINK === 0) this.think(b);
+    for (const b of state.beings) if (!this.driven.has(b.id) && !this.waits(b) && (state.tick + tag(b.id)) % THINK === 0) this.think(b);
     for (const b of state.beings) this.move(b);
     this.makeRoom();
     // Nobody is always first: who finishes ahead of whom at one tick goes round.
     const n = state.beings.length, from = n === 0 ? 0 : state.tick % n;
     for (let k = 0; k < n; k++) { const b = state.beings[(from + k) % n] as SimBeing; if (b.act === 'deed' && --b.busy <= 0) this.finish(b); }
-    if (state.tick % 4 === 0) for (const id of this.driven) this.notice(id);
+    // Looked over at once by whoever has just come, so that nobody is told to do again what they have come from doing.
+    if (state.tick % 4 === 0 || given === 0) for (const id of this.driven) this.notice(id);
     this.fade();
     if (this.horizon > 0) this.trace(false);
     return this.events;
   }
+  /** Whether what it did is told to it, and not of it. */
+  private you(id: Id): boolean { return this.driven.has(id) && (this.ear === undefined || this.ear === id); }
   private say(e: Omit<SimEvent, 'tick'>): void { this.events.push({ tick: this.state.tick, ...e }); }
   /** What was changed since the last time it was asked. */
-  private changed(): (readonly [Id, string])[] { const s = this.sets; this.sets = []; return s; }
+  private changed(): Change[] { const s = this.sets; this.sets = []; return s; }
   private enter(who: Id, deed: Id, on: Id | null, uses: readonly (readonly [Id, string])[]): boolean {
     const sets = this.changed(), driven = this.driven.has(who);
     if (sets.length > 0 || driven) this.entries.push({ tick: this.state.tick, who, deed, on, driven, sets, uses });
@@ -470,7 +518,7 @@ class Run implements Sim {
       if (!did || did.includes(`look:${i.on}`)) return mind ? i : null;
       this.record(b.id, 'look', i.on);
       this.enter(b.id, 'look', i.on, []);
-      this.say({ kind: 'did', who: b.id, deed: 'look', on: i.on, text: `You look closely at ${this.name(i.on)}.` });
+      this.say({ kind: 'did', who: b.id, deed: 'look', on: i.on, text: `${this.you(b.id) ? 'You look' : `${cap(this.name(b.id))} looks`} closely at ${this.name(i.on)}.` });
       return { do: 'look', on: i.on };
     }
     if (b.act === 'fallen') return no('You are down. In a moment you will be on your feet.');
@@ -746,7 +794,7 @@ class Run implements Sim {
     return false;
   }
   private fall(b: SimBeing, site: number | null): void {
-    const s = site === null ? undefined : this.place.sites[site], had = b.carries, edge = this.ashore(b.x, b.z), you = this.driven.has(b.id), who = you ? 'You' : cap(this.name(b.id));
+    const s = site === null ? undefined : this.place.sites[site], had = b.carries, edge = this.ashore(b.x, b.z), you = this.you(b.id), who = you ? 'You' : cap(this.name(b.id));
     if (b.act === 'deed' || b.deed !== null) { b.deed = null; b.on = null; }
     b.path = []; b.act = 'fallen'; b.busy = LIE; b.vx = 0; b.vz = 0;
     b.y = Math.max(this.sea - WADE, this.floor(b.x, b.z));
@@ -831,7 +879,7 @@ class Run implements Sim {
     if (base === TELL.id) { this.rest(b, base, on); this.speak(b, on); return; }
     if (base === 'talk' && on !== null) this.answer(b, on);
     else {
-      this.say({ kind: 'did', who: b.id, deed: id, ...(on === null ? {} : { on }), text: this.told(d, arg, bind, b.id, you) });
+      this.say({ kind: 'did', who: b.id, deed: id, ...(on === null ? {} : { on }), text: this.told(d, arg, bind, b.id, this.you(b.id)) });
       if (other && on !== null) { if (you) become(this.scene, b.id, SWORE, [...this.values(b.id, SWORE), `${on}|${side as string}`]); }
       if (base === 'unvouch' && on !== null) become(this.scene, b.id, SWORE, this.values(b.id, SWORE).filter((v) => !String(v).startsWith(`${on}|`)));
       const out = enact(other ? d.then.filter((e) => 'world' in e) : [...d.pays, ...d.then], bind, this.scene, id);
@@ -839,7 +887,7 @@ class Run implements Sim {
       if (base === 'vouch' && you && on !== null) touch(this.state, 'vouched', on, typeof side === 'string' ? side : '');
     }
     const uses: (readonly [Id, string])[] = [...(this.lore.values(base, 'kind').length > 0 ? [[base, 'does'] as const] : []), ...reliedOn([...d.on, ...d.when], bind)];
-    if (you) { this.record(b.id, base, on); for (const [s, p] of uses) touch(this.state, 'used', s, p); this.enter(b.id, id, on, uses); this.notice(b.id); }
+    if (you) { if (base === 'hold' && on !== null) this.anew(b.id, on); if (base === 'unvouch' && on !== null) this.disown(b.id, on); this.record(b.id, base, on); for (const [s, p] of uses) touch(this.state, 'used', s, p); this.enter(b.id, id, on, uses); this.notice(b.id); }
     else { this.rest(b, id, on); this.enter(b.id, id, on, uses); }
   }
   /** What was done, said to whoever did it, or of them. */
@@ -849,11 +897,15 @@ class Run implements Sim {
       case 'take': return `${you ? 'You take' : `${them} takes`} ${name}.`;
       case 'put': return `${you ? 'You put' : `${them} puts`} down ${name}.`;
       case 'give': return `${you ? 'You give' : `${them} gives`} ${this.name(idOf(bind['?what']) ?? arg ?? '')} to ${name}.`;
-      case 'vouch': return `${you ? 'You stand' : `${them} stands`} behind ${name}.${need > 0 ? ` It has ${n + 1} of ${need} names.` : ''}`;
+      case 'vouch': {
+        const side = this.accounts(it ?? '').find((a) => a.key === bind['?side']);
+        if (side && !side.now) return `${you ? 'You stand' : `${them} stands`} behind the other account of ${name}: ${side.says}`;
+        return `${you ? 'You stand' : `${them} stands`} behind ${name}.${need > 0 ? ` It has ${n + 1} of ${need} names.` : ''}`;
+      }
       case 'unvouch': return `${you ? 'You take your' : `${them} takes their`} name off ${name}.${need > 0 ? ` It has ${Math.max(0, n - 1)} of ${need} names.` : ''}`;
-      case 'ask': return `${you ? 'You ask' : `${them} asks`} ${name} to stand behind ${this.name(idOf(bind['?what']) ?? '')}. ${cap(name)} says yes, and you owe them for it.`;
-      case 'hold': return 'You hold this moment.';
-      case 'look': return `You look closely at ${name}.`;
+      case 'ask': return `${you ? 'You ask' : `${them} asks`} ${name} to stand behind ${this.name(idOf(bind['?what']) ?? '')}. ${cap(name)} says yes${you ? ', and you owe them for it' : ''}.`;
+      case 'hold': return `${you ? 'You hold' : `${them} holds`} this moment.`;
+      case 'look': return `${you ? 'You look' : `${them} looks`} closely at ${name}.`;
       default: { const what = phrase(d, arg, bind, this.scene); return `${you ? 'Done' : them}: ${what.charAt(0).toLowerCase()}${what.slice(1)}${it === null || what.includes(name) ? '' : ` (${name})`}.`; }
     }
   }
@@ -871,7 +923,7 @@ class Run implements Sim {
   private answer(b: SimBeing, it: Id): void {
     const them = this.being(it), l = this.line(b.id, it), you = this.driven.has(b.id);
     if (them && them.act === 'still' && !this.driven.has(it)) them.turn = bearing(b.x - them.x, b.z - them.z);
-    if (!l) { if (you) this.say({ kind: 'said', who: it, on: b.id, deed: 'talk', text: `${cap(this.name(it))} has nothing more to tell you now. Look closely at what is here, and ask again when something has changed.` }); return; }
+    if (!l) { if (you) this.say({ kind: 'did', who: b.id, on: it, deed: 'talk', text: `${cap(this.name(it))} has nothing more to tell you now. Look closely at what is here, and ask again when something has changed.` }); return; }
     this.state.tried[l.key] = this.state.tick;
     this.say({ kind: 'said', who: it, on: b.id, deed: 'talk', text: plain(l.text, this.scene, { '?me': { ref: b.id }, '?it': { ref: it } }) });
   }
@@ -890,6 +942,57 @@ class Run implements Sim {
     }
     return out;
   }
+  /** What the waystones here open on: the other morning this one is one of two with. Empty when there is only this one. */
+  private readonly beyond: string;
+  /**
+   * What can only be told across two mornings, kept in `did`, which goes along when somebody crosses. `stands:<on>|<account>|<which morning>` is an account somebody swore
+   * to there; from those, `vouch-one:<on>` and `vouch-both:<on>` say whether they stand behind one account of it or more, `vouch-elsewhere:<on>` that they do in a
+   * morning other than this, and `vouch-together:<on>` that they stand behind more than one in this one, so that there is nothing to bring in. `disputed:<on>` is that they have been where there were two accounts, and `settled:<on>` that there are not any more, or `settled-elsewhere:<on>`
+   * that there are not in the other morning, where nothing can be sworn to any longer.
+   */
+  private tally(who: Id): void {
+    const did = this.state.did[who];
+    if (!did) return;
+    const now = new Set(did), here = `|${this.beyond}`, swore = this.values(who, SWORE);
+    for (const on of this.sides.keys()) {
+      const all = this.accounts(on);
+      if (all.length > 0) { now.add(`disputed:${on}`); now.delete(`settled:${on}`); }
+      for (const { key, now: walked } of all) {
+        const at = `stands:${on}|${key}`;
+        if (walked ? this.values(on, 'vouched').some((v) => idOf(v) === who) : swore.includes(`${on}|${key}`)) { if (!walked || !now.has(`held-sworn:${on}`)) now.add(at + here); }
+        // On the side that is not walked, a name given in an earlier run is not to be seen from here.
+        else if (walked) for (const m of [...now]) if (this.beyond === '' ? m.startsWith(`${at}|`) : m === at + here) now.delete(m);
+      }
+    }
+    for (const m of [...now]) if (m.startsWith('disputed:') && this.siteOf.has(m.slice(9)) && this.accounts(m.slice(9)).length === 0) { now.delete(m); now.add(`settled:${m.slice(9)}`); now.add(`ended:${m.slice(9)}${here}`); }
+    for (const on of this.sides.keys()) { const e = `settled-elsewhere:${on}`; if (this.beyond !== '' && [...now].some((m) => m.startsWith(`ended:${on}|`) && !m.endsWith(here))) now.add(e); else now.delete(e); }
+    // What was sworn to at the hold is in both mornings, and cannot be the reason for having been in the other one: it counts for the one they went on in.
+    if (this.beyond !== '') for (const m of [...now]) if (m.startsWith('stands:') && m.endsWith('|held')) { now.delete(m); now.add(m.slice(0, -5) + here); }
+    // Elsewhere there is no telling which morning this is, and what was so when they left is so still.
+    const near = (on: Id): boolean => this.siteOf.has(on), stood = new Map<Id, { readonly keys: Set<string>; readonly here: Set<string>; away: boolean }>();
+    for (const m of now) if (m.startsWith('stands:')) {
+      const [on = '', key = '', at = ''] = m.slice(7).split('|'), l = stood.get(on) ?? { keys: new Set<string>(), here: new Set<string>(), away: false };
+      stood.set(on, l); l.keys.add(key); if (at === this.beyond) l.here.add(key); else if (this.beyond !== '') l.away = true;
+    }
+    for (const m of [...now]) if (/^vouch-(one|both|elsewhere|together):/.test(m) && near(m.slice(m.indexOf(':') + 1))) now.delete(m);
+    for (const [on, l] of stood) if (near(on)) { now.add(`vouch-one:${on}`); if (l.keys.size > 1) now.add(`vouch-both:${on}`); if (l.away) now.add(`vouch-elsewhere:${on}`); if (l.here.size > 1) now.add(`vouch-together:${on}`); }
+    if (now.size !== did.length || did.some((x) => !now.has(x))) this.state.did[who] = [...now].sort(by);
+  }
+  /**
+   * A moment held anew. What was done through the stone before was done through another one. A name that is on something here when it is held is one name in both
+   * mornings, and is gone from both when it is taken off in either: `held-sworn:<on>` says that this moment was held too late.
+   */
+  private anew(who: Id, stone: Id): void {
+    this.tally(who);
+    const did = this.state.did[who] ?? [], here = `|${this.beyond}`, late: string[] = [];
+    for (const on of this.sides.keys()) for (const a of this.accounts(on)) {
+      if (a.now) { if (this.values(on, 'vouched').some((v) => idOf(v) === who)) late.push(`held-sworn:${on}`); }
+      else if (did.some((m) => m.startsWith(`stands:${on}|${a.key}|`) && (this.beyond === '' || m.endsWith(here)))) late.push(`stands:${on}|${a.key}|held`);
+    }
+    this.state.did[who] = [...new Set([...did.filter((m) => !m.startsWith('stands:') && !m.startsWith('held-sworn:') && !m.startsWith('ended:') && !m.startsWith('settled-elsewhere:') && m !== `cross:${stone}` && m !== `converge:${stone}`), ...late])].sort(by);
+  }
+  /** A name taken off is off every account of it here. */
+  private disown(who: Id, on: Id): void { this.state.did[who] = (this.state.did[who] ?? []).filter((m) => !m.startsWith(`stands:${on}|`) || (this.beyond !== '' && !m.endsWith(`|${this.beyond}`))); }
   /** Steps of threads that have come true, people met: what a driven being has now done without a deed. */
   private notice(who: Id): void {
     const b = this.being(who), did = this.state.did[who];
@@ -899,8 +1002,9 @@ class Run implements Sim {
       this.record(who, 'met', o.id);
       this.say({ kind: 'met', who, on: o.id, text: `${cap(this.name(o.id))}.` });
     }
-    for (const { thread, marks, end } of advance(who, this.scene, this.place.id)) {
-      this.state.did[who] = [...did, ...marks, ...(this.state.did[who] ?? [])].filter((x, i, l) => l.indexOf(x) === i).sort(by);
+    this.tally(who);
+    for (const { thread, marks, off, end } of advance(who, this.scene, this.place.id)) {
+      this.state.did[who] = [...new Set([...(this.state.did[who] ?? []).filter((x) => !off.includes(x)), ...marks])].sort(by);
       if (!end) continue;
       const bind: Bind = { '?me': { ref: who }, '?place': { ref: this.place.id } }, then = end === 'done' ? thread.after : thread.lost?.then ?? [];
       this.changed();
@@ -912,6 +1016,15 @@ class Run implements Sim {
 
   // ── minds ─────────────────────────────────────────────────────────────────────────────
 
+  /** Somebody who is being walked up to stops, turns round and waits, once whoever it is has come near enough to be heard calling. */
+  private waits(b: SimBeing): boolean {
+    if (b.act === 'fallen' || b.act === 'deed' || this.sea - b.y > 100) return false;
+    const to = this.state.beings.find((o) => o.on === b.id && o.act === 'walk' && this.driven.has(o.id) && dist(o.x, o.z, b.x, b.z) <= CALL);
+    if (!to || !this.values(b.id, 'kind').includes('person')) return false;
+    if (b.act === 'walk') this.halt(b);
+    this.face(b, to.id);
+    return true;
+  }
   private think(b: SimBeing): void {
     if (b.act === 'fallen' || b.act === 'deed') return;
     if (b.act === 'still' && this.sea - b.y > 100) { const [x, , z] = this.ashore(b.x, b.z); this.heed(b, { do: 'go', to: [x, z] }, true); return; }

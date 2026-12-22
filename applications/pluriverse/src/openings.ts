@@ -89,7 +89,7 @@ class Reader {
     for (const f of this.view.facts) if (f.m !== 'Counterfactual' && f.p !== 'leads-to') for (const r of refsIn(f.o)) if (r !== WORLD && this.view.of(r).length === 0) { const s = by1.get(r); if (s) s.add(f.s); else by1.set(r, new Set([f.s])); }
     return [...by1].map(([id, by2]) => {
       const from = [...by2].sort((a, b) => Number(a === WORLD) - Number(b === WORLD) || by(a, b)), first = from[0] as Id, fact = this.view.of(first).find((f) => refsIn(f.o).includes(id)), who = this.name(id), person = fact !== undefined && ['who', 'child-of', 'wed', 'knows', 'owes', 'maker', 'teller', 'ruler', 'vouched', 'rival'].includes(fact.p) && !(isRef(fact.o) && fact.o.ref !== id), place = fact !== undefined && ['within', 'lives', 'leads'].includes(fact.p);
-      const words = fact ? this.linked(fact.o, id) : undefined, called = words !== undefined && bare(words) !== bare(who) ? `“${words}”` : who, naming = from.length === 1 ? `${cap(this.name(first))} speaks` : `${cap(num(from.length))} entries, ${this.name(first)} among them, speak`;
+      const words = fact ? this.linked(fact.o, id) : undefined, called = words === undefined || words.trim() === '' ? who : bare(words) === bare(who) ? words.trim().replace(/^(The|A|An) (?=\S)/, (x) => x.toLowerCase()) : `“${words}”`, naming = from.length === 1 ? `${cap(this.name(first))} speaks` : `${cap(num(from.length))} entries, ${this.name(first)} among them, speak`;
       return { kind: 'promise' as const, about: id, says: person ? `${naming} of ${called}. Who is that?` : place ? `${naming} of ${called}. What would you find there?` : `${naming} of ${called}, and nobody has said what that is. What is it?`, press: from.length };
     });
   }
@@ -200,7 +200,9 @@ class Reader {
     for (const id of this.store.inOrder(this.store.closure(this.view.heads))) {
       const c = this.store.commits.get(id);
       if (!c?.play) continue;
-      for (const [, deed, on] of c.play.did) {
+      for (const [doer, deed, on] of c.play.did) {
+        // Each who walked in it answers for what they did themselves.
+        if (c.play.part !== undefined && doer !== c.play.part) continue;
         const { base } = parseDeed(deed);
         if (['look', 'talk', 'hold', 'cross', 'settle', 'converge', 'ask'].includes(base)) continue;
         const form = on === null ? undefined : this.one(on, 'form') ?? this.one(on, 'kind'), what = typeof form === 'string' ? form : '', k = `${base}|${what}`, had = did.get(k);

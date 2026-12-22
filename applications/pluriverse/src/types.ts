@@ -98,6 +98,8 @@ export interface CastMember {
   readonly wears?: Readonly<Record<string, Val>>;
   /** What this one has already done, so a story goes on across a crossing: deed ids, `look`, `hold`, `cross`, `settle`, `converge`, `<thread>/<step>`. */
   readonly did?: readonly string[];
+  /** Whose key it was driven with, in a run that several walked in. Absent: the author's. */
+  readonly by?: Pubkey;
 }
 
 /**
@@ -127,6 +129,11 @@ export interface PlayRecord {
   readonly did: readonly (readonly [Id, Id, Id | null])[];
   /** state hash after `ticks`. */
   readonly to: Hex;
+  /**
+   * The being whose doings this commit answers for, in a run that others walked in too. The log and the end are the whole run's, and the ops are what this one did
+   * and what the world and its people did by themselves: what somebody else did is theirs to say. Absent: all of it.
+   */
+  readonly part?: Id;
 }
 
 export interface CommitBody {
@@ -319,6 +326,8 @@ export interface Preview {
   /** Changes to how things are read that the other side asks for. Left out unless ratified. */
   readonly asks: readonly { readonly dot: Dot; readonly says: string }[];
   readonly newKeys: readonly Pubkey[];
+  /** Names that come over to an account of something disputed, or that would no longer stand on it, in a sentence each. No claim shows them: the same oath is in both. */
+  readonly names: readonly { readonly on: Id; /** The account, by its claim. */ readonly fact: string; readonly come: readonly Id[]; readonly go: readonly Id[]; /** How many would stand there. */ readonly count: number; readonly says: string }[];
   /** They share nothing but the grammar. */
   readonly strangers: boolean;
 }

@@ -61,6 +61,8 @@ type Fields = Readonly<Record<string, Val>>;
 const mapOf = (v: Val | undefined): Fields | null => (typeof v === 'object' && v !== null && !Array.isArray(v) ? v as Fields : null);
 const isList = (v: Val | undefined): v is readonly Val[] => Array.isArray(v);
 type Triple = readonly [s: string, p: string, o: Val];
+/** Whether a way out is named for the way itself, "up the cart track", and not for the place it leads to. */
+export const isWay = (name: string): boolean => /^(?:up|down|in|out|on|back|over|across|through|along|into|to|under|past|(?:north|south|east|west) (?:to|along|over|across|through|by|up|down|into))\s/i.test(name);
 export const isTriple = (c: Cond): c is Triple => Array.isArray(c);
 
 /** Whether two values say the same thing. In what part a ref was named does not count. */
@@ -457,8 +459,7 @@ export function phrase(d: Deed, arg: string | null, bind: Bind, h: Scene): strin
     case 'look': return `Look closely at ${name}`;
     case 'cross': {
       const to = it === null ? null : h.exit(it)?.name ?? null;
-      // A way out may be named for the place it leads to, or for the way itself.
-      return to === null ? `Cross through ${name}` : /^(?:up|down|in|out|on|back|over|across|through|along|into|to|under|past)\s/i.test(to) ? `Go ${to.charAt(0).toLowerCase()}${to.slice(1)}` : `Go to ${to}`;
+      return to === null ? `Cross through ${name}` : isWay(to) ? `Go ${to.charAt(0).toLowerCase()}${to.slice(1)}` : `Go to ${to.replace(/^(?:The|An?) (?=\S)/, (x) => x.toLowerCase())}`;
     }
     case 'settle': return name === MARKER ? 'Settle what is told two ways here' : `Settle how ${name} is`;
     case 'unvouch': return `Take your name off ${name}`;

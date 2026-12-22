@@ -12,7 +12,7 @@
 import { Refusal, by, canonical, grammarCommit, sha256, short, uniq } from './bytes.js';
 import type { Dot, Fact, Hex, Id, Law, Op, Paradox, ParadoxKind, Pubkey, Say, Span, UniverseId, Val, View } from './types.js';
 import type { Store } from './store.js';
-import { GRAMMAR, PREDICATES, WORLD, asOf, isRef } from './vocab.js';
+import { GRAMMAR, PREDICATES, WORLD, asOf, isRef, scanOf } from './vocab.js';
 
 export interface ViewOptions {
   /** '*': everyone may do everything. For tests, and for reading a history that belongs to nobody. */
@@ -423,6 +423,8 @@ export interface Words {
   /** What an entity is called, or its id made readable. */
   name(id: Id): string;
   capital(s: string): string;
+  /** How a predicate is said of somebody: "lives in", and of a people "live in". */
+  turn(id: Id, p: string): string | undefined;
   /** What a predicate asks after. */
   label(p: string): string;
   value(v: Val, p?: string): string;
@@ -439,7 +441,7 @@ const TURNS: Readonly<Record<string, readonly [is: string, said: string]>> = {
   'kind': ['is a', 'to be'], 'name': ['is called', 'to be called'], 'called': ['is also called', 'to be called'], 'part-of': ['is part of', 'to be part of'],
   'within': ['is in', 'to be in'], 'lies': ['lies at', 'to lie at'], 'form': ['has the shape of a', 'to have the shape of'], 'stuff': ['is made of', 'to be'],
   'at': ['stands at', 'to stand at'], 'turn': ['faces', 'to face'], 'size': ['measures', 'to measure'], 'state': ['is', 'to be'], 'owner': ['belongs to', 'to belong to'],
-  'maker': ['was made by', 'to have been made by'], 'bears': ['reads', 'to read'], 'vouched': ['is vouched for by', 'to be vouched for by'], 'leads-to': ['opens on', 'to open on'],
+  'maker': ['was made by', 'to have been made by'], 'bears': ['reads', 'to read'], 'vouched': ['is vouched for by', 'to be vouched for by'], 'scan': ['is drawn from', 'to be drawn from'], 'leads-to': ['opens on', 'to open on'],
   'species': ['is one of', 'to be one of'], 'eats': ['eats', 'to eat'], 'lives': ['lives in', 'to live in'], 'needs': ['needs', 'to need'], 'speaks': ['speaks', 'to speak'],
   'believes': ['believes', 'to believe'], 'fears': ['fears', 'to fear'], 'follows': ['follows', 'to follow'], 'denies': ['denies', 'to deny'], 'teller': ['is told by', 'to be told by'],
   'parent': ['comes from', 'to come from'], 'of-tongue': ['is a word in', 'to be a word in'], 'sense': ['means', 'to mean'], 'root': ['comes from', 'to come from'], 'spelt': ['is said', 'to be said'],
@@ -450,6 +452,8 @@ const TURNS: Readonly<Record<string, readonly [is: string, said: string]>> = {
   'by': ['is the work of', 'to be the work of'], 'binds': ['binds', 'to bind'], 'knows': ['knows', 'to know'], 'child-of': ['is a child of', 'to be a child of'], 'wed': ['wed', 'to have wed'],
   'owes': ['owes', 'to owe'], 'carrying': ['carries', 'to carry'], 'weather': ['has', 'to have'], 'ground': ['has a ground of', 'to have a ground of'],
 };
+/** The same turn of a people, or of a kind or a good that goes by the name of many: gulls live where one gull lives. */
+const ofMany = (turn: string): string => turn.replace(/^\S+/, (v) => ({ is: 'are', has: 'have', was: 'were', lies: 'lie' })[v] ?? (v.endsWith('ies') ? `${v.slice(0, -3)}y` : v.endsWith('s') ? v.slice(0, -1) : v));
 /** Predicates whose label is a question or a verb, said as the name of what is asked. */
 const ASKED: Readonly<Record<string, string>> = {
   'zero': 'first year', 'day-of': 'day of the year', 'slack': 'margin of years', 'on': 'list of what it can be done to', 'needs-that': 'list of what it needs', 'costs': 'cost', 'does': 'effect', 'refuses': 'refusal',
@@ -461,7 +465,12 @@ const cutTo = (s: string, n: number): string => (s.length <= n ? s : `${s.slice(
 const readable = (id: Id): string => id.replace(/~[0-9a-f-]+$/, '').replace(/^.*:(?=[^:]*[a-z0-9])/, '').replace(/[-_.~:]+/g, ' ').trim() || id;
 
 function wordsFor(find: (id: Id) => Id, about: (s: Id) => readonly Fact[]): Words {
-  const names = new Map<Id, string>();
+  const names = new Map<Id, string>(), crowds = new Map<Id, boolean>();
+  const crowd = (s: Id): boolean => {
+    let c = crowds.get(s);
+    if (c === undefined) { const kind = only(s, 'kind'); crowds.set(s, c = kind === 'people' || ((kind === 'species' || kind === 'good') && /[^suiaos']s$/i.test(w.name(s)))); }
+    return c;
+  };
   const only = (s: Id, p: string): string | undefined => {
     const said = uniq(about(s).filter((f) => f.p === p && f.m === 'Asserted' && f.in === undefined && typeof f.o === 'string' && f.o.trim() !== '').map((f) => f.o as string));
     return said.length === 1 ? said[0] : undefined;
@@ -478,6 +487,7 @@ function wordsFor(find: (id: Id) => Id, about: (s: Id) => readonly Fact[]): Word
       }
       return n;
     },
+    turn: (id, p) => { const t = Object.hasOwn(TURNS, p) ? TURNS[p]?.[0] : undefined; return t !== undefined && crowd(find(id)) ? ofMany(t) : t; },
     label: (p) => ASKED[p] ?? PREDICATES.get(p)?.label ?? p.replace(/-/g, ' '),
     value: (v, p) => {
       if (v === null) return 'nothing';
@@ -489,6 +499,8 @@ function wordsFor(find: (id: Id) => Id, about: (s: Id) => readonly Fact[]): Word
       }
       if (isRef(v)) { const as = asOf(v); return as === undefined ? w.name(v.ref) : `${w.name(v.ref)} (${as})`; }
       if (Array.isArray(v)) return cutTo((v as readonly Val[]).map((x) => w.value(x)).join(', '), 60) || 'nothing';
+      const scan = p === 'scan' ? scanOf(v) : null;
+      if (scan) return `a scan of ${scan.splats} splats (${scan.hash.slice(0, 8)})`;
       const o = v as Readonly<Record<string, Val>>, field = p === undefined ? undefined : PREDICATES.get(p)?.plain, text = field === undefined ? undefined : o[field];
       if (typeof text === 'string') return w.value(text);
       return cutTo(Object.keys(o).sort(by).map((k) => `${k} ${w.value(o[k] as Val)}`).join(', '), 60) || 'nothing';
@@ -501,8 +513,8 @@ function wordsFor(find: (id: Id) => Id, about: (s: Id) => readonly Fact[]): Word
     },
     claim: (f) => w.capital(w.said(f)),
     said: (f) => {
-      const turn = Object.hasOwn(TURNS, f.p) ? TURNS[f.p] : undefined, who = w.name(f.s), v = w.value(f.o, f.p);
-      const said = f.p === 'says' ? `${who}: ${v}` : f.p === 'who' ? `${v} had a part in ${who}` : turn ? `${who} ${turn[0]}${turn[0].endsWith(' a') && /^[aeiou]/.test(v) ? 'n' : ''} ${v}` : `${own(who)} ${w.label(f.p)} is ${v}`;
+      const turn = w.turn(f.s, f.p), who = w.name(f.s), v = w.value(f.o, f.p);
+      const said = f.p === 'says' ? `${who}: ${v}` : f.p === 'who' ? `${v} had a part in ${who}` : turn !== undefined ? `${who} ${turn}${turn.endsWith(' a') && /^[aeiou]/.test(v) ? 'n' : ''} ${v}` : `${own(who)} ${w.label(f.p)} is ${v}`;
       const sure = f.m === 'Hypothetical' ? `it may be that ${said}` : f.m === 'Counterfactual' ? `it is not so that ${said}` : said;
       return `${f.in === undefined ? '' : `${w.scope(f.in)}, `}${sure}${w.years(f.t)}`;
     },
@@ -596,7 +608,7 @@ class Paradoxes {
     for (const x of fs) if (!seen.has(this.v(x))) { seen.add(this.v(x)); answers.push(answers.length < 5 ? w.value(x.o, x.p) : ''); }
     // Two answers can read alike and still differ: then the difference is what has to be said.
     const alike = new Set(answers.slice(0, 5)).size < Math.min(5, answers.length), who = w.name(f.s), turn = Object.hasOwn(TURNS, f.p) ? TURNS[f.p] : undefined;
-    const said = alike ? `${own(who)} ${w.label(f.p)} is given in ${answers.length} ways that begin alike` : turn ? `${who} is said ${turn[1]} ${together(answers)}` : `${own(who)} ${w.label(f.p)} is said to be ${together(answers)}`;
+    const said = alike ? `${own(who)} ${w.label(f.p)} is given in ${answers.length} ways that begin alike` : turn ? `${who} ${(w.turn(f.s, 'state') as string)} said ${turn[1]} ${together(answers)}` : `${own(who)} ${w.label(f.p)} is said to be ${together(answers)}`;
     const start = Math.max(...fs.map((x) => from(x.t))), end = Math.min(...fs.map((x) => until(x.t)));
     this.raise(fs.some((x) => x.axiom) ? 'axiom' : 'clash', fs, {
       about: f.s, says: this.within(f.in, `${said}${w.years([Number.isFinite(start) ? start : null, Number.isFinite(end) ? end : null])}.`),
@@ -681,8 +693,8 @@ class Paradoxes {
     return this.tangles.flatMap((knot) => circlesIn(knot.filter((f) => among.has(f.k)), true)).map((c) => c.map((f) => f.k));
   }
   private circle(fs: readonly Fact[], n: number): void {
-    const f = fs[0] as Fact, w = this.from.words, seen = uniq(fs.map((x) => x.s)), turn = Object.hasOwn(TURNS, f.p) ? (TURNS[f.p] as readonly [string, string])[0] : w.label(f.p);
-    const said = n === 1 ? `${w.name(f.s)} ${turn} itself` : n > 4 ? `${listed(seen.map((s) => w.name(s)))} go round in a circle: each ${turn} the next` : `${fs.map((x) => `${w.name(x.s)} ${turn} ${w.name((x.o as { readonly ref: Id }).ref)}`).join(', ')}: that goes round in a circle`;
+    const f = fs[0] as Fact, w = this.from.words, seen = uniq(fs.map((x) => x.s)), turn = (s: Id): string => w.turn(s, f.p) ?? w.label(f.p);
+    const said = n === 1 ? `${w.name(f.s)} ${turn(f.s)} itself` : n > 4 ? `${listed(seen.map((s) => w.name(s)))} go round in a circle: each ${turnOf(f.p)} the next` : `${fs.map((x) => `${w.name(x.s)} ${turn(x.s)} ${w.name((x.o as { readonly ref: Id }).ref)}`).join(', ')}: that goes round in a circle`;
     // A tangle is many circles; when only some of it is looked at, only the circles among those count.
     this.raise('cycle', fs, { about: f.s, says: this.within(f.in, `${said}.`), ...(fs.length > CIRCLE ? { apart: (among: ReadonlySet<string>, most: number) => knots(fs.filter((x) => among.has(x.k))).flatMap((k) => rounds(k, most).map((c) => c.map((x) => x.k))) } : fs.length === 1 ? { apart: (among: ReadonlySet<string>) => (among.has(f.k) ? [[f.k]] : []) } : {}) });
   }

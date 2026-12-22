@@ -3,7 +3,7 @@ import type { Canon, Cause, Commit, Cond, Effect, Fact, Id, Modal, Pubkey, Say, 
 import type { Store } from './store.js';
 import { by, canonical, uniq, voiceOf } from './bytes.js';
 import { bearing, dist } from './fixed.js';
-import { CHAPTERS, CHAPTER_OF_KIND, FORM, PREDICATES, P_SHAPE, RUN, TICKS, WORLD, asOf, isRef } from './vocab.js';
+import { CHAPTERS, CHAPTER_OF_KIND, FORM, PREDICATES, P_SHAPE, RUN, TICKS, WORLD, asOf, isRef, scanOf } from './vocab.js';
 import { factKey, inside, overlap, refsIn, sameVal } from './view.js';
 import { causeOf } from './multiverse.js';
 import { isTriple, readConds, readEffects } from './deeds.js';
@@ -425,7 +425,7 @@ const thatOr = (f: Fact, q: Scribe, clause: Bits, colon: Bits): Bits => { const 
 const amount = (f: Fact): number => (typeof f.o === 'number' ? f.o : NaN);
 const plainly = (third: string, base: string, past: string, done = past): Clause => (x, _f, q, all) => b(x.s, ` ${verb(x, third, base, past, done)} `, objs(all, q), x.years);
 /** One of these at a time; the rest are said together where they can be. */
-const EACH: ReadonlySet<string> = new Set(['says', 'custom', 'believes', 'fears', 'needs', 'asks-of', 'wants', 'tells', 'worth', 'mood', 'burden']);
+const EACH: ReadonlySet<string> = new Set(['says', 'custom', 'believes', 'fears', 'needs', 'asks-of', 'wants', 'tells', 'worth', 'mood', 'burden', 'credit']);
 const own = (f: Fact, k: string): Bits | null => { const v = typeof f.o === 'string' ? f.o : mapOf(f.o)?.[k]; return typeof v === 'string' && v.trim() !== '' ? [v.trim()] : null; };
 
 const SAID: Readonly<Record<string, Clause>> = {
@@ -483,6 +483,8 @@ const SAID: Readonly<Record<string, Clause>> = {
   'roof': (x, f) => b('Whatever stands under ', x.them, f.o === false ? ' gets wet' : ' stays dry'),
   'leads-to': (x, f, q) => { const m = mapOf(f.o), to = m?.['place'], at = typeof to === 'string' ? to : isRef(to) ? to.ref : undefined; return b(x.s, ` ${verb(x, 'opens', 'open', 'opened')} on `, m && typeof m['universe'] === 'string' ? b('another universe, ', m['universe'], typeof m['keeper'] === 'string' ? `, which ${/^[0-9a-f]{64}$/.test(m['keeper']) ? voiceOf(m['keeper']) ?? `whoever holds the key ${m['keeper'].slice(0, 4)}…${m['keeper'].slice(-4)}` : m['keeper']} keeps` : '', at !== undefined && q.view.of(at).length > 0 ? b(', at ', q.name(at)) : '') : q.value(f.o)); },
   'carried': (x, f) => b('One person can', f.o === false ? 'not' : '', ' carry ', x.them),
+  'scan': (x, f, q) => { const c = scanOf(f.o); return b(x.s, ` ${is(x)} drawn from a scan`, c ? ` of ${tale(c.splats)} splats, which is a file by itself` : b(' that is not one: ', q.value(f.o))); },
+  'credit': (x, f, q) => b('Credit for ', x.them, ' as shown: ', q.prose(str(f) || flat(q.value(f.o)))),
   'species': (x, f, q) => b(x.s, ` ${is(x)} `, isRef(f.o) ? [{ id: f.o.ref, as: an(q.title(f.o.ref).replace(/^(?:the|an?) /i, '')) }] : q.value(f.o)),
   'eats': (x, _f, q, all) => b(x.s, ` ${verb(x, 'lives', 'live', 'lived')} on `, objs(all, q)),
   'lives': (x, _f, q, all) => b(x.s, ` ${verb(x, 'lives', 'live', 'lived')} in `, objs(all, q), x.years),
@@ -642,6 +644,8 @@ const WHEN = /^(?:when|where|how|if|why|until|at|on|in|under|after|before)$/;
 const MODAL = /^(?:can|cannot|could|will|would|may|must|should)$/;
 const verbal = (first: string): boolean => /[^s]s$/.test(first) && !/^(?:this|its|is|has|was)$/.test(first);
 const root = (third: string): string => third.replace(/([^aeiou])ies$/, '$1y').replace(/(ss|sh|ch|x)es$/, '$1').replace(/s$/, '');
+/** For whoever else has to say a pattern in words. */
+export { DONE_TO, MODAL, an, clock, duration, joining, metres, num, odds, root, verbal, yesNo };
 /** What a yes or a no to a question makes of its name: "is not reversible", "cannot lie", "does not carry fire", "has no land". `many`: they, or you. */
 function yesNo(p: string, yes: boolean, many: boolean, be = many ? 'are' : 'is'): string {
   const words = Object.hasOwn(LABELS, p) ? noun(p) : label(p), first = words.split(' ')[0] ?? words, tail = words.slice(first.length), next = tail.trim().split(' ')[0] ?? '';
@@ -752,7 +756,7 @@ class Writer {
     else if (from.length > 0) this.tell(from, (x) => clauseOf(from[0] as Fact)(x, from[0] as Fact, q, from, 0));
     const work = this.take('calling'), of = this.take('member');
     const trades = work.map((f) => trade(str(f) || flat(q.value(f.o)))), all: X = q.about(this.id, undefined, true, this.over);
-    // A calling needs nobody to have it: "Clerk of the Daily List, and one of the Assize."
+    // A calling needs nobody to have it: "Keeper of the Lower Locks, and one of the Nine."
     if (work.length > 0 && trades.every((t) => 'is' in t)) this.put(b(names(trades.flatMap((t) => ('is' in t ? [q.prose(t.is)] : []))), of.length > 0 ? b(', and one of ', objs(of, q)) : ''), [...work, ...of]);
     else if (work.length > 0) { this.put(b(calling(all, work, q), of.length > 0 ? b(`, and ${is(all)} one of `, objs(of, q)) : ''), [...work, ...of]); this.since = 0; } else if (of.length > 0) this.put(b('One of ', objs(of, q)), of);
     const lives = this.take('lives'), speaks = this.take('speaks');

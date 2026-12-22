@@ -1,6 +1,8 @@
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { Refusal, canonical, grammarCommit, sha256, uniq, voice } from '../src/bytes.js';
+import { Refusal, canonical, grammarCommit, makeCommit, sha256, uniq, voice } from '../src/bytes.js';
 import { Store } from '../src/store.js';
 import { view, viewOf } from '../src/view.js';
 import { canon } from '../src/lens.js';
@@ -9,13 +11,90 @@ import { fork, found, say } from '../src/multiverse.js';
 import { loadPack } from '../src/pack.js';
 import { GATE, ROLES, byModel, byRule, gate, promptFor, readAnswer } from '../src/council.js';
 import type { Table } from '../src/council.js';
-import { CHAPTERS } from '../src/vocab.js';
+import { CHAPTERS, GRAMMAR, LIMITS, STUFF, scanOf } from '../src/vocab.js';
+import { compile } from '../src/place.js';
+import { hashOf, scansIn } from '../src/scans.js';
+import { GROWN } from '../splat/grown.js';
+import { BUILT } from '../splat/built.js';
+import { makeBrush } from '../splat/brush.js';
+import { Cloud, boundsOf, capture, coarser, flip, litCopy, openScan, plainCopy, readAny, readPly, readSplat, readSpz, thinned, writePly, writeSplat, writeSpz } from '../splat/cloud.js';
+import { hangScan, paintPlace, poseAll, repaint, scansOf, takePlace } from '../splat/paint.js';
+import type { Painting } from '../splat/paint.js';
+import { Pluriverse } from '../src/engine.js';
+import { main } from '../tools/cli.js';
 import { coin, drift, etymology, tongueOf } from '../src/tongue.js';
 import { book, codex, kin, readBook, sentence, timeline, why } from '../src/codex.js';
 import type { Entry, Sentence } from '../src/codex.js';
 import { openings } from '../src/openings.js';
 import { PACKS } from '../packs/index.js';
+import { listAt, marksOf, openRule, opsOf, reshape, ruleOf, talk, tryRule, wrongWith } from '../web/rules.js';
+import type { Kind, Rule, Tongue } from '../web/rules.js';
 import type { Canon, CommitBody, Fact, GateVerdict, Hex, Id, Keys, Offered, Op, Opening, Pack, PackCommit, PlayRecord, Proposal, Role, Say, UniverseId, Val, View, World } from '../src/types.js';
+
+// ── the rules desk ──────────────────────────────────────────────────────────────
+
+describe('the rules desk', () => {
+  const PLAIN: Tongue = { name: (id) => id, known: () => true }, KINDS: readonly Kind[] = ['deed', 'law', 'thread'];
+  const at = (store: Store, u: UniverseId): { readonly v: View; readonly w: World } => { const v = viewOf(store, u); return { v, w: worldOf(v, canon(store, v)) }; };
+  it('opens every deed, law and thread of the packs, in every universe of each, and writes it back unchanged', async () => {
+    let read = 0; const shown: string[] = [];
+    for (const p of PACKS) {
+      const store = new Store(); loadPack(store, await p.load());
+      for (const u of store.charters.keys()) {
+        const { v, w } = at(store, u);
+        for (const kind of KINDS) for (const id of w.kind(kind)) {
+          const r = ruleOf(w, id)!, marks = marksOf(r); read++;
+          for (const [q, o] of Object.entries(marks)) expect(canonical(o ?? null), `${id} ${q}`).toBe(canonical(w.get(id, q) ?? null));
+          expect(opsOf(r, r, v, id), id).toEqual([]); expect(wrongWith(r, PLAIN), id).toBeNull(); expect(() => talk(r, PLAIN)).not.toThrow();
+          if (Object.keys(r.raw).length > 0 || r.steps?.some((s) => s.more?.['done'] !== undefined)) shown.push(id);
+          // A control: with one hole filled otherwise, one thing is written, and it reads back as it was written.
+          if (kind !== 'thread') { const x: Rule = { ...r, at: { ...r.at, says: 'Otherwise.' } }, ops = opsOf(x, r, v, id); expect(ops.filter((o) => o.op === 'say').map((o) => (o as Say).p), id).toEqual(['says']); expect(canonical(marksOf(x))).not.toBe(canonical(marks)); }
+        }
+      }
+    }
+    expect(read).toBeGreaterThan(150); expect(shown).toEqual([]);
+  }, 60_000);
+
+  /** A yard with a lamp that is lit, a jar of oil and somebody who lives there. */
+  const yard = (more: readonly Op[] = []): { readonly store: Store; readonly u: UniverseId } => {
+    const store = new Store(), me = voice('a maker of rules'), u = found(store, me, { name: 'A yard', keepers: [me.pub] }).id, so = (s: Id, p: string, o: Val): Op => ({ op: 'say', s, p, o });
+    const thing = (id: Id, form: string, x: number): Op[] => [so(id, 'kind', 'thing'), so(id, 'name', id), so(id, 'within', { ref: 'yard' }), so(id, 'form', form), so(id, 'at', [x, 4])];
+    say(store, me, u, [so('yard', 'kind', 'place'), so('yard', 'name', 'The yard'), ...thing('lamp', 'lamp', 3), so('lamp', 'state', 'out'), ...thing('jar', 'jar', -3), ...more]); return { store, u };
+  };
+  const deed = (more: Partial<Rule> = {}): Rule => ({ kind: 'deed', at: { name: 'Light it', takes: 2 }, raw: {}, lists: {
+    'on': { lines: [{ shape: 'sort', at: { s: '?it', by: 'form', what: 'lamp' } }, { shape: 'state', at: { s: '?it', o: 'out' } }] }, 'needs-that': { lines: [{ shape: 'hand', at: { s: '?me', v: '?a', by: 'form', what: 'jar' } }] },
+    'costs': { lines: [{ shape: 'gone', at: { o: '?a' } }] }, 'does': { lines: [{ shape: 'become', at: { s: '?it', o: 'lit' } }] } }, ...more });
+  const tried = (r: Rule, y = yard(), was: Rule | null = null): string => { const { v } = at(y.store, y.u), t = tryRule({ store: y.store, u: y.u, place: 'yard', rule: r, was, view: v, w: PLAIN }); return t.says.join(' '); };
+
+  it('refuses a rule that costs nothing and gives no reason, and lets it stand once it gives one', () => {
+    const free = reshape(deed(), ['costs'], () => ({ lines: [] })), no = wrongWith(free, PLAIN);
+    expect(no?.reason).toBe('costs-nothing'); expect(no?.next).toBeTruthy();
+    expect(wrongWith({ ...free, at: { ...free.at, 'costless-because': 'The light is everybody\u2019s.' } }, PLAIN)).toBeNull(); expect(wrongWith(deed(), PLAIN)).toBeNull();
+    // A hole nobody has filled is said, not written.
+    expect(wrongWith(reshape(deed(), ['does'], (l) => ({ ...l, lines: [{ shape: 'become', at: { s: '?it' } }] })), PLAIN)?.reason).toBe('unfinished');
+  });
+  it('says what a deed comes to when it is done by hand, and what is missing where it cannot be', () => {
+    const y = yard(), before = y.store.heads(y.u).join(), said = tried(deed(), y);
+    expect(said).toContain('You did it to lamp.'); expect(said).toContain('Lamp is lit. Otherwise: out.'); expect(said).toContain('You have nothing in hand. Otherwise: jar.');
+    expect(y.store.heads(y.u).join()).toBe(before);
+    expect(tried(reshape(deed(), ['on'], (l) => ({ ...l, lines: [{ shape: 'sort', at: { s: '?it', by: 'form', what: 'bridge' } }] })))).toContain('There is nothing in yard it can be done to.');
+    expect(tried(reshape(deed(), ['needs-that'], (l) => ({ ...l, lines: [{ shape: 'hand', at: { s: '?me', v: '?a', by: 'form', what: 'book' } }] })))).toContain('There is not a book anywhere in yard.');
+  });
+  it('says what a law that acts by itself changed and when, or why it changed nothing here', () => {
+    const lit: Op = { op: 'say', s: 'lamp', p: 'state', o: 'lit' }, law = (more: Rule['at']): Rule => ({ kind: 'law', at: { name: 'Lamps go out', 'costless-because': 'Wind asks nobody.', ...more }, raw: {}, lists: { 'on': { lines: [{ shape: 'sort', at: { s: '?it', by: 'form', what: 'lamp' } }, { shape: 'state', at: { s: '?it', o: 'lit' } }] }, 'does': { lines: [{ shape: 'become', at: { s: '?it', o: 'out' } }] } } });
+    const y = yard(); say(y.store, voice('a maker of rules'), y.u, [{ op: 'unsay', over: at(y.store, y.u).v.of('lamp', 'state').flatMap((f) => f.dots) }, lit]);
+    expect(tried(law({ every: 10 }), y)).toBe('Lamp is out. Otherwise: lit.'); expect(tried(law({ every: 10 }))).toContain('It changed nothing in yard.');
+    for (const each of ['dawn', 'dusk']) expect(tried(law({ each }), y)).toMatch(/Lamp is out\. Otherwise: lit\.|It never happens in yard/);
+  });
+  it('writes only what differs, and reads what it wrote as it was made', () => {
+    const y = yard(), { v } = at(y.store, y.u), ops = opsOf(deed(), null, v, 'light'), me = voice('a maker of rules');
+    say(y.store, me, y.u, ops); const now = at(y.store, y.u), back = ruleOf(now.w, 'light')!;
+    expect(canonical(marksOf(back))).toBe(canonical(marksOf(deed()))); expect(listAt(back, ['needs-that'])?.lines[0]?.shape).toBe('hand');
+    const longer: Rule = { ...back, at: { ...back.at, takes: 5 } }; expect(opsOf(longer, back, now.v, 'light')).toHaveLength(1);
+    // What it cannot take apart it keeps and shows as it is.
+    const odd = openRule('deed', (p) => (p === 'on' ? [{ sort: 'of thing' }] : p === 'name' ? 'Odd' : undefined)); expect(odd.raw['on'] ?? odd.lists['on']?.lines[0]?.shape).toBeTruthy(); expect(canonical(marksOf(odd)['on'] ?? null)).toBe(canonical([{ sort: 'of thing' }]));
+  });
+});
 
 // ── the council ─────────────────────────────────────────────────────────────────────────
 
@@ -647,4 +726,206 @@ describe('a world as something to read', () => {
       expect(ask(linked).some((o) => o.says.includes('no way'))).toBe(false);
     });
   });
+});
+
+// ── scans ───────────────────────────────────────────────────────────────────────────────
+
+describe('a thing drawn from a scan', () => {
+  const ANN = voice('ann'), BO = voice('bo'), HASH = 'ab'.repeat(32), so = (s: Id, p: string, o: Val): Say => ({ op: 'say', s, p, o });
+  /** Nobody here has a capture, so these are painted bodies, lit and written out as plain Gaussians: what a capture of them would come to. */
+  const shot = (form: 'statue' | 'house', density = 1): Cloud => {
+    const c = new Cloud(4096), size: readonly [number, number, number] = form === 'house' ? [5, 7, 6] : [1.4, 3.6, 1.4]; let n = 0;
+    const b = makeBrush({ cloud: c, size, seed: 5, density, sun: [0.4, 0.8, 0.45], stuff: 'stone', colours: STUFF, params: {}, state: '', next: () => n++ });
+    ({ ...GROWN, ...BUILT })[form]!(b); b.done();
+    return plainCopy(litCopy(c, { sun: [0.4, 0.8, 0.45], sunColour: [0.9, 0.8, 0.65], sky: [0.5, 0.55, 0.6], ground: [0.3, 0.28, 0.26] }));
+  };
+  const copy = (c: Cloud): Cloud => c.gather(Array.from({ length: c.n }, (_, i) => i));
+  /** The farthest any two agree to differ: place in metres, size as a ratio, colour in steps of 255, turn as one minus the cosine. */
+  const apartBy = (a: Cloud, b: Cloud): { readonly pos: number; readonly size: number; readonly colour: number; readonly turn: number } => {
+    let pos = 0, size = 0, colour = 0, turn = 0; expect(b.n).toBe(a.n);
+    for (let i = 0; i < a.n; i++) { let d = 0; for (let k = 0; k < 4; k++) { d += a.quat[i * 4 + k]! * b.quat[i * 4 + k]!; colour = Math.max(colour, Math.abs(a.rgba[i * 4 + k]! - b.rgba[i * 4 + k]!)); if (k < 3) { pos = Math.max(pos, Math.abs(a.pos[i * 3 + k]! - b.pos[i * 3 + k]!)); size = Math.max(size, Math.abs(Math.log(a.scale[i * 3 + k]! / b.scale[i * 3 + k]!))); } } turn = Math.max(turn, 1 - Math.abs(d)); }
+    return { pos, size, colour, turn };
+  };
+  const close = (a: Cloud, b: Cloud): void => { const d = apartBy(a, b); expect(d.pos).toBeLessThan(2e-4); expect(d.size).toBeLessThan(0.04); expect(d.colour).toBeLessThanOrEqual(1); expect(d.turn).toBeLessThan(0.006); };
+  const joined = (...xs: readonly Uint8Array[]): Uint8Array => { const out = new Uint8Array(xs.reduce((n, x) => n + x.length, 0)); let at = 0; for (const x of xs) { out.set(x, at); at += x.length; } return out; };
+  const pressed = async (b: Uint8Array, how: 'gzip' | 'gunzip' = 'gzip'): Promise<Uint8Array> => new Uint8Array(await new Response(new Blob([b as BlobPart]).stream().pipeThrough((how === 'gzip' ? new CompressionStream('gzip') : new DecompressionStream('gzip')) as unknown as ReadableWritablePair<Uint8Array, Uint8Array>)).arrayBuffer());
+  const text = (s: string): Uint8Array => new TextEncoder().encode(s);
+  /** A .ply as another tool might write it: its own order, its own types, things this reader has no use for. y down, as they are. */
+  const otherPly = (c: Cloud, names: readonly string[], types: Readonly<Record<string, 'double' | 'int' | 'uchar'>> = {}, nl = '\n', more: { readonly before?: string; readonly after?: string; readonly tail?: number } = {}): Uint8Array => {
+    const d = flip(copy(c)), wide = { float: 4, double: 8, int: 4, uchar: 1 }, type = (p: string): keyof typeof wide => types[p] ?? 'float', step = names.reduce((n, p) => n + wide[type(p)], 0);
+    const head = text(['ply', 'format binary_little_endian 1.0', ...(more.before ? [more.before] : []), `element vertex ${d.n}`, ...names.map((p) => `property ${type(p)} ${p}`), ...(more.after ? [more.after] : []), 'end_header', ''].join(nl)), body = new Uint8Array(d.n * step + (more.tail ?? 0)), v = new DataView(body.buffer); let at = 0;
+    for (let i = 0; i < d.n; i++) {
+      const a = Math.min(0.998, Math.max(0.002, d.rgba[i * 4 + 3]! / 255)), of: Record<string, number> = { x: d.pos[i * 3]!, y: d.pos[i * 3 + 1]!, z: d.pos[i * 3 + 2]!, opacity: Math.log(a / (1 - a)), rot_0: 3 * d.quat[i * 4 + 3]!, rot_1: 3 * d.quat[i * 4]!, rot_2: 3 * d.quat[i * 4 + 1]!, rot_3: 3 * d.quat[i * 4 + 2]! };
+      for (let k = 0; k < 3; k++) { of[`scale_${k}`] = Math.log(d.scale[i * 3 + k]!); of[`f_dc_${k}`] = (d.rgba[i * 4 + k]! / 255 - 0.5) / 0.28209479177387814; }
+      for (const p of names) { const t = type(p), x = of[p] ?? 0.3; if (t === 'double') v.setFloat64(at, x, true); else if (t === 'int') v.setInt32(at, 7, true); else if (t === 'uchar') v.setUint8(at, 7); else v.setFloat32(at, x, true); at += wide[t]; }
+    }
+    return joined(head, body);
+  };
+  const rest = (n: number): string[] => Array.from({ length: n }, (_, i) => `f_rest_${i}`), AFTER = ['opacity', 'scale_0', 'scale_1', 'scale_2', 'rot_0', 'rot_1', 'rot_2', 'rot_3'], FRONT = ['x', 'y', 'z', 'nx', 'ny', 'nz', 'f_dc_0', 'f_dc_1', 'f_dc_2'];
+  const statue = shot('statue');
+
+  describe('the files', () => {
+    it('come back as they were from all three layouts, and y up or down as each is usually written', async () => {
+      close(statue, readPly(writePly(statue))); close(statue, readSplat(writeSplat(statue))); close(statue, await readSpz(await writeSpz(statue)));
+      expect((await readAny(await writeSpz(statue))).n).toBe(statue.n);
+    });
+    it('are read as other tools write them: more harmonics, another order, other types, more besides', async () => {
+      const files: readonly [string, Uint8Array][] = [
+        ['as the first trainer wrote it', otherPly(statue, [...FRONT, ...rest(45), ...AFTER])], ['nine harmonics, a comment and faces after', otherPly(statue, [...FRONT, ...rest(9), ...AFTER], {}, '\n', { before: 'comment by a tool\nobj_info cols 3', after: 'element face 1\nproperty list uchar int vertex_indices', tail: 13 })],
+        ['backwards, with a class and a mask', otherPly(statue, ['mask', ...AFTER].concat(FRONT, 'class').reverse(), { mask: 'uchar', class: 'int' }, '\r\n')], ['doubles', otherPly(statue, [...FRONT, ...AFTER], { x: 'double', y: 'double', z: 'double' })],
+      ];
+      for (const [, f] of files) close(statue, flip(await readAny(f)));
+      // Version 2 of .spz, with third-degree harmonics after the rotations.
+      const v3 = await pressed(await writeSpz(statue), 'gunzip'), n = statue.n, turns = new Uint8Array(n * 3), head = v3.slice(0, 16); head[4] = 2; head[12] = 3;
+      for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) turns[i * 3 + k] = Math.round((statue.quat[i * 4 + k]! * (statue.quat[i * 4 + 3]! < 0 ? -1 : 1) + 1) * 127.5);
+      close(statue, await readSpz(await pressed(joined(head, v3.subarray(16, 16 + n * 16), turns, new Uint8Array(n * 45).fill(140)))));
+    });
+    it('come back from the packed .ply that SuperSplat exports, each colour within the range its chunk gives', async () => {
+      const d = flip(copy(statue)), n = d.n, chunks = Math.ceil(n / 256), xyz = ['x', 'y', 'z'], rgb = ['r', 'g', 'b'], fields = [...['min_', 'max_'].flatMap((e) => xyz.map((a) => e + a)), ...['min_', 'max_'].flatMap((e) => xyz.map((a) => `${e}scale_${a}`)), ...['min_', 'max_'].flatMap((e) => rgb.map((a) => e + a))];
+      const head = text(['ply', 'format binary_little_endian 1.0', `element chunk ${chunks}`, ...fields.map((p) => `property float ${p}`), `element vertex ${n}`, ...['position', 'rotation', 'scale', 'color'].map((p) => `property uint packed_${p}`), 'end_header', ''].join('\n')), body = new Uint8Array(chunks * 72 + n * 16), v = new DataView(body.buffer);
+      const at = (i: number, k: number): number => (k < 3 ? d.pos[i * 3 + k]! : k < 6 ? Math.log(d.scale[i * 3 + k - 3]!) : d.rgba[i * 4 + k - 6]! / 255), whole = (t: number, bits: number): number => Math.round(Math.min(1, Math.max(0, t)) * (2 ** bits - 1));
+      for (let c = 0; c < chunks; c++) {
+        const of = Array.from({ length: Math.min(256, n - c * 256) }, (_, i) => c * 256 + i), lo = Array.from({ length: 9 }, (_, k) => Math.min(...of.map((i) => at(i, k)))), hi = Array.from({ length: 9 }, (_, k) => Math.max(...of.map((i) => at(i, k)))), part = (i: number, k: number): number => (at(i, k) - lo[k]!) / Math.max(1e-9, hi[k]! - lo[k]!);
+        [0, 3, 6].forEach((k, s) => { for (let a = 0; a < 3; a++) { v.setFloat32(c * 72 + s * 24 + a * 4, lo[k + a]!, true); v.setFloat32(c * 72 + s * 24 + 12 + a * 4, hi[k + a]!, true); } });
+        for (const i of of) {
+          const q = [d.quat[i * 4 + 3]!, d.quat[i * 4]!, d.quat[i * 4 + 1]!, d.quat[i * 4 + 2]!], big = q.reduce((b, x, k) => (Math.abs(x) > Math.abs(q[b]!) ? k : b), 0), three = (k: number): number => whole(part(i, k), 11) * 2 ** 21 + whole(part(i, k + 1), 10) * 2 ** 11 + whole(part(i, k + 2), 11), to = chunks * 72 + i * 16;
+          v.setUint32(to, three(0), true); v.setUint32(to + 4, q.reduce((w, x, k) => (k === big ? w : w * 1024 + whole((x * Math.sign(q[big]!)) * Math.SQRT1_2 + 0.5, 10)), big), true); v.setUint32(to + 8, three(3), true);
+          v.setUint32(to + 12, whole(part(i, 6), 8) * 2 ** 24 + whole(part(i, 7), 8) * 2 ** 16 + whole(part(i, 8), 8) * 2 ** 8 + d.rgba[i * 4 + 3]!, true);
+        }
+      }
+      const far = apartBy(statue, flip(await readAny(joined(head, body)))); expect(far.pos).toBeLessThan(0.004); expect(far.size).toBeLessThan(0.04); expect(far.colour).toBeLessThanOrEqual(1); expect(far.turn).toBeLessThan(0.006);
+    });
+    it('are made into one that stands on the ground the right way up, whichever way up it came', async () => {
+      const up = await capture(await writeSpz(statue)), down = await capture(otherPly(statue, [...FRONT, ...rest(45), ...AFTER])), wrong = await capture(await writeSpz(statue), { over: true });
+      const width = (c: Cloud, high: number): number => { const { hi } = boundsOf(c); let w = 0; for (let i = 0; i < c.n; i++) if (Math.abs(c.pos[i * 3 + 1]! / hi[1] - high) < 0.06) w = Math.max(w, Math.abs(c.pos[i * 3]!)); return w; };
+      for (const c of [up, down]) { const b = boundsOf(c.cloud); expect(b.lo[1]).toBeCloseTo(0, 3); expect(b.hi[1]).toBeCloseTo(8, 1); expect(c.cloud.n).toBe(statue.n); expect(width(c.cloud, 0.06)).toBeGreaterThan(width(c.cloud, 0.94)); expect(c.size[1]).toBeCloseTo(3.8, 0); }
+      // The control: turned over, its plinth is in the air.
+      expect(width(wrong.cloud, 0.06)).toBeLessThan(width(wrong.cloud, 0.94));
+      expect(up.from).toEqual({ layout: 'spz', splats: statue.n, crumbs: 0 }); expect(down.from.layout).toBe('ply');
+    });
+    it('are thinned to what a scan may hold, keeping their shape, and say from how many', async () => {
+      const house = shot('house'), big = new Cloud(1);
+      for (let k = 0; big.n < 200_000; k++) { const c = copy(house); for (let i = 0; i < c.n; i++) { c.pos[i * 3]! += (k % 7) * 6; c.pos[i * 3 + 2]! += Math.floor(k / 7) * 7; } big.append(c); }
+      const from = performance.now(), got = await capture(await writeSpz(big)), took = performance.now() - from, a = boundsOf(big), b = boundsOf(got.cloud), k = 8 / Math.max(a.hi[0] - a.lo[0], a.hi[2] - a.lo[2]);
+      console.log(`a capture of ${big.n} splats thinned to ${got.cloud.n}, ${got.bytes.length} bytes, in ${Math.round(took)} ms`);
+      expect(got.from.splats).toBe(big.n); expect(got.cloud.n).toBeLessThanOrEqual(LIMITS.scanSplats); expect(got.cloud.n).toBeGreaterThan(LIMITS.scanSplats * 0.8); expect(got.bytes.length).toBeLessThan(LIMITS.scanBytes);
+      for (const i of [0, 1, 2] as const) expect(Math.abs((b.hi[i] - b.lo[i]) - (a.hi[i] - a.lo[i]) * k)).toBeLessThan(0.1);
+      expect(scanOf({ hash: await hashOf(got.bytes), splats: got.cloud.n, bytes: got.bytes.length })).not.toBeNull();
+      expect(thinned(house, 900).n).toBeLessThanOrEqual(900); expect(thinned(house, 1e6).n).toBe(house.n); expect(coarser(house, 0.3).n).toBeLessThan(house.n);
+    }, 30_000);
+    it('cost a stranger\'s reader no more than an honest scan of the most allowed, whatever is in them', async () => {
+      const good = await writeSpz(statue), head = (n: number, bits = 12): Uint8Array => { const h = new Uint8Array(16), v = new DataView(h.buffer); v.setUint32(0, 0x5053474e, true); v.setUint32(4, 3, true); v.setUint32(8, n, true); h[13] = bits; return h; }, long = new Uint8Array(200_000_000);
+      const bomb = await pressed(joined(head(60_000), long)), liar = await pressed(joined(head(4_000_000_000), long)); expect(bomb.length).toBeLessThan(250_000);
+      const plain = (n: string, body = 64): Uint8Array => joined(text(`ply\nformat binary_little_endian 1.0\nelement vertex ${n}\nproperty float x\nproperty float y\nproperty float z\nproperty float scale_0\nend_header\n`), new Uint8Array(body));
+      const refused: readonly [string, () => unknown][] = [
+        ['cut in half', () => openScan(good.subarray(0, good.length >> 1))], ['nothing', () => openScan(new Uint8Array(0))], ['no splats', async () => openScan(await pressed(head(0)))], ['200 MB of zeros packed small', () => openScan(bomb)], ['four thousand million', () => openScan(liar)],
+        ['one too many', async () => openScan(await pressed(joined(head(60_001), new Uint8Array(60_001 * 20))))], ['said and not there', async () => openScan(await pressed(head(60_000)))], ['200 bits of fraction', async () => openScan(await pressed(joined(head(9, 200), new Uint8Array(180))))], ['another layout', () => openScan(writePly(statue))], ['too long', () => openScan(new Uint8Array(LIMITS.scanBytes + 1))],
+        ...['NaN', '-5', '1e9', '999999999999', '2000000', '0'].map((n): [string, () => unknown] => [`a .ply of ${n}`, () => capture(plain(n))]), ['a .ply that is no numbers', () => capture(plain('4', 64).fill(0xff, 160))], ['a picture', () => capture(Uint8Array.from({ length: 3200 }, (_, i) => (i < 3 ? [0xff, 0xd8, 0xff][i]! : (i * i * 31) % 251)))],
+      ];
+      // What is counted is every byte that comes out of the unpacking, wherever it then goes.
+      const Real = globalThis.DecompressionStream; let out = 0, most = 0, slow = 0;
+      class Counted { readonly writable: WritableStream; readonly readable: ReadableStream; constructor(how: 'gzip') { const s = new Real(how); this.writable = s.writable; this.readable = s.readable.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ transform: (b, to) => { out += b.length; to.enqueue(b); } })); } }
+      globalThis.DecompressionStream = Counted as unknown as typeof DecompressionStream;
+      try { for (const [what, f] of refused) { out = 0; const from = performance.now(); await expect((async () => f())(), what).rejects.toThrow(Refusal); slow = Math.max(slow, performance.now() - from); most = Math.max(most, out); } } finally { globalThis.DecompressionStream = Real; }
+      // The control: the same small file, unpacked by somebody who trusts it.
+      const whole = (await pressed(bomb, 'gunzip')).length;
+      console.log(`${refused.length} hostile files: at worst ${Math.round(slow)} ms, and ${(most / 1e6).toFixed(2)} MB unpacked; one of them whole is ${(whole / 1e6).toFixed(0)} MB`);
+      expect(whole).toBeGreaterThan(200_000_000); expect(most).toBeLessThan(2_000_000); expect(slow).toBeLessThan(3000);
+    }, 60_000);
+    it('are made fit to draw when a splat in them is no number, of no size, or as wide as the world', async () => {
+      const raw = writeSplat(statue), v = new DataView(raw.buffer);
+      for (let i = 0; i < statue.n; i += 7) v.setFloat32(i * 32 + 4 * (i % 3), [Number.NaN, Infinity, 3e9][i % 3]!, true);
+      for (let i = 1; i < statue.n; i += 7) v.setFloat32(i * 32 + 12, [0, 9e4, Infinity, -1][i % 4]!, true);
+      const { cloud: c, from } = await capture(raw); let widest = 0, bad = 0; for (let i = 0; i < c.n * 3; i++) { widest = Math.max(widest, c.scale[i]!); if (!Number.isFinite(c.pos[i]!) || !(c.scale[i]! > 0)) bad++; }
+      expect(bad).toBe(0); expect(widest).toBeLessThan(8 * 0.21); expect(from.crumbs).toBeGreaterThan(statue.n / 7); expect(c.n).toBeGreaterThan(statue.n / 2);
+      // As many splats as are allowed, each as wide as the whole, would take a screen minutes to draw.
+      const n = LIMITS.scanSplats, wide = new Cloud(n); for (let i = 0; i < n; i++) wide.push([(i % 40) / 5, (Math.floor(i / 40) % 40) / 5, (Math.floor(i / 1600) % 40) / 5], [0, 0, 0, 1], [900, 900, 900], [1, 0, 0], 1);
+      const paint = (x: Cloud): number => { const b = boundsOf(x), e = Math.max(b.hi[0] - b.lo[0], b.hi[1] - b.lo[1], b.hi[2] - b.lo[2]); let a = 0; for (let i = 0; i < x.n; i++) { const s = [x.scale[i * 3]!, x.scale[i * 3 + 1]!, x.scale[i * 3 + 2]!]; a += Math.PI * s[0]! * s[1]! * s[2]! / Math.min(...s); } return a / (6 * e * e); };
+      expect(paint(wide)).toBeGreaterThan(1e6); expect(paint(await openScan(await writeSpz(wide)))).toBeLessThan(41);
+    }, 30_000);
+  });
+
+  describe('the claim', () => {
+    const world = (more: readonly Op[] = [], ground = grammarCommit()): { readonly s: Store; readonly u: UniverseId; readonly v: View } => {
+      const s = new Store(); s.ingest({ commits: [ground] }); const u = found(s, ANN, { name: 'A yard', keepers: [ANN.pub, BO.pub] }).id;
+      say(s, ANN, u, [so('yard', 'kind', 'place'), so('yard', 'name', 'the yard'), so('kiln', 'kind', 'thing'), so('kiln', 'name', 'the kiln'), so('kiln', 'form', 'stone'), so('kiln', 'within', { ref: 'yard' }), so('kiln', 'at', [4, 4]), so('kiln', 'size', [2, 4, 2]), ...more]);
+      return { s, u, v: viewOf(s, u) };
+    };
+    const place = (w: { readonly s: Store; readonly v: View }): ReturnType<typeof compile> => compile(worldOf(w.v, canon(w.s, w.v)), 'yard', w.v);
+    const claim = (hash = HASH): Val => ({ hash, splats: 3000, bytes: 50_000 });
+
+    it('is a law of the grammar, so its hash is another: it moves only when somebody means it to', () => {
+      // Whoever adds a predicate with one answer changes this line, and every world that ships here gets a new id with it.
+      expect(GRAMMAR.filter((l) => l.k === 'one' && l.p === 'scan')).toHaveLength(1);
+      expect(grammarCommit().id).toBe(PINNED);
+      for (const p of PACKS) { const s = new Store(), l = loadPack(s, p.load() as Pack); expect(viewOf(s, l.open.u).facts.length).toBeGreaterThan(50); expect(s.closure(s.heads(l.open.u)).has(grammarCommit().id)).toBe(true); }
+    });
+    it('leaves a world begun on the grammar before it as readable as ever', () => {
+      const old = makeCommit({ parents: [], ops: GRAMMAR.filter((l) => !(l.k === 'one' && l.p === 'scan')).map((law) => ({ op: 'law' as const, law })), note: 'What strangers have in common is a grammar.' }, voice('the grammar')); expect(old.id).not.toBe(grammarCommit().id);
+      const s = new Store(); s.ingest({ commits: [old] }); const u = found(s, ANN, { name: 'Before', keepers: [ANN.pub, BO.pub] }).id, first = makeCommit({ parents: [old.id], ops: [so('kiln', 'form', 'stone'), so('kiln', 'form', 'post')], note: 'Early.' }, ANN);
+      expect(s.ingest({ commits: [first] }).refused).toEqual([]); expect(view(s, [first.id]).paradoxes.map((p) => p.kind)).toEqual(['clash']); expect(u).toBeTruthy();
+      // Together with a newer one it is held to the newer one's laws.
+      const w = world([so('kiln', 'scan', claim())]); s.ingest(w.s.bundle([w.u])); const early = makeCommit({ parents: [first.id], ops: [so('kiln', 'scan', claim('cd'.repeat(32)))], note: 'Another.' }, BO); s.ingest({ commits: [early] });
+      expect(view(s, [early.id, ...s.heads(w.u)]).paradoxes.some((p) => p.kind === 'clash' && p.says.includes('scan of 3000 splats'))).toBe(true);
+      expect(view(s, [early.id]).paradoxes.map((p) => p.kind)).toEqual(['clash']);
+    });
+    it('is a scan only if it names a file by its hash and keeps within what one may hold', () => {
+      expect(scanOf(claim())).toEqual(claim());
+      for (const o of [null, 'x', 3, [HASH], {}, { hash: HASH }, { hash: 'AB'.repeat(32), splats: 1, bytes: 1 }, { hash: HASH, splats: 0, bytes: 1 }, { hash: HASH, splats: LIMITS.scanSplats + 1, bytes: 1 }, { hash: HASH, splats: 1, bytes: LIMITS.scanBytes + 1 }, { hash: HASH, splats: 1.5, bytes: 9 }] as Val[]) { expect(scanOf(o)).toBeNull(); expect(place(world([so('kiln', 'scan', o)])).sites.find((x) => x.id === 'kiln')?.params['scan']).toBeUndefined(); }
+      // Nor by the back door.
+      expect(place(world([so('kiln', 'look', { scan: claim() })])).sites.find((x) => x.id === 'kiln')?.params['scan']).toBeUndefined();
+    });
+    it('changes how a thing is drawn and not what it blocks, and two of them are two sides of one thing', () => {
+      const bare = place(world()), one = place(world([so('kiln', 'scan', claim())])), site = one.sites.find((x) => x.id === 'kiln');
+      expect(site?.params['scan']).toEqual(claim()); expect(site?.form).toBe('stone'); expect(one.hash).toBe(bare.hash);
+      const w = world([so('kiln', 'scan', claim()), so('kiln', 'credit', 'Taken by Ann, to be passed on freely')]); say(w.s, BO, w.u, [so('kiln', 'scan', claim('cd'.repeat(32)))]);
+      const v = viewOf(w.s, w.u); expect(v.paradoxes.map((p) => p.kind)).toEqual(['clash']); expect(v.paradoxes[0]?.says).toContain('3000 splats (abababab)');
+      expect(place({ s: w.s, v }).sites.filter((x) => x.id === 'kiln').map((x) => [x.side?.of, scanOf(x.params['scan'])?.hash.slice(0, 2)]).sort()).toEqual([[2, 'ab'], [2, 'cd']]);
+      expect(scansIn(v).map((x) => [x.name, x.hash.slice(0, 2), x.who, x.credit]).sort()).toEqual([['the kiln', 'ab', [ANN.pub], ['Taken by Ann, to be passed on freely']], ['the kiln', 'cd', [BO.pub], ['Taken by Ann, to be passed on freely']]]);
+      const told = codex(worldOf(v, canon(w.s, v)), v, canon(w.s, v)).flatMap((c) => c.entries).find((e) => e.id === 'kiln'); expect(JSON.stringify(told)).toContain('drawn from a scan'); expect(JSON.stringify(told)).toContain('Taken by Ann');
+    });
+    it('is drawn by its form, softly, until the file is here, and from the file after', async () => {
+      const got = await capture(await writeSpz(statue)), hash = await hashOf(got.bytes), p = place(world([so('kiln', 'scan', { hash, splats: got.cloud.n, bytes: got.bytes.length }), so('other', 'kind', 'thing'), so('other', 'form', 'stone'), so('other', 'within', { ref: 'yard' }), so('other', 'at', [-4, 4])]));
+      const g = paintPlace(p, { density: 1 }); let r = g.next(); while (!r.done) r = g.next(); const q: Painting = r.value;
+      const sure = (id: string): number => { const st = new Map<number, number>(); poseAll({ setObject: (o, s) => { st.set(o, s.focus ?? 1); } }, q, p, { t: 0, eye: [0, 1.6, 0] }); return st.get(q.bodies.get(id)!.parts[0]!.obj)!; }, count = (id: string): number => { const os = new Set(q.bodies.get(id)!.parts.map((x) => x.obj)); let n = 0; for (let i = 0; i < q.cloud.n; i++) if (q.cloud.rgba[i * 4 + 3]! > 0 && os.has(q.cloud.obj[i]!)) n++; return n; };
+      expect(scansOf(q)).toEqual([{ key: 'kiln', hash, shown: 0, here: false }]); const soft = sure('kiln'), form = count('kiln'); expect(soft).toBeLessThan(sure('other') * 0.7);
+      hangScan(hash, await openScan(got.bytes)); expect(scansOf(q)[0]).toMatchObject({ shown: 0, here: true });
+      repaint(q, p, 'kiln', p.sites.find((x) => x.id === 'kiln')!, ''); expect(scansOf(q)[0]?.shown).toBe(got.cloud.n); expect(sure('kiln')).toBe(sure('other')); expect(count('kiln')).toBe(got.cloud.n); expect(count('kiln')).not.toBe(form);
+      // It stands in the box its size claims, and no wider.
+      const os = new Set(q.bodies.get('kiln')!.parts.map((x) => x.obj)), at = Array.from({ length: q.cloud.n }, (_, i) => i).filter((i) => q.cloud.rgba[i * 4 + 3]! > 0 && os.has(q.cloud.obj[i]!)), b = boundsOf(q.cloud.gather(at));
+      expect(b.hi[1] - b.lo[1]).toBeLessThanOrEqual(4.01); expect(b.hi[0] - b.lo[0]).toBeLessThanOrEqual(2.01); expect(Math.max((b.hi[1] - b.lo[1]) / 4, (b.hi[0] - b.lo[0]) / 2, (b.hi[2] - b.lo[2]) / 2)).toBeGreaterThan(0.97);
+    });
+    it('shares what may be drawn among all the scans of a place, however many there are and whatever they are said to hold', async () => {
+      const n = 30_000, big = new Cloud(n); for (let i = 0; i < n; i++) big.push([(i % 30) / 10, (Math.floor(i / 30) % 32) / 10, Math.floor(i / 960) / 10], [0, 0, 0, 1], [0.05, 0.05, 0.05], [0.5, 0.5, 0.5], 1);
+      const bytes = await writeSpz(big), hash = await hashOf(bytes); hangScan(hash, await openScan(bytes));
+      const drawn = (many: number, splats: number, density = 1): readonly number[] => { const ops = Array.from({ length: many }, (_, i): Op[] => [so(`t${i}`, 'kind', 'thing'), so(`t${i}`, 'form', 'stone'), so(`t${i}`, 'within', { ref: 'yard' }), so(`t${i}`, 'at', [(i % 5) * 4 - 8, Math.floor(i / 5) * 4 - 6]), so(`t${i}`, 'scan', { hash, splats, bytes: bytes.length })]).flat(), g = paintPlace(place(world(ops)), { density }); let r = g.next(); while (!r.done) r = g.next(); return scansOf(r.value).map((x) => x.shown); };
+      expect(drawn(2, n)).toEqual([n, n]);
+      const crowd = drawn(15, n), sum = crowd.reduce((a, b) => a + b, 0); expect(crowd).toHaveLength(15); expect(new Set(crowd).size).toBe(1); expect(sum).toBeLessThanOrEqual(180_000); expect(sum).toBeGreaterThan(120_000);
+      // One splat is claimed and the file holds thirty thousand. What was claimed is what is drawn, or it would be a way round the sharing.
+      expect(Math.max(...drawn(15, 1))).toBeLessThanOrEqual(40);
+    }, 60_000);
+    it('is named when a universe is handed on, with the files left behind and how big they are', async () => {
+      const plv = new Pluriverse(voice('somebody')), w = world([so('kiln', 'scan', claim())]); plv.import(w.s.bundle([w.u]));
+      expect(plv.manifest([w.u]).scans).toMatchObject({ files: 1, bytes: 50_000 }); expect(plv.manifest([w.u]).scans.says).toContain('does not travel in the text. It is 50 kB.'); expect(plv.copyText([w.u]).length).toBeLessThan(50_000);
+      expect(plv.scans()).toEqual([]); plv.share(w.u, true); expect(plv.scans().map((x) => x.hash)).toEqual([HASH]);
+      const bare = world(); plv.import(bare.s.bundle([bare.u])); expect(plv.manifest([bare.u]).scans).toEqual({ files: 0, bytes: 0, says: '' });
+    });
+    it('goes out from the command line too, and says plainly what it cannot do', async () => {
+      const home = mkdtempSync(join(tmpdir(), 'plv-')), said: string[] = [], run = (...argv: string[]): Promise<number> => main(argv, { out: (s) => { said.push(s); }, lines: (async function* () { /* Nobody types. */ })(), home, terminal: false }), out = join(home, 'v.ply');
+      try {
+        expect(await run('splats', 'Vouchsafe', '--out', out, '--density', '0.2')).toBe(0); const c = readPly(new Uint8Array(readFileSync(out))); expect(c.n).toBeGreaterThan(5000); expect(said.join('')).toContain(`as ${c.n} splats`);
+        for (const bad of [['--out', join(home, 'v.jpg')], ['--out', out, '--density', '99'], ['nowhere', '--out', out], []]) expect(await run('splats', 'Vouchsafe', ...bad)).toBe(1);
+      } finally { rmSync(home, { recursive: true }); }
+    }, 60_000);
+    it('goes away as a file: the place and nothing a viewer would frame instead of it, y up in .spz and down in .ply', async () => {
+      const p = place(world()), up = await takePlace(p, { as: 'spz' }), down = await takePlace(p, { as: 'ply' }), all = await takePlace(p, { as: 'splat', sky: true });
+      expect(up.name).toBe('the-yard.spz'); const a = await readSpz(up.bytes), b = readPly(down.bytes); expect(a.n).toBe(up.splats); expect(b.n).toBe(a.n);
+      const ba = boundsOf(a), bb = boundsOf(b), half = p.ground.n * p.ground.cell / 2000 + 5; expect(ba.hi[1]).toBeCloseTo(-bb.lo[1], 1); expect(ba.lo[2]).toBeCloseTo(-bb.hi[2], 1);
+      for (const i of [0, 2] as const) { expect(ba.lo[i]).toBeGreaterThan(-half); expect(ba.hi[i]).toBeLessThan(half); } expect(ba.lo[1]).toBeGreaterThan(-30);
+      expect(all.splats).toBeGreaterThan(up.splats); expect(boundsOf(readSplat(all.bytes)).hi[0]).toBeGreaterThan(half * 2);
+      expect([...a.kind].slice(0, a.n).every((k) => k === 0)).toBe(true);
+    }, 30_000);
+  });
+  /** sha256 of the commit every world stands on. */
+  const PINNED = 'dfe34d62c595ca87b06ecb60b584cdfab66f31ef1aae1f9cdf24ba71753f5d57';
 });

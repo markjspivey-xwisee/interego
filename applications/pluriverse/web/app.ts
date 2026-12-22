@@ -2,7 +2,9 @@
 import type { Landed, Pluriverse, Session } from '../src/engine.js';
 import type { SplatRenderer } from '../splat/renderer.js';
 import type { Channel, Peer } from '../src/fed.js';
-import type { Act, Id, PlayRecord, SimEvent, UniverseId, V3 } from '../src/types.js';
+import type { Scans } from '../src/scans.js';
+import type { Together, Walk } from '../src/together.js';
+import type { Act, Hex, Id, PlayRecord, Pubkey, SimEvent, UniverseId, V3 } from '../src/types.js';
 import type { Host } from './host.js';
 import type { Sound } from './sound.js';
 import type { Ui } from './ui.js';
@@ -16,8 +18,12 @@ export interface Pane {
   /** Called once a frame while shown. main.ts owns the only requestAnimationFrame loop. */
   frame?(now: number): void;
 }
-/** How one comes into a place. `at` is where you stood; if the ground there is not open you are put at the nearest open cell. `run`: a run that was not kept, replayed first so that it goes on. `fresh`: from the beginning; otherwise from where the last run in that universe and place left everyone (Session.onward). */
-export interface Arrival { readonly as?: Id; readonly at?: V3; readonly through?: Id; readonly year?: number; readonly fresh?: boolean; readonly run?: PlayRecord }
+/** How one comes into a place. `at` is where you stood; if the ground there is not open you are put at the nearest open cell. `run`: a run that was not kept, replayed first so that it goes on. `along`: a walk that others are in, which is taken as it stands. `fresh`: from the beginning; otherwise from where the last run in that universe and place left everyone (Session.onward). */
+export interface Arrival { readonly as?: Id; readonly at?: V3; readonly through?: Id; readonly year?: number; readonly fresh?: boolean; readonly run?: PlayRecord; readonly along?: Walk }
+/** A channel this page has joined, with both that run over it: one that gives and is given universes, and one by which people walk together. */
+export interface Road { readonly name: string; readonly channel: Channel; readonly peer: Peer; readonly together: Together }
+/** What somebody else kept of a walk you were in, in a universe of theirs, and which where you are does not hold yet. */
+export interface Part { readonly commit: Hex; readonly u: UniverseId; readonly by: Pubkey; readonly name: string }
 /** Built by main.ts, which delegates inspect, dispute, openRift and keep to the walk pane. */
 export interface App {
   readonly plv: Pluriverse;
@@ -42,9 +48,31 @@ export interface App {
   enter(u: UniverseId, place?: Id, o?: { readonly as?: Id; readonly at?: V3; readonly through?: Id; readonly year?: number; readonly fresh?: boolean }): Promise<void>;
   /** Turns the page to a universe without walking in it, and opens the Codex: at an entry there, or at its first page. Keeps the current run first. Works for a universe with nowhere to stand. */
   read(u: UniverseId, id?: Id): void;
-  /** Live company: one peer for each channel this page has joined. */
-  readonly company: readonly { readonly name: string; readonly peer: Peer }[];
+  /** Files of splats that things are drawn from: which are here, and the asking for those that are not. */
+  readonly scans: Scans;
+  /** Opens a scan that is on this device and gives it to the painters, or sends for it if it is not here. onScan tells when. Safe to repeat. Settles once the painters have it, or once it is known that it is not here. */
+  hang(hash: Hex): Promise<void>;
+  /** Called when more is known of a scan: `hung` when the painters have just been given it, so that whatever waits for it can be painted again. */
+  onScan(fn: (hash: Hex, hung: boolean) => void): () => void;
+  /** Live company: one for each channel this page has joined. */
+  readonly company: readonly Road[];
   join(name: string, channel: Channel): Peer;
+  /** Stops listening to a channel, and closes it. */
+  quit(r: Road): void;
+  /** The walk you are in with others, for as long as anybody else is in step. Nothing may take you out of it without your word: ask goAlone first. */
+  readonly along: Walk | null;
+  /** Says you will come to whoever asks. They set out as soon as everything has come over, and the page goes there by itself. */
+  come(r: Road, ask: string): Promise<void>;
+  /** Asks what others are to call you, unless you have said so already. False when that is closed without an answer. */
+  callMe(): Promise<boolean>;
+  /** Whether you may go off. True at once when nobody walks with you; otherwise you are asked, and when you say so you part from them and your part is kept. */
+  goAlone(what: string): Promise<boolean>;
+  /** What others kept of walks you were in, and which is not in the universe you are in yet. */
+  parts(): readonly Part[];
+  /** Whom you walked with in what you kept of this universe, if they cannot have it yet. Null when there is nothing to give. */
+  owing(): readonly string[] | null;
+  /** Gives a universe to whoever is on a channel with you, once they have been asked about what looks like a secret in it. `to` is whom to name. */
+  give(u: UniverseId, to: string): Promise<void>;
   /** The sheet about your key: save it, or use one you saved. */
   openKey(): void;
   /** Opens the card for an entity: what it is, how settled, why it is here, what can be done. */

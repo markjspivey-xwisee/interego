@@ -98,7 +98,7 @@ function blank(text: string, ...names: readonly Names[]): string[] {
     let n = 0;
     for (const m of names) for (const name of m.get(x) ?? []) if (name.length > n && name.every((y, j) => w[i + j] === y)) n = name.length;
     const y = n > 0 ? '~' : /^\d/.test(x) ? '#' : x;
-    // "The Ash Fields" and "Ash Fields" are one name.
+    // With "the" before it or without, it is one name.
     if (y === '~') while (out[out.length - 1] === '~' || out[out.length - 1] === 'the') out.pop();
     out.push(y); i += Math.max(1, n);
   }

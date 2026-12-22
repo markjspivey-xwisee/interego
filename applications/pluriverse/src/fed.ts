@@ -9,6 +9,8 @@ export interface Channel { send(text: string): void | Promise<void>; onText(fn: 
 /** Peers on this page that have been handed something and not finished with it. */
 let working = 0;
 const pause = (): Promise<void> => new Promise((ok) => { setTimeout(ok, 0); });
+/** For whoever else answers on a channel after a wait of its own: `flush` of a hub in memory holds on until this is done. */
+export async function atWork<T>(p: Promise<T>): Promise<T> { working++; try { return await p; } finally { working--; } }
 /**
  * An in-memory channel between any number of peers, with optional loss, duplication and reordering for tests. `flush` delivers everything queued, in the shuffled order,
  * and whatever is said in answer, until nobody has anything more to say. drop and repeat are chances from 0 to 1.
@@ -59,6 +61,7 @@ export interface PeerStats {
 // want   to one peer: tell me about these universes; give me these things; what lies under these commits that I may lack
 // give   to whoever asked, heard by all: what a universe consists of, things, and the ids that lead up to a commit, oldest first
 //
+// Other things may be said on the same channel, scans among them (scans.ts). A peer lets those pass.
 // Nothing is trusted: a store checks what is given, and everything else here only decides what to ask for next. Any letter may be lost, come twice, or come late.
 
 /** Letters in one message, more or less: small enough for narrow roads. A single commit may be larger, and then goes alone. */
@@ -73,7 +76,7 @@ const TURN = 6;
 const IDS = 500, OFFERS = 500, PEERS = 64, GONE = 8;
 
 type Raw = Readonly<Record<string, unknown>>;
-const HEX64 = /^[0-9a-f]{64}$/, MARK = /^[0-9a-f]{16}$/;
+const HEX64 = /^[0-9a-f]{64}$/, MARK = /^[0-9a-f]{16}$/, OURS = /^\{"plv":"(?:hello|want|give)"/;
 const raw = (v: unknown): v is Raw => typeof v === 'object' && v !== null && !Array.isArray(v);
 const list = (v: unknown): readonly unknown[] => (Array.isArray(v) ? (v as readonly unknown[]) : []);
 const isHex = (v: unknown): v is Hex => typeof v === 'string' && HEX64.test(v);
@@ -249,7 +252,7 @@ export class Peer {
 
   // ── listening ──
   private hear(text: unknown): void {
-    if (this.shut || typeof text !== 'string' || text.length > MOST || !text.startsWith('{"plv":"') || this.queued + text.length > QUEUED) return;
+    if (this.shut || typeof text !== 'string' || text.length > MOST || !OURS.test(text) || this.queued + text.length > QUEUED) return;
     this.inbox.push(text); this.queued += text.length;
     this.run();
   }

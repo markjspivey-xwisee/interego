@@ -1,10 +1,11 @@
 /** A compiled place as splats: which painter draws what, which object is which entity, and how a body is posed. */
-import type { Being, Id, Place, Site, Val } from '../src/types.js';
+import type { Being, Hex, Id, Place, Site, Val } from '../src/types.js';
 import { Refusal } from '../src/bytes.js';
 import { tag } from '../src/fixed.js';
-import { FORM, UNFORMED } from '../src/vocab.js';
-import { KIND, Cloud, mix3, unit } from './cloud.js';
-import type { Vec3 } from './cloud.js';
+import { FORM, UNFORMED, scanOf } from '../src/vocab.js';
+import { KIND, Cloud, fitted, flip, litCopy, mix3, mulQ, plainCopy, quatM, thinned, unit, writePly, writeSplat, writeSpz } from './cloud.js';
+import type { Kind, Layout, Mat3, Quat, Vec3 } from './cloud.js';
+import type { Scan } from '../src/vocab.js';
 import type { Light, ObjectState, SplatRenderer } from './renderer.js';
 import { makeBrush } from './brush.js';
 import type { Painter } from './brush.js';
@@ -32,7 +33,7 @@ export interface Painting {
 // ── what is kept about each body ────────────────────────────────────────────────────────
 
 /** What pose() needs to know and nobody else does. */
-interface Rig { readonly place: Place; readonly density: number; readonly turned: number; form: string; state: string; mover: Mover | null; /** How see-through it is when nobody says: a guess, or a denial. */ ghost: number; readonly pale: number }
+interface Rig { /** The scan it is claimed to be drawn from, and how many of its splats are drawn: 0 while it is not here. */ readonly scan: Hex | null; readonly shown: number; readonly place: Place; readonly density: number; readonly turned: number; form: string; state: string; mover: Mover | null; /** How see-through it is when nobody says: a guess, or a denial. */ ghost: number; readonly pale: number }
 interface Made { key: string; id: Id; parts: readonly Part[]; kind: Body['kind']; side?: number; uni: number; height: number }
 const rigs = new WeakMap<Body, Rig>();
 class Canvas implements Painting {
@@ -50,6 +51,43 @@ class Canvas implements Painting {
   forget(b: Made): void { for (const p of b.parts) this.owners[p.obj] = null; }
 }
 const canvas = (p: Painting): Canvas => { if (p instanceof Canvas) return p; throw new TypeError('This painting was not made by paintPlace.'); };
+
+// ── scans ───────────────────────────────────────────────────────────────────────────────
+
+/** Scans that are here and opened, by the hash of their file, the longest unused first. What is painted keeps its own copy, so one may be let go at any time. */
+const HUNG = new Map<Hex, { readonly cloud: Cloud; readonly thin: Map<number, Cloud> }>();
+/** Splats of opened scans kept at once. All the scans of one painting together draw no more than ALL times its density, whoever put them there and however many there are. */
+const KEPT = 900_000, ALL = 180_000, LEAST = 40;
+/** Gives the painters an opened scan (cloud.openScan), under the hash of its file. Bodies painted before it came are painted again with repaint: scansOf says which. */
+export function hangScan(hash: Hex, cloud: Cloud): void {
+  HUNG.delete(hash); HUNG.set(hash, { cloud, thin: new Map() });
+  let n = 0; for (const h of HUNG.values()) n += h.cloud.n;
+  for (const [k, h] of HUNG) { if (n <= KEPT || k === hash) break; HUNG.delete(k); n -= h.cloud.n; }
+}
+/** What of a painting is claimed to be drawn from a scan: the body's key, whose scan, and how many splats of it are drawn. 0: it is drawn by its form, softly, until the file is here. */
+export function scansOf(p: Painting): readonly { readonly key: string; readonly hash: Hex; readonly shown: number; /** The scan has been hung, so a repaint would draw it. */ readonly here: boolean }[] {
+  return [...p.bodies.values()].flatMap((b) => { const r = rigs.get(b); return r?.scan ? [{ key: b.key, hash: r.scan, shown: r.shown, here: HUNG.has(r.scan) }] : []; });
+}
+/** How many splats the scans of a place are said to hold, all bodies together. Said, since most may not be here yet, and what comes later must not change what is drawn already. */
+const said = new WeakMap<Place, number>();
+const saidIn = (place: Place): number => { let n = said.get(place); if (n === undefined) said.set(place, n = [...place.sites, ...place.beings].reduce((k, x) => k + (scanOf(isSite(x) ? x.params['scan'] : x.look['scan'])?.splats ?? 0), 0)); return n; };
+/** The scan of a body as it will be drawn: thinner where less is drawn of everything, and thinner still where many scans share a place, each by as much. Never more than it is said to hold. Null when it is not here. */
+function scanFor(place: Place, scan: Scan | null, density: number): Cloud | null {
+  const h = scan ? HUNG.get(scan.hash) : undefined; if (!scan || !h) return null;
+  HUNG.delete(scan.hash); HUNG.set(scan.hash, h);
+  const thin = Math.min(1, density), all = Math.min(h.cloud.n, scan.splats), most = Math.max(Math.min(LEAST, all), Math.floor(all * thin * Math.min(1, ALL / Math.max(1, saidIn(place)))));
+  if (most >= h.cloud.n) return h.cloud;
+  let t = h.thin.get(most); if (!t) { if (h.thin.size > 3) h.thin.clear(); h.thin.set(most, t = thinned(h.cloud, most)); }
+  return t;
+}
+const fromScan = (c: Cloud, byHeight: boolean): Painter => (b) => {
+  const f = fitted(c, b.size, byHeight);
+  for (let i = 0; i < f.n; i++) {
+    const a = i * 3, q = i * 4;
+    b.cloud.push([f.pos[a]!, f.pos[a + 1]!, f.pos[a + 2]!], [f.quat[q]!, f.quat[q + 1]!, f.quat[q + 2]!, f.quat[q + 3]!], [f.scale[a]!, f.scale[a + 1]!, f.scale[a + 2]!], [f.rgba[q]! / 255, f.rgba[q + 1]! / 255, f.rgba[q + 2]! / 255], f.rgba[q + 3]! / 255, { kind: f.kind[i]! as Kind, hard: f.hard[i]!, ao: f.ao[i]!, sun: f.sun[i]! });
+  }
+};
+
 const PALE: Vec3 = [0.8, 0.86, 0.94];
 /** A guess is a pale wash, a denial paler still. Light that shines by itself only dims. */
 function whiten(c: Cloud, k: number): void {
@@ -98,8 +136,10 @@ function paintBody(p: Canvas, place: Place, w: Site | Being, key: string, o: { r
   const body: Made = old ?? { key, id: w.id, parts: [], kind: site ? 'site' : 'being', uni: o.uni, height: size[1], ...(site && w.side ? { side: w.side.i } : {}) };
   // A body that walks about is shaded as if the light came from above, since it will face every way.
   const sun = living ? unit([0.12, 1, 0.1]) : shadowSun(place, turned), pale = o.pale ?? (guess > 0.6 ? 1 : guess > 0 ? 0.7 : 0);
-  lay(p, body, PAINTERS[form] ?? unformed, { size, seed, density: living ? Math.max(0.55, o.density * (form === 'person' ? 0.86 : 1)) : o.density, sun, stuff: site ? w.stuff : (typeof params['stuff'] === 'string' ? params['stuff'] : plain.stuff), place, params, state, pale, fresh: !old });
-  rigs.set(body, { place, density: o.density, turned, form, state, mover: moverOf(form, seed, size, params, state), ghost: guess, pale });
+  // A scan is drawn in place of the form and moves as one piece. The form still says what it blocks, and what is drawn until the scan is here.
+  const claimed = scanOf(isSite(w) ? w.params['scan'] : w.look['scan']), scan = scanFor(place, claimed, o.density);
+  const n = lay(p, body, scan ? fromScan(scan, living) : PAINTERS[form] ?? unformed, { size, seed, density: living ? Math.max(0.55, o.density * (form === 'person' ? 0.86 : 1)) : o.density, sun, stuff: site ? w.stuff : (typeof params['stuff'] === 'string' ? params['stuff'] : plain.stuff), place, params, state, pale, fresh: !old });
+  rigs.set(body, { scan: claimed?.hash ?? null, shown: scan ? n : 0, place, density: o.density, turned, form, state, mover: moverOf(form, seed, size, params, state), ghost: guess, pale });
   p.bodies.set(key, body);
   return body;
 }
@@ -195,9 +235,11 @@ function spin(rig: Rig, part: Part, t: number): Affine | null {
   return part.name === 'dish' ? y(0.35 * Math.sin(t * 0.05)) : null;
 }
 const FLOATS: ReadonlySet<string> = new Set(['boat', 'ship']);
+/** As much in focus as a thing can be that is waiting for its scan: a wash with a few sure marks in it. */
+const WAITING = 0.21;
 /** Moves a body's parts: planted feet, swinging arms, breath when still. Metres and radians. */
 export function pose(r: Pick<SplatRenderer, 'setObject'>, b: Body, p: Pose): void {
-  const rig = rigs.get(b), ghost = Math.min(1, Math.max(p.ghost ?? 0, rig?.ghost ?? 0)), sure = p.focus > 1 ? p.focus / 1000 : p.focus;
+  const rig = rigs.get(b), ghost = Math.min(1, Math.max(p.ghost ?? 0, rig?.ghost ?? 0)), given = p.focus > 1 ? p.focus / 1000 : p.focus, sure = rig?.scan && rig.shown === 0 ? Math.min(WAITING, given) : given;
   const state: ObjectState = { focus: sure * (1 - 0.35 * ghost), alpha: 1 - 0.72 * ghost, dissolve: Math.max(p.dissolve ?? 0, 0.22 * ghost), glow: p.glow ?? 0, highlight: p.highlight ?? 0 };
   if (rig?.mover) {
     const at = new Map<string, Affine>(); rig.mover.move(p, (name, m) => { at.set(name, m); });
@@ -258,4 +300,43 @@ export function lightOf(place: Place, hour: number, lamps: Light['lamps'] = []):
   const sunColour = night ? times3([0.2, 0.25, 0.38], (1 - veil * 0.6) * step(0.1, -0.3)) : times3(mix3(c(look.sun, 1.02), warm, dusk * 0.8), step(-0.1, 0.1) * (1 - veil * 0.55));
   const high = mix3([0.035, 0.05, 0.1], mix3(c(look.skyHigh), [0.36, 0.4, 0.62], dusk * 0.6), day), low = mix3(mix3([0.08, 0.11, 0.2], [0.62, 0.4, 0.4], dusk), mix3(c(look.skyLow), [1, 0.76, 0.54], dusk * 0.75), day), fog = mix3(mix3([0.075, 0.1, 0.17], [0.45, 0.34, 0.38], dusk * 0.8), mix3(c(look.fog), [0.88, 0.7, 0.58], dusk * 0.6), day);
   return { sun, sunColour, sky: mix3([0.23, 0.28, 0.44], mix3(mix3(c(look.skyHigh, 1.15), [0.62, 0.66, 0.74], 0.5), [0.62, 0.57, 0.7], dusk * 0.6), day), ground: mix3([0.13, 0.14, 0.2], mix3(c(look.shade, 1.1), [0.46, 0.4, 0.36], 0.45), day), fog, fogK: 1.15 / look.far, skyHigh: high, skyLow: low, wind: dials.wind / 1000, lamps };
+}
+
+// ── taking it away ──────────────────────────────────────────────────────────────────────
+
+export interface Taken { readonly bytes: Uint8Array; readonly splats: number; /** What to call the file. */ readonly name: string }
+/** Every splat where the last pose put it, lit as it is lit here, in plain Gaussians. Doubt stays faint, and what is dissolved is not there. */
+function settled(p: Painting, states: ReadonlyMap<number, ObjectState>, light: Light, skip: ReadonlySet<number>, reach: number): Cloud {
+  const at: number[] = []; for (let i = 0; i < p.cloud.n; i++) if (p.cloud.rgba[i * 4 + 3] !== 0 && !skip.has(p.cloud.obj[i]!)) at.push(i);
+  const c = p.cloud.gather(at), turns = new Map<number, Quat>();
+  for (let i = 0; i < c.n; i++) {
+    const obj = c.obj[i]!, s = states.get(obj), m = s?.m;
+    if (m) {
+      const x = c.pos[i * 3]!, y = c.pos[i * 3 + 1]!, z = c.pos[i * 3 + 2]!, on = (r: number): number => m[r]! * x + m[r + 1]! * y + m[r + 2]! * z + m[r + 3]!;
+      let q = turns.get(obj); if (!q) turns.set(obj, q = quatM([m[0]!, m[1]!, m[2]!, m[4]!, m[5]!, m[6]!, m[8]!, m[9]!, m[10]!] as Mat3));
+      c.pos.set([on(0), on(4), on(8)], i * 3); c.quat.set(mulQ(q, [c.quat[i * 4]!, c.quat[i * 4 + 1]!, c.quat[i * 4 + 2]!, c.quat[i * 4 + 3]!]), i * 4);
+    }
+    // A part put away for now has no size, and water goes on for a mile where only the place was asked for.
+    if ((m && m[0] === 0 && m[4] === 0 && m[8] === 0) || Math.abs(c.pos[i * 3]!) > reach || Math.abs(c.pos[i * 3 + 2]!) > reach) { c.rgba[i * 4 + 3] = 0; continue; }
+    const focus = s?.focus ?? 1, loose = 1 - Math.min(1, Math.max(0, focus * 2.2 - 0.6)), lost = 1 - Math.min(1, Math.max(0, (focus - 0.03) / 0.24)), here = 1 - (s?.dissolve ?? 0);
+    c.rgba[i * 4 + 3] = c.rand[i]! / 256 > here ? 0 : c.rgba[i * 4 + 3]! * (s?.alpha ?? 1) * (1 - 0.26 * loose) * (1 - 0.76 * lost);
+    if (loose > 0) for (let k = 0; k < 3; k++) c.scale[i * 3 + k]! *= 1 + 0.4 * loose + 0.8 * lost;
+  }
+  return plainCopy(litCopy(c, light));
+}
+/**
+ * A place as a file any splat viewer opens: .spz y up, .ply and .splat y down, as each is usually written. Painted afresh and in full, whatever this device draws,
+ * with everyone standing where the place puts them. The sky, the far hills and the weather stay behind, or a viewer would frame those; ask for them with `sky`.
+ */
+export async function takePlace(place: Place, o: { readonly as: Layout; readonly density?: number; readonly states?: Readonly<Record<Id, string>>; /** 0..1000. Absent: when the place opens. */ readonly hour?: number; readonly sky?: boolean }): Promise<Taken> {
+  const states = new Map<number, ObjectState>(), paint = paintPlace(place, { density: o.density ?? 1, ...(o.states ? { states: o.states } : {}) }); let p: Painting | undefined, since = performance.now();
+  // It takes a second or two, and the page has its turn all the while.
+  for (;;) { const step = paint.next(); p = step.value; if (step.done) break; if (performance.now() - since > 30) { await new Promise((ok) => setTimeout(ok, 0)); since = performance.now(); } }
+  poseAll({ setObject: (obj, s) => { states.set(obj, s); } }, p, place, { t: 0, eye: [0, 1.6, 0] });
+  const skip = new Set(o.sky ? [] : [...p.bodies.values()].filter((b) => b.kind === 'sky').flatMap((b) => b.parts.map((x) => x.obj)));
+  // As far as the ground goes, and past whatever stands farther out than that.
+  const reach = Math.max(place.ground.n * place.ground.cell / 2000, ...place.sites.map((x) => Math.max(Math.abs(x.at[0]), Math.abs(x.at[2])) / 1000 + Math.max(...x.size) / 1000)) + 4;
+  const c = settled(p, states, lightOf(place, o.hour ?? place.dials.hour, lampsOf(place, o.states)), skip, o.sky ? Infinity : reach), n = c.rgba.reduce((k, a, i) => (i % 4 === 3 && i < c.n * 4 && a > 0 ? k + 1 : k), 0);
+  const bytes = o.as === 'spz' ? await writeSpz(c) : o.as === 'ply' ? writePly(flip(c), false) : writeSplat(flip(c));
+  return { bytes, splats: n, name: `${place.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'place'}.${o.as}` };
 }

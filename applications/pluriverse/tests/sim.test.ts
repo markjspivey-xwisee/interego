@@ -558,6 +558,62 @@ describe('a thread', () => {
   });
 });
 
+describe('a thread that goes further than here', () => {
+  const FAR: Said[] = [
+    ['up', 'kind', 'place'], ['up', 'name', 'The Upland'], ['up', 'span', 60], ['up', 'start', [0, 0]], ['up', 'leads', { to: ref('ford'), at: [0, 25], name: 'Down to the field' }],
+    ['ford', 'leads', { to: ref('up'), at: [30, 0], name: 'Up to the Upland.' }], ['top', 'kind', 'place'], ['top', 'name', 'The Top'], ['top', 'span', 60], ['top', 'start', [0, 0]], ['up', 'leads', { to: ref('top'), at: [-20, 0], name: 'On to the Top' }],
+    ['bell', 'kind', 'thing'], ['bell', 'name', 'the bell'], ['bell', 'form', 'tool'], ['bell', 'within', ref('top')], ['bell', 'at', [7, 7]],
+    ['tale', 'kind', 'thread'], ['tale', 'name', 'The bell'], ['tale', 'first', true],
+  ];
+  it('is pointed at by the way there, and never by where it stands in the other place', () => {
+    const told: Said[] = [...field(...lamp('lamp', 'the lamp', [-5, 0])), ...FAR, ['tale', 'step', [{ text: 'Put the lamp out', done: ['lamp', 'state', 'out'] }, { text: 'Look closely at the bell', done: ['?me', 'did', 'look:bell'], at: ref('bell') }, { text: 'Sit down', done: ['?me', 'did', 'sit'] }, { text: 'Stand at the door', done: ['?me', 'did', 'stood'], at: ref('nowhere') }]]];
+    const seen = (at: Id): readonly (readonly [string, readonly number[] | undefined])[] => stand(told, { cast: [you] }, at).sim.perceive(WHO).quests.filter((q) => q.title === 'The bell').flatMap((q) => q.steps.map((x) => [x.text, x.at && [x.at[0], x.at[2]]] as const));
+    // Two places away, by the way out that goes there. What names nothing is done where the step before it was.
+    expect(seen('ford').map(([, a]) => a)).toEqual([[-5000, 0], [30_000, 0], [30_000, 0], [30_000, 0]].map((x) => x.map((v) => expect.closeTo(v, -3))));
+    expect(seen('ford').map(([t]) => t)).toEqual(['Put the lamp out', 'Up to the Upland. Look closely at the bell', 'Up to the Upland. Sit down', 'Up to the Upland. Stand at the door']);
+    expect(seen('up').map(([t]) => t)).toEqual(['Down to the field. Put the lamp out', 'On to the Top. Look closely at the bell', 'On to the Top. Sit down', 'On to the Top. Stand at the door']);
+    // The way out is offered in words that can be said, whatever it was named.
+    const named = (name: string): string | undefined => stand([...field(), ...FAR.filter(([a, p]) => !(a === 'ford' && p === 'leads')), ['ford', 'leads', { to: ref('up'), at: [0, 14], name }]], { cast: [you] }).sim.perceive(WHO).offers.find((o) => o.deed === 'cross')?.name;
+    expect(['East to the Upland', 'Up the hill', 'The boat to the Upland', 'North Gate'].map(named)).toEqual(['Go east to the Upland', 'Go up the hill', 'Go to the boat to the Upland', 'Go to North Gate']);
+    expect(seen('top')[1]).toEqual(['Look closely at the bell', [expect.closeTo(7000, -3), expect.closeTo(7000, -3)]]);
+  });
+  it('and a step can come undone, and a thread that was lost is open again where what lost it has not happened', () => {
+    const { sim } = stand([...field(...lamp('lamp', 'the lamp', [-5, 0]), ...LAMPS), ['tale', 'kind', 'thread'], ['tale', 'name', 'The dark'], ['tale', 'first', true],
+      ['tale', 'step', [{ text: 'Put it out', done: ['lamp', 'state', 'out'], undone: ['lamp', 'state', 'lit'] }, { text: 'Look at it', done: ['?me', 'did', 'look:lamp'] }, { text: 'Never', done: ['?me', 'did', 'never'] }]],
+      ['tale', 'lost', { when: ['?me', 'carrying', ref('lamp')], says: 'It is gone.' }], ['lamp', 'carried', true]], { cast: [you] });
+    const at = (): readonly boolean[] => sim.perceive(WHO).quests.filter((q) => q.title === 'The dark').flatMap((q) => q.steps.map((x) => x.done)), lost = (): boolean => (sim.state.did[WHO] ?? []).includes('tale/lost');
+    act(sim, { do: 'deed', deed: 'snuff', on: 'lamp' }); run(sim, 5); expect(at()).toEqual([true, false, false]);
+    act(sim, { do: 'deed', deed: 'look', on: 'lamp' }); act(sim, { do: 'deed', deed: 'light', on: 'lamp' }); run(sim, 5); expect(at(), 'what does not come undone stays done').toEqual([false, true, false]);
+    act(sim, { do: 'deed', deed: 'take', on: 'lamp' }); run(sim, 5); expect(lost()).toBe(true); act(sim, { do: 'deed', deed: 'put', on: 'lamp' }); run(sim, 5); expect(lost()).toBe(false);
+  });
+});
+
+describe('somebody you have asked for', () => {
+  it('stops and turns round when you are near, and does not when you are only passing', () => {
+    // She has somewhere to be, all the time: a lamp that never stays lit.
+    const told: Said[] = [...field(...person('bel', 'Bel', [0, 0])), ['bel', 'wants', { that: { near: ['bel', 'post', 2] }, says: 'I am late.', strength: 9 }], ...site('post', 'the post', 'post', [0, -34])];
+    const gone = (i: Intent | undefined): { readonly walked: number; readonly near: boolean; readonly moving: string[] } => {
+      const { sim } = stand(told, { cast: [{ ...you, at: [0, 0, 9000] }] }); run(sim, 60); const from = being(sim, 'bel').z; run(sim, 1, i); const until = 400; let k = 0; const moving: string[] = [];
+      for (; k < until && (i === undefined || being(sim).act !== 'still'); k++) { sim.step(); moving.push(being(sim, 'bel').act); }
+      const a = being(sim), b = being(sim, 'bel'); return { walked: Math.abs(b.z - from), near: Math.abs(a.x - b.x) + Math.abs(a.z - b.z) < 4000, moving };
+    };
+    const asked = gone({ do: 'go', to: 'bel' }), alone = gone(undefined);
+    expect(alone.walked, 'the control: left alone she goes on').toBeGreaterThan(10_000); expect(asked.near).toBe(true); expect(asked.walked).toBeLessThan(alone.walked / 2); expect(asked.moving.at(-1)).toBe('still');
+  });
+});
+
+describe('a name', () => {
+  it('that nobody has met is not counted, though it is written there', () => {
+    const count = (state?: string): readonly [string, number] => {
+      const { sim, place } = stand([...town(), ['bridge', 'vouched', ref('nan')], ...person('nan', 'Nan', [-12, 12]), ...(state === undefined ? [] : [['nan', 'state', state] as Said])], { cast: [you] }), s = place.sites.find((x) => x.id === 'bridge');
+      act(sim, { do: 'go', to: [-9_000, 0] }); const said = act(sim, { do: 'deed', deed: 'vouch', on: 'bridge' }).filter((e) => e.kind === 'did').map((e) => e.text ?? '').join(' '); return [said, s?.names.length ?? 0];
+    };
+    expect(count()[0]).toContain('It has 3 of 2 names.'); expect(count('unmet')[0]).toContain('It has 2 of 2 names.');
+    // The place as it is built says the same.
+    expect([count()[1], count('unmet')[1]]).toEqual([2, 1]);
+  });
+});
+
 describe('people want things', () => {
   it('and do them where you can see it, and can be got in the way of', () => {
     const { sim } = stand(town().filter(([s]) => s !== 'rain'), { cast: [you] });

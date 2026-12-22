@@ -1,6 +1,8 @@
 /** What the page can reach beyond itself, wherever it is running. Everything here may be absent; the page works without any of it. */
 import { Refusal } from '../src/bytes.js';
 import type { Channel } from '../src/fed.js';
+import { inMemory } from '../src/scans.js';
+import type { Cupboard } from '../src/scans.js';
 import type { Bundle, Id, Lens, PlayRecord, UniverseId } from '../src/types.js';
 
 export interface Host {
@@ -11,13 +13,15 @@ export interface Host {
   /** Joins a relay the reader names: a WebSocket that repeats to everyone else what each one sends. Null where the page may not reach other hosts. */
   readonly relay: ((address: string) => Promise<{ readonly name: string; readonly channel: Channel }>) | null;
   /** A shelf that outlives the page. It proves nothing: whatever is taken from it is checked like anything else. */
-  readonly shelf: { read(): Promise<string | null>; write(text: string): Promise<void>; readonly where: string };
+  readonly shelf: { read(): Promise<string | null>; write(text: string): Promise<void>; readonly where: string; /** Files of scans. On this device and nowhere else: no copy goes to an account. Where nothing can be kept, they last as long as the page. */ readonly scans: Cupboard };
   /** Your key: on this device only, never on a shelf another viewer can read. Null where there is no such place: then the key lives as long as the page, and the page says so. */
   readonly key: { read(): Promise<string | null>; write(text: string): Promise<void> } | null;
   /** The viewer's own Interego connector, or null. */
   readonly pod: { publish(args: Record<string, unknown>): Promise<{ readonly ok: boolean; readonly says: string }>; find(): Promise<readonly string[]> } | null;
   /** False when it was not saved: declined, or not possible here. */
-  save(name: string, text: string): Promise<boolean>;
+  save(name: string, what: string | Uint8Array): Promise<boolean>;
+  /** Splats can only be saved inside a .zip here, of the same name. Say so, since a viewer opens the file and not the .zip. */
+  readonly zips: boolean;
   copy(text: string): Promise<boolean>;
   /** Some of this turns up late: a model, a connector, other people. Called when it does; read the fields again. */
   onChange(fn: () => void): () => void;
@@ -46,7 +50,7 @@ interface Mcp { listTools(): Promise<{ readonly servers: readonly { readonly ser
 interface Doc { get(): Promise<{ readonly exists: boolean; data(): Json | undefined }>; set(d: Json): Promise<void> }
 interface Db { doc(path: string): Doc; collection(path: string): { get(): Promise<{ readonly docs: readonly { readonly id: string; data(): Json | undefined }[] }> } }
 interface User { id(): Promise<string | null> }
-interface Downloads { save(f: { readonly filename: string; readonly data: string }): Promise<unknown> }
+interface Downloads { save(f: { readonly filename: string; readonly data: string | Uint8Array }): Promise<unknown> }
 interface Gifts { sample: Sample; room: Room; mcp: Mcp; db: Db; user: User; downloads: Downloads }
 type Use = <K extends keyof Gifts>(name: K) => Promise<Gifts[K] | null>;
 const frame = (): Use | null => {
@@ -138,15 +142,52 @@ function overSocket(address: string): Promise<{ readonly name: string; readonly 
 
 const small = (): Storage | null => { try { const s = globalThis.localStorage; s.setItem('plv.try', '1'); s.removeItem('plv.try'); return s; } catch { return null; } };
 const settled = <T>(r: IDBRequest<T>): Promise<T> => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error ?? new Error('storage')); });
-async function deep(): Promise<{ get(k: string): Promise<unknown>; put(k: string, v: string): Promise<void> } | null> {
+const change = (db: IDBDatabase, how: (s: IDBObjectStore) => void): Promise<void> => new Promise((ok, no) => { const t = db.transaction('shelf', 'readwrite'); how(t.objectStore('shelf')); t.oncomplete = () => ok(); t.onabort = t.onerror = () => no(t.error ?? new Error('storage')); });
+interface Deep { get(k: string): Promise<unknown>; put(k: string, v: unknown): Promise<void>; keys(from: string): Promise<readonly string[]>; drop(ks: readonly string[]): Promise<void> }
+async function deep(): Promise<Deep | null> {
   try {
     const ask = indexedDB.open('pluriverse', 1); ask.onupgradeneeded = () => { ask.result.createObjectStore('shelf'); };
     const db = await Promise.race([settled(ask), new Promise<never>((_, no) => { ask.onblocked = () => no(new Error('blocked')); setTimeout(() => no(new Error('slow')), 1500); })]);
     return {
       get: (k) => settled<unknown>(db.transaction('shelf').objectStore('shelf').get(k)),
-      put: (k, v) => new Promise<void>((ok, no) => { const t = db.transaction('shelf', 'readwrite'); t.objectStore('shelf').put(v, k); t.oncomplete = () => ok(); t.onabort = t.onerror = () => no(t.error ?? new Error('storage')); }),
+      put: (k, v) => change(db, (s) => { s.put(v, k); }), drop: (ks) => change(db, (s) => { for (const k of ks) s.delete(k); }),
+      keys: async (from) => (await settled(db.transaction('shelf').objectStore('shelf').getAllKeys(IDBKeyRange.bound(from, `${from}\uffff`)))).filter((k) => typeof k === 'string'),
     };
   } catch { return null; }
+}
+/**
+ * Files of scans, next to the shelf. What a record is called says whose it is, how long, and when it came, so that looking through them opens none, and two tabs
+ * never disagree about a list. Somebody else's go first when room is short, the oldest of them before the rest.
+ */
+export function scanShelf(db: Deep, most = 96_000_000): Cupboard {
+  const all = async (from = ''): Promise<{ readonly key: string; readonly hash: string; readonly bytes: number; readonly mine: boolean; readonly at: number }[]> => (await db.keys(`scan/${from}`)).flatMap((key) => { const [, hash, bytes, mine, at] = key.split('/'); return hash && bytes ? [{ key, hash, bytes: Number(bytes), mine: mine === 'mine', at: Number(at) }] : []; });
+  return {
+    async get(hash) { const x = (await all(`${hash}/`))[0], b = x ? await db.get(x.key) : null; return b instanceof Uint8Array ? b : null; },
+    async put(hash, bytes, mine) {
+      const had = await all(`${hash}/`), rest = (await all()).filter((x) => x.hash !== hash), own = mine || had.some((x) => x.mine), out: string[] = [];
+      let over = rest.reduce((n, x) => n + x.bytes, bytes.length) - most;
+      for (const x of rest.filter((y) => !y.mine).sort((a, b) => a.at - b.at)) { if (over <= 0) break; out.push(x.key); over -= x.bytes; }
+      const full = new Refusal('shelf-full', 'This browser has no more room for scans.', 'Take one of yours off this device first, and save it to a file if nobody else has it.');
+      if (over > 0) throw full;
+      const key = `scan/${hash}/${bytes.length}/${own ? 'mine' : 'theirs'}/${Date.now()}`;
+      await db.drop(out); try { await db.put(key, bytes); } catch { throw full; }
+      await db.drop(had.map((x) => x.key).filter((k) => k !== key));
+    },
+    async drop(hash) { await db.drop((await all(`${hash}/`)).map((x) => x.key)); },
+    async list() { return (await all()).map(({ hash, bytes }) => ({ hash, bytes })); },
+  };
+}
+const CRC = Uint32Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c; });
+/** One file in a .zip, as it is and not packed smaller: an artifact's frame saves a .zip and does not save a .spz. */
+export function zipped(name: string, data: Uint8Array): Uint8Array {
+  let crc = 0xffffffff; for (const b of data) crc = CRC[(crc ^ b) & 255]! ^ (crc >>> 8);
+  const n = new TextEncoder().encode(name), at = 30 + n.length + data.length, out = new Uint8Array(at + 46 + n.length + 22), v = new DataView(out.buffer);
+  // What the front of a file says and what the list at the end says are the same thirteen numbers. The date is the first a .zip knows.
+  const says = (o: number): void => { v.setUint16(o, 20, true); v.setUint16(o + 2, 0x0800, true); v.setUint16(o + 8, 33, true); v.setUint32(o + 10, ~crc >>> 0, true); v.setUint32(o + 14, data.length, true); v.setUint32(o + 18, data.length, true); v.setUint16(o + 22, n.length, true); };
+  v.setUint32(0, 0x04034b50, true); says(4); out.set(n, 30); out.set(data, 30 + n.length);
+  v.setUint32(at, 0x02014b50, true); v.setUint16(at + 4, 20, true); says(at + 6); out.set(n, at + 46);
+  const end = at + 46 + n.length; v.setUint32(end, 0x06054b50, true); v.setUint16(end + 8, 1, true); v.setUint16(end + 10, 1, true); v.setUint32(end + 12, 46 + n.length, true); v.setUint32(end + 16, at, true);
+  return out;
 }
 /**
  * The viewer's private corner of the page's own database, for when a browser clears what it kept. Each device writes its own copy, so that two never
@@ -277,11 +318,13 @@ export async function findHost(): Promise<Host> {
         else if (!late.corner) throw new Refusal('no-shelf', 'This browser keeps nothing for this page.', 'Copy your universe before you close it, or it goes with the page.');
       },
       get where() { return db ?? box ? (late.corner ? 'on this device, with a private copy on your account' : 'on this device') : late.corner ? 'privately on your account' : 'only in this page, until it closes'; },
+      scans: db ? scanShelf(db) : inMemory(),
     },
     key: box ? { read: async () => box.getItem('plv.key'), write: async (t) => { try { box.setItem('plv.key', t); } catch { throw new Refusal('no-shelf', 'This browser would not keep the key.', 'Save the key to a file now, or it goes with the page.'); } } } : null,
-    async save(name, text) {
-      if (use) { if (!late.saver) return false; try { await late.saver.save({ filename: name, data: text }); return true; } catch { return false; } }
-      const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' })), a = document.createElement('a');
+    zips: use !== null,
+    async save(name, what) {
+      if (use) { if (!late.saver) return false; try { await late.saver.save(typeof what === 'string' ? { filename: name, data: what } : { filename: `${name.replace(/\.[a-z0-9]+$/i, '')}.zip`, data: zipped(name, what) }); return true; } catch { return false; } }
+      const url = URL.createObjectURL(typeof what === 'string' ? new Blob([what], { type: 'text/plain;charset=utf-8' }) : new Blob([what as BlobPart], { type: 'application/octet-stream' })), a = document.createElement('a');
       a.href = url; a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60_000); return true;
     },
     async copy(text) {

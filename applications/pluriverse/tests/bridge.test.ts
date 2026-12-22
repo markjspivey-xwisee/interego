@@ -12,7 +12,8 @@ import { newKeys, short, uniq, voice } from '../src/bytes.js';
 import { hub } from '../src/fed.js';
 import { EVEN } from '../src/lens.js';
 import { Pluriverse, Refusal, type Landed, type Session } from '../src/engine.js';
-import type { Act, Bundle, Commit, Fact, Id, Keys, Op, Pack, Paradox, SimEvent, UniverseId } from '../src/types.js';
+import { nowLine } from '../src/quests.js';
+import type { Act, Bundle, Commit, Fact, Id, Keys, Offer, Op, Pack, Paradox, SimEvent, UniverseId } from '../src/types.js';
 import { PREDICATES } from '../src/vocab.js';
 import { main } from '../tools/cli.js';
 
@@ -124,6 +125,19 @@ describe('saying things', () => {
     const r = plv.put(u, '@world', 'inversion', 'Salt forgets.'); expect(commit(r).ops[0]).toMatchObject({ axiom: true, ratify: u });
     expect(plv.view(u).of('@world', 'inversion').map((f) => [f.o, f.axiom])).toEqual([['Salt forgets.', true]]);
   });
+  it('rewrites several things in one commit: moved, turned and denied, and nothing where nothing is different', () => {
+    const { plv, u } = small(), place = plv.add(u, { kind: 'place', name: 'The yard' }).id, id = plv.add(u, { kind: 'site', name: 'A shed', more: [['form', 'house'], ['within', { ref: place }], ['at', [3, 0]], ['turn', 0]] }).id;
+    plv.say(u, [{ op: 'say', s: id, p: 'at', o: [4, 0], in: place }]);
+    const r = plv.rewrite(u, [{ s: id, p: 'at', o: [6, 2] }, { s: id, p: 'turn', o: 90 }, { s: id, p: 'form', o: 'house' }], place), site = plv.place(u, place).sites.find((x) => x.id === id);
+    expect([commit(r).ops.length, site?.at[0], site?.at[2], site?.turn, plv.view(u).of(id, 'at').length]).toEqual([2, 6000, 2000, 256, 1]);
+    expect(plv.rewrite(u, [{ s: id, p: 'turn', o: 90 }], place).commit).toBe(null);
+    // Denied, it is seen and is nowhere; and there is nothing left to disagree with.
+    plv.rewrite(u, [{ s: id, p: 'within', o: { ref: place }, m: 'Counterfactual' }], place);
+    expect([plv.place(u, place).sites.find((x) => x.id === id)?.m, plv.view(u).open.length]).toEqual(['Counterfactual', 0]);
+    // In a universe you do not keep it lands in a branch of it, and that universe is as it was.
+    const v = at('vouchsafe'), was = v.plv.view(v.u).hash, thing = v.plv.place(v.u, v.place).sites.find((x) => x.m === 'Asserted' && !x.side)!, b = v.plv.rewrite(v.u, [{ s: thing.id, p: 'turn', o: 33 }], v.place);
+    expect([b.forked, v.plv.view(v.u).hash === was, v.plv.view(b.u).of(thing.id, 'turn').map((f) => f.o)]).toEqual([true, true, [33]]);
+  });
   it('answers to its reader only: a lens moves nothing', () => {
     const { plv, u } = at('ashenmere'), hash = plv.view(u).hash, held = plv.canon(u);
     expect(plv.canon(u)).toBe(held); expect(plv.card(u)).toBe(plv.card(u)); expect(plv.place(u)).toBe(plv.place(u));
@@ -187,9 +201,15 @@ describe('two mornings', () => {
     s = plv.play(h.held, { place, cast: k.on.cast.filter((m) => m.who === k.on.as), clock: k.on.clock }); const second = swear(s, HIGH); expect(second).not.toBe(first);
     k = keep(plv, s); expect(sworn(plv, h.u, s.who)).toHaveLength(1); expect(sworn(plv, h.held, s.who)).toHaveLength(1);
     const would = plv.preview(h.u, h.held), before = plv.view(h.u).paradoxes.length; expect(would.opened).toEqual([]);
+    // No claim says so, since both mornings hold the same ones: the name itself is what comes.
+    expect(would.names).toMatchObject([{ on: BRIDGE, fact: second, come: [s.who], go: [], count: 2, says: 'Your name comes with it: the high bridge will have two.' }]);
+    expect(plv.preview(h.held, h.u).names.map((n) => n.says)).toEqual(['Your name comes with it: the low bridge will have two.']);
     const r = plv.converge(h.u, h.held); expect(r.u).toBe(h.u); expect(sworn(plv, r.u, s.who)).toHaveLength(2); expect(plv.view(r.u).paradoxes).toHaveLength(before); expect(plv.door(r.u, STONE), 'the stone is only a stone again').toBeNull();
     expect((await refusal(() => plv.converge(h.u, h.held))).reason).toBe('nothing-new');
     const p = plv.view(r.u).open.find((x) => x.about === BRIDGE) as Paradox, braid = plv.acts(r.u, { paradox: p.id }).find((a) => a.how === 'braid') as Act;
+    // Both are sworn to, so the ways that keep both are said first, and the ways that keep one say whose it is.
+    const ways = plv.waysToSettle(r.u, p.id); expect(ways.map((w) => w.how)).toEqual(['braid', 'bridge', 'stand', 'choose', 'choose', 'retcon']);
+    expect(ways.filter((w) => w.how === 'choose').map((w) => w.label).sort()).toEqual(['Only as Isott Vane has it', 'Only as Marrable Quenn has it']);
     const done = await plv.do(braid); expect(plv.view(done.u).open.some((x) => x.about === BRIDGE)).toBe(false);
   });
   it('what is foretold of a converging is what comes of it, in a branch not yet begun and in one that has', () => {
@@ -217,6 +237,11 @@ describe('two mornings', () => {
     const was = plv.view(mine), heads = plv.store.heads(mine), would = plv.preview(u, other); expect(plv.store.heads(mine), 'looking moves nothing').toEqual(heads);
     const r = plv.converge(u, other), v = plv.view(r.u), names = would.gained.filter((f) => f.p === 'name').map((f) => f.o).sort(); expect(r.u).toBe(mine); expect(names).toEqual(['Bo', 'Cy']);
     expect(would.gained.map((f) => f.k).sort()).toEqual(v.facts.filter((f) => !was.fact(f.k)).map((f) => f.k).sort()); expect(would.opened.map((p) => p.id)).toEqual(v.open.filter((p) => !was.open.some((q) => q.id === p.id)).map((p) => p.id)); expect(would.opened).toHaveLength(1);
+  });
+  it('where nobody has sworn to both accounts, either can be chosen first', () => {
+    const plv = new Pluriverse(ME), u = plv.begin({ name: 'A yard', inversion: 'Salt remembers.', place: 'The Yard' }), ann = plv.add(u, { kind: 'person', name: 'Ann' }).id; plv.put(u, ann, 'state', 'ill'); const other = plv.fork(u, { name: 'Another' });
+    plv.put(u, ann, 'born', 12); plv.put(other, ann, 'born', 14); const r = plv.converge(u, other), p = plv.view(r.u).open.find((x) => x.about === ann); expect(p).toBeDefined();
+    const ways = plv.waysToSettle(r.u, p?.id ?? '').map((w) => w.how); expect(ways.slice(0, 2)).toEqual(['choose', 'choose']); expect(ways).toContain('braid');
   });
   it('a moment is held only where there is a waystone, and held twice has two names', async () => {
     const { plv, u } = at('vouchsafe'), n = plv.store.charters.size; expect((await refusal(() => plv.hold(u, 'mooring-post'))).reason).toBe('not-a-waystone'); expect(plv.store.charters.size).toBe(n);
@@ -246,10 +271,106 @@ describe('the first thread of each world, from arrival to the end', () => {
         s = e.world.act === 'cross' ? plv.play(door?.to ?? '', { ...k.on, cast: me }) : plv.play(e.world.act === 'branch' ? plv.hold(k.u, b, { place: k.on.place }).u : e.world.act === 'converge' ? plv.converge(k.u, door?.to ?? '').u : plv.settle(k.u, p?.id ?? '', 'braid').u, k.on);
       }
     }
-    s.tick(1); expect(quest().steps.map((x) => x.done)).toEqual(quest().steps.map(() => true)); expect(quest().done).toBe(true);
+    s.tick(20); expect(quest().steps.map((x) => x.done)).toEqual(quest().steps.map(() => true)); expect(quest().done).toBe(true);
     const k = keep(plv, s), runs = [...plv.store.closure(plv.store.heads(k.u))].filter((c) => plv.store.commits.get(c)?.play); expect(k.u).not.toBe(from); expect(runs.length).toBeGreaterThan(0);
     // Somebody who was not there comes to every one of the same endings.
     const you = new Pluriverse(YOU); you.import(plv.export([k.u])); expect(runs.map((c) => you.verify(c).result)).toEqual(runs.map(() => 'same'));
+  });
+});
+
+/**
+ * Somebody in a world, playing its first thread as the page would have them play it: a run is kept and entered again at each deed that is done to the world itself. What
+ * a step says is held against what they have really done, every time the line at the top changes.
+ */
+class Somebody {
+  s: Session; readonly plv: Pluriverse; readonly thread: Id; readonly home: Id; how: ReturnType<Pluriverse['waysToSettle']>[number]['how'] = 'braid'; readonly wrong: string[] = []; readonly did: string[] = [];
+  constructor(readonly world: string) {
+    const { plv, u, place } = at(world); this.plv = plv; this.s = plv.play(u, { place }); this.home = place; this.s.tick(1);
+    this.thread = this.s.perceive().quests.find((q) => q.from === 'thread')?.id ?? ''; this.look();
+  }
+  quest(): { readonly done: boolean; readonly steps: readonly { readonly text: string; readonly done: boolean }[] } { const q = this.s.perceive().quests.find((x) => x.id === this.thread); if (!q) throw new Error(`${this.thread} is not to be seen`); return q; }
+  marks(): readonly string[] { return this.s.sim.state.did[this.s.who] ?? []; }
+  lost(): boolean { return this.marks().includes(`${this.thread}/lost`); }
+  /** Nothing is ticked that has not been done, and the line at the top points somewhere that is here. */
+  look(): void {
+    const q = this.quest(), line = nowLine(this.s.perceive().quests), said = (re: RegExp): number => this.did.filter((x) => re.test(x)).length;
+    for (const [re, deed] of [[/ cross\.$|^Cross|and cross\.$/, /^cross /], [/hold this mo/, /^branch /], [/bring the two mornings together/, /^converge /], [/^Settle|settle it/, /^settle /]] as const) for (const x of q.steps) if (x.done && !this.lost() && re.test(x.text) && said(deed) === 0) this.wrong.push(`ticked and not done: ${x.text}`);
+    if (!q.done && !line.at) this.wrong.push(`nowhere: ${line.text}`);
+    if (line.at && [line.at[0], line.at[2]].some((v) => Math.abs(v) > (this.s.place.ground.n * this.s.place.ground.cell) / 2)) this.wrong.push(`outside: ${line.text}`);
+  }
+  after(es: readonly SimEvent[]): void {
+    for (const e of es) if (e.kind === 'world' && e.who === this.s.who && e.world && e.world.act !== 'vouch' && e.world.on !== undefined) this.turn(e.world.act, e.world.on, e.world.to);
+    this.look();
+  }
+  turn(what: string, on: Id, to?: string): void {
+    const { plv } = this, k = keep(plv, this.s), door = plv.door(k.u, on), me = k.on.cast.filter((m) => m.who === k.on.as); let u = k.u, from: Parameters<Pluriverse['play']>[1] = k.on;
+    if (what === 'branch') u = plv.hold(k.u, on, { place: k.on.place }).u;
+    else if (what === 'cross' && door?.to != null) { u = door.to; from = { ...k.on, cast: me }; }
+    else if (what === 'cross') from = { ...k.on, place: on, cast: me.map(({ at: _, ...m }) => m) };
+    else if (what === 'settle') u = plv.settle(k.u, to ?? '', plv.waysToSettle(k.u, to ?? '').find((w) => w.how === this.how)?.how ?? 'stand').u;
+    // Nothing to bring in is said, and nothing has happened.
+    else try { u = plv.converge(k.u, door?.to ?? '').u; } catch (e) { if (!(e instanceof Refusal)) throw e; what = 'refused'; }
+    if (what !== 'cross' || door?.to != null) this.did.push(`${what} ${on}`);
+    this.s = plv.play(u, from); this.s.tick(1);
+  }
+  go(to: Id | readonly [number, number]): void { this.s.act({ do: 'go', to: typeof to === 'string' ? to : [Math.round(to[0] * 1000), Math.round(to[1] * 1000)] }); this.after([...this.s.tick(1), ...this.s.settleDown(4000)]); }
+  offers(): readonly Offer[] { return this.s.perceive().offers; }
+  offer(o: Offer): void { this.s.act({ do: 'deed', deed: o.deed, ...(o.on === undefined ? {} : { on: o.on }) }); this.after([...this.s.tick(1), ...this.s.settleDown(4000)]); }
+  /** Does it if it is on offer. */
+  try(deed: string, on?: Id, says = /./): boolean { const o = this.offers().find((x) => x.ready && x.deed.startsWith(deed) && (on === undefined || x.on === on) && says.test(x.side?.says ?? 'yes')); if (o) this.offer(o); return o !== undefined; }
+  wait(seconds: number): void { this.after(this.s.tick(seconds * 20)); }
+}
+const SMALL = new Set('the and you your one for that this with from into its her his she him has have not are was will them they then there what when where who which out over back any every nothing something while before after still two'.split(' '));
+const sounds = (s: string): Set<string> => new Set((s.toLowerCase().match(/[a-z]{3,}/g) ?? []).filter((w) => !SMALL.has(w)).map((w) => w.slice(0, 5)));
+const alike = (a: string, b: string): number => { const x = sounds(a); return [...sounds(b)].filter((w) => x.has(w)).length; };
+/** Reads the line at the top and what is on offer, and nothing else: goes where the line points, and does what is there that it tells them to do. */
+function byTheLine(w: Somebody, most: number, until: (w: Somebody) => boolean = (x) => x.quest().done): number {
+  let calls = 0, last = '', tried = new Set<string>(), was: readonly number[] | undefined;
+  for (; calls < most && !until(w); calls++) {
+    const { at: me, quests } = w.s.perceive(), q = nowLine(quests); if (q.text !== last) { last = q.text; tried = new Set(); }
+    if (q.at && (!was || Math.abs(q.at[0] - (was[0] ?? 0)) + Math.abs(q.at[2] - (was[2] ?? 0)) > 3000)) { was = q.at; tried.delete('go'); }
+    if (q.at && Math.abs(q.at[0] - me[0]) + Math.abs(q.at[2] - me[2]) > 1500 && !tried.has('go')) { tried.add('go'); w.go([q.at[0] / 1000, q.at[2] / 1000]); continue; }
+    const told = (t: string, o: Offer): boolean => { const v = /[a-z]+/.exec(o.name.toLowerCase())?.[0] ?? ''; return t.toLowerCase().split(/[^a-z]+/).some((x) => x.length > 1 && (x === v || (v.length > 3 && x.startsWith(v.slice(0, 4))))); };
+    const pick = (t: string): Offer | undefined => w.offers().filter((o) => o.ready && !tried.has(`${o.deed} ${o.on ?? ''}`) && told(t, o)).map((o, i) => ({ o, i, n: 2 * alike(t, o.name) + alike(t, `${o.why} ${o.side?.says ?? ''}`) })).sort((a, b) => b.n - a.n || a.i - b.i)[0]?.o;
+    // What is told of and cannot be done yet says what to do first.
+    const o = pick(q.text) ?? pick(w.offers().find((x) => !x.ready && x.need !== undefined && told(q.text, x) && alike(q.text, x.name) > 0)?.need ?? '') ?? w.offers().find((x) => x.ready && x.deed === 'cross' && alike(q.text.split('.')[0] ?? '', x.name) > 1);
+    if (!o) { w.wait(5); tried.delete('go'); continue; }
+    const key = `${o.deed} ${o.on ?? ''}`; if (/^(un)?vouch/.test(o.deed)) tried = new Set(); tried.add(key); w.offer(o);
+  }
+  return calls;
+}
+const ticked = (n: number) => (w: Somebody): boolean => w.quest().done || w.quest().steps.filter((x) => x.done).length >= n;
+
+describe('the first thread of each world', () => {
+  for (const { id } of packs) it(`${id}: is played to its end by the line at the top and the offers alone`, () => {
+    const w = new Somebody(id), calls = byTheLine(w, 60); expect(w.wrong).toEqual([]); expect([w.quest().done, w.lost()], w.quest().steps.map((x) => `${x.done ? 'x' : '-'} ${x.text}`).join('\n')).toEqual([true, false]); expect(calls).toBeLessThan(45);
+  });
+  /** Off to somewhere else, and home again by the line at the top. */
+  const wander = (w: Somebody): void => { const e = w.s.place.exits[0]; if (!e) throw new Error('no way out'); w.go([e.at[0] / 1000, e.at[2] / 1000]); w.go(e.to); expect(w.try('cross', e.to)).toBe(true); expect(w.s.perceive().place).not.toBe(w.home); byTheLine(w, 5, (x) => x.s.perceive().place === w.home); expect(w.s.perceive().place, 'the line leads home').toBe(w.home); };
+  const end = (w: Somebody): void => { byTheLine(w, 60); expect(w.wrong).toEqual([]); expect([w.quest().done, w.lost()], w.quest().steps.map((x) => `${x.done ? 'x' : '-'} ${x.text}`).join('\n')).toEqual([true, false]); };
+  const DAWDLES: Readonly<Record<string, readonly [string, (w: Somebody) => void][]>> = {
+    vouchsafe: [
+      ['swears first, holds too late, brings nothing in, and lets the tide come', (w) => {
+        wander(w); w.go([17.5, 21]); expect(w.try('vouch', 'sworn-bridge')).toBe(true); w.go([28, 4]); w.try('hold', 'hard-stone'); w.try('cross', 'hard-stone'); w.try('converge', 'hard-stone'); expect(w.did).toContain('refused hard-stone');
+        expect(w.quest().steps.filter((x) => x.done && /bring the two|settle it|hold this/.test(x.text))).toEqual([]); w.wait(480);
+      }],
+      ['chooses, and goes back to the morning they held', (w) => { byTheLine(w, 30, ticked(4)); w.go([17.5, 21]); w.how = 'choose'; expect(w.try('settle', 'sworn-bridge')).toBe(true); w.how = 'braid'; w.wait(2); expect(w.lost()).toBe(true); w.go([28, 4]); w.try('cross', 'hard-stone'); w.wait(2); expect(w.lost(), 'there it has not happened').toBe(false); }],
+    ],
+    latterlight: [
+      ['turns round with no sand running, lights the lamp and stands about, and lets the tide come', (w) => { wander(w); w.go([45, 5.4]); expect(w.try('turn-about')).toBe(false); w.go([50.5, -1]); w.try('light', 'red-lamp'); w.wait(60); w.go([20, 47.6]); expect(w.try('vouch', 'spit-lamp')).toBe(true); w.go([2.4, 18.4]); w.try('hold', 'stopped-stroke'); w.wait(420); }],
+      ['chooses, and goes back to the stroke they held', (w) => { byTheLine(w, 40, ticked(7)); w.go([20, 47.6]); w.how = 'choose'; expect(w.try('settle', 'spit-lamp')).toBe(true); w.how = 'braid'; w.wait(2); expect(w.lost()).toBe(true); w.go([2.4, 18.4]); w.try('cross', 'stopped-stroke'); w.wait(2); expect(w.lost()).toBe(false); }],
+    ],
+    ashenmere: [
+      ['burns it at another fire before holding anything, and stands and watches it fall', (w) => {
+        wander(w); w.go('a:spoon'); expect(w.try('take', 'a:spoon')).toBe(true); w.go('a:fire-red'); if (!w.try('burning', 'a:spoon')) { w.try('a:lighting'); expect(w.try('burning', 'a:spoon')).toBe(true); }
+        byTheLine(w, 20, ticked(6)); const n = w.quest().steps.filter((x) => x.done).length; expect(n).toBe(6); w.wait(15); expect(w.quest().steps.filter((x) => x.done)).toHaveLength(5);
+      }],
+      ['asks until there is only a hum, and goes back to the morning they held', (w) => { byTheLine(w, 20, ticked(6)); for (let k = 0; k < 3; k++) { w.wait(15); w.go('a:wall-orange'); w.try('resurrection'); } w.wait(5); expect(w.lost()).toBe(true); w.go('a:waystone'); w.try('cross', 'a:waystone'); w.wait(2); expect(w.lost()).toBe(false); }],
+    ],
+  };
+  for (const [id, ways] of Object.entries(DAWDLES)) for (const [says, does] of ways) it(`${id}: is there to be finished for somebody who ${says}`, () => { const w = new Somebody(id); does(w); end(w); });
+  it('says where every step is done and what is to be done there', () => {
+    for (const { id } of packs) { const w = new Somebody(id), q = w.s.perceive().quests.find((x) => x.id === w.thread); for (const x of q?.steps ?? []) { expect(x.at, x.text).toBeDefined(); expect(x.text.split(' ').length, x.text).toBeGreaterThan(6); } }
   });
 });
 
@@ -281,6 +402,10 @@ describe('what people come to do', () => {
     for (let i = 0; i < times; i++) { const s = plv.play(u); goAndDo(s, 'touch', 'old-stone'); u = keep(plv, s).u; }
     w.plv.import(plv.export([u])); w.plv.converge(w.u, u);
   };
+  it('and a name that was only promised is said as it was written', () => {
+    const plv = new Pluriverse(ME), u = plv.begin({ name: 'Fenland', inversion: 'The fen walks.', place: 'The Fen' }), ask = (says: string): readonly string[] => { const c = plv.add(u, { kind: 'person', name: 'Wat' }), k = plv.put(c.u, c.id, 'says', says); return plv.openings(k.u).filter((o) => o.kind === 'promise').map((o) => o.says); };
+    expect(ask('Nobody goes there since [[the-old-hob|the Old Hob]] came.').join()).toContain('speaks of the Old Hob, and'); expect(ask('Then [[mother-carey|a tall woman]] laughed.').join()).toContain('“a tall woman”');
+  });
   const customs = (w: ReturnType<typeof world>): ReturnType<Pluriverse['openings']> => w.plv.openings(w.u).filter((o) => o.kind === 'custom');
   /** How often somebody who lives there touched the stone in two minutes, with no visitor. */
   const pell = (plv: Pluriverse, u: UniverseId): number => plv.pass(u, 2400).news.filter((e) => e.kind === 'did' && e.who === 'pell' && e.deed === 'touch').length;
@@ -383,8 +508,7 @@ describe('the bridge', () => {
    * told. It never sees an id it was not given by an answer.
    */
   it('is enough to play the first thread of the opening world by', async () => {
-    const SMALL = new Set('the and you your one for that this with from into its her his she him has have not are was will them they then there what when where who which out over back any every nothing something while before after still two'.split(' '));
-    const sounds = (s: string): Set<string> => new Set((s.toLowerCase().match(/[a-z]{3,}/g) ?? []).filter((w) => !SMALL.has(w)).map((w) => w.slice(0, 5))), like = (a: string, b: string): number => { const x = sounds(a); return [...sounds(b)].filter((w) => x.has(w)).length; };
+    const like = alike;
     const best = <T>(xs: readonly T[], n: (x: T) => number): T | undefined => xs.map((x, i) => ({ x, i, n: n(x) })).filter((x) => x.n > 0).sort((a, b) => b.n - a.n || a.i - b.i)[0]?.x;
     const { run, writtenByStrangers } = await tool('begin_run', {}); let sight = writtenByStrangers.perceive, step = 0, tried = new Set<string>(), calls = 1;
     const thread = sight.quests.find((q) => q.from === 'thread')?.id, now = (): Sight['quests'][number] | undefined => sight.quests.find((q) => q.id === thread), steps: number[] = [];
