@@ -8,9 +8,11 @@ import type { AddressInfo } from 'node:net';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { Wallet, type HDNodeWallet } from 'ethers';
+import { inspectRegistration } from '../../foxxi-content-intelligence/src/cmi5-lms.js';
 import { whyNotAProfile } from '../../foxxi-content-intelligence/src/xapi-profile-supplied.js';
 import { phoneRoleplayProfile } from '../src/profile.js';
 import { createStudioApp } from '../src/server.js';
+import { LaunchBook } from '../src/launch.js';
 import { scenarioProblems, refusesPublicBind, Studio } from '../src/studio.js';
 
 const PLAYER = new URL('../../../docs/applications/practice-evidence/roleplay-player/index.html', import.meta.url);
@@ -186,6 +188,77 @@ describe('practice studio', () => {
     } finally {
       await studio.close();
     }
+  });
+
+  it('reads a played session of an authored scenario, whose rubric is named by its content', async () => {
+    const studio = await listen();
+    const author = Wallet.createRandom();
+    const scenario = {
+      scenarioKey: 'greet-a-caller', title: 'Greet a caller',
+      rubric: { criteria: [{ id: 'greeting', title: 'Greeting', levels: [{ id: 'poor', label: 'Poor', value: 0 }, { id: 'good', label: 'Good', value: 2 }] }] },
+      personas: [{ id: 'dana', name: 'Dana', firstLine: 'Hi.', endings: ['Bye.', 'Bye.', 'Bye.'], stages: [{ goal: 'Greet', line: 'Hello?', evidenceFor: ['greeting'], choices: [
+        { text: 'Hello, how can I help?', best: true, effects: { greeting: 2 }, mood: 1 }, { text: 'What.', effects: { greeting: 0 }, mood: -1 },
+      ] }] }],
+    };
+    const save = async (doc: Record<string, unknown>): Promise<string> => {
+      const saved = await fetch(`${studio.base}/studio/scenarios`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(await signed(author, { scenario: doc })),
+      });
+      expect(saved.status).toBe(200);
+      const held = await fetch(`${studio.base}/studio/scenarios/greet-a-caller/document`).then((r) => r.json()) as { rubricRef?: string };
+      return held.rubricRef ?? '';
+    };
+    try {
+      const first = await save(scenario);
+      const started = await fetch(`${studio.base}/studio/sessions`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(await signed(author, { scenarioKey: 'greet-a-caller', learnerPlace: 'person' })),
+      }).then((r) => r.json()) as { launch: { launchUrl: string; registration: string } };
+      await play(started.launch.launchUrl, studio.base);
+      const read = await fetch(`${studio.base}/studio/progress`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(await signed(author, { registration: started.launch.registration })),
+      }).then((r) => r.json()) as { read: { call?: { scores: Array<{ criterionId: string; raw: number }> }; problems?: string[] } };
+      expect(read.read.problems ?? []).toEqual([]);
+      expect(read.read.call?.scores.map((score) => [score.criterionId, score.raw])).toEqual([['greeting', 2]]);
+
+      expect(first).toMatch(/^urn:pev:rubric:[0-9a-f]{64}$/);
+      expect(await save({ ...scenario, title: 'Greet someone' })).toBe(first);
+      const reworded = { criteria: [{ ...scenario.rubric.criteria[0]!, levels: [{ id: 'poor', label: 'Poor', value: 0 }, { id: 'good', label: 'Good', value: 3 }] }] };
+      // The document an author loads back carries the old reference; an edited rubric must not keep it.
+      const second = await save({ ...scenario, rubric: reworded, rubricRef: first });
+      expect(second).toMatch(/^urn:pev:rubric:[0-9a-f]{64}$/);
+      expect(second).not.toBe(first);
+    } finally {
+      await studio.close();
+    }
+  });
+
+  it('frees a launch that can no longer be played, and only when it needs the room', () => {
+    let now = 1_000_000;
+    const book = new LaunchBook({ limit: 2, now: () => now });
+    const doc = new Studio().scenario('double-charged-subscription')!;
+    const open = (): { registration: string; snapshotId: string; launchUrl: string } => {
+      const opened = book.open('did:ethr:0x0000000000000000000000000000000000000001', doc, 'dana', 'http://127.0.0.1', 'person');
+      if (!opened['launch']) throw new Error(String(opened['error']));
+      return opened['launch'] as { registration: string; snapshotId: string; launchUrl: string };
+    };
+    const unopened = open();
+    const played = open();
+    expect(book.redeem(new URL(played.launchUrl).searchParams.get('fetch')!.split('/').pop()!).status).toBe(200);
+    expect(() => open()).toThrow('limit of launches');
+    now += 31 * 60_000; // past the 30 minutes a launch has to be opened in
+    expect(book.snapshot(unopened.snapshotId)).toBeDefined();
+    open();
+    expect(book.snapshot(unopened.snapshotId)).toBeUndefined();
+    expect(book.snapshot(played.snapshotId)).toBeDefined();
+    // The LMS record goes with it, and the same learner's other launch keeps its own.
+    expect(inspectRegistration(unopened.registration)).toBeNull();
+    expect(inspectRegistration(played.registration)).not.toBeNull();
+    expect(() => open()).toThrow('limit of launches');
+    now += 24 * 60 * 60_000; // past the opened launch's credential
+    open();
+    expect(book.snapshot(played.snapshotId)).toBeUndefined();
   });
 
   it('follows the hosted player design', () => {

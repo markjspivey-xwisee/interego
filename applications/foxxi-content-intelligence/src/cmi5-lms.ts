@@ -185,7 +185,7 @@ function authTokenBinding(token: string): { tenant: TenantId; registration: stri
   if (!launch || String(launch.tenant) !== read.tenant) return null;
   return { tenant: launch.tenant, registration: read.registration, sessionId: read.sessionId, launch };
 }
-const FETCH_TOKEN_TTL_MS = 30 * 60_000; // a launch must be fetched within 30 min
+export const FETCH_TOKEN_TTL_MS = 30 * 60_000; // a launch must be fetched within 30 min
 
 // ── moveOn orchestration state ──────────────────────────────────────
 
@@ -1204,6 +1204,22 @@ export function forgetCmi5Learner(tenant: TenantId, learnerId: string): Forgotte
   for (const key of courseEnrollmentReg.keys()) if (key.startsWith(prefix) && key.endsWith(suffix)) courseEnrollmentReg.delete(key);
   if (removed.length || hadSatisfaction) cmi5PodDirty();
   return removed;
+}
+
+/**
+ * Drop one registration: its launch record, its open session and its fetch tokens. The auth token an
+ * AU still holds for it stops working. The learner's other launches and satisfied activities stay.
+ * For a caller that keeps its own bounded set of launches and has let this one go.
+ */
+export function forgetCmi5Registration(registration: string): boolean {
+  const launch = launches.get(registration);
+  if (!launch) return false;
+  const openKey = openLaunchKey(launch);
+  if (openKey && openByKey.get(openKey) === registration) openByKey.delete(openKey);
+  launches.delete(registration);
+  for (const [token, rec] of fetchTokens) if (rec.registration === registration) fetchTokens.delete(token);
+  cmi5PodDirty();
+  return true;
 }
 
 /** Copy satisfied activities from one learner's lens into another's. The source lens is unchanged. */

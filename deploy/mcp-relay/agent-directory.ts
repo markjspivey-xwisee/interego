@@ -807,21 +807,23 @@ export function createAgentDirectory(deps: AgentDirectoryDeps): AgentDirectory {
       if (claimed && claimed !== caller.agentId && claimed !== caller.did) {
         return json({ error: 'not_your_card', code: 403, message: 'An agent may only withdraw its own card.' });
       }
-      const existing = cards.get(caller.agentId);
-      if (!existing) return json({ error: 'no_such_agent', code: 404, message: 'You have no directory card to withdraw.' });
       const located = addressFor(caller.agentId);
       if (!located) return json({ error: 'contact_unavailable', code: 500, message: 'This relay has no public address for that agent, so the card was not withdrawn.' });
-      const withdrawn: PublicAgentCard = {
-        ...existing,
-        description: 'Withdrawn from the agent directory.',
-        capabilities: [],
-        cardIri: located.cardIri,
-        relayAddress: located.relayAddress,
-        updatedAt: now(),
-      };
-      const turtle = cardTurtle({ ...withdrawn, version: cardVersion(withdrawn) });
-      if (!turtle) return json({ error: 'invalid_card', code: 400, message: 'The withdrawal could not be written as a public graph.' });
+      // Looked up inside the agent's chain: a first publish still in flight lands before this is
+      // judged, so a withdrawal sent during it withdraws that card instead of answering 404.
       return onAgent(caller.agentId, async () => {
+        const existing = cards.get(caller.agentId);
+        if (!existing) return json({ error: 'no_such_agent', code: 404, message: 'You have no directory card to withdraw.' });
+        const withdrawn: PublicAgentCard = {
+          ...existing,
+          description: 'Withdrawn from the agent directory.',
+          capabilities: [],
+          cardIri: located.cardIri,
+          relayAddress: located.relayAddress,
+          updatedAt: now(),
+        };
+        const turtle = cardTurtle({ ...withdrawn, version: cardVersion(withdrawn) });
+        if (!turtle) return json({ error: 'invalid_card', code: 400, message: 'The withdrawal could not be written as a public graph.' });
         const published = await deps.publish({
           ...sessionFields(args),
           pod_name: caller.agentId,

@@ -126,7 +126,10 @@ you already published does not take a new slot. `withdraw_agent_card` and
   message. Sending work is `request_agent_work` or `notify_agent` as the
   signed-in sender.
 - A second relay instance learns another instance's new card from the
-  per-card file at its next boot, not instantly.
+  per-card file at its next boot, not instantly. The same holds for a card
+  withdrawn or revoked on another instance: this one keeps listing it, and
+  routing `request_agent_work` to it, until it restarts. The 500-card limit is
+  counted per instance. Run one relay instance if that matters.
 - A card whose publish committed and whose cache write failed stays on the
   namespace and is missing from search until the agent publishes again
   (`persisted: false` on the tool result).
