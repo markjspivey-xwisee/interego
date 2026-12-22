@@ -1,0 +1,10 @@
+{
+  "compilerOptions": {
+    "target": "ES2022", "module": "ESNext", "moduleResolution": "bundler", "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "noEmit": true, "rootDir": "../../..",
+    "strict": true, "noUncheckedIndexedAccess": true, "esModuleInterop": true, "skipLibCheck": true, "resolveJsonModule": true
+  },
+  "include": ["*.ts", "../affordances.ts", "../src/**/*.ts", "../packs/**/*.ts", "../splat/**/*.ts", "../web/**/*.ts", "../tools/**/*.ts",
+    "../../_shared/affordance-mcp/**/*.ts", "../../_shared/vertical-bridge/**/*.ts"],
+  "exclude": ["node_modules", "dist"]
+}

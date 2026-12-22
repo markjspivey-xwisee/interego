@@ -1,0 +1,563 @@
+# The words of Pluriverse, a vertical application of Interego.
+# Non-normative. Layer: application-over-L3. Nothing in the protocol depends on this file.
+# Published byte for byte at docs/applications/pluriverse/plv.ttl.
+@prefix plv: <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv#> .
+@prefix iep: <https://markjspivey-xwisee.github.io/interego/ns/iep#> .
+@prefix pgsl: <https://markjspivey-xwisee.github.io/interego/ns/pgsl#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix dct: <http://purl.org/dc/terms/> .
+@prefix vann: <http://purl.org/vocab/vann/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+
+<https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> a owl:Ontology ;
+  dct:title "Pluriverse"@en ;
+  vann:preferredNamespacePrefix "plv" ;
+  vann:preferredNamespaceUri "https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv#" ;
+  rdfs:comment "The words in which a universe is described when it is kept in a pod: who founded it, who keeps it, where it stands, what is disputed in it, and which places can be walked in. A vertical application of Interego, and not part of the protocol. What a universe's people signed is the JSON under plv:bundle; everything else in such a document describes that JSON, was signed by nobody, and can be worked out again from it. What a world may contain (people, places, laws, tongues) is not listed here: those are the subjects and predicates of its own claims, and any world may add to them."@en .
+
+# What there is
+
+plv:Universe a owl:Class ;
+  rdfs:subClassOf prov:Entity ;
+  rdfs:label "universe"@en ;
+  rdfs:comment "A named, moving point in a signed history of claims. Its id is the sha256 of its charter, so only its keepers can ever move it, and everyone who speaks of it speaks of the same one. Two universes that share a past share the very commits."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:Beginning a owl:Class ;
+  owl:oneOf ( plv:Root plv:Fork plv:Convergence ) ;
+  rdfs:label "beginning"@en ;
+  rdfs:comment "How a universe came to be: from nothing, as a branch of one other, or out of several."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:Head a owl:Class ;
+  rdfs:subClassOf prov:Entity ;
+  rdfs:label "head"@en ;
+  rdfs:comment "What one keeper has said about where a universe stands: that it includes these commits. The heads of all keepers count together and always; none supersedes another, and nothing a keeper has signed can be dropped. There is one of these for each keeper of each universe, at an address made from both."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:Commit a owl:Class ;
+  rdfs:subClassOf prov:Entity ;
+  rdfs:label "commit"@en ;
+  rdfs:comment "One act of saying: claims made, taken back or settled together, signed by one voice and resting on the commits it names as parents. Its id is the sha256 of its canonical body."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:Claim a owl:Class ;
+  rdfs:subClassOf prov:Entity ;
+  rdfs:label "claim"@en ;
+  rdfs:comment "That something is so, perhaps so, or not so: a subject, a predicate and a value, with the years and the telling it holds in. The same claim made by different people is one claim with several voices, and has one address in every universe."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:Paradox a owl:Class ;
+  rdfs:subClassOf prov:Entity ;
+  skos:relatedMatch iep:CoherenceObstruction ;
+  rdfs:label "paradox"@en ;
+  rdfs:comment "Claims that cannot all be held at once. It is described and kept, not resolved: a universe may hold two accounts of one thing on purpose. The same dispute has the same address in every universe it occurs in."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:Place a owl:Class ;
+  rdfs:subClassOf prov:Location ;
+  rdfs:label "place"@en ;
+  rdfs:comment "Somewhere in a universe that can be built from its claims and walked in."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:Playthrough a owl:Class ;
+  rdfs:subClassOf prov:Activity ;
+  rdfs:label "playthrough"@en ;
+  rdfs:comment "A run through a place, kept: where the universe stood, what was done at which tick, and how it ended. Anyone can play the same inputs again and compare endings. That shows these inputs lead here. It does not show who chose them."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:Voice a owl:Class ;
+  rdfs:subClassOf prov:Agent ;
+  rdfs:label "voice"@en ;
+  rdfs:comment "A key that has signed something. A key is not a person: one person may have many, and one key may be used by several."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:Root a owl:NamedIndividual , plv:Beginning ;
+  rdfs:label "from nothing"@en ;
+  rdfs:comment "Founded on the grammar every world shares, and on nothing else."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:Fork a owl:NamedIndividual , plv:Beginning ;
+  rdfs:label "as a branch"@en ;
+  rdfs:comment "Began as a branch of one other universe, and shares all of its past up to there."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:Convergence a owl:NamedIndividual , plv:Beginning ;
+  rdfs:label "out of several"@en ;
+  rdfs:comment "Began by bringing several histories together. Where they disagree, both accounts are kept."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+# What is said of it
+
+plv:began a owl:ObjectProperty ;
+  rdfs:domain plv:Universe ;
+  rdfs:range plv:Beginning ;
+  rdfs:label "began"@en ;
+  rdfs:comment "How the universe came to be."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:from a owl:ObjectProperty ;
+  rdfs:subPropertyOf prov:wasDerivedFrom ;
+  rdfs:domain plv:Universe ;
+  rdfs:range plv:Universe ;
+  rdfs:label "from"@en ;
+  rdfs:comment "A universe it was branched from or brought together out of. Kept under this name, and only aligned to PROV, because an Interego relay copies PROV's own word for it into the unsealed part of what it publishes."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:leftAt a owl:ObjectProperty ;
+  rdfs:subPropertyOf prov:wasDerivedFrom ;
+  rdfs:domain plv:Universe ;
+  rdfs:range plv:Commit ;
+  rdfs:label "left at"@en ;
+  rdfs:comment "A commit where the universe it came from stood at that moment."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:founder a owl:ObjectProperty ;
+  rdfs:subPropertyOf prov:wasAttributedTo ;
+  rdfs:domain plv:Universe ;
+  rdfs:range plv:Voice ;
+  rdfs:label "founder"@en ;
+  rdfs:comment "Whose key signed the charter."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:keeper a owl:ObjectProperty ;
+  rdfs:domain plv:Universe ;
+  rdfs:range plv:Voice ;
+  rdfs:label "keeper"@en ;
+  rdfs:comment "A key that can move the universe. Named in the charter, and fixed there."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:quorum a owl:DatatypeProperty ;
+  rdfs:domain plv:Universe ;
+  rdfs:range xsd:nonNegativeInteger ;
+  rdfs:label "quorum"@en ;
+  rdfs:comment "How many keepers must agree before a founding claim is overturned. Any one of them can add."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:keysArePublic a owl:DatatypeProperty ;
+  rdfs:domain plv:Universe ;
+  rdfs:range xsd:boolean ;
+  rdfs:label "keys are public"@en ;
+  rdfs:comment "True when the keepers' keys come from public phrases, so that anyone could sign as them. Such a universe is for reading and for branching from; that it moved proves nothing."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:head a owl:ObjectProperty ;
+  rdfs:domain plv:Universe ;
+  rdfs:range plv:Head ;
+  rdfs:label "head"@en ;
+  rdfs:comment "What a keeper has said about where it stands."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:standsAt a owl:ObjectProperty ;
+  rdfs:domain plv:Universe ;
+  rdfs:range plv:Commit ;
+  rdfs:label "stands at"@en ;
+  rdfs:comment "A commit it stands on now: the newest of all that its keepers' heads name. More than one means that it has been spoken from two places and not yet knit."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:commits a owl:DatatypeProperty ;
+  rdfs:domain plv:Universe ;
+  rdfs:range xsd:nonNegativeInteger ;
+  rdfs:label "commits"@en ;
+  rdfs:comment "How many commits lie in its past, all of them in the bundle."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:missing a owl:DatatypeProperty ;
+  rdfs:domain plv:Universe ;
+  rdfs:range xsd:nonNegativeInteger ;
+  rdfs:label "missing"@en ;
+  rdfs:comment "How many commits its heads name that whoever wrote this had not been given."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:voices a owl:DatatypeProperty ;
+  rdfs:domain plv:Universe ;
+  rdfs:range xsd:nonNegativeInteger ;
+  rdfs:label "voices"@en ;
+  rdfs:comment "How many keys have signed something in its past."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:claims a owl:DatatypeProperty ;
+  rdfs:domain plv:Universe ;
+  rdfs:range xsd:nonNegativeInteger ;
+  rdfs:label "claims"@en ;
+  rdfs:comment "How many claims stand in it now, those made only as perhaps or as not so included."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:openParadoxes a owl:DatatypeProperty ;
+  rdfs:domain plv:Universe ;
+  rdfs:range xsd:nonNegativeInteger ;
+  rdfs:label "open paradoxes"@en ;
+  rdfs:comment "How many disputes are open. At most forty are described; this is the whole number."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:heldParadoxes a owl:DatatypeProperty ;
+  rdfs:domain plv:Universe ;
+  rdfs:range xsd:nonNegativeInteger ;
+  rdfs:label "held paradoxes"@en ;
+  rdfs:comment "How many disputes somebody has said to let stand."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:asks a owl:DatatypeProperty ;
+  rdfs:domain plv:Universe ;
+  rdfs:range xsd:nonNegativeInteger ;
+  rdfs:label "asks"@en ;
+  rdfs:comment "How many sayings would change how other people's words are read here, and wait for a keeper to accept them."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:playthroughs a owl:DatatypeProperty ;
+  rdfs:domain plv:Universe ;
+  rdfs:range xsd:nonNegativeInteger ;
+  rdfs:label "playthroughs"@en ;
+  rdfs:comment "How many runs have been kept in it. At most forty are described, the latest ones."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:viewHash a owl:DatatypeProperty ;
+  rdfs:domain plv:Universe ;
+  rdfs:range xsd:string ;
+  rdfs:label "view hash"@en ;
+  rdfs:comment "A hash over what stands: claims, laws and disputes, and not who said them. Two universes with the same one have come to say the same."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:openParadox a owl:ObjectProperty ;
+  rdfs:domain plv:Universe ;
+  rdfs:range plv:Paradox ;
+  rdfs:label "open paradox"@en ;
+  rdfs:comment "A dispute that nobody has settled or agreed to let stand."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:place a owl:ObjectProperty ;
+  rdfs:domain plv:Universe ;
+  rdfs:range plv:Place ;
+  rdfs:label "place"@en ;
+  rdfs:comment "A place in it that has been said to exist, and so can be built and walked in."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:playthrough a owl:ObjectProperty ;
+  rdfs:domain plv:Universe ;
+  rdfs:range plv:Playthrough ;
+  rdfs:label "playthrough"@en ;
+  rdfs:comment "A run through one of its places that was kept."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:bundle a owl:DatatypeProperty ;
+  rdfs:domain plv:Universe ;
+  rdfs:range xsd:string ;
+  rdfs:label "bundle"@en ;
+  rdfs:comment "What was signed, as canonical JSON: {plv: 1, charters, heads, commits}, written as RFC 8785 has it: keys sorted and nothing between them. The id of each thing is the sha256 of its own canonical JSON without id and sig, and sig is a BIP-340 signature of that id by the key in by, or in a commit author. Check those before believing anything else in the document."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:headOf a owl:ObjectProperty ;
+  rdfs:domain plv:Head ;
+  rdfs:range plv:Universe ;
+  rdfs:label "head of"@en ;
+  rdfs:comment "The universe a head speaks of."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:includes a owl:ObjectProperty ;
+  rdfs:domain plv:Head ;
+  rdfs:range plv:Commit ;
+  rdfs:label "includes"@en ;
+  rdfs:comment "A commit the keeper says the universe includes, and with it everything in that commit's past."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:seq a owl:DatatypeProperty ;
+  rdfs:domain plv:Head ;
+  rdfs:range xsd:nonNegativeInteger ;
+  rdfs:label "sequence number"@en ;
+  rdfs:comment "A count the keeper adds, for showing which head came later. It decides nothing."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:signedBy a owl:ObjectProperty ;
+  rdfs:subPropertyOf prov:wasAttributedTo ;
+  rdfs:range plv:Voice ;
+  rdfs:label "signed by"@en ;
+  rdfs:comment "Whose key signed it."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:id a owl:DatatypeProperty ;
+  rdfs:domain plv:Commit ;
+  rdfs:range xsd:string ;
+  rdfs:label "id"@en ;
+  rdfs:comment "The sha256 of the commit's canonical body, in 64 hexadecimal digits."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:parent a owl:ObjectProperty ;
+  rdfs:subPropertyOf prov:wasDerivedFrom ;
+  rdfs:domain plv:Commit ;
+  rdfs:range plv:Commit ;
+  rdfs:label "parent"@en ;
+  rdfs:comment "A commit it was said on top of."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:note a owl:DatatypeProperty ;
+  rdfs:domain plv:Commit ;
+  rdfs:range xsd:string ;
+  rdfs:label "note"@en ;
+  rdfs:comment "What whoever signed it wrote beside it."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:atom a owl:ObjectProperty ;
+  rdfs:domain plv:Commit ;
+  rdfs:range pgsl:Atom ;
+  rdfs:label "atom"@en ;
+  rdfs:comment "The same commit as an atom of the content-addressed lattice, whose value is the commit's canonical body. One commit is one atom on every pod."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:paradoxKind a owl:DatatypeProperty ;
+  rdfs:domain plv:Paradox ;
+  rdfs:range xsd:string ;
+  rdfs:label "kind of paradox"@en ;
+  rdfs:comment "What sort of quarrel it is: clash, axiom, denial, ghost, hollow, time, cycle, dangling, space, rule or unfounded."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:says a owl:DatatypeProperty ;
+  rdfs:range xsd:string ;
+  rdfs:label "says"@en ;
+  rdfs:comment "The claim, or what is in dispute, in one plain sentence."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:about a owl:DatatypeProperty ;
+  rdfs:domain plv:Paradox ;
+  rdfs:range xsd:string ;
+  rdfs:label "about"@en ;
+  rdfs:comment "What the thing in dispute is called, where one can be named."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:between a owl:ObjectProperty ;
+  rdfs:domain plv:Paradox ;
+  rdfs:range plv:Claim ;
+  rdfs:label "between"@en ;
+  rdfs:comment "One of the claims that cannot all be held."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:subject a owl:DatatypeProperty ;
+  rdfs:domain plv:Claim ;
+  rdfs:range xsd:string ;
+  rdfs:label "subject"@en ;
+  rdfs:comment "The id, within its universe, of what the claim is about."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:predicate a owl:DatatypeProperty ;
+  rdfs:domain plv:Claim ;
+  rdfs:range xsd:string ;
+  rdfs:label "predicate"@en ;
+  rdfs:comment "What the claim says of it, in the world's own vocabulary."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:value a owl:DatatypeProperty ;
+  rdfs:domain plv:Claim ;
+  rdfs:range xsd:string ;
+  rdfs:label "value"@en ;
+  rdfs:comment "What it is said to be, as canonical JSON. An object with ref points at another entry by its id."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:modality a owl:ObjectProperty ;
+  rdfs:domain plv:Claim ;
+  rdfs:range iep:ModalStatusEnum ;
+  rdfs:label "modality"@en ;
+  rdfs:comment "How sure whoever said it was: Asserted, Hypothetical or Counterfactual, as Interego uses those words."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:scope a owl:DatatypeProperty ;
+  rdfs:domain plv:Claim ;
+  rdfs:range xsd:string ;
+  rdfs:label "scope"@en ;
+  rdfs:comment "The id of the place or the telling it holds in. Absent: everywhere."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:fromYear a owl:DatatypeProperty ;
+  rdfs:domain plv:Claim ;
+  rdfs:range xsd:integer ;
+  rdfs:label "from year"@en ;
+  rdfs:comment "The first year it holds, by the world's own count. Absent: always was."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:untilYear a owl:DatatypeProperty ;
+  rdfs:domain plv:Claim ;
+  rdfs:range xsd:integer ;
+  rdfs:label "until year"@en ;
+  rdfs:comment "The year it stops holding, itself not included. Absent: still so."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:saidBy a owl:ObjectProperty ;
+  rdfs:subPropertyOf prov:wasAttributedTo ;
+  rdfs:domain plv:Claim ;
+  rdfs:range plv:Voice ;
+  rdfs:label "said by"@en ;
+  rdfs:comment "A voice that said it."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:entity a owl:DatatypeProperty ;
+  rdfs:domain plv:Place ;
+  rdfs:range xsd:string ;
+  rdfs:label "entry"@en ;
+  rdfs:comment "The id the place goes by in the claims of its universe."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:playedAt a owl:ObjectProperty ;
+  rdfs:subPropertyOf prov:atLocation ;
+  rdfs:domain plv:Playthrough ;
+  rdfs:range plv:Place ;
+  rdfs:label "played at"@en ;
+  rdfs:comment "The place the run went through."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:keptIn a owl:ObjectProperty ;
+  rdfs:subPropertyOf prov:generated ;
+  rdfs:domain plv:Playthrough ;
+  rdfs:range plv:Commit ;
+  rdfs:label "kept in"@en ;
+  rdfs:comment "The commit that holds the inputs of the run and what it changed. Whose key signed that is said there."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:year a owl:DatatypeProperty ;
+  rdfs:domain plv:Playthrough ;
+  rdfs:range xsd:integer ;
+  rdfs:label "year"@en ;
+  rdfs:comment "The year of the world it was played in."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:ticks a owl:DatatypeProperty ;
+  rdfs:domain plv:Playthrough ;
+  rdfs:range xsd:nonNegativeInteger ;
+  rdfs:label "ticks"@en ;
+  rdfs:comment "How long it ran, in ticks, twenty to a second."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:engine a owl:DatatypeProperty ;
+  rdfs:domain plv:Playthrough ;
+  rdfs:range xsd:string ;
+  rdfs:label "engine"@en ;
+  rdfs:comment "The version of the simulation it was played on. Another version may end it differently."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:beganAs a owl:DatatypeProperty ;
+  rdfs:domain plv:Playthrough ;
+  rdfs:range xsd:string ;
+  rdfs:label "began as"@en ;
+  rdfs:comment "A hash of the place as it was built when the run began."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:endedAs a owl:DatatypeProperty ;
+  rdfs:domain plv:Playthrough ;
+  rdfs:range xsd:string ;
+  rdfs:label "ended as"@en ;
+  rdfs:comment "A hash of everything in the simulation when the run ended: what a replay has to come to."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+plv:key a owl:DatatypeProperty ;
+  rdfs:domain plv:Voice ;
+  rdfs:range xsd:string ;
+  rdfs:label "key"@en ;
+  rdfs:comment "The x-only secp256k1 public key, in 64 hexadecimal digits. The address of a voice is the same key as a did:key."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> .
+
+# What a document about a universe has to hold
+
+plv:UniverseShape a sh:NodeShape ;
+  sh:targetClass plv:Universe ;
+  rdfs:label "universe shape"@en ;
+  rdfs:comment "What a document about a universe has to say for a stranger to be able to use it. That the bundle is sound is beyond a shape: its ids and signatures have to be checked."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> ;
+  sh:property [ sh:path dct:title ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ; sh:minLength 1 ] ;
+  sh:property [ sh:path dct:description ; sh:maxCount 1 ; sh:datatype xsd:string ] ;
+  sh:property [ sh:path plv:began ; sh:minCount 1 ; sh:maxCount 1 ; sh:in ( plv:Root plv:Fork plv:Convergence ) ] ;
+  sh:property [ sh:path plv:from ; sh:nodeKind sh:IRI ] ;
+  sh:property [ sh:path plv:leftAt ; sh:nodeKind sh:IRI ] ;
+  sh:property [ sh:path plv:founder ; sh:minCount 1 ; sh:maxCount 1 ; sh:nodeKind sh:IRI ] ;
+  sh:property [ sh:path plv:keeper ; sh:minCount 1 ; sh:nodeKind sh:IRI ] ;
+  sh:property [ sh:path plv:quorum ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:integer ; sh:minInclusive 1 ] ;
+  sh:property [ sh:path plv:keysArePublic ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:boolean ] ;
+  sh:property [ sh:path plv:head ; sh:minCount 1 ; sh:nodeKind sh:IRI ; sh:class plv:Head ] ;
+  sh:property [ sh:path plv:standsAt ; sh:minCount 1 ; sh:nodeKind sh:IRI ; sh:class plv:Commit ] ;
+  sh:property [ sh:path plv:commits ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:integer ; sh:minInclusive 0 ] ;
+  sh:property [ sh:path plv:missing ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:integer ; sh:minInclusive 0 ] ;
+  sh:property [ sh:path plv:voices ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:integer ; sh:minInclusive 0 ] ;
+  sh:property [ sh:path plv:claims ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:integer ; sh:minInclusive 0 ] ;
+  sh:property [ sh:path plv:openParadoxes ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:integer ; sh:minInclusive 0 ] ;
+  sh:property [ sh:path plv:heldParadoxes ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:integer ; sh:minInclusive 0 ] ;
+  sh:property [ sh:path plv:asks ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:integer ; sh:minInclusive 0 ] ;
+  sh:property [ sh:path plv:playthroughs ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:integer ; sh:minInclusive 0 ] ;
+  sh:property [ sh:path plv:viewHash ; sh:minCount 1 ; sh:maxCount 1 ; sh:pattern "^[0-9a-f]{64}$" ] ;
+  sh:property [ sh:path plv:openParadox ; sh:maxCount 40 ; sh:nodeKind sh:IRI ; sh:class plv:Paradox ] ;
+  sh:property [ sh:path plv:place ; sh:nodeKind sh:IRI ; sh:class plv:Place ] ;
+  sh:property [ sh:path plv:playthrough ; sh:maxCount 40 ; sh:nodeKind sh:IRI ; sh:class plv:Playthrough ] ;
+  sh:property [ sh:path plv:bundle ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ; sh:pattern "^[{]" ; sh:message "The signed bundle has to be in the document, once, as JSON: without it nothing here can be checked." ] .
+
+plv:HeadShape a sh:NodeShape ;
+  sh:targetClass plv:Head ;
+  rdfs:label "head shape"@en ;
+  rdfs:comment "One keeper's word on where a universe stands."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> ;
+  sh:property [ sh:path plv:headOf ; sh:minCount 1 ; sh:maxCount 1 ; sh:nodeKind sh:IRI ; sh:class plv:Universe ] ;
+  sh:property [ sh:path plv:signedBy ; sh:minCount 1 ; sh:maxCount 1 ; sh:nodeKind sh:IRI ; sh:class plv:Voice ] ;
+  sh:property [ sh:path plv:includes ; sh:minCount 1 ; sh:nodeKind sh:IRI ] ;
+  sh:property [ sh:path plv:seq ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:integer ; sh:minInclusive 0 ] .
+
+plv:CommitShape a sh:NodeShape ;
+  sh:targetClass plv:Commit ;
+  rdfs:label "commit shape"@en ;
+  rdfs:comment "A commit that is described: one the universe stands on, or one that keeps a run."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> ;
+  sh:property [ sh:path plv:id ; sh:minCount 1 ; sh:maxCount 1 ; sh:pattern "^[0-9a-f]{64}$" ] ;
+  sh:property [ sh:path plv:signedBy ; sh:minCount 1 ; sh:maxCount 1 ; sh:nodeKind sh:IRI ; sh:class plv:Voice ] ;
+  sh:property [ sh:path plv:parent ; sh:nodeKind sh:IRI ] ;
+  sh:property [ sh:path plv:note ; sh:maxCount 1 ; sh:datatype xsd:string ] ;
+  sh:property [ sh:path plv:atom ; sh:minCount 1 ; sh:maxCount 1 ; sh:nodeKind sh:IRI ] .
+
+plv:ClaimShape a sh:NodeShape ;
+  sh:targetClass plv:Claim ;
+  rdfs:label "claim shape"@en ;
+  rdfs:comment "A claim that is one side of a dispute."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> ;
+  sh:property [ sh:path plv:says ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ] ;
+  sh:property [ sh:path plv:subject ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ] ;
+  sh:property [ sh:path plv:predicate ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ] ;
+  sh:property [ sh:path plv:value ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ] ;
+  sh:property [ sh:path plv:modality ; sh:minCount 1 ; sh:maxCount 1 ; sh:in ( iep:Asserted iep:Hypothetical iep:Counterfactual ) ] ;
+  sh:property [ sh:path plv:scope ; sh:maxCount 1 ; sh:datatype xsd:string ] ;
+  sh:property [ sh:path plv:fromYear ; sh:maxCount 1 ; sh:datatype xsd:integer ] ;
+  sh:property [ sh:path plv:untilYear ; sh:maxCount 1 ; sh:datatype xsd:integer ] ;
+  sh:property [ sh:path plv:saidBy ; sh:minCount 1 ; sh:nodeKind sh:IRI ; sh:class plv:Voice ] .
+
+plv:ParadoxShape a sh:NodeShape ;
+  sh:targetClass plv:Paradox ;
+  rdfs:label "paradox shape"@en ;
+  rdfs:comment "A dispute that is open."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> ;
+  sh:property [ sh:path plv:paradoxKind ; sh:minCount 1 ; sh:maxCount 1 ; sh:in ( "clash" "axiom" "denial" "ghost" "hollow" "time" "cycle" "dangling" "space" "rule" "unfounded" ) ] ;
+  sh:property [ sh:path plv:says ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ; sh:minLength 1 ] ;
+  sh:property [ sh:path plv:about ; sh:maxCount 1 ; sh:datatype xsd:string ] ;
+  sh:property [ sh:path plv:between ; sh:nodeKind sh:IRI ; sh:class plv:Claim ] .
+
+plv:PlaceShape a sh:NodeShape ;
+  sh:targetClass plv:Place ;
+  rdfs:label "place shape"@en ;
+  rdfs:comment "A place that can be walked in."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> ;
+  sh:property [ sh:path dct:title ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ] ;
+  sh:property [ sh:path plv:entity ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ] .
+
+plv:PlaythroughShape a sh:NodeShape ;
+  sh:targetClass plv:Playthrough ;
+  rdfs:label "playthrough shape"@en ;
+  rdfs:comment "A run that can be played again and compared."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> ;
+  sh:property [ sh:path plv:keptIn ; sh:minCount 1 ; sh:maxCount 1 ; sh:nodeKind sh:IRI ; sh:class plv:Commit ] ;
+  sh:property [ sh:path plv:playedAt ; sh:minCount 1 ; sh:maxCount 1 ; sh:nodeKind sh:IRI ; sh:class plv:Place ] ;
+  sh:property [ sh:path plv:year ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:integer ] ;
+  sh:property [ sh:path plv:ticks ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:integer ; sh:minInclusive 0 ] ;
+  sh:property [ sh:path plv:engine ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ] ;
+  sh:property [ sh:path plv:beganAs ; sh:minCount 1 ; sh:maxCount 1 ; sh:pattern "^[0-9a-f]{8,64}$" ] ;
+  sh:property [ sh:path plv:endedAs ; sh:minCount 1 ; sh:maxCount 1 ; sh:pattern "^[0-9a-f]{8,64}$" ] .
+
+plv:VoiceShape a sh:NodeShape ;
+  sh:targetClass plv:Voice ;
+  rdfs:label "voice shape"@en ;
+  rdfs:comment "A key that signed something."@en ;
+  rdfs:isDefinedBy <https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv> ;
+  sh:property [ sh:path plv:key ; sh:minCount 1 ; sh:maxCount 1 ; sh:pattern "^[0-9a-f]{64}$" ] .

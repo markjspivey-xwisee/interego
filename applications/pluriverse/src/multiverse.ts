@@ -1,0 +1,349 @@
+/** Founding, forking, converging and carrying between universes. */
+import { Refusal, by, grammarCommit, makeCharter, makeCommit, makeHead, newKeys, short, uniq } from './bytes.js';
+import type { Bundle, Cause, Charter, Commit, Driver, Dot, Fact, Hex, Id, Keys, Law, Op, Paradox, PlayRecord, Preview, Pubkey, Say, UniverseId, View, World } from './types.js';
+import type { Store } from './store.js';
+import { join } from './store.js';
+import { GRAMMAR, LIMITS, PREDICATES, WORLD } from './vocab.js';
+import { inside, viewOf } from './view.js';
+import { canon } from './lens.js';
+import { again, lapse, worldOf } from './settle.js';
+export { Refusal } from './bytes.js';
+
+export interface SayMeta {
+  readonly note?: string; readonly cause?: Cause; readonly driver?: Driver; readonly director?: Pubkey; readonly play?: PlayRecord; readonly links?: Commit['links'];
+  /** Further parents: heads whose sayings these ops name. What you say of a world you walked rests on where that world stood. */
+  readonly also?: readonly Hex[];
+}
+type Links = NonNullable<Commit['links']>;
+
+const known = (store: Store, u: UniverseId): Charter => {
+  const c = store.charters.get(u);
+  if (!c) throw new Refusal('unknown-universe', 'This device has not met that universe.', 'Take it in first, or choose one from the Loom.');
+  return c;
+};
+const standing = (store: Store, u: UniverseId): readonly Hex[] => {
+  const at = store.heads(u);
+  if (at.length === 0) throw new Refusal('nothing-here', `Nothing of ${known(store, u).name} has reached this device yet, only its name.`, 'Ask whoever sent it for the rest.');
+  return at;
+};
+/** Adds what this module made. It was checked when it was made, so a refusal here means the store itself will not have it. */
+const add = (store: Store, b: Partial<Bundle>): void => { const r = store.ingest(b).refused[0]; if (r) throw new Refusal('not-taken', r.why, r.next); };
+const salted = (salt: string | undefined): string => salt ?? newKeys('salt').pub.slice(0, 32);
+const parts = <T>(xs: readonly T[], n: number): (readonly T[])[] => { const out: (readonly T[])[] = []; for (let i = 0; i < xs.length; i += n) out.push(xs.slice(i, i + n)); return out; };
+
+/** A new universe over the grammar commit and nothing else. */
+export function found(store: Store, keys: Keys, o: { readonly name: string; readonly why?: string; readonly keepers?: readonly Pubkey[]; readonly quorum?: number; readonly salt?: string; readonly public?: true }): Charter {
+  const g = grammarCommit(), charter = makeCharter({ name: o.name, keepers: uniq([...(o.keepers ?? []), keys.pub]), quorum: o.quorum ?? 1, how: 'root', salt: salted(o.salt), ...(o.why !== undefined ? { why: o.why } : {}), ...(o.public ? { public: o.public } : {}) }, keys);
+  add(store, { charters: [charter], commits: [g], heads: [makeHead({ u: charter.id, heads: [g.id], seq: 0 }, keys)] });
+  return charter;
+}
+/** A universe that shares all of another's past up to `at` (its heads by default) and nothing after. To go back, fork from an earlier moment: nothing said is ever taken out. */
+export function fork(store: Store, keys: Keys, u: UniverseId, o: { readonly name: string; readonly why?: string; readonly at?: readonly Hex[]; readonly salt?: string; readonly public?: true }): Charter {
+  const c = known(store, u), now = standing(store, u), at = o.at === undefined ? now : store.frontier(o.at);
+  if (at.length === 0) throw new Refusal('no-moment', 'A branch has to leave from some moment.', 'Name one, or leave it out to branch from now.');
+  for (const h of at) if (!now.some((x) => store.before(h, x))) throw new Refusal('not-its-past', `That moment is not in the past of ${c.name}.`, `Choose one of the knots on the strand of ${c.name}.`);
+  const charter = makeCharter({ name: o.name, keepers: [keys.pub], quorum: 1, how: 'fork', from: [{ u, heads: at }], salt: salted(o.salt), ...(o.why !== undefined ? { why: o.why } : {}), ...(o.public ? { public: o.public } : {}) }, keys);
+  add(store, { charters: [charter], heads: [makeHead({ u: charter.id, heads: at, seq: 0 }, keys)] });
+  return charter;
+}
+/** Whether this key can move this universe. Nobody can move one that is held still. */
+export function keeps(store: Store, pub: Pubkey, u: UniverseId): boolean { return !store.sealed(u) && (store.charters.get(u)?.keepers.includes(pub) ?? false); }
+
+const named = (o: Op): readonly Dot[] => (o.op === 'hold' || o.op === 'ratify' ? o.dots : o.over ?? []);
+/** Commits on a universe you keep and adds your head. Parents are frontier(heads(u) + also). Throws a Refusal if you do not keep it. */
+export function say(store: Store, keys: Keys, u: UniverseId, ops: readonly Op[], meta: SayMeta = {}): Commit {
+  const c = known(store, u);
+  if (store.sealed(u)) throw new Refusal('sealed', 'This world came with the page. Its keys are public, so nobody can move it.', 'Fork it: your branch shares all of its past, and moves.');
+  if (!keeps(store, keys.pub, u)) throw new Refusal('not-yours', `You do not keep ${c.name}, so you cannot change it.`, 'Fork it, and change the branch.');
+  const { also = [], links = [], ...rest } = meta, own = standing(store, u);
+  for (const h of also) if (!store.commits.has(h)) throw new Refusal('unknown-commit', `Nobody here holds the commit ${h.slice(0, 12)}.`, 'Take in the history it belongs to first.');
+  let parents = store.frontier([...own, ...also]);
+  if (ops.length === 0 && meta.play === undefined && links.length === 0 && parents.length < 2 && parents.every((h) => own.includes(h))) throw new Refusal('nothing-said', 'That says nothing new.', 'Say something, or leave it.');
+  const past = store.closure(parents), grammar = grammarCommit().id;
+  for (const o of ops) for (const d of named(o)) {
+    const at = d.slice(0, 64);
+    if (at === grammar && o.op !== 'hold') throw new Refusal('the-grammar', 'The laws every world shares cannot be taken back or replaced.', 'Say a law of your own beside them.');
+    // It would change nothing here, and whoever said it would think it had.
+    if (!past.has(at)) throw new Refusal('not-in-its-past', `That names a saying ${c.name} has not heard: ${d.slice(0, 12)}.`, 'Name the history it comes from in `also`, or converge with it first.');
+    if (store.commits.get(at)?.ops[Number(d.slice(65))] === undefined) throw new Refusal('no-such-saying', `There is no such saying: ${d.slice(0, 12)}${d.slice(64)}.`, 'Look at the world again.');
+  }
+  // Which side is whose, so that a strand can be told from what flowed into it.
+  const theirs = also.length === 0 ? [] : store.frontier(also).filter((h) => !own.some((x) => store.before(h, x)));
+  const joined: Links = theirs.length === 0 ? [] : [...own.map((to) => ({ rel: 'extends' as const, to })), ...theirs.map((to) => ({ rel: 'merges' as const, to }))];
+  const cites = [...links, ...joined.filter((j) => !links.some((l) => l.rel === j.rel && l.to === j.to))].slice(0, LIMITS.over), knit: Commit[] = [];
+  while (parents.length > LIMITS.parents) {
+    // More strands than one knot can hold: tie them in bunches first.
+    const ties = parts(parents, LIMITS.parents).map((p) => (p.length === 1 ? p[0] as Hex : (knit.push(makeCommit({ parents: p, ops: [], note: 'Strands tied together.' }, keys)), (knit[knit.length - 1] as Commit).id)));
+    parents = uniq(ties);
+  }
+  const commit = makeCommit({ parents, ops, ...rest, ...(cites.length > 0 ? { links: cites } : {}) }, keys);
+  add(store, { commits: [...knit, commit], heads: [makeHead({ u, heads: [commit.id], seq: store.nextSeq(u) }, keys)] });
+  return commit;
+}
+
+const less = <T extends { readonly k: string }>(a: readonly T[], b: View): readonly T[] => a.filter((f) => !b.fact(f.k));
+const hard = (v: View): readonly Paradox[] => v.paradoxes.filter((p) => !p.soft);
+/** What would happen if `from` converged into `into`. Changes nothing. */
+export function preview(store: Store, into: UniverseId, from: UniverseId): Preview {
+  const mine = standing(store, into), theirs = standing(store, from), heads = join(store, mine, theirs), a = viewOf(store, into), b = viewOf(store, into, heads), after = inside(b);
+  const had = new Map(hard(a).map((p) => [p.id, p])), has = new Map(hard(b).map((p) => [p.id, p])), gained = less(b.facts, a);
+  // A dispute that has only gained a side has not been healed.
+  const grown = (p: Paradox): boolean => hard(b).some((q) => q.kind === p.kind && q.about === p.about && p.facts.length > 0 && q.facts.length > p.facts.length && p.facts.every((k) => q.facts.includes(k)));
+  const ours = store.closure(mine), other = store.closure(theirs), keys = (ids: Iterable<Hex>): string[] => uniq([...ids].flatMap((id) => store.commits.get(id)?.author ?? [])), heard = new Set(keys(ours)), grammar = grammarCommit().id;
+  const asked = new Set(a.asks.map((x) => x.dot));
+  return {
+    heads, gained,
+    lost: less(a.facts, b).map((fact) => ({ fact, by: uniq(fact.dots.flatMap((d) => after.endedBy(d)))[0] ?? null })),
+    opened: b.open.filter((p) => !had.has(p.id)),
+    healed: a.open.filter((p) => !has.has(p.id) && !grown(p)),
+    held: [...has.values()].filter((p) => had.has(p.id)),
+    turns: gained.filter((f) => f.s === WORLD && f.m === 'Asserted' && f.in === undefined && !a.of(WORLD, f.p).some((g) => g.m === 'Asserted' && g.in === undefined)),
+    asks: b.asks.filter((x) => !asked.has(x.dot)),
+    newKeys: keys(other).filter((k) => !heard.has(k)),
+    strangers: ![...other].some((id) => id !== grammar && ours.has(id)),
+  };
+}
+/** Unites two histories. The commit's parents are both sets of heads; conflicts appear as paradoxes. `ratify`: asks of theirs that you accept. `ops`: what else is said in the same breath. */
+export function converge(store: Store, keys: Keys, into: UniverseId, from: UniverseId, meta: SayMeta & { readonly ratify?: readonly Dot[]; readonly ops?: readonly Op[] } = {}): Commit {
+  const c = known(store, into), other = known(store, from), mine = standing(store, into), theirs = standing(store, from), { ratify = [], ops: more = [], ...rest } = meta;
+  if (theirs.every((h) => mine.some((x) => store.before(h, x)))) throw new Refusal('nothing-new', `${c.name} already holds everything ${other.name} says.`, 'Wait until something new is said there, or fork it.');
+  const ops: Op[] = [...parts(uniq(ratify), LIMITS.over).map((dots): Op => ({ op: 'ratify', u: into, dots })), ...more];
+  return say(store, keys, into, ops, { note: `Brought together with ${other.name}.`.slice(0, LIMITS.text), cause: 'love', ...rest, also: [...theirs, ...(rest.also ?? [])], links: [...(rest.links ?? []), { rel: 'merges', to: from }] });
+}
+
+const slug = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+const worldAt = (store: Store, u: UniverseId): { readonly view: View; readonly world: World } => { const view = viewOf(store, u); return { view, world: worldOf(view, canon(store, view)) }; };
+/** Where somebody arriving in a world would stand: a place with an arrival, and among those the one with most in it. */
+export const frontOf = (w: World): Id | undefined => {
+  const inIt = new Map<Id, number>();
+  for (const f of w.facts) if (f.p === 'within' && typeof f.o === 'object' && f.o !== null && 'ref' in f.o) { const at = f.o.ref as Id; inIt.set(at, (inIt.get(at) ?? 0) + 1); }
+  return [...w.kind('place')].sort((a, b) => Number(w.get(b, 'start') !== undefined) - Number(w.get(a, 'start') !== undefined) || (inIt.get(b) ?? 0) - (inIt.get(a) ?? 0) || by(a, b))[0];
+};
+/** What of a body is its own, and not of where it stands or who swears to it. */
+const BODY: readonly string[] = ['kind', 'name', 'says', 'form', 'stuff', 'size', 'turn', 'look', 'state', 'bears', 'roof'];
+/**
+ * Two worlds that share no ancestor touch: names correspondences (`same`) and cites the other, without taking on its history.
+ * With `seam`, also founds a place of its own in u that lies in neither world: its dials are both worlds' dials where only one of them speaks, with a
+ * rift to each side and one body carried from each. Neither world's own places change.
+ */
+export function contact(store: Store, keys: Keys, u: UniverseId, other: UniverseId, o: { readonly same?: readonly (readonly [Id, Id])[]; readonly seam?: { readonly name: string } }, meta: SayMeta = {}): Commit {
+  const us = known(store, u), them = known(store, other), here = worldAt(store, u), there = worldAt(store, other), ops: Op[] = [], pairs = (o.same ?? []).filter(([a, b]) => a !== b);
+  if (u === other) throw new Refusal('one-world', 'A world cannot meet itself.', 'Choose another.');
+  for (const [a, b] of o.same ?? []) {
+    if (here.view.of(a).length === 0) throw new Refusal('unknown-entry', `Nothing in ${us.name} goes by ${a}.`, `Name something of ${us.name} first, then what it is called in ${them.name}.`);
+    if (there.view.of(b).length === 0) throw new Refusal('unknown-entry', `Nothing in ${them.name} goes by ${b}.`, `Name something of ${us.name} first, then what it is called in ${them.name}.`);
+    // Making one thing of two of our own is another matter than knowing ours by their name for it.
+    if (a !== b && here.view.of(b).length > 0) throw new Refusal('two-of-ours', `${us.name} already has something of its own that goes by ${b}.`, 'Choose another, or merge the two on purpose with `same`.');
+  }
+  for (const [a, b] of pairs) ops.push({ op: 'same', a, b });
+  if (ops.length === 0 && !o.seam) throw new Refusal('nothing-said', 'Two worlds touch at something: a thing they both have, or a place between them.', 'Name what they share, or give the seam a name.');
+  if (o.seam) ops.push(...seam(o.seam.name));
+  return say(store, keys, u, ops, {
+    note: `Touched ${them.name}.`.slice(0, LIMITS.text), cause: 'love', ...meta,
+    links: [...(meta.links ?? []), { rel: 'references', to: other }, ...standing(store, other).slice(0, LIMITS.parents).map((to) => ({ rel: 'references' as const, to }))],
+  });
+
+  function seam(name: string): Op[] {
+    const doors = [{ c: us, ...here }, { c: them, ...there }].map((x) => {
+      const place = frontOf(x.world);
+      if (place === undefined) throw new Refusal('no-place', `${x.c.name} has no place to stand in yet, so nothing can open on it.`, 'Describe a place there, or name what the two worlds share and leave the seam for later.');
+      return { ...x, place };
+    });
+    const id = ((): Id => { const s = `seam:${slug(name) || short(name)}`; return here.view.of(s).length === 0 ? s : `${s}-${short([u, other, name, here.view.hash]).slice(0, 6)}`; })();
+    const out: Op[] = [], put = (s: Id, p: string, v: Say['o'], because?: readonly Dot[]): void => { out.push({ op: 'say', s, p, o: v, ...(because && because.length > 0 ? { because: because.slice(0, LIMITS.over) } : {}) }); };
+    put(id, 'kind', 'place'); put(id, 'name', name); put(id, 'says', `Where ${us.name} and ${them.name} touch. It lies in neither, and answers to both.`); put(id, 'span', 64); put(id, 'start', [0, 14]);
+    for (const d of PREDICATES.values()) {
+      if (d.chapter !== 'physics' || !d.of.includes(WORLD) || !d.of.includes('place')) continue;
+      const a = here.world.get(WORLD, d.p), b = there.world.get(WORLD, d.p);
+      if (a === undefined ? b !== undefined : b === undefined) put(id, d.p, (a ?? b) as Say['o']);
+    }
+    doors.forEach((x, i) => {
+      const side = i === 0 ? -1 : 1, door = `${id}.${i === 0 ? 'here' : 'there'}`, thing = `${id}.${i === 0 ? 'ours' : 'theirs'}`;
+      put(door, 'kind', 'site'); put(door, 'name', `The way to ${x.c.name}`.slice(0, LIMITS.text)); put(door, 'form', 'rift'); put(door, 'within', { ref: id }); put(door, 'at', [side * 14, 0]); put(door, 'turn', side < 0 ? 90 : 270);
+      put(door, 'leads-to', { universe: x.c.name, keeper: x.c.by, place: { ref: x.place } });
+      const bodies = x.world.kind('site').filter((s) => { const f = x.world.get(s, 'form'); return typeof f === 'string' && f !== 'rift' && f !== 'waystone' && f !== 'gate' && x.world.get(s, 'name') !== undefined; });
+      const body = [...bodies].sort((a, b) => Number(at(b)) - Number(at(a)) || x.world.focusOf(b) - x.world.focusOf(a) || by(a, b))[0];
+      if (body === undefined) return;
+      for (const p of BODY) for (const v of x.world.all(body, p)) put(thing, p, v, i === 0 ? here.view.of(body, p).filter((f) => f.m === 'Asserted').flatMap((f) => f.dots) : undefined);
+      put(thing, 'within', { ref: id }); put(thing, 'at', [side * 7, -8]);
+      function at(s: Id): boolean { const w = x.world.get(s, 'within'); return typeof w === 'object' && w !== null && 'ref' in w && w.ref === x.place; }
+    });
+    return out;
+  }
+}
+
+/** Re-says an entity (or some facts) of one universe in another, citing where it came from. */
+export function carry(store: Store, keys: Keys, from: UniverseId, to: UniverseId, what: { readonly entity: Id } | { readonly facts: readonly string[] }, meta: SayMeta = {}): Commit {
+  const source = known(store, from), target = known(store, to), there = viewOf(store, from), here = viewOf(store, to), v = inside(there);
+  if (from === to) throw new Refusal('one-world', 'It is already in this world.', 'Choose another world to carry it to.');
+  const facts = 'entity' in what
+    // Who swore to it there has not sworn to it here, unless they are here too.
+    ? there.of(what.entity).filter((f) => f.p !== 'vouched' || (typeof f.o === 'object' && f.o !== null && 'ref' in f.o && here.of(f.o.ref as Id).length > 0))
+    : what.facts.map((k) => { const f = there.fact(k); if (!f) throw new Refusal('unknown-claim', `${source.name} does not say that now.`, 'Look at it again, and choose from what stands.'); return f; });
+  const first = facts[0];
+  if (!first) throw new Refusal('unknown-entry', `${source.name} says nothing of that.`, 'Choose something it has.');
+  const fresh = less([...new Map(facts.map((f) => [f.k, f])).values()], here);
+  if (fresh.length === 0) throw new Refusal('already-there', `${target.name} already says all of that.`, 'There is nothing to carry.');
+  const ops: Op[] = fresh.map((f) => again(v, f, { axiom: undefined, because: f.dots.slice(0, LIMITS.over) })), origin = uniq(fresh.flatMap((f) => f.dots.map((d) => d.slice(0, 64))));
+  return say(store, keys, to, ops, {
+    note: `Carried ${v.words.name(first.s)} here from ${source.name}.`.slice(0, LIMITS.text), cause: 'love', ...meta,
+    links: [...(meta.links ?? []), { rel: 'reuses', to: from }, ...origin.slice(0, 64).map((id) => ({ rel: 'reuses' as const, to: id }))],
+  });
+}
+
+/** A new universe holding only what still stands, said once under your key, with no past: nothing taken back travels with it. */
+export function clean(store: Store, keys: Keys, u: UniverseId, name: string): Charter {
+  const old = known(store, u), view = (standing(store, u), viewOf(store, u)), v = inside(view), lapsed = new Set(lapse(view)), facts = view.facts.filter((f) => !lapsed.has(f.k));
+  const charter = found(store, keys, { name, why: `What still stood of ${old.name}, and nothing that was taken back.`.slice(0, LIMITS.text) });
+  const dot = new Map<string, Dot>();
+  for (const now of inTurn(view, facts)) for (const batch of fitted(now.map(({ f, on }): readonly [string, Op] => {
+    const why = on.flatMap((k) => dot.get(k) ?? []).slice(0, LIMITS.over);
+    return [f.k, { ...again(v, f, { over: undefined, because: undefined }), ...(why.length > 0 ? { because: why } : {}) }];
+  }))) { const c = say(store, keys, charter.id, batch.map((x) => x[1]), { note: 'What still stands.' }); batch.forEach((x, i) => dot.set(x[0], `${c.id}/${i}`)); }
+  const last: Op[] = ownLaws(view).map((law) => ({ op: 'law', law }));
+  for (const p of view.paradoxes) if (p.held && p.facts.length > 0 && p.facts.length <= LIMITS.over && p.facts.every((k) => dot.has(k))) last.push({ op: 'hold', dots: p.facts.map((k) => dot.get(k) as Dot) });
+  for (const batch of fitted(last.map((o) => ['', o] as const))) say(store, keys, charter.id, batch.map((x) => x[1]), { note: 'The laws it keeps, and what it lets stand.' });
+  return charter;
+}
+/** The laws a world has beside those every world has. */
+export function ownLaws(view: View): readonly Law[] { const shared = new Set(GRAMMAR.map((l) => short(l))); return view.laws.filter((l) => !shared.has(short(l))); }
+/**
+ * Claims in turns: reasons before what rests on them, so that each can be named when it is relied on. `on` is what a claim still rests on, by key.
+ * What rests on itself, by however long a way round, is given without its reasons.
+ */
+export function inTurn(view: View, facts: readonly Fact[]): readonly (readonly { readonly f: Fact; readonly on: readonly string[] }[])[] {
+  const v = inside(view), here = new Set(facts.map((f) => f.k)), rests = new Map(facts.map((f) => { const under = v.rests(f.k); return [f.k, uniq(under.some((x) => x === null) ? [] : under.flatMap((x) => x ?? [])).filter((k) => k !== f.k && here.has(k))]; }));
+  const done = new Set<string>(), out: { readonly f: Fact; readonly on: readonly string[] }[][] = [];
+  for (let left = [...facts]; left.length > 0;) {
+    const ready = left.filter((f) => (rests.get(f.k) ?? []).every((k) => done.has(k))), last = ready.length === 0 || out.length >= 200;
+    const now = last ? left : ready;
+    out.push(now.map((f) => ({ f, on: last ? [] : rests.get(f.k) ?? [] })));
+    for (const f of now) done.add(f.k);
+    left = last ? [] : left.filter((f) => !done.has(f.k));
+  }
+  return out;
+}
+/** Ops in as many commits as they need. */
+function fitted(ops: readonly (readonly [string, Op])[]): (readonly (readonly [string, Op])[])[] {
+  const out: (readonly [string, Op])[][] = [];
+  let size = Infinity;
+  for (const x of ops) {
+    // Counted in letters, and a letter can be up to three bytes, so a third of the room is never too much.
+    const n = JSON.stringify(x[1]).length + 1;
+    if (size + n > LIMITS.commitBytes / 3 - 2000 || (out[out.length - 1]?.length ?? 0) >= LIMITS.ops) { out.push([]); size = 0; }
+    out[out.length - 1]?.push(x); size += n;
+  }
+  return out;
+}
+
+/** Facts only in a, only in b, and paradoxes only in each: the difference between two universes. */
+export function compare(store: Store, a: UniverseId, b: UniverseId): { readonly onlyA: readonly Fact[]; readonly onlyB: readonly Fact[]; readonly paradoxA: readonly Paradox[]; readonly paradoxB: readonly Paradox[]; readonly shared: number; readonly same: boolean } {
+  known(store, a); known(store, b);
+  const va = viewOf(store, a), vb = viewOf(store, b), onlyA = less(va.facts, vb), pa = hard(va), pb = hard(vb);
+  return {
+    onlyA, onlyB: less(vb.facts, va), paradoxA: pa.filter((p) => !pb.some((q) => q.id === p.id)), paradoxB: pb.filter((p) => !pa.some((q) => q.id === p.id)),
+    shared: va.facts.length - onlyA.length, same: va.hash === vb.hash,
+  };
+}
+
+/** Whether a saying is part of what can be done, or must be, rather than of what is. */
+const lawful = (o: Op | undefined): boolean => o?.op === 'law' || (o?.op === 'say' && (PREDICATES.get(o.p)?.chapter === 'laws' || (o.p === 'kind' && (o.o === 'deed' || o.o === 'law'))));
+/**
+ * Which of the three made this commit, read from its shape and not from its label: love if any op rests on, or a second parent unites, somebody else's
+ * work; law if a run with no one driving made it, or every op rests on a deed or law; otherwise chance. A declared cause that disagrees is shown beside it.
+ *
+ * A deed somebody else wrote is there to be used: to rest on nothing but that is to follow a law, and not to take up their work.
+ */
+export function causeOf(store: Store, c: Commit): { readonly cause: Cause; readonly because: string; readonly declared?: Cause } {
+  const grammar = grammarCommit().id, by1 = (id: Hex): Pubkey | undefined => (id === grammar ? undefined : store.commits.get(id)?.author), others = (id: Hex): boolean => { const a = by1(id); return a !== undefined && a !== c.author; };
+  const found = ((): readonly [Cause, string] => {
+    if (c.play && !c.play.cast.some((m) => m.driver !== 'rule')) return ['law', 'Nobody drove this. The world did it by its own rules.'];
+    const at = (d: Dot): Op | undefined => store.commits.get(d.slice(0, 64))?.ops[Number(d.slice(65))], why = c.ops.map((o) => (o.op === 'say' ? o.because ?? [] : []));
+    if (why.some((ds) => ds.some((d) => others(d.slice(0, 64)) && !lawful(at(d))))) return ['love', 'It rests on something somebody else said.'];
+    if ((c.links ?? []).some((l) => l.rel !== 'extends' && l.rel !== 'forks' && l.rel !== 'merges' && others(l.to))) return ['love', 'It takes up something somebody else made.'];
+    if (c.parents.some((p) => others(p) && (c.parents.length > 1 || (c.links ?? []).some((l) => l.rel === 'merges' && l.to === p)))) return ['love', 'It brings together what different people said.'];
+    if (why.length > 0 && why.every((ds) => ds.some((d) => lawful(at(d))))) return ['law', 'All of it follows from a deed or a law of this world.'];
+    return ['chance', 'It rests on nothing anybody said before.'];
+  })();
+  return { cause: found[0], because: found[1], ...(c.cause !== undefined && c.cause !== found[0] ? { declared: c.cause } : {}) };
+}
+
+/** The graph the Loom draws. */
+export interface Strand {
+  readonly u: UniverseId; readonly name: string; readonly why: string; readonly how: Charter['how']; readonly keepers: readonly Pubkey[];
+  /** Column order, stable: 0 is oldest. */
+  readonly lane: number;
+  readonly knots: readonly { readonly commit: Hex; readonly depth: number; readonly note: string; readonly author: Pubkey; readonly cause: Cause; readonly play: boolean }[];
+  /** Where it left its parent(s), and where others flowed into it. */
+  readonly joins: readonly { readonly from: UniverseId; readonly at: Hex; readonly into: Hex; readonly kind: 'fork' | 'converge' | 'contact' | 'carry' }[];
+  /** Commits it stands on now. More than one: a strand spoken from two places, not yet knit. */
+  readonly tips: readonly Hex[];
+}
+/**
+ * What a universe has said since it began: from its tips back, without what it left behind and without what others brought into it. Goes no further back
+ * than its own first saying, so that a hundred branches of a long history cost little more than one.
+ */
+function since(store: Store, tips: readonly Hex[], left: readonly Hex[]): Commit[] {
+  const grammar = grammarCommit().id, mark = new Map<Hex, number>(), at: Hex[][] = [], out: Commit[] = [];
+  let pending = 0;
+  const put = (id: Hex, flag: 1 | 2): void => {
+    const had = mark.get(id) ?? 0, now = had | flag;
+    if (had === now || !store.commits.has(id)) return;
+    mark.set(id, now);
+    if (now === 1) pending++; else if (had === 1) pending--;
+    if (had === 0) { const d = store.depth(id), l = at[d]; if (l) l.push(id); else at[d] = [id]; }
+  };
+  for (const t of tips) put(t, 1);
+  for (const h of left) put(h, 2);
+  // Everything after a commit lies deeper than it, so by the time it is reached all that can be said of it has been.
+  for (let d = at.length - 1; d >= 0 && pending > 0; d--) for (const id of at[d] ?? []) {
+    const c = store.commits.get(id) as Commit, own = mark.get(id) === 1;
+    if (own) { pending--; if (id !== grammar) out.push(c); }
+    const theirs = own ? (c.links ?? []).flatMap((l) => (l.rel === 'merges' ? [l.to] : [])) : [];
+    for (const p of c.parents) if (!theirs.includes(p)) put(p, own ? 1 : 2);
+    // Where the other side had gone on from here and this side had not, only the citation still says where this side stood.
+    if (own) for (const l of c.links ?? []) if (l.rel === 'extends') put(l.to, 1);
+  }
+  return out;
+}
+const JOINS = { merges: 'converge', references: 'contact', reuses: 'carry' } as const;
+/** Every universe as a thread. Cheap: it reads no claims, so a stranger's bundle cannot stall it. */
+export function loom(store: Store): { readonly strands: readonly Strand[] } {
+  const all = [...store.charters.values()], owner = new Map<Hex, UniverseId>(), causes = new Map<Hex, Cause>();
+  const left = (c: Charter): readonly Hex[] => (c.from ?? []).flatMap((f) => f.heads).filter((h) => store.commits.has(h)), began = new Map(all.map((c) => [c.id, left(c).reduce((n, h) => Math.max(n, store.depth(h) + 1), 0)]));
+  // A branch comes after what it left, and among the rest the one that began earliest comes first.
+  const lanes = new Map<UniverseId, number>(), waiting = new Map(all.map((c) => [c.id, uniq((c.from ?? []).map((f) => f.u)).filter((u) => store.charters.has(u)).length])), next = new Map<UniverseId, UniverseId[]>();
+  for (const c of all) for (const u of uniq((c.from ?? []).map((f) => f.u))) { const l = next.get(u); if (l) l.push(c.id); else next.set(u, [c.id]); }
+  const first = (a: Charter, b: Charter): number => (began.get(a.id) ?? 0) - (began.get(b.id) ?? 0) || by(a.id, b.id), ready = all.filter((c) => waiting.get(c.id) === 0).sort(first);
+  for (let c = ready.shift(); c; c = ready.shift()) {
+    lanes.set(c.id, lanes.size);
+    const freed = (next.get(c.id) ?? []).filter((id) => { const n = (waiting.get(id) ?? 1) - 1; waiting.set(id, n); return n === 0; }).flatMap((id) => store.charters.get(id) ?? []);
+    if (freed.length > 0) ready.splice(0, ready.length, ...[...ready, ...freed].sort(first));
+  }
+  const own = all.sort((a, b) => (lanes.get(a.id) ?? 0) - (lanes.get(b.id) ?? 0)).map((c) => {
+    const tips = store.heads(c.id), knots = since(store, tips, left(c));
+    for (const k of knots) if (!owner.has(k.id)) owner.set(k.id, c.id);
+    knots.sort((a, b) => store.depth(a.id) - store.depth(b.id) || by(a.id, b.id));
+    return { c, tips, knots };
+  });
+  return {
+    strands: own.map(({ c, tips, knots }, lane): Strand => {
+      const joins: Strand['joins'][number][] = [], start = knots[0]?.id ?? tips[0];
+      for (const f of c.from ?? []) if (start !== undefined && f.heads[0] !== undefined) joins.push({ from: f.u, at: f.heads[0], into: start, kind: c.how === 'fork' ? 'fork' : 'converge' });
+      for (const k of knots) for (const rel of ['merges', 'references', 'reuses'] as const) {
+        const to = (k.links ?? []).filter((l) => l.rel === rel).map((l) => l.to), worlds = to.filter((x) => store.charters.has(x)), at = to.filter((x) => !store.charters.has(x) && store.commits.has(x));
+        // Whoever did not say which world they brought in has still brought in somebody's.
+        const from = worlds.length > 0 ? worlds : uniq(at.flatMap((x) => owner.get(x) ?? [])).filter((u) => u !== c.id);
+        for (const u of from) joins.push({ from: u, at: at.find((x) => owner.get(x) === u) ?? at[0] ?? store.heads(u)[0] ?? k.id, into: k.id, kind: JOINS[rel] });
+      }
+      return {
+        u: c.id, name: c.name, why: c.why ?? '', how: c.how, keepers: c.keepers, lane, tips, joins,
+        knots: knots.map((k) => {
+          let cause = causes.get(k.id);
+          if (!cause) causes.set(k.id, cause = causeOf(store, k).cause);
+          return { commit: k.id, depth: store.depth(k.id), note: k.note ?? '', author: k.author, cause, play: k.play !== undefined };
+        }),
+      };
+    }),
+  };
+}

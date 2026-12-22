@@ -1,0 +1,261 @@
+/** A compiled place as splats: which painter draws what, which object is which entity, and how a body is posed. */
+import type { Being, Id, Place, Site, Val } from '../src/types.js';
+import { Refusal } from '../src/bytes.js';
+import { tag } from '../src/fixed.js';
+import { FORM, UNFORMED } from '../src/vocab.js';
+import { KIND, Cloud, mix3, unit } from './cloud.js';
+import type { Vec3 } from './cloud.js';
+import type { Light, ObjectState, SplatRenderer } from './renderer.js';
+import { makeBrush } from './brush.js';
+import type { Painter } from './brush.js';
+import { BUILT } from './built.js';
+import { GROWN, Underfoot, paintFar, paintGround, paintSky, paintWater, paintWeather, seaPose, skyPose, tread, weatherPose } from './grown.js';
+import { BODIES, about, moverOf, standing, times, unformed } from './bodies.js';
+import type { Affine, Mover } from './bodies.js';
+export { mouthOf } from './bodies.js';
+
+export interface Part { readonly obj: number; readonly name: string; readonly pivot: Vec3 }
+export interface Body { readonly key: string; readonly id: Id; readonly parts: readonly Part[]; readonly kind: 'site' | 'being' | 'ground' | 'water' | 'sky'; readonly side?: number; readonly uni: number; /** Metres, for framing and for a light over it. */ readonly height: number }
+export interface Painting {
+  readonly cloud: Cloud;
+  /**
+   * key: id, id~side for a disputed site, or whatever addBody was given. The land's own are `ground`, `water`, `far`, `sky` and `weather`. In a place painted
+   * into another's cloud every key ends in @ and its universe number, so the same bridge can stand in both.
+   */
+  readonly bodies: ReadonlyMap<string, Body>;
+  /** The entity an object number belongs to. */
+  whose(obj: number): Body | null;
+  /** Goes up when the cloud's splats changed; the caller then calls setCloud. */
+  readonly version: number;
+}
+
+// ── what is kept about each body ────────────────────────────────────────────────────────
+
+/** What pose() needs to know and nobody else does. */
+interface Rig { readonly place: Place; readonly density: number; readonly turned: number; form: string; state: string; mover: Mover | null; /** How see-through it is when nobody says: a guess, or a denial. */ ghost: number; readonly pale: number }
+interface Made { key: string; id: Id; parts: readonly Part[]; kind: Body['kind']; side?: number; uni: number; height: number }
+const rigs = new WeakMap<Body, Rig>();
+class Canvas implements Painting {
+  readonly cloud = new Cloud(80_000); readonly bodies = new Map<string, Made>(); version = 0;
+  /** Splats and numbers of bodies that have gone: kept dark, and taken over by whoever comes next, so visitors can come and go for ever. */
+  readonly spare: { readonly objs: readonly number[]; readonly n: number }[] = [];
+  private readonly owners: (Made | null)[] = [null];
+  private next = 1;
+  whose(obj: number): Body | null { return this.owners[obj] ?? null; }
+  number(b: Made): number {
+    if (this.next > 65_535) throw new Refusal('too-many-bodies', 'There are more moving parts here than can be drawn at once.', 'Leave the place and come back: it is then painted afresh.');
+    this.owners[this.next] = b; return this.next++;
+  }
+  give(obj: number, b: Made): number { this.owners[obj] = b; return obj; }
+  forget(b: Made): void { for (const p of b.parts) this.owners[p.obj] = null; }
+}
+const canvas = (p: Painting): Canvas => { if (p instanceof Canvas) return p; throw new TypeError('This painting was not made by paintPlace.'); };
+const PALE: Vec3 = [0.8, 0.86, 0.94];
+/** A guess is a pale wash, a denial paler still. Light that shines by itself only dims. */
+function whiten(c: Cloud, k: number): void {
+  for (let i = 0; i < c.n; i++) {
+    const o = i * 4, light = c.kind[i] === KIND.GLOW, r = c.rgba[o]! / 255, g = c.rgba[o + 1]! / 255, b = c.rgba[o + 2]! / 255, grey = 0.3 * r + 0.59 * g + 0.11 * b;
+    if (light) { c.rgba[o + 3] = Math.round(c.rgba[o + 3]! * (1 - 0.7 * k)); continue; }
+    const q = mix3(mix3([r, g, b], [grey, grey, grey], k * 0.75), PALE, k * 0.62);
+    for (let j = 0; j < 3; j++) c.rgba[o + j] = Math.round(255 * q[j as 0]);
+    c.ao[i] = Math.round(c.ao[i]! + (255 - c.ao[i]!) * k * 0.5);
+  }
+}
+/** Paints into a cloud of its own, then gives each part its number: the one it had before, when this body has been painted already. */
+function lay(p: Canvas, body: Made, paint: Painter, o: { readonly size: Vec3; readonly seed: number; readonly density: number; readonly sun: Vec3; readonly stuff: string; readonly place: Place; readonly params: Readonly<Record<string, Val>>; readonly state: string; readonly pale: number; readonly fresh: boolean }): number {
+  const c = new Cloud(2048); let count = 0;
+  const b = makeBrush({ cloud: c, size: o.size, seed: o.seed, density: o.density, sun: o.sun, stuff: o.stuff, colours: o.place.look.stuff, params: o.params, state: o.state, uni: body.uni, next: () => count++ });
+  paint(b); b.done(); if (o.pale > 0) whiten(c, o.pale);
+  const had = new Map<string, number>(), seen = new Map<string, number>(), named = (name: string, m: Map<string, number>): string => { const n = m.get(name) ?? 0; m.set(name, n + 1); return name + '#' + n; };
+  for (const [k, v] of ((m) => body.parts.map((x) => [named(x.name, m), x.obj] as const))(new Map<string, number>())) had.set(k, v);
+  let best = -1; if (o.fresh) p.spare.forEach((s, i) => { if (s.n >= c.n && s.n < c.n * 6 && (best < 0 || s.n < p.spare[best]!.n)) best = i; });
+  const over = best < 0 ? [] : [...p.spare.splice(best, 1)[0]!.objs], gone = new Set([...body.parts.map((x) => x.obj), ...over]);
+  const parts = b.parts.map((x): Part => { const first = had.get(named(x.name, seen)); return { obj: first ?? (over.length > 0 ? p.give(over.pop()!, body) : p.number(body)), name: x.name, pivot: x.pivot }; });
+  for (let i = 0; i < c.n; i++) c.obj[i] = parts[c.obj[i]!]?.obj ?? 0;
+  let top = 0; for (let i = 0; i < c.n; i++) if (c.kind[i] !== KIND.GLOW && c.kind[i] !== KIND.GAUSS) top = Math.max(top, c.pos[i * 3 + 1]! + c.scale[i * 3 + 1]!);
+  body.height = top > 0 ? top : o.size[1];
+  // Numbers it has no part for stay with it, empty, so nothing drawn is left behind and nothing is lost when it goes.
+  const now = new Set(parts.map((x) => x.obj)); body.parts = [...parts, ...body.parts.filter((x) => !now.has(x.obj)), ...over.map((obj): Part => ({ obj: p.give(obj, body), name: '', pivot: [0, 0, 0] }))];
+  if (gone.size > 0) p.cloud.replace(gone, c); else p.cloud.append(c);
+  p.version++; return c.n;
+}
+
+const metres = (v: readonly [number, number, number]): Vec3 => [v[0] / 1000, v[1] / 1000, v[2] / 1000];
+const isSite = (w: Site | Being): w is Site => 'stuff' in w;
+/** The nature of one of many: `deer~3` is a deer. */
+const herdOf = (id: Id): number => tag(id.replace(/~\d+$/, '')) & 0x7fffffff;
+function paramsOf(w: Site | Being, more: Readonly<Record<string, Val>> | undefined): Readonly<Record<string, Val>> {
+  const own = isSite(w) ? w.params : w.look, form = FORM.get(w.form);
+  return { called: w.name, ...(form?.group === 'body' ? { herd: herdOf(w.id) } : {}), ...(isSite(w) && form?.group === 'body' && w.size[1] !== form.size[1] * 1000 ? { height: w.size[1] / 1000 } : {}), ...own, ...more };
+}
+const stateOf = (w: Site | Being, given: string | undefined): string => { const s = given ?? (isSite(w) ? w.params : w.look)['state']; return typeof s === 'string' ? s : ''; };
+const PAINTERS: Readonly<Record<string, Painter>> = { ...GROWN, ...BUILT, ...BODIES };
+const TURN = (Math.PI * 2) / 1024;
+
+function paintBody(p: Canvas, place: Place, w: Site | Being, key: string, o: { readonly density: number; readonly uni: number; readonly state?: string | undefined; readonly params?: Readonly<Record<string, Val>> | undefined; readonly pale?: number | undefined }): Made {
+  const old = p.bodies.get(key), site = isSite(w), form = PAINTERS[w.form] && FORM.has(w.form) ? w.form : UNFORMED.name, state = stateOf(w, o.state), params = paramsOf(w, o.params), living = form === 'person' || form === 'beast' || form === 'bird';
+  const plain = FORM.get(form) ?? UNFORMED, size: Vec3 = site ? metres(w.size) : [plain.size[0], plain.size[1], plain.size[2]], seed = tag(w.id) & 0x7fffffff, guess = site ? (w.m === 'Hypothetical' ? 0.5 : w.m === 'Counterfactual' ? 0.8 : 0) : 0, turned = site ? w.turn : 0;
+  const body: Made = old ?? { key, id: w.id, parts: [], kind: site ? 'site' : 'being', uni: o.uni, height: size[1], ...(site && w.side ? { side: w.side.i } : {}) };
+  // A body that walks about is shaded as if the light came from above, since it will face every way.
+  const sun = living ? unit([0.12, 1, 0.1]) : shadowSun(place, turned), pale = o.pale ?? (guess > 0.6 ? 1 : guess > 0 ? 0.7 : 0);
+  lay(p, body, PAINTERS[form] ?? unformed, { size, seed, density: living ? Math.max(0.55, o.density * (form === 'person' ? 0.86 : 1)) : o.density, sun, stuff: site ? w.stuff : (typeof params['stuff'] === 'string' ? params['stuff'] : plain.stuff), place, params, state, pale, fresh: !old });
+  rigs.set(body, { place, density: o.density, turned, form, state, mover: moverOf(form, seed, size, params, state), ghost: guess, pale });
+  p.bodies.set(key, body);
+  return body;
+}
+/** The sun that shadows are painted from: the one a visitor arrives under, but never so low that everything lies in shade. In the frame of a body turned so far. */
+function shadowSun(place: Place, turned = 0): Vec3 {
+  const s = sunOf(place.dials.hour), y = Math.max(s[1], 0.5), a = -turned * TURN, c = Math.cos(a), k = Math.sin(a);
+  return unit([s[0] * c - s[2] * k, y, s[0] * k + s[2] * c]);
+}
+
+// ── painting a place ────────────────────────────────────────────────────────────────────
+
+/**
+ * Paints a place piece by piece, so a caller can draw between pieces: a world arrives as it is described. Every body, sites included, is painted in its own
+ * frame and is nowhere until pose() is called for it. Ground, water and sky are in world metres and are never posed. With `into`, a second place goes into
+ * the same cloud and object numbers continue from it.
+ *
+ * Until pose() is called a body would be drawn at the middle of the place, so pose each new one before the next frame; poseAll does it for everything.
+ */
+export function* paintPlace(place: Place, o: { readonly density: number; readonly uni?: number; readonly states?: Readonly<Record<Id, string>>; readonly into?: Painting }): Generator<Painting, Painting> {
+  const p = o.into ? canvas(o.into) : new Canvas(), uni = o.uni ?? (o.into ? 1 + Math.max(...[...p.bodies.values()].map((b) => b.uni), -1) : 0), end = o.into ? '@' + uni : '', half = (place.ground.n * place.ground.cell) / 1000;
+  const land = (name: string, kind: Body['kind'], paint: (b: Parameters<Painter>[0], place: Place) => void): boolean => {
+    const body: Made = { key: name + end, id: place.id, parts: [], kind, uni, height: 0 };
+    const n = lay(p, body, (b) => paint(b, place), { size: [half, 0, half], seed: place.seed & 0x7fffffff, density: o.density, sun: shadowSun(place), stuff: place.look.ground, place, params: {}, state: '', pale: 0, fresh: true });
+    if (n === 0) { p.forget(body); return false; }
+    p.bodies.set(body.key, body); return true;
+  };
+  if (land('ground', 'ground', paintGround)) yield p;
+  if (land('water', 'water', paintWater)) yield p;
+  if (land('far', 'sky', paintFar)) yield p;
+  if (land('sky', 'sky', paintSky)) yield p;
+  const near = (w: Site | Being): number => Math.hypot(w.at[0] - place.start[0], w.at[2] - place.start[2]);
+  for (const w of [...[...place.sites].sort((a, b) => near(a) - near(b)), ...[...place.beings].sort((a, b) => near(a) - near(b))]) {
+    paintBody(p, place, w, keyOf(w) + end, { density: o.density, uni, state: o.states?.[w.id] });
+    yield p;
+  }
+  if (land('weather', 'sky', paintWeather)) yield p;
+  return p;
+}
+/** The fine ground about the eye of whoever walks in a painted place. Its patches are the ground's own, and whose() says so. Null where no ground is painted. */
+export function underfoot(p: Painting, place: Place, o: { readonly density: number; readonly uni?: number }): Underfoot | null {
+  const c = canvas(p), ground = c.bodies.get('ground' + (o.uni ? '@' + o.uni : '')); if (!ground) return null;
+  c.version++;
+  return new Underfoot({ cloud: c.cloud, place, density: o.density, sun: shadowSun(place), uni: o.uni ?? 0, next: () => c.number(ground), parts: ground.parts });
+}
+/** Trails that feet have made since the place was laid out: cell index and footfalls. Without a painting, before paintPlace, it is painted worn from the start. True when the cloud changed. */
+export function wear(place: Place, cells: Iterable<readonly [cell: number, falls: number]>, p?: Painting): boolean {
+  const c = p && canvas(p), ground = c?.bodies.get('ground');
+  const changed = tread(c?.cloud ?? new Cloud(1), place, shadowSun(place), cells, new Set(ground?.parts.map((x) => x.obj) ?? []));
+  if (c && changed) c.version++;
+  return changed;
+}
+/** The key a site or a being of the place is found under. */
+export const keyOf = (w: Site | Being): string => (isSite(w) && w.side && w.side.of > 1 ? w.id + '~' + w.side.i : w.id);
+/** A body the place does not have: the visitor, somebody else's run, your own late image, a thing made in play, a rift raised beside you. `pale` 0..1 drains its colour. */
+export function addBody(p: Painting, place: Place, what: Site | Being, o: { readonly key: string; readonly density: number; readonly uni?: number; readonly state?: string; readonly pale?: number }): Body {
+  const c = canvas(p); if (c.bodies.has(o.key)) removeBody(p, o.key);
+  return paintBody(c, place, what, o.key, { density: o.density, uni: o.uni ?? 0, state: o.state, pale: o.pale });
+}
+export function removeBody(p: Painting, key: string): void {
+  const c = canvas(p), body = c.bodies.get(key); if (!body) return;
+  const objs = new Set(body.parts.map((x) => x.obj)); let n = 0; for (let i = 0; i < c.cloud.n; i++) if (objs.has(c.cloud.obj[i]!)) n++;
+  c.cloud.replace(objs, new Cloud(1)); if (n > 0) c.spare.push({ objs: [...objs], n });
+  c.forget(body); c.bodies.delete(key); c.version++;
+}
+/** Repaints one body in place, for a changed state. The same Body, with the same numbers for the same parts, so nothing holding it need know. */
+export function repaint(p: Painting, place: Place, key: string, what: Site | Being, state: string, params?: Readonly<Record<string, Val>>): void {
+  const c = canvas(p), body = c.bodies.get(key), rig = body && rigs.get(body); if (!body || !rig) return;
+  const was = rig.mover; paintBody(c, place, what, key, { density: rig.density, uni: body.uni, state, params, pale: rig.pale });
+  // Whoever was walking goes on from the same step.
+  const now = rigs.get(body); if (was && now && now.form === rig.form && rig.form !== 'bird' && rig.form !== 'waystone' && params === undefined) now.mover = was;
+}
+
+// ── moving it ───────────────────────────────────────────────────────────────────────────
+
+export interface Pose {
+  readonly x: number; readonly y: number; readonly z: number;
+  /** Radians: 0 faces north (-z), a quarter turn faces east (+x). */
+  readonly turn: number;
+  readonly act: 'still' | 'walk' | 'deed' | 'fallen'; /** Seconds, for the gait. */ readonly t: number; readonly speed: number;
+  /** 0..1, or thousandths as a Site gives it. */
+  readonly focus: number; /** 0 solid .. 1 barely there. */ readonly ghost?: number; readonly glow?: number; readonly dissolve?: number; readonly highlight?: number;
+  /** It has something in its left hand, which is held up. handOf says where. */
+  readonly holds?: boolean;
+}
+const COLD = /^(still|out|broken|stopped|dead|cold|off|ruined|abandoned)$/, RUNG = /^(ringing|rung|tolling)$/;
+/** What turns by itself on a thing that stands. */
+function spin(rig: Rig, part: Part, t: number): Affine | null {
+  const z = (a: number): Affine => about(part.pivot, [Math.cos(a), -Math.sin(a), 0, Math.sin(a), Math.cos(a), 0, 0, 0, 1]), x = (a: number): Affine => about(part.pivot, [1, 0, 0, 0, Math.cos(a), -Math.sin(a), 0, Math.sin(a), Math.cos(a)]), y = (a: number): Affine => about(part.pivot, [Math.cos(a), 0, Math.sin(a), 0, 1, 0, -Math.sin(a), 0, Math.cos(a)]), wind = rig.place.dials.wind / 1000;
+  if (part.name === 'bell') return z(RUNG.test(rig.state) ? 0.5 * Math.sin(t * 2.6) : 0.012 * Math.sin(t * 1.1));
+  if (COLD.test(rig.state)) return null;
+  if (part.name === 'sails') return z(t * (0.25 + 1.5 * wind));
+  if (part.name === 'wheel') return x(t * 1.1);
+  return part.name === 'dish' ? y(0.35 * Math.sin(t * 0.05)) : null;
+}
+const FLOATS: ReadonlySet<string> = new Set(['boat', 'ship']);
+/** Moves a body's parts: planted feet, swinging arms, breath when still. Metres and radians. */
+export function pose(r: Pick<SplatRenderer, 'setObject'>, b: Body, p: Pose): void {
+  const rig = rigs.get(b), ghost = Math.min(1, Math.max(p.ghost ?? 0, rig?.ghost ?? 0)), sure = p.focus > 1 ? p.focus / 1000 : p.focus;
+  const state: ObjectState = { focus: sure * (1 - 0.35 * ghost), alpha: 1 - 0.72 * ghost, dissolve: Math.max(p.dissolve ?? 0, 0.22 * ghost), glow: p.glow ?? 0, highlight: p.highlight ?? 0 };
+  if (rig?.mover) {
+    const at = new Map<string, Affine>(); rig.mover.move(p, (name, m) => { at.set(name, m); });
+    const root = at.get('body') ?? standing(p.x, p.y, p.z, p.turn);
+    for (const x of b.parts) r.setObject(x.obj, { ...state, m: at.get(x.name) ?? root });
+    return;
+  }
+  let W = standing(p.x, p.y, p.z, p.turn);
+  // A hull that is afloat answers the swell.
+  if (rig && FLOATS.has(rig.form) && p.act !== 'fallen' && afloat(rig.place, p)) { const a = p.x * 0.7 + p.z, s = rig.form === 'ship' ? 0.35 : 1, i = 0.035 * s * Math.sin(p.t * 0.9 + a), j = 0.022 * s * Math.sin(p.t * 0.7 + a * 1.3); W = times(W, times(about([0, 0, 0], [Math.cos(i), -Math.sin(i), 0, Math.sin(i), Math.cos(i), 0, 0, 0, 1], [0, 0.04 * s * Math.sin(p.t * 0.8 + a), 0]), about([0, 0, 0], [1, 0, 0, 0, Math.cos(j), -Math.sin(j), 0, Math.sin(j), Math.cos(j)]))); }
+  for (const x of b.parts) { const own = rig ? spin(rig, x, p.t) : null; r.setObject(x.obj, { ...state, m: own ? times(W, own) : W }); }
+}
+/** Whether the bed lies well below a hull's keel. */
+function afloat(place: Place, p: Pose): boolean {
+  const g = place.ground, i = Math.floor((p.x * 1000) / g.cell + g.n / 2), j = Math.floor((p.z * 1000) / g.cell + g.n / 2);
+  return i < 0 || j < 0 || i >= g.n || j >= g.n || g.base[j * g.n + i]! / 1000 < p.y - 0.12;
+}
+/** Where a being's hands are, as it was last posed: what it carries goes in the left, which `holds` raises; the right may have a thing of its own. A bird or a beast has only its mouth. */
+export function handOf(b: Body, side: 'left' | 'right' = 'left'): Vec3 | null { const m = rigs.get(b)?.mover; return m ? [...m[side]] : null; }
+/** The point just above a body as it was last posed, for a name or a light. Null for one that does not move by itself: its place and its height are enough. */
+export function overOf(b: Body): Vec3 | null { const m = rigs.get(b)?.mover; return m ? [...m.over] : null; }
+
+/** Poses everything of a place where the place puts it, the sea and the sky included. For a picture, a miniature, and the first frame of a walk. */
+export function poseAll(r: Pick<SplatRenderer, 'setObject'>, p: Painting, place: Place, o: { readonly t: number; readonly eye: Vec3; /** Height of the sea, mm. Absent: low water. */ readonly sea?: number; readonly uni?: number }): void {
+  const end = o.uni ? '@' + o.uni : '', sky = p.bodies.get('sky' + end), water = p.bodies.get('water' + end), weather = p.bodies.get('weather' + end);
+  if (sky) for (const x of sky.parts) r.setObject(x.obj, skyPose(o.eye));
+  if (water) for (const x of water.parts) r.setObject(x.obj, seaPose(place, o.sea ?? place.ground.sea, o.t, x.name));
+  if (weather) for (const x of weather.parts) r.setObject(x.obj, weatherPose(place, o.eye, o.t, x.name));
+  const held = new Set<Id>(); for (const s of place.sites) { const h = s.params['carried-by']; if (typeof h === 'string') held.add(h); }
+  for (const w of place.beings) { const b = p.bodies.get(keyOf(w) + end); if (b) pose(r, b, { x: w.at[0] / 1000, y: w.at[1] / 1000, z: w.at[2] / 1000, turn: w.turn * TURN, act: 'still', t: o.t, speed: 0, focus: w.focus, holds: held.has(w.id) }); }
+  for (const w of place.sites) {
+    const b = p.bodies.get(keyOf(w) + end), h = w.params['carried-by'], by = typeof h === 'string' ? p.bodies.get(h + end) : undefined, hand = by ? handOf(by) : null; if (!b) continue;
+    const at: Vec3 = hand ? [hand[0], hand[1] - b.height * 0.92, hand[2]] : metres(w.at);
+    pose(r, b, { x: at[0], y: at[1], z: at[2], turn: w.turn * TURN, act: 'still', t: o.t, speed: 0, focus: w.focus, ...(w.side?.out ? { ghost: 0.35 } : {}) });
+  }
+}
+
+// ── light ───────────────────────────────────────────────────────────────────────────────
+
+/** Where the sun is at an hour of the day, 0..1000: up in the east a little before 250, high in the south at 500, down in the west a little after 750. */
+export function sunOf(hour: number): Vec3 { const a = (hour / 1000 - 0.25) * Math.PI * 2; return unit([Math.cos(a), Math.sin(a) * 0.95 + 0.08, 0.42]); }
+/** What shines of itself: how far, how high up the body as a share of its height, and how strongly. */
+const SHINES: Readonly<Record<string, readonly [reach: number, up: number, strength: number]>> = { lamp: [9, 0.92, 1.5], lantern: [5, 0.5, 1], fire: [8, 0.55, 1.6], kiln: [5, 0.35, 1], shrine: [4, 0.55, 0.8], mast: [9, 0.98, 1.2], crystal: [5, 0.5, 0.7], waystone: [4.5, 0.63, 1.1], rift: [8, 0.5, 1.3], seed: [2.5, 0.5, 0.7] };
+/** The lights a place throws on what stands near them. `states` as for paintPlace. */
+export function lampsOf(place: Place, states: Readonly<Record<Id, string>> = {}): Light['lamps'] {
+  const of = (c: readonly [number, number, number], k: number): Vec3 => [(c[0] / 255) * k, (c[1] / 255) * k, (c[2] / 255) * k];
+  return place.sites.flatMap((s) => {
+    const shine = SHINES[s.form], state = stateOf(s, states[s.id]); if (!shine || s.m !== 'Asserted' || s.side?.out || COLD.test(state) || (s.form === 'waystone' && !/^(held|lit|full|kept)$/.test(state))) return [];
+    const [reach, up, k] = shine; return [{ at: [s.at[0] / 1000, (s.at[1] + s.size[1] * up) / 1000, s.at[2] / 1000] as Vec3, radius: reach, colour: of(s.form === 'rift' ? place.look.stuff['rift'] ?? place.look.glow : s.form === 'crystal' ? place.look.stuff['crystal'] ?? place.look.glow : place.look.glow, k) }];
+  });
+}
+/** The light of a place at an hour: its own colours at noon, warmer and lower at either end of the day, and a moon at night. */
+export function lightOf(place: Place, hour: number, lamps: Light['lamps'] = []): Light {
+  const { look, dials } = place, c = (v: readonly [number, number, number], k = 1): Vec3 => [(v[0] / 255) * k, (v[1] / 255) * k, (v[2] / 255) * k], up = sunOf(hour), step = (a: number, b: number): number => { const t = Math.min(1, Math.max(0, (up[1] - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const day = step(-0.17, 0.16), dusk = step(-0.25, 0) * (1 - step(0.1, 0.55)), veil = dials.weather === 'clear' ? 0 : dials.weather === 'snow' || dials.weather === 'embers' ? 0.25 : 0.45, warm: Vec3 = [1.5, 0.86, 0.44], times3 = (a: Vec3, k: number): Vec3 => [a[0] * k, a[1] * k, a[2] * k];
+  // By night the moon stands where the sun would be half a day on. A sun on the horizon still rakes the ground.
+  const night = up[1] < -0.1, sun = night ? unit([-up[0], Math.max(0.3, -up[1]), up[2]]) : unit([up[0], Math.max(0.2, up[1]), up[2]]);
+  const sunColour = night ? times3([0.2, 0.25, 0.38], (1 - veil * 0.6) * step(0.1, -0.3)) : times3(mix3(c(look.sun, 1.02), warm, dusk * 0.8), step(-0.1, 0.1) * (1 - veil * 0.55));
+  const high = mix3([0.035, 0.05, 0.1], mix3(c(look.skyHigh), [0.36, 0.4, 0.62], dusk * 0.6), day), low = mix3(mix3([0.08, 0.11, 0.2], [0.62, 0.4, 0.4], dusk), mix3(c(look.skyLow), [1, 0.76, 0.54], dusk * 0.75), day), fog = mix3(mix3([0.075, 0.1, 0.17], [0.45, 0.34, 0.38], dusk * 0.8), mix3(c(look.fog), [0.88, 0.7, 0.58], dusk * 0.6), day);
+  return { sun, sunColour, sky: mix3([0.23, 0.28, 0.44], mix3(mix3(c(look.skyHigh, 1.15), [0.62, 0.66, 0.74], 0.5), [0.62, 0.57, 0.7], dusk * 0.6), day), ground: mix3([0.13, 0.14, 0.2], mix3(c(look.shade, 1.1), [0.46, 0.4, 0.36], 0.45), day), fog, fogK: 1.15 / look.far, skyHigh: high, skyLow: low, wind: dials.wind / 1000, lamps };
+}
