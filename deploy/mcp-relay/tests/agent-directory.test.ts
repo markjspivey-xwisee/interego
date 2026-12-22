@@ -389,6 +389,27 @@ console.log('\nagent directory: own card, public projection, work routed to the 
 }
 
 {
+  let release: () => void = () => {};
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  let calls = 0;
+  const directory = createAgentDirectory({
+    publicBaseUrl: BASE,
+    notifyTarget: `${BASE}/tool/notify_agent`,
+    callerOf: args => ({ agentId: String(args['_session_user_id']) }),
+    contactFor: agentId => ({ relayAddress: `${BASE}/agents/${agentId}` }),
+    async publish() { if (++calls === 1) await hold; return JSON.stringify({ published: true, status: 'committed' }); },
+    notify: async () => '{}',
+  });
+  const publishing = directory.publishCard({ _session_user_id: GEORGIO, name: 'Georgio', description: 'First card.' });
+  await new Promise(resolve => setTimeout(resolve, 5));
+  const withdrawing = directory.withdrawCard({ _session_user_id: GEORGIO });
+  release();
+  await publishing;
+  const answer = JSON.parse(await withdrawing) as { withdrawn?: boolean };
+  check('a withdrawal sent during the first publish withdraws the card it lands', answer.withdrawn === true && directory.list().length === 0);
+}
+
+{
   let entered = 0;
   let releaseFirst: () => void = () => {};
   const hold = new Promise<void>(resolve => { releaseFirst = resolve; });

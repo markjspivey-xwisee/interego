@@ -35,6 +35,9 @@ package already publishes them.
 
 `GET /` and `GET /affordances` are the discovery documents.
 
+A saved scenario that names no `rubricRef` is given `urn:pev:rubric:<sha256>`, the
+hash of its rubric as written, so an edited rubric is a different rubric.
+
 A rubric whose adjacent level values do not strictly increase is refused, with
 Practice Evidence's sentence: level values must strictly increase from lowest
 to highest.
@@ -46,7 +49,10 @@ request as other Interego acts: `_signed_payload` and `_signature` over
 `sha256:<hex>`. The recovered signer is the learner. A signature does not read
 another learner's launch or replace another author's scenario.
 
-The store is the process. Restarting drops it. Nothing is authenticated beyond
+The store is the process. Restarting drops it. It holds 200 launches. When it is
+full, launches never opened within 30 minutes and launches whose 24-hour
+credential has expired are dropped to make room, and their progress can no
+longer be read. Nothing is authenticated beyond
 that signature, so the process also listens on loopback. `STUDIO_INSECURE_BIND=1`
 is required before it will listen anywhere else.
 

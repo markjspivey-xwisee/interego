@@ -185,7 +185,7 @@ function authTokenBinding(token: string): { tenant: TenantId; registration: stri
   if (!launch || String(launch.tenant) !== read.tenant) return null;
   return { tenant: launch.tenant, registration: read.registration, sessionId: read.sessionId, launch };
 }
-const FETCH_TOKEN_TTL_MS = 30 * 60_000; // a launch must be fetched within 30 min
+export const FETCH_TOKEN_TTL_MS = 30 * 60_000; // a launch must be fetched within 30 min
 
 // ── moveOn orchestration state ──────────────────────────────────────
 

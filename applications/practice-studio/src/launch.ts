@@ -9,10 +9,11 @@
  * not score the call and it does not write statements of its own.
  */
 import { randomUUID } from 'node:crypto';
-import { buildCmi5Launch, cmi5BearerActor, cmi5BearerRegistration, redeemFetchToken } from '../../foxxi-content-intelligence/src/cmi5-lms.js';
+import { CMI5_AUTH_TOKEN_TTL_MS } from '../../foxxi-content-intelligence/src/cmi5-auth-token.js';
+import { buildCmi5Launch, cmi5BearerActor, cmi5BearerRegistration, FETCH_TOKEN_TTL_MS, redeemFetchToken } from '../../foxxi-content-intelligence/src/cmi5-lms.js';
 import { readLaunchedCall, type LaunchVocabulary } from '../../practice-evidence/src/launched-import.js';
 import type { ScenarioSpec } from '../../practice-evidence/src/practice.js';
-import type { ScenarioDoc } from './score.js';
+import { rubricHashOf, type ScenarioDoc } from './score.js';
 
 const MAX_LAUNCHES = 200;
 const MAX_STATEMENTS = 500;
@@ -33,6 +34,8 @@ interface Held {
   doc: ScenarioDoc;
   launchData: Record<string, unknown>;
   statements: Record<string, unknown>[];
+  openedAt: number;
+  redeemed: boolean;
 }
 
 const refusal = (status: number, error: string): { status: number; body: Record<string, unknown> } => ({
@@ -59,13 +62,35 @@ function vocabulary(doc: ScenarioDoc): LaunchVocabulary | null {
 export class LaunchBook {
   private readonly held = new Map<string, Held>();
   private readonly snapshots = new Map<string, ScenarioDoc>();
+  private readonly limit: number;
+  private readonly now: () => number;
+
+  constructor(options: { limit?: number; now?: () => number } = {}) {
+    this.limit = options.limit ?? MAX_LAUNCHES;
+    this.now = options.now ?? Date.now;
+  }
+
+  /**
+   * Drop the launches nobody can play any more: one never opened within the time its fetch URL
+   * lasts, or one whose credential has expired. Run only when the limit is reached, so a finished
+   * session stays readable for as long as there is room for it.
+   */
+  private freeUnplayable(): void {
+    const now = this.now();
+    for (const [registration, held] of this.held) {
+      if (now - held.openedAt <= (held.redeemed ? CMI5_AUTH_TOKEN_TTL_MS : FETCH_TOKEN_TTL_MS)) continue;
+      this.held.delete(registration);
+      this.snapshots.delete(held.launch.snapshotId);
+    }
+  }
 
   snapshot(id: string): ScenarioDoc | undefined {
     return this.snapshots.get(id);
   }
 
   open(learnerDid: string, doc: ScenarioDoc, personaId: string, origin: string, learnerPlace: 'person' | 'agent'): Record<string, unknown> {
-    if (this.held.size >= MAX_LAUNCHES) return { kind: 'refusal', 'iep:refusalStatus': 429, error: 'this process is holding its limit of launches' };
+    if (this.held.size >= this.limit) this.freeUnplayable();
+    if (this.held.size >= this.limit) return { kind: 'refusal', 'iep:refusalStatus': 429, error: 'this process is holding its limit of launches' };
     const root = origin.replace(/\/$/, '');
     const snapshotId = randomUUID();
     const snapshot = JSON.parse(JSON.stringify(doc)) as ScenarioDoc;
@@ -102,12 +127,15 @@ export class LaunchBook {
       snapshotId,
       endpoint: `${root}/xapi`,
     };
-    this.held.set(launch.registration, { launch: view, doc: snapshot, launchData: launch.launchData, statements });
+    this.held.set(launch.registration, { launch: view, doc: snapshot, launchData: launch.launchData, statements, openedAt: this.now(), redeemed: false });
     return { launch: view };
   }
 
   redeem(fetchToken: string): { status: number; body: unknown } {
     const redeemed = redeemFetchToken(fetchToken);
+    const registration = redeemed.ok ? cmi5BearerRegistration(redeemed.body['auth-token']) : null;
+    const held = registration ? this.held.get(registration) : undefined;
+    if (held) held.redeemed = true;
     return { status: redeemed.ok ? 200 : redeemed.status, body: redeemed.body };
   }
 
@@ -181,7 +209,7 @@ export class LaunchBook {
       registration,
       endpoint: held.launch.endpoint,
       vocabulary: terms,
-      rubricHash: held.doc.rubricRef ?? `urn:studio:scenario:${held.doc.scenarioKey}#rubric`,
+      rubricHash: rubricHashOf(held.doc.rubric),
       ...(held.doc.rubricRef ? { scenarioVersionRef: held.doc.rubricRef } : {}),
       spec: {
         turnLimit: held.doc.turnLimit ?? held.doc.personas[0]?.stages.length ?? 1,
