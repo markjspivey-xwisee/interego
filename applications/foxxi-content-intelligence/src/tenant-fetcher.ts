@@ -38,6 +38,7 @@ import type {
 import type {
   EncryptionKeyPair,
 } from '@interego/core';
+import { openEncryptedEnvelope } from '@interego/core';
 import { TENANT_TYPES, deriveAdminKeyPair } from './tenant-publisher.js';
 import { assertSafeFetchTarget, safeFetch, guardedFetchFn } from './ssrf-guard.js';
 
@@ -191,6 +192,7 @@ async function findEntry(
 async function fetchBundleJson(
   entry: ManifestEntry,
   config: TenantFetchConfig,
+  citationType?: IRI,
 ): Promise<unknown> {
   // The entry tracks the descriptor URL; the graph lives at a separate
   // URL discoverable via the descriptor's Distribution block. Walk the
@@ -216,6 +218,15 @@ async function fetchBundleJson(
   const { content, encrypted } = await fetchGraphContent(graphUrl, {
     fetch: guardedFetchFn(fetchFn) as never,
     ...(adminKeyPair ? { recipientKeyPair: adminKeyPair } : {}),
+    ...(citationType && adminKeyPair ? {
+      openEnvelope: (env: Parameters<typeof openEncryptedEnvelope>[0], url: string) => {
+        const [key] = env.wrappedKeys;
+        if (url !== graphUrl || env.wrappedKeys.length !== 1 ||
+            key?.recipientPublicKey !== adminKeyPair.publicKey ||
+            key?.senderPublicKey !== adminKeyPair.publicKey) return null;
+        return openEncryptedEnvelope(env, adminKeyPair);
+      },
+    } : {}),
   });
   if (!content && encrypted) {
     throw new Error(`Graph at ${graphUrl} is encrypted and bridge has no recipient key (set FOXXI_ADMIN_KEY_SEED to decrypt admin sections)`);
@@ -223,6 +234,10 @@ async function fetchBundleJson(
   if (!content) {
     throw new Error(`Graph at ${graphUrl} returned empty content`);
   }
+  if (citationType && (!encrypted || !adminKeyPair ||
+      !content.includes(' a <' + citationType + '> ;') ||
+      !content.includes('<http://www.w3.org/ns/prov#wasAttributedTo> <' + config.authoritativeSource + '> ;') ||
+      content.split('#bundleJson>').length !== 2)) throw new Error('citation section unavailable');
   return extractBundleJson(content);
 }
 
@@ -331,6 +346,18 @@ export async function fetchSectionStamped(
  * Other enrollment/LTI directory behavior is unchanged.
  */
 export async function fetchFreshLinkedDirectory(config: TenantFetchConfig): Promise<unknown> {
+  return readFreshSection(config, TENANT_TYPES.TenantDirectory, false);
+}
+
+/** Only these admin-encrypted tenant publisher sections may grant citation access. */
+export async function fetchFreshCitationSection(config: TenantFetchConfig,
+  kind: 'TenantDirectory' | 'AssignmentPolicySet' | 'EnrollmentEventStream'): Promise<unknown> {
+  if (!['TenantDirectory', 'AssignmentPolicySet', 'EnrollmentEventStream'].includes(kind))
+    throw new Error('unsupported citation section');
+  return readFreshSection(config, TENANT_TYPES[kind], true);
+}
+
+async function readFreshSection(config: TenantFetchConfig, type: IRI, citation: boolean): Promise<unknown> {
   if (config.forceClosed !== true || !config.adminKeyPair) throw new Error('closed directory required');
   const pod = new URL(config.podUrl);
   if (pod.protocol !== 'https:' || pod.username || pod.password || pod.hash || pod.search) throw new Error('invalid directory root');
@@ -344,13 +371,15 @@ export async function fetchFreshLinkedDirectory(config: TenantFetchConfig): Prom
     // disallows descriptor/resource hops out of the trusted configured tenant pod.
     if (target.origin !== pod.origin || !target.pathname.startsWith(path) ||
         target.username || target.password || target.hash || target.search) throw new Error('directory hop out of scope');
+    if (citation && (target.pathname.includes('%') || target.pathname.includes('//')))
+      throw new Error('noncanonical citation path');
     const headers = new Headers(init?.headers);
     headers.set('Cache-Control','no-cache, no-store');
     return read(input,{...init,headers,cache:'no-store',signal:init?.signal?AbortSignal.any([bounded,init.signal]):bounded});
   } };
-  const entry = await findEntry(opts,TENANT_TYPES.TenantDirectory,true);
+  const entry = await findEntry(opts,type,true);
   if (!entry) throw new Error('current directory unavailable');
-  return fetchBundleJson(entry,opts);
+  return fetchBundleJson(entry,opts,citation ? type : undefined);
 }
 
 /**

@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {trustedAddressMap,verifySessionToken} from './auth.ts';
+import {decodeToken,trustedAddressMap,verifySessionToken} from './auth.ts';
 import {preparePrivateOwnerWorker} from './owner-worker.mts';
 
 import type {Request,Response} from 'express';
@@ -16,6 +16,7 @@ type Startup = Readonly<{
  readFreshDirectory:(tenant:string)=>Promise<readonly DirectoryRow[]|null>;
  readNativeLearner:(input:unknown)=>Promise<boolean>;
  readPersistedSource:(pod:string,type:'foxxi:Course',name:string)=>Promise<readonly {contentAtomUri:string;contentType:string;content:unknown}[]|null>;
+ verifyCitationSession?:(session:{sub:string;iat:string;exp:string;nonce:string},path:string)=>boolean;
  clock:()=>number;
 }>;
 const id=/^[A-Za-z0-9_-]{1,128}$/;
@@ -34,7 +35,7 @@ export function prepareFoxxiOwnerStartup(config:Startup){
  if(!nativeFor(config.tenant))return null;
  const worker=preparePrivateOwnerWorker({...config,nativeFor});
  if(!worker)return null;
- const identity=async(authorization:string|undefined)=>{
+ const identity=async(authorization:string|undefined,path:string)=>{
    try {
     const token=/^Bearer ([\w-]{1,4096})$/.exec(authorization??'')?.[1];
     if(!token)return null;
@@ -42,6 +43,7 @@ export function prepareFoxxiOwnerStartup(config:Startup){
     if(!Array.isArray(users))return null;
     const v=verifySessionToken(token,trustedAddressMap(users));
     if(!v.ok||Date.parse(v.token.exp)<=Date.now()||!id.test(v.callerUserId))return null;
+    if(config.verifyCitationSession && config.verifyCitationSession(v.token,path)!==true)return null;
     const key=v.token.address.toLowerCase();
     const matches=users.filter(u=>u.user_id===v.callerUserId||u.web_id===v.callerDid||u.wallet_address?.toLowerCase()===key);
     const u=matches[0];
@@ -55,8 +57,12 @@ export function prepareFoxxiOwnerStartup(config:Startup){
    const [source,revision,section,passage]=Object.values(req.params);
    if(req.method!=='GET'||![source,revision,section,passage].every(v=>typeof v==='string'&&id.test(v))||
       req.originalUrl!=='/api/foxxi/citations/v1/'+[source,revision,section,passage].join('/'))return unavailable();
-   const citation=await worker.read(()=>identity(req.get('authorization')),{source,revision,section,passage});
+   const citation=await worker.read(()=>identity(req.get('authorization'),req.originalUrl),{source,revision,section,passage});
+   if (citation && config.verifyCitationSession) {
+     const token=decodeToken(req.get('authorization')?.slice(7) ?? '');
+     if (!token || !config.verifyCitationSession(token,req.originalUrl))return unavailable();
+   }
    return citation ? res.json(citation) : unavailable();
  };
- return Object.freeze({privateOwnerCommand:worker.command,viewerRead});
+ return Object.freeze({eligible:worker.eligible,privateOwnerCommand:worker.command,viewerRead});
 }
