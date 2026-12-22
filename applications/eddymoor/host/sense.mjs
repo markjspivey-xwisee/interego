@@ -39,12 +39,12 @@ export function mendsLeft(S, land, k) {
   return null;
 }
 const turning = n => n === 0 ? undefined : n === null ? 'deep: more than one voice at once would turn it, and one alone would be a long while' : `about ${n} understood mend${n === 1 ? '' : 's'}, one straight after another, would turn it`;
-/** What came of a mend, for the one who said it. */
+/** What came of a mend, for the one who said it: a place kept from turning is as much news as one turned back. */
 export function mended(S, land, k, before) {
   if (k < 0) return ' There is no place near enough here to mend.';
-  const name = land.places[k].name, now = mendsLeft(S, land, k);
-  if (before === 0) return ` ${name} was not sour.`;
-  return now === 0 ? ` ${name} has come sweet again.` : ` ${name}: ${turning(now)}.`;
+  const name = land.places[k].name, now = placeState(S.places[k]);
+  if (now === 'sour') return ` ${name}: ${turning(mendsLeft(S, land, k))}.`;
+  return before === now ? ` ${name} is still ${now}` + (now === 'sweet' ? '.' : ', a little easier than it was.') : ` ${name} was ${before}, and is ${now} now.`;
 }
 /**
  * How a word would go down here: how many take it as meant, and whether that carries. What happens

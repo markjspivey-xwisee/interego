@@ -125,6 +125,11 @@ describe('a mind', () => {
     expect(offer.payload.word).toBe('theirs');
     b.cd = 0;
     expect((await go('cast', { meaning: 'mend', word: 'theirs' })).happened).toMatch(new RegExp(`mend\\. ${at.name}`));
+    // What a mend did is told by how the place was and is, whether or not it had soured.
+    const mend = async (sour: number) => { S.places[k].s = sour; S.places[k].l = 0.3; b.cd = 0; b.e = 1000; return (await go('cast', { meaning: 'mend', word: 'theirs' })).happened; };
+    expect(await mend(1.01)).toMatch(new RegExp(`${at.name} was sour, and is (turning|uneasy|sweet) now\\.`));
+    expect(await mend(0.55)).toMatch(new RegExp(`${at.name} was turning, and is (uneasy|sweet) now\\.`));
+    expect(await mend(0.05)).toMatch(new RegExp(`${at.name} is still sweet\\.`));
     S.places[k].s = 3; S.places[k].l = 4;
     expect((await go('look')).senses.places[k].turning).toMatch(/more than one voice/);
     S.places[k].s = 0.1; S.places[k].l = 0.05;
