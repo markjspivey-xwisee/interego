@@ -1,0 +1,100 @@
+name: Foxxi private dashboard build and offline Nginx verification
+on:
+  push:
+    branches: [dot/foxxi-ci-private-dashboard-dec22]
+    paths: ['.github/workflows/foxxi-native-private-dashboard.yml']
+permissions:
+  contents: read
+jobs:
+  dashboard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 387a291031648aa07b85e830eed8df755c3633b0
+          persist-credentials: false
+      - name: Verify exact dashboard commit and gateway policy
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 387a291031648aa07b85e830eed8df755c3633b0
+          test "$(git rev-parse HEAD^{tree})" = ab5aadb39e6b694c67ec61ab04f094b42fa0c1d0
+          test "$(git cat-file -p HEAD | sed -n 's/^parent //p')" = e2b74fa145fed02e2b51b21a2ca29e82366b0ab8
+          node --test deploy/foxxi-linked/citation-stage.test.mjs
+      - name: Build separate native and ordinary images, without pushing
+        env:
+          DOCKER_BUILDKIT: '1'
+        run: |
+          set -euo pipefail
+          candidate=387a291031648aa07b85e830eed8df755c3633b0
+          echo "DASHBOARD source=$candidate"
+          for mode in native closed; do
+            args=(--build-arg "GIT_SHA=$candidate")
+            if [ "$mode" = native ]; then
+              args+=(--build-arg VITE_FOXXI_NATIVE_CITATION_ORIGIN=https://foxxi.qa.test)
+            else
+              args+=(--build-arg VITE_FOXXI_BRIDGE_URL=https://foxxi-bridge.invalid)
+            fi
+            tag="local/foxxi-private-dashboard:$mode"
+            timeout --signal=TERM --kill-after=30s 6m docker buildx build --load --pull --progress=plain "${args[@]}" --iidfile "$RUNNER_TEMP/$mode.id" -t "$tag" -f deploy/Dockerfile.foxxi-dashboard .
+            test -s "$RUNNER_TEMP/$mode.id"
+            echo "DASHBOARD mode=$mode buildx_id=$(cat "$RUNNER_TEMP/$mode.id") image=$(docker image inspect --format '{{.Id}}' "$tag")"
+            docker run --rm --network none --entrypoint nginx "$tag" -t
+          done
+      - name: Exercise disabled and enabled Nginx configurations inside networkless containers
+        run: |
+          set -euo pipefail
+          printf 'nameserver 127.0.0.1\n' > "$RUNNER_TEMP/private-resolver"
+          opts=(--rm --network none -i --mount "type=bind,source=$RUNNER_TEMP/private-resolver,target=/etc/resolv.conf,readonly" --entrypoint sh)
+          docker run "${opts[@]}" local/foxxi-private-dashboard:closed -es <<'CLOSED'
+          d=/etc/nginx/foxxi-linked
+          test ! -s "$d/citation-host"
+          export FOXXI_NATIVE_CITATION_RUNTIME=1
+          /docker-entrypoint.d/24-foxxi-linked-private.sh
+          cmp "$d/off.inc" "$d/active.inc"
+          nginx -t
+          echo 'CLOSED ordinary image cannot enable native routing'
+          CLOSED
+          docker run "${opts[@]}" local/foxxi-private-dashboard:native -es <<'NATIVE'
+          d=/etc/nginx/foxxi-linked
+          s=/docker-entrypoint.d/24-foxxi-linked-private.sh
+          test -x "$s"
+          test "$(cat "$d/citation-host")" = foxxi.qa.test
+          test ! -f "$d/approved-stage-image"
+          grep -q '/api/foxxi/citations/v1/' /usr/share/nginx/html/assets/*.js
+          if grep -Eq '/api/linked-course/v1/ask|/api/graph-federation/v1/view|/affordances|/xapi/|foxxi-demo-acme-training' /usr/share/nginx/html/assets/*.js; then exit 1; fi
+          if grep -Eq 'fonts.googleapis.com|fonts.gstatic.com' /usr/share/nginx/html/index.html; then exit 1; fi
+          "$s"
+          test ! -s "$d/active.inc"
+          nginx -t
+          export FOXXI_NATIVE_CITATION_RUNTIME=1
+          "$s"
+          test ! -s "$d/active.inc"
+          echo 'NATIVE default off and no credential denied'
+          FOXXI_CITATION_GATEWAY_TOKEN=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+          export FOXXI_CITATION_GATEWAY_TOKEN
+          "$s"
+          test -s "$d/active.inc"
+          test "$(stat -c %a "$d/active.inc")" = 600
+          grep -Eq 'proxy_set_header X-Foxxi-Citation-Gateway "[a-f0-9]{64}";' "$d/active.inc"
+          if grep -Eq '@@FOXXI_|/ask|/owner|/lti' "$d/active.inc"; then exit 1; fi
+          nginx -t
+          echo 'NATIVE gateway include active and syntax valid'
+          nginx
+          trap 'nginx -s quit >/dev/null 2>&1 || true' EXIT
+          request() {
+            wget -T 3 -q -O - --header 'Host: foxxi.qa.test' --header 'X-Forwarded-Proto: https' "http://127.0.0.1:8080$1"
+          }
+          request /health | grep -q '387a291031648aa07b85e830eed8df755c3633b0'
+          request /citations/S/R/Sec/P | grep -q 'id="root"'
+          for path in /api/foxxi/citations/v1/S/R/Sec/P /api/linked-course/v1/ask /owner /citations/S/R/Sec/P?wrong=1; do
+            if request "$path" >/dev/null; then exit 1; fi
+          done
+          echo 'NATIVE health SHA, citation shell, unauthorized and noncanonical route checks passed'
+          unset FOXXI_CITATION_GATEWAY_TOKEN
+          "$s"
+          test ! -s "$d/active.inc"
+          nginx -t
+          echo 'NATIVE credential removal clears include for next startup'
+          NATIVE
+          echo "Dashboard source 387a291031648aa07b85e830eed8df755c3633b0. Ordinary and native image checks passed without published ports." >> "$GITHUB_STEP_SUMMARY"
