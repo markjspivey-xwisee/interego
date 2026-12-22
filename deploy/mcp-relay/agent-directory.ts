@@ -109,7 +109,11 @@ export interface AgentDirectory {
   requestWork(args: Record<string, unknown>): Promise<string>;
   hydrate(): Promise<void>;
   withdrawCard(args: Record<string, unknown>): Promise<string>;
-  /** Drop directory cards for a pod whose agent was just revoked. */
+  /**
+   * Drop the directory card a just-revoked agent published. `subjects` are the revoked
+   * agent's identifiers only. The pod's card stays when another of its agents published it.
+   * The signed document at the card IRI is not superseded here; `withdrawCard` does that.
+   */
   forgetRevoked(podName: string, subjects: readonly string[]): Promise<readonly string[]>;
   mount(app: Express): void;
   /** In-process snapshot. Tests and the HTML renderer read this; it is not a second source of truth. */
@@ -843,9 +847,13 @@ export function createAgentDirectory(deps: AgentDirectoryDeps): AgentDirectory {
     },
 
     async forgetRevoked(podName, subjects) {
-      const targets = new Set<string>();
+      // A pod's card goes only when the agent that published it is the one revoked.
+      // A pod has several delegates, and revoking one of them says nothing about
+      // the card another published. `named` are cards revoked by their own id.
+      const named = new Set<string>();
+      for (const subject of subjects) if (AGENT_ID.test(subject)) named.add(subject);
+      const targets = new Set<string>(named);
       if (AGENT_ID.test(podName)) targets.add(podName);
-      for (const subject of subjects) if (AGENT_ID.test(subject)) targets.add(subject);
       await exclusive(async () => {
         for (const card of cards.values()) {
           if (card.did !== undefined && subjects.includes(card.did)) targets.add(card.agentId);
@@ -853,7 +861,11 @@ export function createAgentDirectory(deps: AgentDirectoryDeps): AgentDirectory {
       });
       const gone: string[] = [];
       for (const agentId of targets) {
+        // Decided after this agent's publish in flight has settled, so the card it lands is the one judged.
         await onAgent(agentId, () => exclusive(async () => {
+          const card = cards.get(agentId);
+          const publishedByRevoked = card?.did !== undefined && subjects.includes(card.did);
+          if (!named.has(agentId) && !publishedByRevoked) return;
           reserved.delete(agentId);
           const had = cards.delete(agentId);
           if (!had) return;

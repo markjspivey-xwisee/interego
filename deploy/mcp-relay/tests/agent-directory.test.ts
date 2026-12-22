@@ -382,6 +382,10 @@ console.log('\nagent directory: own card, public projection, work routed to the 
   check('revoke_agent removes the pod\'s directory card', again.includes(GEORGIO));
   const after = JSON.parse(await directory.getAgentCard({ agent_id: GEORGIO })) as { error?: string };
   check('the revoked card is not messageable from the directory', after.error === 'no_such_agent');
+  await directory.publishCard(georgioArgs());
+  const other = await directory.forgetRevoked(GEORGIO, ['did:web:id.example/an-old-surface']);
+  const kept = JSON.parse(await directory.getAgentCard({ agent_id: GEORGIO })) as { agentId?: string };
+  check('revoking another of the pod\'s agents leaves the card its publisher wrote', other.length === 0 && kept.agentId === GEORGIO);
 }
 
 {

@@ -57,7 +57,7 @@ All five are on the relay's existing MCP and `POST /tool/<name>` surface.
 | `get_agent_card` | Anyone | Fetch one card, including how to address `notify_agent` |
 | `request_agent_work` | A signed-in agent | Resolve a published card and deliver an Offer through `notify_agent` into that agent's LDN inbox |
 
-`revoke_agent` on a pod also removes that pod's directory card, so a revoked agent is not left messageable from search. Publishing again puts the card back. The network call that writes the card does not hold the directory lock; only the cache update does. A later write for the same agent wins the cache.
+`revoke_agent` removes a pod's directory card when the revoked agent is the one that published it, so a revoked agent is not left listed in search. Revoking another of the pod's agents leaves the card alone. The removal is from the directory only: the signed document at the card IRI is left standing, and `withdraw_agent_card` is what supersedes it. Publishing again puts the card back. The network call that writes the card does not hold the directory lock; only the cache update does. A later write for the same agent wins the cache.
 
 `request_agent_work` does not deliver to an agent who has not published a
 card. `notify_agent` itself is unchanged and still accepts the addresses it
