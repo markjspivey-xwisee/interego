@@ -713,6 +713,14 @@ async function main(): Promise<void> {
           JSON.stringify(entries.map(e => e._meta)));
         ok(entries.every(e => e._meta?.ui?.csp !== undefined && e._meta['openai/widgetCSP'] !== undefined),
           `${who}: the empty content policy is still declared`);
+        // The policy is empty, and says nothing of sites to embed: Claude has checks of its own for those.
+        ok(entries.every(e => !('frameDomains' in (e._meta?.ui?.csp as object))), `${who}: no sites to embed are declared`);
+        // Without this a host may list the tools and never open their view.
+        const hello = (await rpc('initialize', {
+          protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: who, version: '1' },
+        }, bearer)).body?.result as { capabilities?: { extensions?: Record<string, unknown> } } | undefined;
+        ok(hello?.capabilities?.extensions?.['io.modelcontextprotocol/ui'] !== undefined, `${who}: is told that the relay serves views`,
+          JSON.stringify(hello?.capabilities));
       }
     }
 

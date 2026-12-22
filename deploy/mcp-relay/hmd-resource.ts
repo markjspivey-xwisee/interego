@@ -7,6 +7,12 @@ function shortHash(text: string): string {
 }
 
 /**
+ * What the relay declares, on every connection, so a host knows that it serves views: the MCP Apps
+ * extension, with no settings. Without it a host may list the tools and never open their view.
+ */
+export const VIEWER_EXTENSION = { 'io.modelcontextprotocol/ui': {} };
+
+/**
  * The `_meta` the viewer is listed and served with.
  *
  * `domain` names the sandbox origin the host gives the viewer, and each host has its own format
@@ -14,10 +20,13 @@ function shortHash(text: string): string {
  * connector URL, and refuses to draw the viewer at all when it is given anything else. So it is
  * present only when the caller knows the host takes it; without it a host uses its default
  * sandbox, which suits this viewer: it holds nothing between visits and fetches nothing.
+ *
+ * `frameDomains` is left out, which means the same as an empty list: no frames. Claude has checks of
+ * its own for a custom connector that embeds other sites, and this one has no reason to meet them.
  */
 export function hmdWidgetMeta(domain?: string) {
   return {
-    ui: { csp: { connectDomains: [], resourceDomains: [], frameDomains: [] }, ...(domain ? { domain } : {}) },
+    ui: { csp: { connectDomains: [], resourceDomains: [] }, ...(domain ? { domain } : {}) },
     'openai/widgetCSP': { connect_domains: [], resource_domains: [] },
   };
 }

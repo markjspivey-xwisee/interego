@@ -267,7 +267,7 @@ import { ingestVault, VAULT_LD_PROFILE } from '@interego/mdvault';
 // Private-note HyperMarkdown projection (extracted for unit-testability; server.ts is self-starting).
 import { noteToHyperMarkdown, inlineRenderedForDescriptor, viewerControls, publishableAuthority } from './note-view.js';
 // The generic HyperMarkdown MCP-App renderer (served as a ui:// resource).
-import { HMD_WIDGET_URI, hmdWidgetMeta, readHmdWidgetResource } from './hmd-resource.js';
+import { HMD_WIDGET_URI, VIEWER_EXTENSION, hmdWidgetMeta, readHmdWidgetResource } from './hmd-resource.js';
 import { signedActPayload } from './signed-act.js';
 import { loadRequestObservers } from './request-observers.js';
 import { CLIENT_CHECK_HTML, CLIENT_CHECK_CSP } from './client-check.js';
@@ -13186,7 +13186,7 @@ function buildMcpServer(authContext: { agentId: string; ownerWebId?: string; own
   const server = new Server(
     { name: '@interego/mcp-relay', version: MCP_SERVER_VERSION },
     {
-      capabilities: { tools: { listChanged: false }, resources: {}, prompts: {} },
+      capabilities: { tools: { listChanged: false }, resources: {}, prompts: {}, extensions: VIEWER_EXTENSION },
       instructions: SERVER_INSTRUCTIONS,
       requestState: { verify: async (state, ctx) => {
         const auth = ctx.http?.authInfo;
