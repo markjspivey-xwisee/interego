@@ -1,4 +1,4 @@
-name: Foxxi private enrollment image and read-only preflight
+name: Check private Foxxi author image and encrypted revision retention
 on:
   push:
     branches: [dot/foxxi-ci-private-enrollment-image-dec22]
@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          ref: c4fb0d92cd88ff88362a94505e4bbbbedfe2a38a
+          ref: 469ff20f670fd7e49d7be3496c32f25059388a41
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -25,12 +25,12 @@ jobs:
           DOCKER_BUILDKIT: '1'
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = c4fb0d92cd88ff88362a94505e4bbbbedfe2a38a
-          test "$(git cat-file -p HEAD | sed -n 's/^parent //p')" = 2d067c23e6f85ff8135cd2c76a766c5cae65faac || {
+          test "$(git rev-parse HEAD)" = 469ff20f670fd7e49d7be3496c32f25059388a41
+          test "$(git cat-file -p HEAD | sed -n 's/^parent //p')" = c4fb0d92cd88ff88362a94505e4bbbbedfe2a38a || {
             echo 'The verified bridge source candidate must have the previous verified bridge candidate as its parent.'
             exit 1
           }
-          test "$(git rev-parse HEAD^{tree})" = 22a51a4b4d275d977b9f5791c725098fc1edf96d
+          test "$(git rev-parse HEAD^{tree})" = c711f4265d75846855f0e45fd3fa1de37e3a1019
           test "$(git -C retained-dul rev-parse HEAD)" = d5027602f9938a8362b31882786cd9235e7ca4d2
           evidence="$RUNNER_TEMP/foxxi-bridge"
           seed="$RUNNER_TEMP/foxxi-upper"
@@ -50,8 +50,8 @@ jobs:
             6ef0342c36e0de4176c5193885e91413f1deb4620d4e29716898810b2764870e "$seed/interego-harness.source" | sha256sum -c -
           node "$ontology/tools/seed-pinned-upper.mjs" "$ontology" --all "$seed" | tee "$evidence/seed.log"
           grep -q '^upper seed complete: all 21 pinned sources verified ' "$evidence/seed.log"
-          timeout --signal=TERM --kill-after=30s 15m docker buildx build --load --pull --no-cache --progress=plain --build-context "upper-seed=$seed" --build-arg PREBUILT=0 --build-arg GIT_SHA=c4fb0d92cd88ff88362a94505e4bbbbedfe2a38a --iidfile "$evidence/image-id.txt" -t local/foxxi-bridge-citation:test -f deploy/Dockerfile.foxxi-bridge . 2>&1 | tee "$evidence/build.log"
-          candidate=c4fb0d92cd88ff88362a94505e4bbbbedfe2a38a
+          timeout --signal=TERM --kill-after=30s 15m docker buildx build --load --pull --no-cache --progress=plain --build-context "upper-seed=$seed" --build-arg PREBUILT=0 --build-arg GIT_SHA=469ff20f670fd7e49d7be3496c32f25059388a41 --iidfile "$evidence/image-id.txt" -t local/foxxi-bridge-citation:test -f deploy/Dockerfile.foxxi-bridge . 2>&1 | tee "$evidence/build.log"
+          candidate=469ff20f670fd7e49d7be3496c32f25059388a41
           tag=local/foxxi-bridge-citation:test
           image="$(docker image inspect --format '{{.Id}}' "$tag")"
           test -s "$evidence/image-id.txt"
@@ -59,8 +59,9 @@ jobs:
           echo "BRIDGE source=$candidate image=$image"
           docker run --rm --network none --entrypoint node "$tag" -e 'if (process.env.INTEREGO_BUILD_SHA !== process.argv[1]) process.exit(1)' "$candidate"
           root=applications/foxxi-content-intelligence
-          docker run --rm --network none --entrypoint node "$tag" --import tsx --test "$root/tests/private-citation-enrollment.test.mjs"
-          for mode in reader command enroll preflight; do
+          docker run --rm --network none --entrypoint node "$tag" --import tsx --test "$root/tests/private-citation-enrollment.test.mjs" | tee "$evidence/author.log"
+          grep -qx "# pass 5" "$evidence/author.log"
+          for mode in reader command enroll preflight author; do
             status=0
             timeout 20s docker run --rm --network none --entrypoint node "$tag" --import tsx "$root/bridge/private-citation.mts" "$mode" >"$RUNNER_TEMP/disabled-check" 2>&1 || status=$?
             test "$status" = 1
