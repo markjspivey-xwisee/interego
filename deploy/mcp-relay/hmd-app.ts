@@ -118,6 +118,7 @@ window.addEventListener('message',function(ev){
   if(ev.source!==window.parent) return;
   var m=ev.data; if(!m||typeof m!=='object'||m.jsonrpc!=='2.0') return;
   if(m.method==='ui/notifications/tool-result'){ hydrate((m.params&&m.params.structuredContent)||null); }
+  else if(typeof m.method==='string'){ if(m.id!=null) answerHost(m); }
   else if(!m.method && m.id!=null && PENDING[m.id]){
     var p=PENDING[m.id]; delete PENDING[m.id]; clearTimeout(p.timer);
     if(m.error){
@@ -130,6 +131,13 @@ window.addEventListener('message',function(ev){
     } else p.resolve(m.result);
   }
 });
+// A host may ask the view something too: a ping, or leave to take it down. One that hears nothing
+// back waits for its own time limit and may then show an error in the view's place.
+function answerHost(m){
+  var known=m.method==='ping'||m.method==='ui/resource-teardown';
+  var reply=known?{jsonrpc:'2.0',id:m.id,result:{}}:{jsonrpc:'2.0',id:m.id,error:{code:-32601,message:'Method not found'}};
+  window.parent.postMessage(reply,'*');
+}
 function rpcNotify(method,params){ window.parent.postMessage({jsonrpc:'2.0',method:method,params:params},'*'); }
 function rpcRequest(method,params){
   return new Promise(function(resolve,reject){
@@ -147,7 +155,9 @@ function initializeBridge(){
   BRIDGE_PROMISE=rpcRequest('ui/initialize',{
     appInfo:{name:'interego-hmd',version:'1.0.0'},appCapabilities:{},protocolVersion:'2026-01-26'
   }).then(function(result){
-    if(!result||result.protocolVersion!=='2026-01-26') throw new Error('Unsupported UI protocol');
+    // Any version the host answers with will do, as in the official client. What this viewer uses is
+    // the same in each, and to refuse one is never to say it is ready: the host then shows nothing.
+    if(!result||typeof result!=='object') throw new Error('Unsupported UI protocol');
     rpcNotify('ui/notifications/initialized',{});
     BRIDGE_READY=true;
     LAST_HEIGHT=0;
