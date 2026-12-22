@@ -1,0 +1,73 @@
+name: Foxxi private enrollment image and read-only preflight
+on:
+  push:
+    branches: [dot/foxxi-ci-private-enrollment-image-dec22]
+    paths: ['.github/workflows/foxxi-citation-enrollment-image.yml']
+permissions:
+  contents: read
+jobs:
+  bridge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: c4fb0d92cd88ff88362a94505e4bbbbedfe2a38a
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: d5027602f9938a8362b31882786cd9235e7ca4d2
+          path: retained-dul
+          sparse-checkout: applications/foxxi-content-intelligence/i2idlx/evidence/upper/sources
+          persist-credentials: false
+      - name: Validate pinned inputs and build the bridge without pushing
+        env:
+          DOCKER_BUILDKIT: '1'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = c4fb0d92cd88ff88362a94505e4bbbbedfe2a38a
+          test "$(git cat-file -p HEAD | sed -n 's/^parent //p')" = 2d067c23e6f85ff8135cd2c76a766c5cae65faac || {
+            echo 'The verified bridge source candidate must have the previous verified bridge candidate as its parent.'
+            exit 1
+          }
+          test "$(git rev-parse HEAD^{tree})" = 22a51a4b4d275d977b9f5791c725098fc1edf96d
+          test "$(git -C retained-dul rev-parse HEAD)" = d5027602f9938a8362b31882786cd9235e7ca4d2
+          evidence="$RUNNER_TEMP/foxxi-bridge"
+          seed="$RUNNER_TEMP/foxxi-upper"
+          mkdir -p "$evidence" "$seed"
+          ontology=applications/foxxi-content-intelligence/i2idlx
+          test "$(git hash-object "$ontology/evidence/upper/manifest.json")" = 61bedfa1848f0a2141272e939fe33f4b8fd883b8
+          cp "retained-dul/$ontology/evidence/upper/sources/dul.ttl" "$seed/dul.source"
+          mv retained-dul "$RUNNER_TEMP/retained-dul"
+          printf '%s  %s\n' e5f6429596d2c7014730bad85aaaa9c39530235f27f596cd0e7ce85e6bbcba66 "$seed/dul.source" | sha256sum -c -
+          for name in interego hypragent hyprcat harness; do
+            cp "docs/ns/$name.ttl" "$seed/interego-$name.source"
+          done
+          printf '%s  %s\n' \
+            d3038d641724a28ee57f9567929b67e2bf5a09a33dd9a4e14be00f3144947cf0 "$seed/interego-interego.source" \
+            95a26e30191730683f2f2d6ffbc7a12e9e03a3b5b198b8fb6fda9e16b20fb8e4 "$seed/interego-hypragent.source" \
+            273808110f88d8399b262afb63161646e51b8ee1112dd96e04a1a5eff9ddbff6 "$seed/interego-hyprcat.source" \
+            6ef0342c36e0de4176c5193885e91413f1deb4620d4e29716898810b2764870e "$seed/interego-harness.source" | sha256sum -c -
+          node "$ontology/tools/seed-pinned-upper.mjs" "$ontology" --all "$seed" | tee "$evidence/seed.log"
+          grep -q '^upper seed complete: all 21 pinned sources verified ' "$evidence/seed.log"
+          timeout --signal=TERM --kill-after=30s 15m docker buildx build --load --pull --no-cache --progress=plain --build-context "upper-seed=$seed" --build-arg PREBUILT=0 --build-arg GIT_SHA=c4fb0d92cd88ff88362a94505e4bbbbedfe2a38a --iidfile "$evidence/image-id.txt" -t local/foxxi-bridge-citation:test -f deploy/Dockerfile.foxxi-bridge . 2>&1 | tee "$evidence/build.log"
+          candidate=c4fb0d92cd88ff88362a94505e4bbbbedfe2a38a
+          tag=local/foxxi-bridge-citation:test
+          image="$(docker image inspect --format '{{.Id}}' "$tag")"
+          test -s "$evidence/image-id.txt"
+          echo "BRIDGE buildx_id=$(cat "$evidence/image-id.txt")"
+          echo "BRIDGE source=$candidate image=$image"
+          docker run --rm --network none --entrypoint node "$tag" -e 'if (process.env.INTEREGO_BUILD_SHA !== process.argv[1]) process.exit(1)' "$candidate"
+          root=applications/foxxi-content-intelligence
+          docker run --rm --network none --entrypoint node "$tag" --import tsx --test "$root/tests/private-citation-enrollment.test.mjs"
+          for mode in reader command enroll preflight; do
+            status=0
+            timeout 20s docker run --rm --network none --entrypoint node "$tag" --import tsx "$root/bridge/private-citation.mts" "$mode" >"$RUNNER_TEMP/disabled-check" 2>&1 || status=$?
+            test "$status" = 1
+            grep -qx 'Citation stage unavailable' "$RUNNER_TEMP/disabled-check"
+            echo "BRIDGE $mode disabled without configuration"
+          done
+          docker image rm "$tag" >/dev/null
+          if docker image inspect "$image" >/dev/null 2>&1; then exit 1; fi
+          echo "BRIDGE runner-local image removed"
+          printf 'Bridge source %s, image %s. Pinned seed, Docker build, in-image tests and default-off checks passed.\n' "$candidate" "$image" >> "$GITHUB_STEP_SUMMARY"
