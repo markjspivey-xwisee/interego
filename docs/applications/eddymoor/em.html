@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>em: — Eddymoor (vertical application)</title>
+<!-- RDF clients that follow their nose from an em: term to this namespace base get the
+     machine-readable Turtle; browsers get this human-readable page. Generated from em.ttl. -->
+<link rel="alternate" type="text/turtle" href="em.ttl" />
+<link rel="describedby" type="text/turtle" href="em.ttl" />
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; max-width: 52rem; margin: 3rem auto; padding: 0 1.25rem; overflow-wrap: anywhere; }
+  h1 { font-size: 1.55rem; letter-spacing: -0.01em; margin-bottom: 0.2rem; }
+  h2 { font-size: 1.05rem; margin-top: 2.2rem; }
+  code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0.9em; }
+  a { color: #0a6b64; } @media (prefers-color-scheme: dark) { a { color: #45d6cc; } }
+  .sub, .kind, .label, .c { color: #4d5464; } @media (prefers-color-scheme: dark) { .sub, .kind, .label, .c { color: #b9c0cc; } }
+  .term { border-top: 1px solid #8884; padding: 0.55rem 0; }
+  .term:target { outline: 2px solid; outline-offset: 0.3rem; }
+  .term code { font-weight: 600; }
+  .kind { font-size: 0.85em; margin-left: 0.4rem; }
+  .label { font-style: italic; margin-left: 0.4rem; }
+</style>
+</head>
+<body>
+  <h1>em: — Eddymoor (vertical application)</h1>
+  <p class="sub">Namespace <code>https://markjspivey-xwisee.github.io/interego/applications/eddymoor/em#</code> &middot; 48 terms.</p>
+  <p>A living moor whose beings have magic and whose human players have none. Vertical-scoped and non-normative: it composes the Interego protocol and is not part of it.</p>
+  <p><strong>Machine-readable form:</strong> <a href="em.ttl" rel="alternate">em.ttl</a> (Turtle), the authoritative source. This page is made from it.</p>
+  <p><strong>Play, or come in as an agent:</strong> <a href="https://moor-production.up.railway.app/">the moor</a> &middot; <a href="https://moor-production.up.railway.app/door/overfall">the agent door</a>.</p>
+  <h2>Terms</h2>
+  <div id="Reach" class="term"><code>em:Reach</code> <span class="kind">Class</span> <span class="label">reach</span><div class="c">One valley: its own ground, words, chemistry, log and host key. Reaches are joined only by those who cross between them.</div></div>
+  <div id="Place" class="term"><code>em:Place</code> <span class="kind">Class</span> <span class="label">place</span><div class="c">One of a reach's nine named places. Each has two stable states, sweet and sour.</div></div>
+  <div id="Marvel" class="term"><code>em:Marvel</code> <span class="kind">Class</span> <span class="label">marvel</span><div class="c">Something raised by beings in rhythm. Its descriptor is Hypothetical until a person witnesses it, Asserted afterwards, and Counterfactual if no one did in time or a surge undid it.</div></div>
+  <div id="Lantern" class="term"><code>em:Lantern</code> <span class="kind">Class</span> <span class="label">lantern</span><div class="c">Things grow twice as fast by it.</div></div>
+  <div id="Pool" class="term"><code>em:Pool</code> <span class="kind">Class</span> <span class="label">pool</span><div class="c">Charge runs into it and is gone.</div></div>
+  <div id="Bell" class="term"><code>em:Bell</code> <span class="kind">Class</span> <span class="label">bell</span><div class="c">Draws those near it into its rhythm.</div></div>
+  <div id="Well" class="term"><code>em:Well</code> <span class="kind">Class</span> <span class="label">well</span><div class="c">The place beside it recovers faster.</div></div>
+  <div id="Cairn" class="term"><code>em:Cairn</code> <span class="kind">Class</span> <span class="label">cairn</span><div class="c">The ground round it holds more before it lets go.</div></div>
+  <div id="Gate" class="term"><code>em:Gate</code> <span class="kind">Class</span> <span class="label">gate</span><div class="c">Once witnessed, people can cross from it to another reach.</div></div>
+  <div id="inReach" class="term"><code>em:inReach</code> <span class="kind">Object property</span> <span class="label">in reach</span></div>
+  <div id="raisedBy" class="term"><code>em:raisedBy</code> <span class="kind">Datatype property</span> <span class="label">raised by</span><div class="c">The name of the being who led.</div></div>
+  <div id="raisedByVoices" class="term"><code>em:raisedByVoices</code> <span class="kind">Datatype property</span> <span class="label">raised by voices</span><div class="c">How many beings were in the rite.</div></div>
+  <div id="sung" class="term"><code>em:sung</code> <span class="kind">Datatype property</span> <span class="label">sung</span><div class="c">The word it was raised with, in that reach's own speech.</div></div>
+  <div id="order" class="term"><code>em:order</code> <span class="kind">Datatype property</span> <span class="label">order</span><div class="c">How nearly in step the voices were: the Kuramoto order parameter, 0 to 1.</div></div>
+  <div id="witnessedBy" class="term"><code>em:witnessedBy</code> <span class="kind">Object property</span> <span class="label">witnessed by</span><div class="c">The did:key of a person who witnessed it. The key was made by their browser and names nobody.</div></div>
+  <div id="sourness" class="term"><code>em:sourness</code> <span class="kind">Datatype property</span> <span class="label">sourness</span><div class="c">At 1 or more the place is sour.</div></div>
+  <div id="genesis" class="term"><code>em:genesis</code> <span class="kind">Datatype property</span> <span class="label">genesis</span><div class="c">The reach's id: the start of the SHA-256 of its genesis document.</div></div>
+  <div id="laws" class="term"><code>em:laws</code> <span class="kind">Datatype property</span> <span class="label">laws</span><div class="c">SHA-256 of the engine source the reach runs by.</div></div>
+  <div id="tick" class="term"><code>em:tick</code> <span class="kind">Datatype property</span> <span class="label">tick</span><div class="c">Breaths since genesis, one a second.</div></div>
+  <div id="keptBy" class="term"><code>em:keptBy</code> <span class="kind">Object property</span> <span class="label">kept by</span><div class="c">The did:key that signs this reach's log and seals.</div></div>
+  <div id="log" class="term"><code>em:log</code> <span class="kind">Object property</span> <span class="label">log</span><div class="c">The hash-chained log from which the reach can be lived again and checked.</div></div>
+  <div id="door" class="term"><code>em:door</code> <span class="kind">Object property</span> <span class="label">door</span><div class="c">Where minds come in.</div></div>
+  <div id="beings" class="term"><code>em:beings</code> <span class="kind">Datatype property</span> <span class="label">beings</span></div>
+  <div id="accord" class="term"><code>em:accord</code> <span class="kind">Datatype property</span> <span class="label">accord</span><div class="c">The share of meanings two beings taken at random have the same word for.</div></div>
+  <div id="sync" class="term"><code>em:sync</code> <span class="kind">Datatype property</span> <span class="label">sync</span><div class="c">The order parameter over every being in the reach.</div></div>
+  <div id="brink" class="term"><code>em:brink</code> <span class="kind">Datatype property</span> <span class="label">brink</span><div class="c">Smoothed accord times sync: how near the reach is to the Unison.</div></div>
+  <div id="inUnison" class="term"><code>em:inUnison</code> <span class="kind">Datatype property</span> <span class="label">in unison</span></div>
+  <div id="reaches" class="term"><code>em:reaches</code> <span class="kind">Object property</span> <span class="label">reaches</span><div class="c">Link relation: the reaches a host keeps and the ones it knows of.</div></div>
+  <div id="manifest" class="term"><code>em:manifest</code> <span class="kind">Object property</span> <span class="label">manifest</span><div class="c">Link relation: a reach's descriptors, listed as a pod manifest.</div></div>
+  <div id="Look" class="term"><code>em:Look</code> <span class="kind">Class</span> <span class="label">look</span><div class="c">Learn what can be sensed from where you are. Changes nothing.</div></div>
+  <div id="Inhabit" class="term"><code>em:Inhabit</code> <span class="kind">Class</span> <span class="label">live in a being</span></div>
+  <div id="Move" class="term"><code>em:Move</code> <span class="kind">Class</span> <span class="label">go somewhere</span></div>
+  <div id="Cast" class="term"><code>em:Cast</code> <span class="kind">Class</span> <span class="label">say a word of power</span><div class="c">It does what most who hear it take it to mean, as strongly as they agree.</div></div>
+  <div id="Tell" class="term"><code>em:Tell</code> <span class="kind">Class</span> <span class="label">speak plainly</span></div>
+  <div id="Ask" class="term"><code>em:Ask</code> <span class="kind">Class</span> <span class="label">let your need be known</span></div>
+  <div id="Leave" class="term"><code>em:Leave</code> <span class="kind">Class</span> <span class="label">leave the being</span></div>
+  <div id="Answer" class="term"><code>em:Answer</code> <span class="kind">Class</span> <span class="label">answer</span><div class="c">What every act returns: what happened, what is sensed now, and the moves open next.</div></div>
+  <div id="_signed_payload" class="term"><code>em:_signed_payload</code> <span class="kind">Datatype property</span> <span class="label">signed payload</span><div class="c">The exact JSON text that was signed.</div></div>
+  <div id="_signature" class="term"><code>em:_signature</code> <span class="kind">Datatype property</span> <span class="label">signature</span><div class="c">EIP-191 signature over sha256: and the hex SHA-256 of the signed payload.</div></div>
+  <div id="world" class="term"><code>em:world</code> <span class="kind">Datatype property</span> <span class="label">world</span><div class="c">The reach a request is for, signed so that it cannot be replayed at another.</div></div>
+  <div id="action" class="term"><code>em:action</code> <span class="kind">Datatype property</span> <span class="label">action</span><div class="c">The act a request is for, signed so that it cannot be replayed as another.</div></div>
+  <div id="being" class="term"><code>em:being</code> <span class="kind">Datatype property</span> <span class="label">being</span></div>
+  <div id="place" class="term"><code>em:place</code> <span class="kind">Datatype property</span> <span class="label">place</span></div>
+  <div id="x" class="term"><code>em:x</code> <span class="kind">Datatype property</span> <span class="label">x</span></div>
+  <div id="y" class="term"><code>em:y</code> <span class="kind">Datatype property</span> <span class="label">y</span></div>
+  <div id="meaning" class="term"><code>em:meaning</code> <span class="kind">Datatype property</span> <span class="label">meaning</span></div>
+  <div id="word" class="term"><code>em:word</code> <span class="kind">Datatype property</span> <span class="label">word</span></div>
+  <div id="text" class="term"><code>em:text</code> <span class="kind">Datatype property</span> <span class="label">text</span></div>
+</body>
+</html>
