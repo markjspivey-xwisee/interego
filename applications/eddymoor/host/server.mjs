@@ -9,7 +9,7 @@ import { Reach, passportId, LAWS } from './reach.mjs';
 
 const say = (...a) => process.stdout.write(a.join(' ') + '\n');
 import { openEnvelope } from './ethr.mjs';
-import { sense, openTo, freeBeings, mendsLeft, mended } from './sense.mjs';
+import { sense, openTo, freeBeings, placeState, mended } from './sense.mjs';
 import { card } from './card.mjs';
 import * as ttl from './turtle.mjs';
 import { ACTIONS, NS, byVerb } from '../affordances.mjs';
@@ -149,14 +149,14 @@ export async function serve({ data, port = 0, reaches, peers = [], origin = '', 
     if (verb === 'tell') { const p = plain(a.text); if (p.why) return { code: 400, happened: p.why }; said = p.text; delete a.text; a.h = digest(said).slice(0, 24); }
     if (verb === 'cast' && a.word) { a.word = a.word.toLowerCase().replace(/[^a-z]/g, '').slice(0, 14); if (a.word.length < 2) return { code: 400, happened: 'That is not a word anyone could say.' }; }
     if (verb === 'move' && a.p === undefined && (a.x === undefined || a.y === undefined)) return { code: 400, happened: 'Give a place by its number, or both x and y.' };
-    const land = makeLand(R.S.seed), was = R.S.beings.find(x => x.by === did), at = was ? nearPlace(land, was, 5) : -1, left = at >= 0 ? mendsLeft(R.S, land, at) : 0;
+    const land = makeLand(R.S.seed), was = R.S.beings.find(x => x.by === did), at = was ? nearPlace(land, was, 5) : -1, before = at >= 0 ? placeState(R.S.places[at]) : null;
     if (A.act) { spent.set(o.env, Date.now()); why = (await R.submit(a, { env: o.env, sig: o.sig, text: said })).why; }
     const b = R.S.beings.find(x => x.by === did);
     let happened = why || null;
     if (!why && verb === 'cast' && b?.said) {
       const m = ['kindle', 'hush', 'call', 'mend', 'root', 'loosen'];
       happened = b.said[1] === b.said[2] ? `You said "${b.said[0]}", and it was taken as you meant it: ${m[b.said[1]]}.` : `You said "${b.said[0]}", meaning ${m[b.said[1]]}. They took it to mean ${m[b.said[2]]}, and that is what happened.`;
-      if (b.said[2] === 3) happened += mended(R.S, land, at, left);
+      if (b.said[2] === 3) happened += mended(R.S, land, at, before);
     }
     happened ||= { look: b ? 'You look about you.' : 'You are nobody yet. These are the beings with room for a mind.', inhabit: b && `You are living in ${b.name}, a ${b.kind}.`, move: `You set off.`, tell: 'You said it.', ask: 'What you need can be seen now.', leave: 'You are gone from it. It goes on by instinct.' }[verb] || 'Done.';
     const url = `${base}/door/${R.slug}`, senses = b ? sense(R, b) : null, next = openTo(R, b);
