@@ -134,8 +134,8 @@ describe('a mind', () => {
     expect((await go('look')).senses.places[k].turning).toMatch(/more than one voice/);
     S.places[k].s = 0.1; S.places[k].l = 0.05;
     expect((await go('look')).senses.places[k].turning).toBeUndefined();
-    // Quiet for three minutes, and hungry: it is told that its being went to look for food.
-    b.until -= 180; b.e = 200;
+    // Quiet for three minutes on ground that feeds no one: it is told that its being went to look for food.
+    b.until -= 180; S.places[k].s = 3; S.places[k].l = 4;
     expect((await go('look')).happened).toMatch(/looking for food by itself/);
     expect((await go('ask')).done).toBe(true);
     expect((await go('look')).happened).toBe('You look about you.');

@@ -179,7 +179,9 @@ describe('eddymoor engine', () => {
     const at = [b.x, b.y];
     for (let t = 0; t < 400; t++) { S.places[k].s = 0; S.places[k].l = 0; step(S); }
     expect([b.x, b.y], 'fed where it was left, so it stays').toEqual(at);
-    const sour = () => { S.places[k].s = 3; S.places[k].l = 2; step(S); };
+    // Every place is sour but one, and not the nearest: instinct would mostly pick another sour one.
+    const dist = (i: number) => land.to[i][at[1] * 64 + at[0]], far = land.places.map((_: Loose, i: number) => i).filter((i: number) => dist(i) >= 0).sort((i: number, j: number) => dist(i) - dist(j))[4];
+    const sour = () => { S.places.forEach((p: Loose, i: number) => { p.s = i === far ? 0 : 3; p.l = i === far ? 0 : 2; }); step(S); };
     expect(say({ k: 'ask' })).toBeNull();
     for (let t = 0; t < L.quiet - 5; t++) sour();
     expect([b.x, b.y], 'its mind spoke a moment ago').toEqual(at);
@@ -190,9 +192,12 @@ describe('eddymoor engine', () => {
     const back = [b.x, b.y];
     for (let t = 0; t < L.quiet - 5; t++) sour();
     expect([b.x, b.y], 'its mind has it back').toEqual(back);
-    while (b.by) sour();
+    for (let t = 0; t < 600; t++) sour();
+    expect(near(b, land.places[far]), 'it went to the one place that would feed it').toBe(true);
+    let least = b.e;
+    while (b.by) { sour(); least = Math.min(least, b.e); }
     expect(S.beings).toContain(b);
-    expect(b.e).toBeGreaterThan(0);
+    expect(least, 'and was never without food there').toBeGreaterThan(0);
   });
   it('writes down everything a person did, each thing under its own number', () => {
     const S: Loose = begin(genesis), did = 'did:key:zwitness'; let seq = 0;
