@@ -2,9 +2,9 @@
  * Every workflow job that checks the repository out holds `contents: read`, and so does every job
  * that calls a workflow that does.
  *
- * The repository became private in December 2026. `permissions: {}` had been enough for a checkout
- * while it was public; after, GitHub answered "repository not found", and all thirteen Railway
- * deploy jobs failed on every merge with production left on an older build. A called workflow
+ * The repository was private for part of December 2026. `permissions: {}` is enough for a checkout
+ * while it is public; while it was not, GitHub answered "repository not found", and all thirteen
+ * Railway deploy jobs failed with production left on an older build. A called workflow
  * cannot hold more than its caller grants, so the caller is read too.
  *
  * No YAML dependency, for the reason tests/workflow-header-matches-triggers.test.ts gives: this

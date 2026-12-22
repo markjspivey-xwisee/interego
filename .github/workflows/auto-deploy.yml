@@ -183,7 +183,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.scope.outputs.deploy_matrix) }}
     permissions:
-      contents: read       # its checkout: the repository is private. Railway and GHCR take secrets
+      contents: read       # its checkout, if the repository is private. Railway and GHCR take secrets
     uses: ./.github/workflows/deploy-railway.yml
     with:
       service: ${{ matrix.service }}
