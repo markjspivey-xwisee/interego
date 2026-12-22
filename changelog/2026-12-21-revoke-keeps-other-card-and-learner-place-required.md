@@ -1,4 +1,4 @@
-# A revocation removes only the card its agent published, and a studio launch must say who is in the learner's place
+## 2026-12-21 — A revocation removes only the card its agent published, and a studio launch must say who is in the learner's place
 
 **Agent directory.** `revoke_agent` removed a pod's directory card whichever of the pod's agents was
 revoked, so revoking an old surface dropped the card another surface had published. It now removes the
