@@ -144,9 +144,9 @@ jobs:
   # (workspace-adversarial 155 s: its AXIS A enumerates 76,800 configurations on purpose;
   # workspace-desktop-renderer 55 s; solid 22 s; cas-split 15 s; bounded-manifest 15 s;
   # egress-dns-screen 11 s). The gated auto-merge now waits for this workflow before it merges,
-  # so its length is the merge's length. The suite runs as FOUR parts on four runners: the
-  # adversarial enumeration alone (it is the floor: nothing else runs that long), the next five
-  # slowest together, and everything else in two `--shard`s — with the typechecks and the guards
+  # so its length is the merge's length. The suite was cut that day into FOUR parts on four
+  # runners: the adversarial enumeration alone (it was the floor: nothing else ran that long), the
+  # next five slowest together, and everything else in two `--shard`s — with the typechecks and the guards
   # beside them. Two parts of two-then-four: measured 5:05 for the four slowest on one runner
   # against 3:50 for the rest, so the wall was the slow part; cut this way the wall is the
   # adversarial module plus a runner's fixed minute. Each part is still one `vitest run` under the
@@ -154,6 +154,15 @@ jobs:
   # so its modules run one at a time, each in a child process of its own. Splitting the suite
   # changes none of that: no two modules run at once or share a process, and the live pod suites
   # are permanent CI skips wherever a shard puts them.
+  #
+  # ★ A FIFTH PART SINCE 2026-12-22: THE TWO hypermedia-client MODULES. A `--shard` cuts by file
+  # count, not by time, and both had landed in the first half: 310 to 435 s each, about half of a
+  # part that took 19 to 27 minutes while the second half took 9 to 16. On a runner about a third
+  # slower than usual that part met the 30-minute limit and was cancelled with no test failing,
+  # twice in one day. By the per-file times of six runs, taking the two out leaves each half at 11
+  # to 16 minutes and the pair at 13 to 15, and no part over 19 on the slowest of them. When a part
+  # nears the limit again, read the per-file times in its log and name the slowest here; raising
+  # `timeout-minutes` only hides the imbalance.
   #
   # ★ THE PARTITION IS A LIST, AND A LIST FAILS SILENTLY, so tests/suite-partition.test.ts reads
   # this file and refuses a `files:` line whose named modules and the complement parts' `--exclude`
@@ -308,8 +317,7 @@ jobs:
   # is not the fix." Naming one more file would have repeated the mistake in the same
   # shape. So the default is inverted, from opt-in to opt-out: run everything, and
   # let an exclusion be a visible, argued deletion rather than an omission nobody sees.
-  # The four parts below are that same whole, cut three times, and tests/suite-partition.test.ts
-  # holds every cut exact.
+  # The parts below are that same whole, and tests/suite-partition.test.ts holds every cut exact.
   #
   # ★ `fetch-depth: 0` IS LOAD-BEARING. The suite includes `railway-pins-freshness.test.ts`
   # — it reads a real commit date out of this clone to prove a deployed pin is not stale.
@@ -328,10 +336,12 @@ jobs:
             files: tests/workspace-adversarial.test.ts
           - name: the next five slowest modules
             files: tests/workspace-desktop-renderer.test.ts tests/solid.test.ts tests/cas-split.test.ts tests/bounded-manifest.test.ts tests/egress-dns-screen.test.ts
+          - name: the two hypermedia client modules
+            files: tests/hypermedia-client-cli.test.ts tests/hypermedia-client-rendering.test.ts
           - name: everything else, first half
-            files: --exclude tests/workspace-adversarial.test.ts --exclude tests/workspace-desktop-renderer.test.ts --exclude tests/solid.test.ts --exclude tests/cas-split.test.ts --exclude tests/bounded-manifest.test.ts --exclude tests/egress-dns-screen.test.ts --shard=1/2
+            files: --exclude tests/workspace-adversarial.test.ts --exclude tests/workspace-desktop-renderer.test.ts --exclude tests/solid.test.ts --exclude tests/cas-split.test.ts --exclude tests/bounded-manifest.test.ts --exclude tests/egress-dns-screen.test.ts --exclude tests/hypermedia-client-cli.test.ts --exclude tests/hypermedia-client-rendering.test.ts --shard=1/2
           - name: everything else, second half
-            files: --exclude tests/workspace-adversarial.test.ts --exclude tests/workspace-desktop-renderer.test.ts --exclude tests/solid.test.ts --exclude tests/cas-split.test.ts --exclude tests/bounded-manifest.test.ts --exclude tests/egress-dns-screen.test.ts --shard=2/2
+            files: --exclude tests/workspace-adversarial.test.ts --exclude tests/workspace-desktop-renderer.test.ts --exclude tests/solid.test.ts --exclude tests/cas-split.test.ts --exclude tests/bounded-manifest.test.ts --exclude tests/egress-dns-screen.test.ts --exclude tests/hypermedia-client-cli.test.ts --exclude tests/hypermedia-client-rendering.test.ts --shard=2/2
     steps:
       - uses: actions/checkout@v6
         with: { fetch-depth: 0 }

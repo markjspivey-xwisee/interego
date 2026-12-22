@@ -1212,10 +1212,10 @@ describe('CI runs the pod suites as permanent skips', () => {
   const WHOLE_TREE = '.github/workflows/bridge-typecheck.yml';
 
   it('has a workflow step that runs the whole tree, and the part that carries the pod suites excludes none of them', () => {
-    // Since 2026-09-22 the suite runs as two parts (tests/suite-partition.test.ts holds the cut
-    // exact): one names the slowest modules, the other runs everything else through `--exclude`.
-    // The pod suites are collected by that second part, so the claim is measured there: the
-    // parts step exists, exactly one part is the complement, and it excludes none of the five.
+    // Since 2026-09-22 the suite runs as parts (tests/suite-partition.test.ts holds the cut
+    // exact): some name the slowest modules, the rest run everything else through `--exclude`.
+    // The pod suites are collected by those complement parts, so the claim is measured there: the
+    // parts step exists, at least one part is a complement, and none excludes any of the five.
     const lines = stripYamlComments(read(WHOLE_TREE)).split('\n');
     const parts = lines.filter(l => /^\s*(?:-\s*)?run:\s*npx vitest run \$\{\{ matrix\.part\.files \}\}\s*$/.test(l));
     expect(
