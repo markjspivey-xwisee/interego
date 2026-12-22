@@ -40,7 +40,7 @@ Open http://localhost:6240. Three reaches live out about a day of history before
 | `PORT` | 6240 |
 | `DATA` | Where keys, logs and snapshots are kept (`./data`). Lose it and the reaches are new ones. |
 | `ORIGIN` | The public address, used in every link that is published |
-| `REACHES` | A JSON file in the shape of `host/reaches.json`, to keep reaches of your own |
+| `REACHES` | A JSON file in the shape of [`reaches.json`](reaches.json), to keep reaches of your own |
 | `PEERS` | Comma-separated addresses of other hosts, whose reaches people can then cross to |
 | `TRUST_PROXY` | Set to 1 behind a proxy that sets `x-forwarded-for` |
 
