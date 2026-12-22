@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes,createHash} from 'node:crypto';
 import {Wallet} from 'ethers';
-import {qaStorage,confirmHead,provision} from '../src/private-citation-enrollment.mjs';
+import {qaStorage,confirmHead,provision,authorQa} from '../src/private-citation-enrollment.mjs';
 
 const secret=()=>randomBytes(32).toString('hex');
 const roles=['operator','owner','learner'];
@@ -69,7 +69,7 @@ function setup(){
     const x=files.get(url);
     return x?response(200,x.body,{'Content-Type':x.type,ETag:'"test"'}):response(404);
   };
-  return {c,env,request,fetch,flags,files,calls,sessions};
+  return {c,env,request,fetch,flags,files,calls,sessions,signers};
 }
 
 test('ordinary account bindings, exact admin assignment, create-only encrypted readback, no implicit consent',async()=>{
@@ -131,4 +131,79 @@ test('head check requests no records and rejects missing or inconsistent signed 
   for(const bad of [{revision:null},{reference:null},{scope:{pod:tenant}},{selectedRecordKeys:['unexpected']},
     {reference:{revision:'r0'}},{records:new Map([['x',{}]])}])await assert.rejects(run(bad));
   await assert.rejects(confirmHead(c,{readHeadRecords:async()=>{throw Error('signed head rejected');}}));
+});
+
+test('fresh signed QA authoring preserves old encrypted atoms, blocks stale edits and never implies consent',async t=>{
+  const {immutableCourseReader}=await import('../src/immutable-linked-course.ts');
+  const {persistedLatticeArtifacts}=await import('../src/foundation-shared-lattice.ts');
+  const {c,env,request,fetch,flags,sessions,signers}=setup();
+  await provision(c,env,await request(),fetch);
+  delete env.FOXXI_QA_DIRECTORY_CREATE;
+  env.FOXXI_QA_AUTHOR_READ=secret();
+  env.FOXXI_QA_AUTHOR_WRITE=secret();
+  process.env.FOXXI_WALLET_SEED=env.FOXXI_WALLET_SEED=secret();
+  t.after(()=>{delete process.env.FOXXI_WALLET_SEED});
+  const url=c.ownPod+'foxxi-lattice/shared-lattice.holon.json';
+  let data=null,tag=null,writes=0;
+  const firstBody='A fictional ship has a triangular sail.';
+  const secondBody='The fictional ship now has a square sail.';
+  const gateTransport=async(target,init)=>{
+    const {method,headers}=init;
+    if(target!==url)return fetch(target,init);
+    assert.equal(init.credentials,'omit');
+    assert.equal(init.redirect,'error');
+    assert.equal(init.cache,'no-store');
+    if(!headers.has('Authorization'))return new Response(null,{status:flags.public?200:403});
+    if(method==='PUT'){
+      assert.equal(headers.get('Authorization'),'Bearer '+env.FOXXI_QA_AUTHOR_WRITE);
+      assert.equal(headers.get('If-Match'),tag);
+      assert.equal(headers.get('If-None-Match'),tag===null?'*':null);
+      assert.ok(!init.body.includes(firstBody) && !init.body.includes(secondBody));
+      writes++;
+      tag='"v'+writes+'"';
+      data=init.body;
+      return new Response(null,{status:writes===1?201:204,headers:{ETag:tag}});
+    }
+    assert.equal(headers.get('Authorization'),'Bearer '+env.FOXXI_QA_AUTHOR_READ);
+    assert.ok(['GET','HEAD'].includes(method));
+    return data===null?new Response(null,{status:404}):new Response(method==='HEAD'?null:data,
+      {headers:{ETag:tag,'Content-Type':'application/json'}});
+  };
+  async function input(previous,body,role='owner'){
+    const actor=signers[role];
+    const _signed_payload=JSON.stringify({action:'author-qa-course',service:issuer+'/private/citation-author',
+      agent_id:'did:ethr:'+actor.address.toLowerCase(),timestamp:new Date().toISOString(),scope:c,identity,
+      previous,title:'Fictional QA course',scoId:'a',body});
+    const _signature=await actor.signMessage('sha256:'+createHash('sha256').update(_signed_payload).digest('hex'));
+    return {session:sessions[role],approval:{_signed_payload,_signature}};
+  }
+  const initial=await input(null,firstBody);
+  await assert.rejects(authorQa(c,env,await input(null,firstBody,'operator'),gateTransport));
+  await assert.rejects(authorQa(c,env,{...initial,session:sessions.learner},gateTransport));
+  await assert.rejects(authorQa(c,{...env,FOXXI_QA_AUTHOR_WRITE:env.FOXXI_QA_AUTHOR_READ},initial,gateTransport));
+  flags.public=true;
+  await assert.rejects(authorQa(c,env,initial,gateTransport));
+  flags.public=false;
+  assert.equal(writes,0);
+  const first=await authorQa(c,env,initial,gateTransport);
+  assert.equal(first.consentGranted,false);
+  assert.equal(first.etag,'"v1"');
+  assert.equal(JSON.stringify(first).includes(firstBody),false);
+  await assert.rejects(authorQa(c,env,initial,gateTransport));
+  const second=await authorQa(c,env,await input(first.etag,secondBody),gateTransport);
+  assert.equal(second.etag,'"v2"');
+  assert.notEqual(second.contentAtomUri,first.contentAtomUri);
+  await assert.rejects(authorQa(c,env,await input(first.etag,'Stale change'),gateTransport));
+  assert.equal(writes,2);
+  const locator={source:c.source,revision:'R1',section:'page',passage:'line'};
+  const open=immutableCourseReader(async()=>({...locator,tenant:c.tenant,courseId:c.courseId,owner:c.owner.webId,
+    podUrl:c.ownPod,resourceName:'shared-lattice',contentAtomUri:first.contentAtomUri,scoId:'a',
+    bodySha256:first.bodySha256,startUtf16:0,endUtf16:firstBody.length}),
+    (pod,type,name)=>persistedLatticeArtifacts(pod,type,name,async(target,init)=>{
+      assert.equal(String(target),url);
+      assert.equal(init?.method??'GET','GET');
+      return new Response(data,{headers:{ETag:tag,'Content-Type':'application/json'}});
+    }));
+  const result=await open({tenant:c.tenant,sourceId:c.source,revision:'R1'},locator);
+  assert.equal(result?.sections[0].passages[0].excerpt,firstBody);
 });

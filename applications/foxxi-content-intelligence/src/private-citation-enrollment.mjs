@@ -194,3 +194,104 @@ export async function provision(c,env,{sessions,approval},transport=globalThis.f
   check(same(await storage.readEnrollment(),facts));
   return {enrollment:'verified',consentGranted:false};
 }
+
+/**
+ * One-shot, owner-signed fictional authoring for a disposable QA pod only.
+ * Receives no grant, publication, gateway, native LRS or directory write authority.
+ * The private stage never starts the ordinary multi-route bridge to create a course.
+ */
+export async function authorQa(c,env,{session,approval},transport=globalThis.fetch){
+  const storage=qaStorage(c,env,transport);
+  const identity=env.FOXXI_QA_IDENTITY_ORIGIN;
+  qa(identity);
+  const read=env.FOXXI_QA_AUTHOR_READ,write=env.FOXXI_QA_AUTHOR_WRITE;
+  separate([session,read,write,env.FOXXI_QA_DIRECTORY_READ]);
+  check(![env.FOXXI_QA_GATE_ORIGIN,c.identityIssuer,c.peerOrigin,c.viewerOrigin].includes(identity) &&
+    /^\/qa-[a-z0-9-]{8,56}\/$/.test(new URL(c.tenantPod).pathname) &&
+    !env.FOXXI_POD_WRITE_SECRET && !env.FOXXI_GATE_INTERNAL_URL && !env.FOXXI_QA_DIRECTORY_CREATE &&
+    !env.FOXXI_LRS_NATIVE_CAPABILITY && !env.FOXXI_CITATION_GATEWAY_TOKEN && !env.FOXXI_BRIDGE_PRIVATE_KEY &&
+    typeof env.FOXXI_WALLET_SEED==='string' && env.FOXXI_WALLET_SEED.length>=32 &&
+    env.FOXXI_WALLET_SEED===process.env.FOXXI_WALLET_SEED &&
+    new Set([session,read,write,env.FOXXI_QA_DIRECTORY_READ,env.FOXXI_WALLET_SEED,env.FOXXI_ADMIN_KEY_SEED]).size===6);
+  check(same(Object.keys(approval).sort(),['_signature','_signed_payload']));
+  const signed=recoverSignedRequest(approval);
+  const signer=c.owner.webId.slice('did:ethr:'.length);
+  check(signed.ok && !signed.sessionKey && signed.signer===signer);
+  const {timestamp,previous,title,scoId,body}=signed.payload;
+  check(same(signed.payload,{action:'author-qa-course',service:c.identityIssuer+'/private/citation-author',
+    agent_id:'did:ethr:'+signer.toLowerCase(),timestamp,scope:c,identity,previous,title,scoId,body}));
+  const etag=x=>typeof x==='string' && /^"[A-Za-z0-9_.:-]{1,128}"$/.test(x);
+  check((previous===null||etag(previous)) && typeof title==='string' && title.trim() && title.length<=120 &&
+    typeof scoId==='string' && /^[a-zA-Z0-9_-]{1,64}$/.test(scoId) &&
+    typeof body==='string' && body.trim() && body.length<=4000);
+  const fresh=()=>{
+    const now=Date.now(),at=Date.parse(timestamp);
+    validateStage(c,now);
+    check(iso(at)===timestamp && at>=c.start && at<=now && now-at<=60000);
+  };
+  const url=c.ownPod+'foxxi-lattice/shared-lattice.holon.json';
+  fresh();
+  await protectedOnly(transport,url);
+  await account(c,'owner',identity,session,transport);
+  await storage.readEnrollment();
+  // Reading the encrypted owner object is necessary to preserve its prior atoms.
+  // A reader cannot PUT. A writer cannot replace without the owner's exact signed ETag.
+  let attempted=false,written=false,observed,after;
+  const scoped=async(input,init={})=>{
+    fresh();
+    const method=init.method??'GET';
+    check(urlOf(input)===url && ['GET','HEAD','PUT'].includes(method));
+    await assertSafeFetchTarget(url);
+    const h=new Headers(init.headers);
+    check(!h.has('Authorization') && !h.has('cookie'));
+    const headers=new Headers({Accept:'application/json','Cache-Control':'no-store'});
+    const put=method==='PUT';
+    if(put){
+      check(!attempted && observed===previous && typeof init.body==='string' &&
+        h.get('Content-Type')==='application/json' &&
+        h.get('If-None-Match')===(previous===null?'*':null) && h.get('If-Match')===previous);
+      attempted=true;
+      await storage.readEnrollment();
+      await account(c,'owner',identity,session,transport);
+      await protectedOnly(transport,url);
+      headers.set('Content-Type','application/json');
+      headers.set(previous===null?'If-None-Match':'If-Match',previous??'*');
+    }else check(!init.body);
+    fresh();
+    headers.set('Authorization','Bearer '+(put?write:read));
+    const r=await transport(url,{method,headers,body:put?init.body:undefined,credentials:'omit',
+      redirect:'error',cache:'no-store',signal:AbortSignal.timeout(4000)});
+    check(!r.redirected && (!r.url||r.url===url));
+    if(put){
+      check(previous===null?r.status===201:[200,204].includes(r.status));
+      written=true;
+    }else{
+      const tag=r.status===404?null:r.headers.get('etag');
+      check(r.status===404 || (r.status===200 && etag(tag)));
+      if(!written){check(previous===tag);observed=tag}
+      else {check(tag!==null && tag!==previous);after=tag}
+    }
+    return r;
+  };
+  const {composeIntoSharedLattice,persistedLatticeArtifacts}=await import('./foundation-shared-lattice.ts');
+  const snapshot=()=>persistedLatticeArtifacts(c.ownPod,'foxxi:Course','shared-lattice',scoped);
+  const before=await snapshot();
+  check(Array.isArray(before) && observed===previous && (previous===null?before.length===0:before.length>0) &&
+    before.every(a=>a.content?.authoredBy===c.owner.webId && a.content.courseId===c.courseId));
+  const content={courseId:c.courseId,title,authoredBy:c.owner.webId,masteryScore:0.7,scos:[{id:scoId,title,body}]};
+  check(!before.some(a=>same(a.content,content)));
+  const result=await composeIntoSharedLattice({podUrl:c.ownPod,agentDid:c.owner.webId,
+    label:c.owner.subject,content,contentType:'foxxi:Course',publishDescriptor:false,fetch:scoped,
+    terms:[c.owner.webId,'urn:foxxi:qa:authored',c.identityIssuer+'/courses/'+c.courseId]});
+  check(written && result?.persisted===true);
+  const rows=await snapshot();
+  check(etag(after) && rows?.length===before.length+1 &&
+    before.every(a=>rows.some(b=>same(a,b))));
+  const matches=rows.filter(a=>same(a.content,content));
+  check(matches.length===1 && !!matches[0].contentAtomUri);
+  await protectedOnly(transport,url);
+  fresh();
+  const {createHash}=await import('node:crypto');
+  return {authored:true,consentGranted:false,etag:after,contentAtomUri:matches[0].contentAtomUri,
+    bodySha256:createHash('sha256').update(body,'utf8').digest('hex')};
+}

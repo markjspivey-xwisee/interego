@@ -1,13 +1,13 @@
 /** Start only as the isolated image's explicit command. Production server.ts is unchanged.
  * "command" consumes one signed envelope on stdin and exits. No owner HTTP surface. */
 import express from 'express';
-import {qaStorage,confirmHead,provision} from '../src/private-citation-enrollment.mjs';
+import {qaStorage,confirmHead,provision,authorQa} from '../src/private-citation-enrollment.mjs';
 import {preparePrivateStage,installPrivateReader,validateStage} from '../src/private-citation-stage.mjs';
 
 const env = process.env;
 async function run() {
   const mode = process.argv[2];
-  if (!['reader','command','preflight','enroll'].includes(mode ?? '') ||
+  if (!['reader','command','preflight','enroll','author'].includes(mode ?? '') ||
       env.FOXXI_NATIVE_CITATION_RUNTIME !== '1' || env.FOXXI_REQUIRE_AUTH !== 'true' ||
       !env.FOXXI_ADMIN_KEY_SEED || !env.FOXXI_CITATION_SCOPE || env.FOXXI_LINKED_CHAT === '1') throw Error();
   const config = JSON.parse(env.FOXXI_CITATION_SCOPE);
@@ -26,6 +26,14 @@ async function run() {
     }
     return JSON.parse(body);
   };
+  if (mode === 'author') {
+    // Do not surface free-form library diagnostics, course text, sessions or wallet inputs.
+    console.warn = console.error = console.log = () => {};
+    const receipt = await authorQa(config,env,await input(80_000));
+    process.stdout.write(JSON.stringify(receipt) + '\n');
+    return;
+  }
+  if (env.FOXXI_QA_AUTHOR_WRITE) throw Error();
   if (mode === 'enroll') {
     const receipt = await provision(config,env,await input(80_000));
     process.stdout.write(JSON.stringify(receipt) + '\n');
