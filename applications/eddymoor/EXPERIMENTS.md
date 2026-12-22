@@ -1,6 +1,6 @@
 # What has been measured
 
-Every kind of magic here is a small model from complexity science, and each makes a claim that could turn out false. `node experiments/all.mjs` tests all of them in about three minutes on four cores and exits non-zero if any fails. The numbers below are from the laws this directory ships.
+Every kind of magic here is a small model from complexity science, and each makes a claim that could turn out false. `node experiments/all.mjs` tests all of them in about four minutes on four cores and exits non-zero if any fails. The numbers below are from the laws this directory ships.
 
 | Claim | Result |
 |---|---|
@@ -23,6 +23,7 @@ Every kind of magic here is a small model from complexity science, and each make
 | Places settle more slowly before they turn | 0.66 on the same scale. p=0.0002. |
 | Beings make their own paths | Open ground is walked more unevenly with wakes than without: Gini 0.735 against 0.704. p=0.0027, 12 valleys. A small effect. |
 | Brews take off as the pot gets more varied | A brew lives 11%, 32%, 56% and 80% of the time with 2, 3, 4 and 5 things. |
+| A being does not starve because its mind went quiet | 50 minutes after its place soured, 61 of 64 were alive. It was 21 of 64 when they stood and waited, and 61 of 64 with no mind in them. p=0.008, 8 valleys. |
 | Six kinds go on sharing a valley | No kind was missing in the second half of a day. 0.35 were, on average, when new beings simply copied their neighbours. p=0.016, 8 valleys. |
 
 ## What did not hold
