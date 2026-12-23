@@ -1,0 +1,114 @@
+// The hands of the film renderer: takes splats and the numbers the engine's own renderer has worked out for a frame, and paints the picture on the processor.
+#include <node_api.h>
+#include <zlib.h>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include <thread>
+#include <vector>
+#undef far
+#include "film.h"
+using namespace ispc;
+static const int QUAD = 32, SIDE = 64, AIR = 82, PLANE = 15;
+static double now() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+struct View { void *p = nullptr; size_t n = 0; template <class T> T *as() const { return (T *)p; } };
+static View view(napi_env e, napi_value v) {
+  View r; napi_valuetype t; napi_typeof(e, v, &t); if (t != napi_object) return r; bool is; napi_is_typedarray(e, v, &is);
+  if (is) { napi_typedarray_type k; napi_get_typedarray_info(e, v, &k, &r.n, &r.p, nullptr, nullptr); return r; }
+  napi_is_arraybuffer(e, v, &is); if (is) napi_get_arraybuffer_info(e, v, &r.p, &r.n); return r;
+}
+static double num(napi_env e, napi_value v) { double d = 0; napi_get_value_double(e, v, &d); return d; }
+template <class F> static void share(int threads, int jobs, F f) {
+  if (threads <= 1 || jobs <= 1) { for (int i = 0; i < jobs; i++) f(i); return; }
+  std::atomic<int> next{0}; std::vector<std::thread> all; auto run = [&] { for (int i; (i = next++) < jobs;) f(i); };
+  for (int t = 1; t < threads; t++) all.emplace_back(run); run(); for (auto &t : all) t.join();
+}
+template <class T> struct Big { T *p = nullptr; size_t n = 0; T *need(size_t m) { if (m > n) { free(p); n = m + m / 4 + 1024; p = (T *)aligned_alloc(64, (n * sizeof(T) + 63) / 64 * 64); } return p; } };
+static Big<float> quads; static Big<uint32_t> keys, keys2; static Big<int> idx, idx2, bins; static std::vector<int> starts;
+
+// pass(scene, words, objects, fore, rank|null, n, airs, counts, planes, skies, noise, weight, gamma, out, threads) -> [ms: making, ordering, sharing out, painting; how many are seen; how many were laid]
+static napi_value Pass(napi_env e, napi_callback_info info) {
+  size_t argc = 15; napi_value a[15]; napi_get_cb_info(e, info, &argc, a, nullptr, nullptr);
+  const Scene *S = view(e, a[0]).as<Scene>(); const uint32_t *words = view(e, a[1]).as<uint32_t>(); const float *objects = view(e, a[2]).as<float>(), *fore = view(e, a[3]).as<float>(), *rank = view(e, a[4]).as<float>();
+  int n = (int)num(e, a[5]); View airs = view(e, a[6]), counts = view(e, a[7]), planes = view(e, a[8]), skies = view(e, a[9]); const uint32_t *noise = view(e, a[10]).as<uint32_t>(); float weight = (float)num(e, a[11]), gamma = (float)num(e, a[12]); float *out = view(e, a[13]).as<float>(); int threads = (int)num(e, a[14]);
+  const int W = (int)S->W, H = (int)S->H; double t0 = now();
+  int flakesMost = 0; for (size_t i = 0; i < counts.n; i++) flakesMost += counts.as<int32_t>()[i] + 16;
+  const int CH = 16384, chunks = (n + CH - 1) / CH; float *Q = quads.need(((size_t)n + 64 + flakesMost + planes.n) * QUAD); std::vector<int> got(chunks + 1);
+  share(threads, chunks, [&](int c) { int from = c * CH, to = std::min(n, from + CH); got[c] = vertices((Scene *)S, words, objects, fore, rank, from, to, Q + (size_t)from * QUAD); });
+  size_t m = 0; for (int c = 0; c < chunks; c++) { if ((size_t)c * CH != m) memmove(Q + m * QUAD, Q + (size_t)c * CH * QUAD, (size_t)got[c] * QUAD * 4); m += got[c]; }
+  for (size_t i = 0; i < counts.n; i++) m += flakes((Scene *)S, (const Air *)(airs.as<float>() + i * AIR), 0, counts.as<int32_t>()[i], Q + m * QUAD);
+  for (size_t i = 0; i + PLANE <= planes.n; i += PLANE) { const float *p = planes.as<float>() + i; m += plane((Scene *)S, p, p + 3, p + 6, p + 9, p[13], p[14], Q + m * QUAD); }
+  double t1 = now();
+  // nearest first; of two as near, the one that came later lies on top, as it would drawn after the other
+  uint32_t *K = keys.need(m), *K2 = keys2.need(m); int *I = idx.need(m), *I2 = idx2.need(m); static uint32_t cnt[3][2048]; memset(cnt, 0, sizeof cnt);
+  for (size_t i = 0; i < m; i++) { uint32_t k; memcpy(&k, Q + (m - 1 - i) * QUAD + 31, 4); K[i] = k; I[i] = (int)(m - 1 - i); cnt[0][k & 2047]++; cnt[1][(k >> 11) & 2047]++; cnt[2][k >> 22]++; }
+  for (int r = 0; r < 3; r++) { uint32_t s = 0; for (int i = 0; i < 2048; i++) { uint32_t c = cnt[r][i]; cnt[r][i] = s; s += c; } for (size_t i = 0; i < m; i++) { uint32_t to = cnt[r][(K[i] >> (r * 11)) & 2047]++; K2[to] = K[i]; I2[to] = I[i]; } std::swap(K, K2); std::swap(I, I2); }
+  double t2 = now();
+  const int TW = (W + SIDE - 1) / SIDE, TH = (H + SIDE - 1) / SIDE; starts.assign(TW * TH + 1, 0);
+  auto box = [&](const float *q, int &x0, int &y0, int &x1, int &y1) { x0 = std::max(0, (int)std::max(q[22] - 1, 0.f)) / SIDE; y0 = (int)std::max(q[23] - 1, 0.f) / SIDE; x1 = std::min(TW - 1, (int)std::min(std::max(q[24] + 1, 0.f), 1e6f) / SIDE); y1 = std::min(TH - 1, (int)std::min(std::max(q[25] + 1, 0.f), 1e6f) / SIDE); };
+  // Whether a long slanting stroke comes near a tile at all: its u or v is past the edge at all four corners, on the same side.
+  auto meets = [&](const float *q, int tx, int ty) {
+    if (q[7] != 0 || q[8] != 0) { float w00 = q[6] + q[7] * tx * SIDE + q[8] * ty * SIDE, w1 = w00 + q[7] * SIDE, w2 = w00 + q[8] * SIDE, w3 = w1 + q[8] * SIDE; if (w00 <= 0 || w1 <= 0 || w2 <= 0 || w3 <= 0) return true; }
+    const float k = q[27] == 0 ? 2.83f : 1.01f; float x0 = tx * SIDE - 1.f, y0 = ty * SIDE - 1.f, x1 = x0 + SIDE + 2, y1 = y0 + SIDE + 2; float X[4] = {x0, x1, x0, x1}, Y[4] = {y0, y0, y1, y1}; int a = 0, b = 0, c = 0, d = 0;
+    for (int i = 0; i < 4; i++) { float w = k * (q[6] + q[7] * X[i] + q[8] * Y[i]), u = q[0] + q[1] * X[i] + q[2] * Y[i], v = q[3] + q[4] * X[i] + q[5] * Y[i]; a += u > w; b += u < -w; c += v > w; d += v < -w; }
+    return a < 4 && b < 4 && c < 4 && d < 4;
+  };
+  static std::vector<uint8_t> hits; hits.clear();
+  for (size_t i = 0; i < m; i++) { const float *q = Q + (size_t)I[i] * QUAD; int x0, y0, x1, y1; box(q, x0, y0, x1, y1); bool many = (x1 - x0 + 1) * (y1 - y0 + 1) > 2; for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) { bool h = !many || meets(q, x, y); if (many) hits.push_back(h); if (h) starts[y * TW + x + 1]++; } }
+  for (int i = 0; i < TW * TH; i++) starts[i + 1] += starts[i]; int *B = bins.need(starts[TW * TH]); { std::vector<int> at(starts.begin(), starts.end() - 1); size_t h = 0;
+    for (size_t i = 0; i < m; i++) { const float *q = Q + (size_t)I[i] * QUAD; int x0, y0, x1, y1; box(q, x0, y0, x1, y1); bool many = (x1 - x0 + 1) * (y1 - y0 + 1) > 2; for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) if (!many || hits[h++]) B[at[y * TW + x]++] = I[i]; } }
+  double t3 = now(); std::atomic<long long> laid{0};
+  share(threads, TW * TH, [&](int t) {
+    alignas(64) static thread_local float T[SIDE * SIDE], R[SIDE * SIDE], G[SIDE * SIDE], Bl[SIDE * SIDE]; int tx = t % TW * SIDE, ty = t / TW * SIDE, tw = std::min(SIDE, W - tx), th = std::min(SIDE, H - ty);
+    for (int i = 0; i < SIDE * SIDE; i++) T[i] = 1; memset(R, 0, sizeof R); memset(G, 0, sizeof G); memset(Bl, 0, sizeof Bl);
+    laid += lay((Scene *)S, Q, B + starts[t], starts[t + 1] - starts[t], tx, ty, tw, th, noise, T, R, G, Bl);
+    const int32_t *k = skies.as<int32_t>(); for (size_t i = 0; i + 2 <= skies.n; i += 2) heaven((Scene *)S, k[i], k[i + 1], tx, ty, tw, th, noise, T, R, G, Bl);
+    add(R, G, Bl, tw, th, weight, gamma, out, ty * W + tx, W);
+  });
+  double t4 = now(), v[6] = {t1 - t0, t2 - t1, t3 - t2, t4 - t3, (double)m, (double)laid}; napi_value r; napi_create_array_with_length(e, 6, &r); for (int i = 0; i < 6; i++) { napi_value x; napi_create_double(e, v[i], &x); napi_set_element(e, r, i, x); } return r;
+}
+
+/** develop(sum, w, h, out16, [exposure, gamma, glow, glowFrom, wide, flip]): the added-up light, with the light that spreads in a lens, rolled off as the engine rolls it off. */
+static napi_value Develop(napi_env e, napi_callback_info info) {
+  size_t argc = 5; napi_value a[5]; napi_get_cb_info(e, info, &argc, a, nullptr, nullptr); const float *in = view(e, a[0]).as<float>(); int w = (int)num(e, a[1]), h = (int)num(e, a[2]); uint16_t *out = view(e, a[3]).as<uint16_t>(); const float *o = view(e, a[4]).as<float>();
+  const float exposure = o[0], gamma = o[1], glow = o[2], from = o[3], wide = o[4], ig = 1 / gamma;
+  struct Level { int w, h; std::vector<float> p; }; std::vector<Level> L;
+  if (glow > 0) {
+    // What is bright, half the size, then half again and again; each is spread and laid over the one before.
+    Level a0{(w + 1) / 2, (h + 1) / 2, {}}; a0.p.resize((size_t)a0.w * a0.h * 3); const float lo = powf(from * 0.75f, gamma), hi = powf(from * 1.35f, gamma);
+    for (int y = 0; y < a0.h; y++) for (int x = 0; x < a0.w; x++) { float s[3] = {0, 0, 0}, sw = 0; for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++) { const float *p = in + ((size_t)std::min(h - 1, y * 2 + j) * w + std::min(w - 1, x * 2 + i)) * 3; float r = p[0] * exposure, g = p[1] * exposure, b = p[2] * exposure, l = std::max(r, std::max(g, b)), t = std::min(1.f, std::max(0.f, (l - lo) / (hi - lo))); t = t * t * (3 - 2 * t); float k = 1 / (1 + 0.35f * l); s[0] += r * t * k; s[1] += g * t * k; s[2] += b * t * k; sw += k; } float *q = &a0.p[((size_t)y * a0.w + x) * 3]; for (int c = 0; c < 3; c++) q[c] = s[c] / sw; }
+    L.push_back(std::move(a0));
+    auto at = [](const Level &l, int x, int y) { x = x < 0 ? 0 : x >= l.w ? l.w - 1 : x; y = y < 0 ? 0 : y >= l.h ? l.h - 1 : y; return &l.p[((size_t)y * l.w + x) * 3]; };
+    while (L.size() < 7 && std::min(L.back().w, L.back().h) > 12) { const Level &f = L.back(); Level t{(f.w + 1) / 2, (f.h + 1) / 2, {}}; t.p.resize((size_t)t.w * t.h * 3); static const float K[4] = {1, 3, 3, 1}; for (int y = 0; y < t.h; y++) for (int x = 0; x < t.w; x++) { float s[3] = {0, 0, 0}; for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) { const float *p = at(f, x * 2 + i - 1, y * 2 + j - 1); float k = K[i] * K[j]; s[0] += p[0] * k; s[1] += p[1] * k; s[2] += p[2] * k; } float *q = &t.p[((size_t)y * t.w + x) * 3]; for (int c = 0; c < 3; c++) q[c] = s[c] / 64; } L.push_back(std::move(t)); }
+    for (int l = (int)L.size() - 2; l >= 0; l--) { Level &t = L[l]; const Level &f = L[l + 1]; for (int y = 0; y < t.h; y++) for (int x = 0; x < t.w; x++) { float fx = (x + .5f) / 2 - .5f, fy = (y + .5f) / 2 - .5f; int ix = (int)floorf(fx), iy = (int)floorf(fy); fx -= ix; fy -= iy; const float *A = at(f, ix, iy), *B = at(f, ix + 1, iy), *C = at(f, ix, iy + 1), *D = at(f, ix + 1, iy + 1); float *q = &t.p[((size_t)y * t.w + x) * 3]; for (int c = 0; c < 3; c++) { float u = (A[c] * (1 - fx) + B[c] * fx) * (1 - fy) + (C[c] * (1 - fx) + D[c] * fx) * fy; q[c] = q[c] * (1 - wide) + u * wide; } } }
+  }
+  for (int y = 0; y < h; y++) { // row 0 of the picture is its top; what was added up has its foot first
+    const float *p = in + (size_t)(h - 1 - y) * w * 3; uint16_t *q = out + (size_t)y * w * 3; int gy = h - 1 - y;
+    for (int x = 0; x < w; x++, p += 3, q += 3) {
+      float c[3] = {p[0] * exposure, p[1] * exposure, p[2] * exposure};
+      if (glow > 0) { const Level &f = L[0]; float fx = (x + .5f) / 2 - .5f, fy = (gy + .5f) / 2 - .5f; int ix = (int)floorf(fx), iy = (int)floorf(fy); fx -= ix; fy -= iy; auto at = [&](int X, int Y) { X = X < 0 ? 0 : X >= f.w ? f.w - 1 : X; Y = Y < 0 ? 0 : Y >= f.h ? f.h - 1 : Y; return &f.p[((size_t)Y * f.w + X) * 3]; }; const float *A = at(ix, iy), *B = at(ix + 1, iy), *C = at(ix, iy + 1), *D = at(ix + 1, iy + 1); for (int k = 0; k < 3; k++) c[k] += glow * ((A[k] * (1 - fx) + B[k] * fx) * (1 - fy) + (C[k] * (1 - fx) + D[k] * fx) * fy); }
+      for (int k = 0; k < 3; k++) c[k] = c[k] <= 0 ? 0 : powf(c[k], ig); float t = std::max(c[0], std::max(c[1], c[2])), s = t < 0.8f ? 1.f : (1 - 0.2f * expf(-2.6f * (t - 0.8f))) / t;
+      for (int k = 0; k < 3; k++) { float v = c[k] * s * 65535 + .5f; q[k] = (uint16_t)(v > 65535 ? 65535 : v); }
+    }
+  }
+  return nullptr;
+}
+static uint32_t be(uint32_t v) { return __builtin_bswap32(v); }
+/** png(rgb16, w, h, level) -> Buffer */
+static napi_value Png(napi_env e, napi_callback_info info) {
+  size_t argc = 4; napi_value a[4]; napi_get_cb_info(e, info, &argc, a, nullptr, nullptr); const uint16_t *in = view(e, a[0]).as<uint16_t>(); int w = (int)num(e, a[1]), h = (int)num(e, a[2]), level = (int)num(e, a[3]); size_t row = (size_t)w * 6;
+  std::vector<uint8_t> raw((row + 1) * h), last(row, 0), cur(row);
+  for (int y = 0; y < h; y++) { for (int x = 0; x < w * 3; x++) { uint16_t v = in[(size_t)y * w * 3 + x]; cur[x * 2] = v >> 8; cur[x * 2 + 1] = v & 255; } uint8_t *q = &raw[(row + 1) * y]; *q++ = 4;
+    for (size_t i = 0; i < row; i++) { int A = i >= 6 ? cur[i - 6] : 0, B = last[i], C = i >= 6 ? last[i - 6] : 0, p = A + B - C, pa = abs(p - A), pb = abs(p - B), pc = abs(p - C); q[i] = cur[i] - (pa <= pb && pa <= pc ? A : pb <= pc ? B : C); } std::swap(last, cur); }
+  uLongf z = compressBound(raw.size()); std::vector<uint8_t> c(z); compress2(c.data(), &z, raw.data(), raw.size(), level); std::string o("\x89PNG\r\n\x1a\n", 8);
+  auto chunk = [&](const char *t, const uint8_t *d, size_t n) { uint32_t L = be((uint32_t)n); o.append((char *)&L, 4); size_t s = o.size(); o.append(t, 4); o.append((const char *)d, n); uint32_t k = be((uint32_t)crc32(0, (const Bytef *)o.data() + s, (uInt)(n + 4))); o.append((char *)&k, 4); };
+  uint8_t head[13]; uint32_t W = be(w), H = be(h); memcpy(head, &W, 4); memcpy(head + 4, &H, 4); head[8] = 16; head[9] = 2; head[10] = head[11] = head[12] = 0; chunk("IHDR", head, 13); chunk("IDAT", c.data(), z); chunk("IEND", nullptr, 0);
+  napi_value r; void *d; napi_create_buffer_copy(e, o.size(), o.data(), &d, &r); return r;
+}
+NAPI_MODULE_INIT() {
+  napi_value f; napi_create_function(env, "pass", 4, Pass, nullptr, &f); napi_set_named_property(env, exports, "pass", f); napi_create_function(env, "develop", 7, Develop, nullptr, &f); napi_set_named_property(env, exports, "develop", f);
+  napi_create_function(env, "png", 3, Png, nullptr, &f); napi_set_named_property(env, exports, "png", f); napi_value s; napi_create_int32(env, (int)(sizeof(Scene) / 4), &s); napi_set_named_property(env, exports, "sceneFloats", s); napi_create_int32(env, (int)(sizeof(Air) / 4), &s); napi_set_named_property(env, exports, "airFloats", s); return exports;
+}

@@ -314,7 +314,9 @@ const UNLINTED_FRONTIER = {
   //    package-bringers.ts and their tests), which lint clean (`npx eslint` on each: 0 problems).
   //    1338 -> 1446, the pin on errors left as it was: Eddymoor took most of the slack and the Pluriverse
   //    vertical's modules the rest. They lint clean (`npx eslint applications/pluriverse`: 0 problems).
-  applications: { errors: 1452, files: 1446 },
+  //    1446 -> 1495 (2026-12-23), the pin on errors left as it was: 1467 were there when it was measured again, and
+  //    the sources of the Pluriverse trailer add 28. They lint clean (`npx eslint applications/pluriverse/trailer`: 0 problems).
+  applications: { errors: 1452, files: 1495 },
   // The controller comparison adds two lint-clean audit modules; the census is 46.
   // Re-pin the file floor to that measured count without raising the error ceiling.
   benchmarks: { errors: 193, files: 46 },

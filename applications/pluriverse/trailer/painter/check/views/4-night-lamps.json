@@ -1,0 +1,40 @@
+{
+ "about": "The bank by night, windows and lamps lit.",
+ "world": {
+  "voice": "traveller 7716",
+  "pack": "vouchsafe",
+  "universe": "vouchsafe",
+  "place": "hard",
+  "at": [
+   27,
+   30.6
+  ],
+  "facing": 300,
+  "hour": 870
+ },
+ "camera": {
+  "eye": [
+   [
+    0,
+    [
+     21.5,
+     5.6,
+     24.5
+    ]
+   ]
+  ],
+  "aim": [
+   [
+    0,
+    [
+     30,
+     4.4,
+     34
+    ]
+   ]
+  ],
+  "mm": 28
+ },
+ "seconds": 0.5,
+ "density": 1
+}

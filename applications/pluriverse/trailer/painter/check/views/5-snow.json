@@ -1,0 +1,57 @@
+{
+ "about": "Snow, where the film has it: what falls in the air.",
+ "world": {
+  "voice": "traveller 7716",
+  "pack": "vouchsafe",
+  "universe": "winter-assize",
+  "place": "harbour",
+  "at": [
+   40,
+   40
+  ],
+  "facing": 768,
+  "hour": 340
+ },
+ "camera": {
+  "eye": [
+   [
+    0,
+    [
+     19,
+     7.2,
+     6.4
+    ]
+   ],
+   [
+    0.25,
+    [
+     17.2,
+     6.8,
+     4.4
+    ]
+   ]
+  ],
+  "aim": [
+   [
+    0,
+    [
+     10,
+     5.4,
+     -8
+    ]
+   ],
+   [
+    0.25,
+    [
+     10,
+     5.4,
+     -8
+    ]
+   ]
+  ],
+  "mm": 26
+ },
+ "seconds": 0.5,
+ "density": 1,
+ "walker": "hidden"
+}

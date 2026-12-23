@@ -1,0 +1,14 @@
+/** The engine's own renderer, in a browser, given what state.ts wrote down. Nothing of it is changed: it packs, sorts and draws as it does on the page, without the glow. */
+import { Cloud } from 'PLV/splat/cloud.js';
+import { SplatRenderer } from 'PLV/splat/renderer.js';
+/** Whole floats where the engine asks for half ones: what is then gone of the difference came of its canvas having 11 bits to round to, at every layer. */
+const finer = (cv: HTMLCanvasElement): void => { const gl = cv.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance', preserveDrawingBuffer: false })!; gl.getExtension('EXT_color_buffer_float'); gl.getExtension('EXT_float_blend'); gl.getExtension('OES_texture_float_linear'); const make = gl.texImage2D.bind(gl) as (...a: unknown[]) => void; gl.texImage2D = (...a: unknown[]): void => (a[2] === gl.RGBA16F ? make(a[0], a[1], gl.RGBA32F, a[3], a[4], a[5], gl.RGBA, gl.FLOAT, null) : make(...a)); const store = gl.texStorage2D.bind(gl); gl.texStorage2D = (a: number, b: number, f: number, w: number, h: number) => store(a, b, f === gl.RGBA16F ? gl.RGBA32F : f, w, h); };
+const KINDS = { Float32Array, Uint8Array, Uint16Array };
+(window as unknown as { drawn: unknown }).drawn = async (fine: boolean) => {
+  const o = await (await fetch('/state.json')).json(), all = await (await fetch('/state.bin')).arrayBuffer(), get = (k: string): Float32Array => { const [type, at, len] = o.cut[k] as [keyof typeof KINDS, number, number]; return new KINDS[type](all, at, len) as Float32Array; };
+  const cv = document.createElement('canvas'); cv.width = o.w; cv.height = o.h; document.body.append(cv); if (fine) finer(cv); const R = new SplatRenderer(cv, { half: true, bloom: false }); R['css'] = [o.w, o.h]; R['fit'] = () => {}; R['worker']?.terminate(); R['worker'] = null;
+  const c = new Cloud(o.n); for (const k of ['pos', 'quat', 'scale', 'rgba', 'obj', 'rand', 'uni', 'glow', 'sway', 'ao', 'hard', 'sun', 'kind'] as const) c[k].set(get(k)); c.n = o.n; R.setCloud(c); const d = get('objects'), fore = get('fore');
+  for (let i = 0; i < d.length / 32; i++) { const q = i * 32; R.setObject(i, { m: Array.from(d.subarray(q, q + 12)), dissolve: d[q + 12], alpha: d[q + 13], glow: d[q + 14], highlight: d[q + 15], focus: d[q + 16], door: d[q + 17], thin: d[q + 18], fore: fore[i] }); }
+  o.fades.forEach((f: number[], u: number) => R.setUniverse(u, f[3], [f[0]!, f[1]!, f[2]!], u === 1 && o.window ? o.window : undefined)); if (o.mark) R.setMark(o.mark); R.setWeather(o.weather ?? null, 0); const t = performance.now(), s = R.render(o.cam, o.light, o.seconds), url = cv.toDataURL('image/png'), gl = R['gl'] as WebGL2RenderingContext, info = gl.getExtension('WEBGL_debug_renderer_info')!;
+  return { splats: s.splats, drawn: s.drawn, half: R['half'], ms: Math.round(performance.now() - t), gpu: gl.getParameter(info.UNMASKED_RENDERER_WEBGL), error: gl.getError(), url };
+};

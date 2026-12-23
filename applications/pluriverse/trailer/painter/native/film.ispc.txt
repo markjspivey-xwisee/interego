@@ -1,0 +1,447 @@
+// The engine's own shaders (splat/renderer.ts: VERTEX, PAINT, SKY, AIR, MARK), carried over line by line to run sixteen at a time on a processor.
+// Same numbers, same order of work; what differs is said where it differs. src/paper.ts checks that the shader text it was carried over from is still the engine's.
+// Not carried over: the two halves of a place between two worlds (HALVES, uHalves, uEast). Only an act that makes such a place makes one, no pack has one and no shot makes one; paper.ts stops if it is ever asked for.
+#define TAU 6.2831853f
+#define CUT 2.8284271f
+#define RIM 0.94f
+#define DOORS 4
+#define LAMPS 6
+#define ROOFS 8
+#define QUAD 32
+#define EPS 0.0008f
+typedef float<2> vec2; typedef float<3> vec3; typedef float<4> vec4;
+
+struct Scene {
+  float X[3], Y[3], Z[3], eye[3];          // rows of the view, and where the eye is
+  float P00, P11, P20, P21;                // the projection; the last two shift it, for a lens point and for where in the pixel one looks
+  float W, H, time, clip;
+  float sun[15], sunColour[15], sky[15], ground[15], fog[15], skyHigh[15], skyLow[15];
+  float fogK[5], wind[5], own[5];
+  float universe[64];
+  float lamp[24], lampColour[24];
+  float door[36], doorIs[16], doorAt[12];
+  float way[32];
+  float doorsOn;
+  // Ours, not the engine's. 0 all: the picture is the engine's to the last bit it can be.
+  float film;                              // 1: faint strokes are not cut square, and nothing is thrown away below 1/255
+  float tiny;                              // how much is added to a splat smaller than a pixel: the engine has .3 for one look a pixel; less where there are many
+  float loosen;                            // the order of two strokes that lie nearly alike is thrown afresh each pass, within this share of their size: they fade past each other and do not pop
+  float pass;                              // which pass
+  float nearCut;                           // metres: what is nearer than this to the lens is faded out
+  float soft;                              // 1: the noise is read smoothly where it is much enlarged
+  float lens;                              // metres: the share of the lens each pass stands for. What is out of focus is spread that much, so a few passes do not show as a few copies
+  float focusAt;                           // metres to what is sharp, along the way the camera faces
+};
+
+static inline float dot(vec3 a, vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+static inline float dot2(vec2 a, vec2 b) { return a.x * b.x + a.y * b.y; }
+static inline vec3 cross(vec3 a, vec3 b) { vec3 r = { a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x }; return r; }
+static inline float len(vec3 a) { return sqrt(dot(a, a)); }
+static inline vec3 norm(vec3 a) { return a * (1.0f / sqrt(max(dot(a, a), 1e-30f))); }
+static inline float mix(float a, float b, float t) { return a + (b - a) * t; }
+static inline vec3 mix3(vec3 a, vec3 b, float t) { return a + (b - a) * t; }
+static inline float sat(float v) { return clamp(v, 0.0f, 1.0f); }
+static inline float step01(float a, float b, float v) { float t = sat((v - a) / (b - a)); return t * t * (3.0f - 2.0f * t); }
+static inline vec3 v3(float a, float b, float c) { vec3 r = { a, b, c }; return r; }
+static inline vec3 get3(const uniform float a[], int i) { vec3 r = { a[i * 3], a[i * 3 + 1], a[i * 3 + 2] }; return r; }
+static inline vec3 uni3(const uniform float a[]) { vec3 r = { a[0], a[1], a[2] }; return r; }
+static inline vec4 bytes(unsigned int v) { vec4 r = { (float)(int)(v & 255) / 255.0f, (float)(int)((v >> 8) & 255) / 255.0f, (float)(int)((v >> 16) & 255) / 255.0f, (float)(int)((v >> 24) & 255) / 255.0f }; return r; }
+// The quick exp makes rubbish of anything under 2^-126, so it is never asked.
+static inline float ex2(float v) { return exp(max(v, -80.0f)); }
+static inline float powi(float b, float e) { return b <= 1e-12f ? 0.0f : ex2(e * log(b)); }
+/** Strong light rolls off instead of clipping, and slowly. The same stands in film.cc, for a picture that is added up first. */
+static inline float roll(vec3 c) { float m = max(c.x, max(c.y, c.z)); return m < 0.8f ? 1.0f : (1.0f - 0.2f * ex2(-2.6f * (m - 0.8f))) / m; }
+/** Column-major 3x3, the k-th of them, times a vector. */
+static inline vec3 doorOf(const uniform Scene * uniform S, uniform int k, vec3 v) {
+  const uniform float * uniform m = &S->door[k * 9]; vec3 r = { m[0] * v.x + m[3] * v.y + m[6] * v.z, m[1] * v.x + m[4] * v.y + m[7] * v.z, m[2] * v.x + m[5] * v.y + m[8] * v.z }; return r;
+}
+static inline float mouth(vec2 q, uniform float shape) {
+  if (shape < 1.5f) return abs(q.x) + q.y * q.y;
+  if (shape > 4.5f) return max(abs(q.x), abs(q.y));
+  uniform float y = shape - 3.0f; float a = (q.y - y) / (1.0f - y); return q.y > y ? sqrt(q.x * q.x + a * a) : max(abs(q.x), -q.y);
+}
+
+// ── what is made of each splat ──────────────────────────────────────────────────────────
+// A quad is 32 floats: u v and 1/w as sums of (1, px, py); colour and alpha; shape; the noise; its box; how far u and v go; what it is; and which window cuts it.
+
+struct Quad { float u0; float ux; float uy; float v0; float vx; float vy; float w0; float wx; float wy; float r; float g; float b; float a; float core; float bristle; float loose; float hides; float nx; float ny; float nu; float nv; float lod; float x0; float y0; float x1; float y1; float k; float type; float cut; float gate; float g1; float key; };
+
+/** A flat thing c + A u + B v in front of the eye, |u|,|v| <= k: how to find u, v and depth from a pixel, and its box. False when none of it can be seen. */
+static inline bool flat(const uniform Scene * uniform S, vec3 c, vec3 A, vec3 B, float ku, float kv, Quad &q) {
+  vec3 n = cross(A, B); float nc = dot(n, c); if (abs(nc) < 1e-12f) return false;
+  float inv = 1.0f / nc; vec3 U = cross(c, B) * -inv; vec3 V = cross(c, A) * inv; vec3 W = n * inv;
+  // d = (ax px + a0, ay py + b0, -1)
+  uniform float ax = 2.0f / (S->W * S->P00); uniform float ay = 2.0f / (S->H * S->P11); uniform float a0 = (1.0f / S->W - 1.0f + S->P20) / S->P00; uniform float b0 = (1.0f / S->H - 1.0f + S->P21) / S->P11;
+  q.u0 = U.x * a0 + U.y * b0 - U.z; q.ux = U.x * ax; q.uy = U.y * ay;
+  q.v0 = V.x * a0 + V.y * b0 - V.z; q.vx = V.x * ax; q.vy = V.y * ay;
+  q.w0 = W.x * a0 + W.y * b0 - W.z; q.wx = W.x * ax; q.wy = W.y * ay;
+  float x0 = 1e9f; float y0 = 1e9f; float x1 = -1e9f; float y1 = -1e9f; int behind = 0;
+  for (uniform int i = 0; i < 4; i++) {
+    vec3 p = c + A * ((i & 1) ? ku : -ku) + B * ((i & 2) ? kv : -kv); float w = -p.z;
+    if (w < 0.05f) behind++; else { float x = ((S->P00 * p.x / w - S->P20) * 0.5f + 0.5f) * S->W; float y = ((S->P11 * p.y / w - S->P21) * 0.5f + 0.5f) * S->H; x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y); }
+  }
+  if (behind == 4) return false;
+  if (behind > 0) { x0 = 0.0f; y0 = 0.0f; x1 = S->W; y1 = S->H; }
+  q.x0 = x0; q.y0 = y0; q.x1 = x1; q.y1 = y1;
+  return x1 > 0.0f && y1 > 0.0f && x0 < S->W && y0 < S->H;
+}
+/** Which of the smaller copies of the noise a pixel should read. */
+static inline float level(const Quad &q, float w) {
+  float a = q.ux * w * q.nx; float b = q.vx * w * q.ny; float c = q.uy * w * q.nx; float d = q.vy * w * q.ny; return 0.5f * log(max(max(a * a + b * b, c * c + d * d) * 65536.0f, 1e-8f)) * 1.4426950f;
+}
+
+/** `fore`: for each object, how many metres nearer than it is it is put in order. */
+static inline bool splat(const uniform Scene * uniform S, const uniform unsigned int words[], const uniform float objects[], const uniform float fore[], int i, Quad &q) {
+  int w8 = i * 8; unsigned int a0 = words[w8]; unsigned int a1 = words[w8 + 1]; unsigned int a2 = words[w8 + 2]; unsigned int aw = words[w8 + 3]; unsigned int bx = words[w8 + 4];
+  int obj = aw & 0xffff; int o = obj * 32; int uni = (aw >> 24) & 15;
+  float dissolve = objects[o + 12]; float rnd = ((float)(int)((aw >> 16) & 255) + 0.5f) / 256.0f; float Ua = S->universe[uni * 4 + 3];
+  float here = Ua * (1.0f - dissolve); float life = sat((here * 1.085f - rnd) * 12.0f);
+  vec4 rgba = bytes(bx); rgba.w *= objects[o + 13]; if (life <= 0.0f || rgba.w < 0.004f) return false;
+  int gate = 0; int l = 0; if (S->doorsOn > 0.0f) { gate = (int)S->way[uni * 2]; l = (int)S->way[uni * 2 + 1]; if (gate < 0) return false; }
+  vec3 fp = { floatbits(a0), floatbits(a1), floatbits(a2) };
+  vec3 M0 = { objects[o], objects[o + 1], objects[o + 2] }; vec3 M1 = { objects[o + 4], objects[o + 5], objects[o + 6] }; vec3 M2 = { objects[o + 8], objects[o + 9], objects[o + 10] };
+  vec3 p = { dot(M0, fp) + objects[o + 3], dot(M1, fp) + objects[o + 7], dot(M2, fp) + objects[o + 11] }; vec3 rest = p;
+  unsigned int by = words[w8 + 5]; unsigned int bz = words[w8 + 6]; unsigned int bw = words[w8 + 7];
+  float glow = objects[o + 14]; float highlight = objects[o + 15]; float focus = objects[o + 16]; float hold = objects[o + 17]; float thin = objects[o + 18];
+  unsigned int kind = bz >> 30; vec4 ex = bytes(bw); int edge = (bw >> 24) & 15; float hard = (float)edge / 15.0f; float sunlit = (float)(int)(bw >> 28) / 15.0f;
+  bool stroke = kind == 2; bool wet = stroke && edge == 0; bool haze = kind == 0; bool light = kind == 3;
+  float grow = life * (1.0f + 0.6f * here * (1.0f - here));
+  vec3 s = { ex2((float)(int)(bz & 1023) * (14.0f / 1023.0f) - 9.0f) * grow, ex2((float)(int)((bz >> 10) & 1023) * (14.0f / 1023.0f) - 9.0f) * grow, ex2((float)(int)((bz >> 20) & 1023) * (14.0f / 1023.0f) - 9.0f) * grow };
+  float big = max(s.x, s.y);
+  // Far out of the picture: nothing more is worked out for it.
+  { vec3 r = p - uni3(S->eye); float vz = dot(uni3(S->Z), r); float vx = dot(uni3(S->X), r); float vy = dot(uni3(S->Y), r); float room = 6.0f * big + 2.0f; if (vz > room || abs(vx) * S->P00 > 1.4f * -vz + room * 3.0f + abs(S->P20) * -vz || abs(vy) * S->P11 > 1.4f * -vz + room * 3.0f + abs(S->P21) * -vz) return false; }
+  unsigned int h = a0 * 0x8da6b343 ^ a1 * 0xd8163841 ^ a2 * 0xcb1ab31f; h = (h ^ (h >> 13)) * 0x5bd1e995; h ^= h >> 15; vec4 die = bytes(h); vec4 arc = die * TAU;
+
+  float sure = sat(focus * 2.2f - 1.2f * die.x); float loose = 1.0f - sure; float lost = 1.0f - step01(0.03f, 0.27f, focus);
+  if (die.w < loose * 0.2f) return false;
+  // Thin: of the broad strokes most are not there at all and the rest are a wash, and of the narrow ones few are missing.
+  float bare = min(thin * 2.2f, 1.3f);
+  if (bare > 0.0f) {
+    if (light || haze) rgba.w *= 1.0f - thin * (light ? 0.4f : 0.8f);
+    else { float broad = step01(0.03f, 0.12f, min(s.x, s.y)); rgba.w *= step01(-0.14f, 0.0f, die.w - bare * mix(0.2f, 0.72f, broad)) * (1.0f - min(bare, 1.0f) * mix(0.1f, 0.45f, broad)); if (rgba.w < 0.004f) return false; }
+  }
+  { float k = 1.0f + 0.8f * lost; s.x *= (1.0f + 0.15f * loose) * k; s.y *= (1.0f + 0.7f * loose) * k; s.z *= (1.0f + 0.4f * loose) * k; }
+
+  vec3 sun = get3(S->sun, l); vec3 sunColour = get3(S->sunColour, l); vec3 sky = get3(S->sky, l); vec3 ground = get3(S->ground, l); vec3 fog = get3(S->fog, l); float blow = S->wind[l]; float fogK = S->fogK[l]; float both = 0.0f; int l2 = l;
+  uniform float t = S->time;
+  // matrix(turn(b.y)), column by column, and then M times each
+  vec3 qc = { ((float)(int)((by >> 20) & 1023) / 1023.0f - 0.5f) * 1.41421356f, ((float)(int)((by >> 10) & 1023) / 1023.0f - 0.5f) * 1.41421356f, ((float)(int)(by & 1023) / 1023.0f - 0.5f) * 1.41421356f };
+  float qm = sqrt(max(0.0f, 1.0f - dot(qc, qc))); unsigned int qk = by >> 30; vec4 Q;
+  if (qk == 0) { Q.x = qm; Q.y = qc.x; Q.z = qc.y; Q.w = qc.z; } else if (qk == 1) { Q.x = qc.x; Q.y = qm; Q.z = qc.y; Q.w = qc.z; } else if (qk == 2) { Q.x = qc.x; Q.y = qc.y; Q.z = qm; Q.w = qc.z; } else { Q.x = qc.x; Q.y = qc.y; Q.z = qc.z; Q.w = qm; }
+  float ax = Q.x + Q.x; float ay = Q.y + Q.y; float az = Q.z + Q.z; float bbx = Q.x * ax; float bby = Q.y * ay; float bbz = Q.z * az; float wx = Q.w * ax; float wy = Q.w * ay; float wz = Q.w * az; float xy = Q.x * ay; float xz = Q.x * az; float yz = Q.y * az;
+  vec3 c0 = { 1.0f - bby - bbz, xy + wz, xz - wy }; vec3 c1 = { xy - wz, 1.0f - bbx - bbz, yz + wx }; vec3 c2 = { xz + wy, yz - wx, 1.0f - bbx - bby };
+  vec3 R0 = { dot(M0, c0), dot(M1, c0), dot(M2, c0) }; vec3 R1 = { dot(M0, c1), dot(M1, c1), dot(M2, c1) }; vec3 R2 = { dot(M0, c2), dot(M1, c2), dot(M2, c2) }; vec3 N = norm(R2);
+  float gust = 0.55f + 0.45f * sin(t * 0.6f - p.x * 0.09f - p.z * 0.06f);
+  if (haze) { float k = ex.y * big * (0.5f + blow); p.x += k * sin(t * 0.07f + arc.x); p.y += k * 0.18f * sin(t * 0.09f + arc.y); p.z += k * cos(t * 0.05f + arc.z); }
+  else if (light) { float k = ex.y * ex.y * 0.6f; p.x += k * (sin(t * 0.7f + arc.x) + 0.4f * sin(t * 1.9f + arc.y)); p.y += k * 0.8f * sin(t * 0.5f + arc.z); p.z += k * cos(t * 0.6f + arc.y); }
+  else if (!wet) {
+    if (ex.y > 0.0f) { float k = (0.02f + 0.42f * blow) * gust; float j = 0.03f + 0.16f * blow; float x = p.x; float z = p.z; p.x += ex.y * (k * 0.8f + j * sin(t * 2.1f + x * 0.7f + z * 0.4f + rnd * 2.0f)); p.y += ex.y * (k * -0.12f + j * 0.4f * sin(t * 2.7f + arc.y)); p.z += ex.y * (k * 0.5f + j * cos(t * 1.7f + z * 0.8f + rnd * 2.0f)); }
+  } else {
+    float x = p.x * 0.5f + t * 0.9f; float z = p.z * 0.62f - t * 0.7f + p.x * 0.2f; float rise = 0.03f + 0.07f * blow;
+    p.y += rise * (sin(x) + sin(z)); vec3 n = { -rise * (0.5f * cos(x) + 0.2f * cos(z)) - (die.y - 0.5f) * 0.13f * sin(t * 1.6f + arc.x), 1.0f, -rise * 0.62f * cos(z) - (die.z - 0.5f) * 0.13f * cos(t * 1.3f + arc.y) }; N = norm(n);
+  }
+  if (loose > 0.0f || lost > 0.0f) {
+    vec3 way = norm(v3(die.y - 0.498f, die.z - 0.498f, die.w - 0.498f)); float k = big * loose; float m = big * lost;
+    p.x += k * (0.42f * way.x + 0.24f * sin(t * 0.31f + arc.x)) + m * 1.1f * way.x;
+    p.y += k * (0.42f * way.y + 0.24f * 0.7f * sin(t * 0.23f + arc.y)) + m * (1.1f * way.y + 0.8f + 0.8f * sin(t * 0.19f + arc.x));
+    p.z += k * (0.42f * way.z + 0.24f * cos(t * 0.27f + arc.z)) + m * 1.1f * way.z;
+  }
+  p.y += (1.0f - life) * (1.0f - life) * rnd * (0.25f + 4.0f * big);
+
+  vec3 eye = p - uni3(S->eye); vec3 v = { dot(uni3(S->X), eye), dot(uni3(S->Y), eye), dot(uni3(S->Z), eye) }; float far = len(v); if (v.z > -0.05f) return false;
+  { float cw = -v.z; float cx = S->P00 * v.x + S->P20 * v.z; float cy = S->P11 * v.y + S->P21 * v.z; if (max(abs(cx), abs(cy)) > 1.3f * cw + 3.0f * big) return false; }
+  float edgeOn = 0.0f;
+  if (stroke && !wet) { edgeOn = dot(N, eye) / far; if (edgeOn > 0.1f) return false; s.x *= 0.5f + 0.5f * step01(-0.02f, 0.25f, -edgeOn); }
+
+  // Windows.
+  float cut = 0.0f; float G = 1.0f; int which = 0;
+  if (S->doorsOn > 0.0f) {
+    int held = -1; float first = 2.0f; float size = CUT * max(s.x, s.y); float wide = 1.4f * size * far;
+    if (hold > 0.0f) for (uniform int k = 0; k < DOORS; k++) if (held < 0 && S->doorIs[k * 4 + 2] > 0.0f && len(eye - uni3(&S->doorAt[k * 3])) < hold) { held = k; if (gate == k + 1) gate = 0; }
+    if (held >= 0) {
+      l2 = (int)S->doorIs[held * 4]; if (l == l2) l2 = 0;
+      both = 0.5f - 0.5f * step01(0.0f, 2.5f, S->doorIs[held * 4 + 1]); sun = norm(mix3(sun, get3(S->sun, l2), both)); sunColour = mix3(sunColour, get3(S->sunColour, l2), both); sky = mix3(sky, get3(S->sky, l2), both); ground = mix3(ground, get3(S->ground, l2), both); fog = mix3(fog, get3(S->fog, l2), both); fogK = mix(fogK, S->fogK[l2], both);
+    }
+    for (uniform int k = 0; k < DOORS; k++) if (gate == k + 1) {
+      uniform float isy = S->doorIs[k * 4 + 1]; uniform float isz = S->doorIs[k * 4 + 2]; uniform float isw = S->doorIs[k * 4 + 3]; vec3 hh = doorOf(S, k, eye);
+      if (hh.z + size * (1.0f - step01(0.6f, 2.0f, isy)) <= isy) return false;
+      first = isy / max(hh.z, isy); float d = 2.0f; float r = 2.0f;
+      if (hh.z - size > isy) { vec2 m = { hh.x / hh.z, hh.y / hh.z }; d = mouth(m, isz); r = wide * first / hh.z * isw; if (d - r > 1.0f) return false; }
+      if (d + r > RIM) { which = k; cut = isz; G = isy; }
+    }
+    for (uniform int k = 0; k < DOORS; k++) {
+      uniform float isy = S->doorIs[k * 4 + 1]; uniform float isz = S->doorIs[k * 4 + 2]; uniform float isw = S->doorIs[k * 4 + 3]; if (isz <= 0.0f) continue; if (k == gate - 1 || k == held) continue;
+      vec3 hh = doorOf(S, k, eye); if (hh.z + size <= isy || (gate > 0 && isy >= first * hh.z)) continue;
+      if (hh.z - size <= isy) { if (cut == 0.0f) { which = k; cut = -isz; G = isy; } continue; }
+      vec2 m = { hh.x / hh.z, hh.y / hh.z }; float d = mouth(m, isz); float r = wide * isy / (hh.z * hh.z) * isw; if (d + r < RIM) return false; if (d - r < 1.0f && cut <= 0.0f) { which = k; cut = -isz; G = isy; }
+    }
+  }
+
+  // Light, once a splat.
+  float n = dot(N, sun); float wrap = stroke ? max(0.0f, n) : max(0.0f, n * 0.6f + 0.4f);
+  vec3 L = mix3(ground, sky, N.y * 0.5f + 0.5f) * ex.z + sunColour * (wrap * sunlit); vec3 near = { 0.0f, 0.0f, 0.0f };
+  for (uniform int k = 0; k < LAMPS; k++) {
+    uniform float reach = S->lamp[k * 4 + 3]; if (reach <= 0.0f) continue; uniform int of = (int)S->lampColour[k * 4 + 3]; if (of != l && of != l2) continue;
+    vec3 d = uni3(&S->lamp[k * 4]) - p; float qq = dot(d, d) / (reach * reach);
+    if (qq < 1.0f) near = near + uni3(&S->lampColour[k * 4]) * ((l == l2 ? 1.0f : of == l ? 1.0f - both : both) * ((1.0f - qq) * (1.0f - qq) / (1.0f + 6.0f * qq) * (0.55f + 0.45f * dot(N, norm(d)))));
+  }
+  L = L + near * (0.4f + 0.6f * ex.z);
+  // The strongest of a low sun, or of a lamp close by, is held back, and goes paler and not only brighter.
+  { float strong = max(L.x, max(L.y, L.z)); float rein = max(1.0f - step01(0.2f, 0.5f, sun.y), min(1.0f, 2.0f * max(near.x, near.y)));
+    if (strong > 0.75f && rein > 0.0f) {
+      vec3 each = { L.x < 0.75f ? L.x : 1.17f - 0.42f * ex2((0.75f - L.x) / 0.42f), L.y < 0.75f ? L.y : 1.17f - 0.42f * ex2((0.75f - L.y) / 0.42f), L.z < 0.75f ? L.z : 1.17f - 0.42f * ex2((0.75f - L.z) / 0.42f) };
+      float most = max(each.x, max(each.y, each.z)) / strong; L = mix3(L, mix3(each, L * most, 0.5f), rein);
+    } }
+  float own = sat(ex.x + glow); if (light) own *= 1.0f - ex.y * 0.45f * (0.5f + 0.5f * sin(t * (7.0f + 5.0f * die.x) + arc.y) * sin(t * 3.1f + arc.z));
+  vec3 low = get3(S->skyLow, l); vec3 high = get3(S->skyHigh, l);
+  float airy = light ? 1.0f : mix(step01(0.27f, 0.55f, (low.x + low.y + low.z) * 0.33f), 1.0f, step01(0.39f, 0.5f, ex.x + glow));
+  vec3 rgb = { rgba.x, rgba.y, rgba.z }; float shine = 1.35f * S->own[l] * airy;
+  vec3 c = rgb * mix3(L, v3(shine, shine, shine), own); vec3 dusky = mix3(low, high, 0.4f);
+  c = mix3(dusky * (0.55f + 0.8f * (rgb.x + rgb.y + rgb.z) * 0.33f), c, mix(1.0f, 0.3f + 0.7f * airy, step01(0.2f, 0.26f, ex.x)));
+  vec3 e = eye * (1.0f / far);
+  if (wet) {
+    vec3 m = e - N * (2.0f * dot(N, e)); float f = 0.05f + 0.75f * powi(1.0f - sat(-dot(e, N)), 3.5f);
+    c = mix3(c, mix3(low, high, sat(m.y * 1.3f)), f * 0.75f); float g = max(0.0f, dot(m, sun)); c = c + sunColour * (0.9f * powi(g, 260.0f) + 0.10f * powi(g, 18.0f));
+  }
+  c.x *= S->universe[uni * 4]; c.y *= S->universe[uni * 4 + 1]; c.z *= S->universe[uni * 4 + 2];
+  float lum = dot(c, v3(0.3f, 0.59f, 0.11f)); float day = clamp((L.x + L.y + L.z) * 0.33f, 0.0f, 1.15f);
+  c = mix3(c, v3(0.97f, 0.94f, 0.87f) * max(day, lum), 0.20f * loose * (1.0f - own));
+  vec3 air = mix3(fog, sunColour * 0.8f + fog * 0.35f, 0.35f * powi(max(0.0f, dot(e, sun)), 10.0f));
+  c = mix3(c, air, sat((1.0f - ex2(-fogK * far)) * (1.0f - 0.6f * ex.x))); c = mix3(c, air * 1.03f, lost * 0.6f * (1.0f - own));
+  if (highlight > 0.0f) c = mix3(c, v3(1.0f, 0.9f, 0.6f) * max(0.75f, day), highlight * 0.45f);
+  c.x = max(c.x, 0.0f); c.y = max(c.y, 0.0f); c.z = max(c.z, 0.0f); if (S->clip > 0.5f) c = c * roll(c);
+
+  rgba.w *= (1.0f - 2.4f * here * (1.0f - here)) * mix(1.0f, 0.74f, loose) * mix(1.0f, 0.24f, lost) * step01(0.05f, 0.9f, -v.z);
+  if (S->nearCut > 0.0f) rgba.w *= step01(S->nearCut * 0.5f, S->nearCut, far - big);
+  float hazy = 0.0f;
+  if (S->lens > 0.0f) { float r = S->lens * 0.5f * abs(-v.z - S->focusAt) / S->focusAt; float r2 = r * r; float a = s.x * s.x; float b = s.y * s.y; float c1 = s.z * s.z; if (r > 0.0f) { float n1 = sqrt(a + r2); float n2 = sqrt(b + r2); hazy = 1.0f - (s.x * s.y) / (n1 * n2); rgba.w *= stroke ? 1.0f - hazy : sqrt(max(0.0f, 1.0f - hazy)) * (1.0f - 0.5f * hazy); s.x = n1; s.y = n2; s.z = stroke ? s.z : sqrt(c1 + r2); if (rgba.w < 0.002f) return false; } }
+  float k = loose > 0.0f || S->film > 0.0f ? CUT : min(CUT, sqrt(max(0.5f, 2.0f * log(255.0f * rgba.w + 1.0f))));
+  float fx = 0.5f * S->W * S->P00 / -v.z; float fy = 0.5f * S->H * S->P11 / -v.z;
+  q.nx = mix(stroke ? 0.012f : 0.05f, 0.055f, loose); q.ny = mix(stroke ? 0.1f : 0.05f, 0.055f, loose); q.nu = die.x; q.nv = die.y;
+  q.core = hard * 0.75f * sure * (1.0f - hazy); q.bristle = stroke ? (wet ? 0.45f : 1.0f) * sure * (1.0f - hazy) : 0.0f; q.loose = haze || light ? 0.0f : loose * (1.0f - lost) * (1.0f - hazy); q.hides = light ? 0.0f : 1.0f;
+  vec3 X = uni3(S->X); vec3 Y = uni3(S->Y); vec3 Z = uni3(S->Z);
+  if (stroke) {
+    float px = s.y * fy; float least = 0.55f * (S->film > 0.0f ? sqrt(S->tiny / 0.3f) : 1.0f); if (px < least) { rgba.w *= max(0.25f, px / least); s.y *= least / px; }
+    rgba.w *= 1.0f - step01(-0.03f, 0.1f, edgeOn); if (rgba.w < 0.004f) return false;
+    vec3 A = { dot(X, R0) * s.x, dot(Y, R0) * s.x, dot(Z, R0) * s.x }; vec3 B = { dot(X, R1) * s.y, dot(Y, R1) * s.y, dot(Z, R1) * s.y };
+    if (!flat(S, v, A, B, k, k, q)) return false;
+    q.lod = level(q, -v.z);
+  } else {
+    float w1 = v.x / -v.z; float w2 = v.y / -v.z; float xx = 0.0f; float yy = 0.0f; float xyy = 0.0f;
+    { float cz = dot(Z, R0) * s.x; float x = fx * (dot(X, R0) * s.x + w1 * cz); float y = fy * (dot(Y, R0) * s.x + w2 * cz); xx += x * x; yy += y * y; xyy += x * y; }
+    { float cz = dot(Z, R1) * s.y; float x = fx * (dot(X, R1) * s.y + w1 * cz); float y = fy * (dot(Y, R1) * s.y + w2 * cz); xx += x * x; yy += y * y; xyy += x * y; }
+    { float cz = dot(Z, R2) * s.z; float x = fx * (dot(X, R2) * s.z + w1 * cz); float y = fy * (dot(Y, R2) * s.z + w2 * cz); xx += x * x; yy += y * y; xyy += x * y; }
+    float d0 = xx * yy - xyy * xyy; uniform float small = S->film > 0.0f ? S->tiny : 0.3f; xx += small; yy += small; float d1 = xx * yy - xyy * xyy; if (d0 < (S->film > 0.0f ? (small / 0.3f) * (small / 0.3f) : 1.0f)) rgba.w *= sqrt(max(0.0f, d0 / d1));
+    if (rgba.w < 0.004f) return false;
+    float mid = 0.5f * (xx + yy); float hd = 0.5f * (xx - yy); float rad = sqrt(hd * hd + xyy * xyy); float l1 = mid + rad; float l2x = max(min(0.1f, small), mid - rad); float top = 0.5f * min(S->W, S->H) / k;
+    vec2 ee; if (abs(xyy) < 1e-6f) { ee.x = xx >= yy ? 1.0f : 0.0f; ee.y = xx >= yy ? 0.0f : 1.0f; } else { float ex1 = xyy; float ey1 = l1 - xx; float il = 1.0f / sqrt(ex1 * ex1 + ey1 * ey1); ee.x = ex1 * il; ee.y = ey1 * il; }
+    float L1 = min(sqrt(l1), top); float L2 = min(sqrt(l2x), top); float iw = 1.0f / -v.z;
+    float cx = ((S->P00 * v.x * iw - S->P20) * 0.5f + 0.5f) * S->W - 0.5f; float cy = ((S->P11 * v.y * iw - S->P21) * 0.5f + 0.5f) * S->H - 0.5f;
+    q.ux = ee.x / L1 * iw; q.uy = ee.y / L1 * iw; q.u0 = -(cx * ee.x + cy * ee.y) / L1 * iw; q.vx = ee.y / L2 * iw; q.vy = -ee.x / L2 * iw; q.v0 = -(cx * ee.y - cy * ee.x) / L2 * iw; q.w0 = iw; q.wx = 0.0f; q.wy = 0.0f;
+    float hx = sqrt(L1 * L1 * ee.x * ee.x + L2 * L2 * ee.y * ee.y) * CUT; float hy = sqrt(L1 * L1 * ee.y * ee.y + L2 * L2 * ee.x * ee.x) * CUT;
+    q.x0 = cx - hx; q.x1 = cx + hx + 1.0f; q.y0 = cy - hy; q.y1 = cy + hy + 1.0f; if (q.x1 < 0.0f || q.y1 < 0.0f || q.x0 > S->W || q.y0 > S->H) return false;
+    q.lod = level(q, -v.z);
+  }
+  q.r = c.x; q.g = c.y; q.b = c.z; q.a = rgba.w; q.k = k; q.type = 0.0f; q.cut = cut; q.gate = (float)which; q.g1 = 1.0f / max(G, 1e-4f);
+  // The order is by the middle as it is placed, before wind and doubt move it, and by how much nearer the thing is to be put (makeSorter in splat/cloud.ts).
+  vec3 from = rest - uni3(S->eye); float dist = sqrt(dot(from, from) + 0.0025f); float ahead = fore[obj]; if (ahead > 0.0f) dist = dist > 2.0f * ahead ? dist - ahead : dist * 0.5f;
+  if (S->loosen > 0.0f) { unsigned int hh = h * 0x9e3779b1; float u = (float)(int)(hh >> 8) * (1.0f / 16777216.0f) + S->pass * 0.61803399f; u -= floor(u); dist = max(0.0f, dist + (u - 0.5f) * S->loosen * min(big, 0.25f * dist)); }
+  q.key = dist; return true;
+}
+static inline void put(uniform float out[], int at, const Quad &q) {
+  uniform float * varying o = &out[at * QUAD];
+  o[0] = q.u0; o[1] = q.ux; o[2] = q.uy; o[3] = q.v0; o[4] = q.vx; o[5] = q.vy; o[6] = q.w0; o[7] = q.wx; o[8] = q.wy; o[9] = q.r; o[10] = q.g; o[11] = q.b; o[12] = q.a; o[13] = q.core; o[14] = q.bristle; o[15] = q.loose; o[16] = q.hides;
+  o[17] = q.nx; o[18] = q.ny; o[19] = q.nu; o[20] = q.nv; o[21] = q.lod; o[22] = q.x0; o[23] = q.y0; o[24] = q.x1; o[25] = q.y1; o[26] = q.k; o[27] = q.type; o[28] = q.cut; o[29] = q.gate; o[30] = q.g1; o[31] = q.key;
+}
+/** Works out splats from..to, and writes those that can be seen one after another. Gives back how many. `rank`: where each stands in an order that is given, or null. */
+export uniform int vertices(const uniform Scene * uniform S, const uniform unsigned int words[], const uniform float objects[], const uniform float fore[], const uniform float rank[], uniform int from, uniform int to, uniform float out[]) {
+  uniform int n = 0;
+  foreach (i = from ... to) {
+    Quad q; bool ok = splat(S, words, objects, fore, i, q);
+    if (ok) { if (rank != NULL) q.key = rank[i]; int at = n + exclusive_scan_add(1); put(out, at, q); n += reduce_add(1); }
+  }
+  return n;
+}
+
+// ── weather ─────────────────────────────────────────────────────────────────────────────
+
+struct Air { float shift[3], centre[3], fall[3], colour[3]; float half; float floor; float kind; float way; float far; float trueFar; float roof[32], roofIs[32]; };
+static inline vec4 dice(unsigned int n0) { unsigned int n = n0 * 747796405 + 2891336453; n = ((n >> ((n >> 28) + 4)) ^ n) * 277803737; n = (n >> 22) ^ n; return bytes(n); }
+static inline float wrapped(float v, uniform float size) { return v - size * floor(v / size); }
+export uniform int flakes(const uniform Scene * uniform S, const uniform Air * uniform A, uniform int from, uniform int to, uniform float out[]) {
+  uniform int n = 0; uniform float t = S->time; uniform float side = 2.0f * A->half; uniform int kind = (int)A->kind;
+  foreach (i = from ... to) {
+    vec4 a = dice((unsigned int)i * 2 + 1); vec4 b = dice((unsigned int)i * 2 + 2); vec4 w = b * TAU; vec3 f = { (a.x + b.x / 256.0f) * side, (a.y + b.y / 256.0f) * side, (a.z + b.z / 256.0f) * side };
+    if (kind != 0) { uniform float k = kind == 4 ? 0.8f : 0.11f; f.x += k * (sin(t * 0.9f + w.x) + 0.5f * sin(t * 2.3f + w.y)); f.y += k * 0.3f * sin(t * 1.3f + w.z); f.z += k * cos(t * 0.8f + w.y); }
+    vec3 q0 = { wrapped(f.x + A->shift[0], side) - A->half, wrapped(f.y + A->shift[1], side) - A->half, wrapped(f.z + A->shift[2], side) - A->half }; vec3 p = q0 + uni3(A->centre);
+    float out1 = len(q0) / A->half; float far = len(p); float alpha = 1.0f - step01(0.72f, 1.0f, out1); if (alpha <= 0.0f || far < 0.25f || p.y < A->floor) continue;
+    bool dry = false; if (kind != 4) for (uniform int k = 0; k < ROOFS; k++) { if (A->roof[k * 4 + 3] == 0.0f) break; vec3 d = p - uni3(&A->roof[k * 4]); const uniform float * uniform r = &A->roofIs[k * 4]; if (d.y < 0.0f && abs(d.x * r[0] + d.z * r[1]) < r[2] && abs(d.x * r[1] - d.z * r[0]) < r[3]) dry = true; }
+    if (dry) continue;
+    if (S->doorsOn > 0.0f) {
+      uniform int way = (int)A->way; bool gone = false;
+      if (way > 0) { vec3 h = doorOf(S, way - 1, p); vec2 m = { h.x / h.z, h.y / h.z }; if (h.z <= S->doorIs[(way - 1) * 4 + 1] || mouth(m, S->doorIs[(way - 1) * 4 + 2]) > 0.97f) gone = true; }
+      else for (uniform int k = 0; k < DOORS; k++) { uniform float isz = S->doorIs[k * 4 + 2]; if (isz <= 0.0f) continue; vec3 h = doorOf(S, k, p); vec2 m = { h.x / h.z, h.y / h.z }; if (h.z > S->doorIs[k * 4 + 1] && mouth(m, isz) < 0.97f) gone = true; }
+      if (gone) continue;
+    }
+    vec3 X = uni3(S->X); vec3 Y = uni3(S->Y); float px = 2.0f * far / (S->H * S->P11); float wide; float tall; vec3 c = uni3(A->colour);
+    if (kind == 0) { Y = norm(uni3(A->fall)); X = norm(cross(Y, p)); wide = 0.0035f; tall = 0.13f + 0.12f * b.w; alpha *= 0.5f; }
+    else {
+      float t1 = kind == 4 ? w.w : w.w + t * (b.x - 0.5f) * (kind == 2 ? 5.0f : 1.5f); float ct = cos(t1); float st = sin(t1); vec3 x1 = X * ct + Y * st; vec3 y1 = Y * ct - X * st; X = x1; Y = y1;
+      if (kind == 1) { wide = 0.011f + 0.013f * b.y * b.y; tall = wide; alpha *= 0.92f; }
+      else if (kind == 2) { wide = 0.013f + 0.017f * b.y; tall = wide * (0.25f + 0.7f * abs(sin(t * 2.1f + w.x))); alpha *= 0.85f; c = c * (b.z < 0.55f ? 1.0f : 0.38f); }
+      else if (kind == 3) { wide = (0.014f + 0.016f * b.y) * 2.0f; tall = wide; alpha *= 0.65f + 0.35f * sin(t * (5.0f + 6.0f * b.x) + w.y); c = mix3(c, v3(1.5f, 1.15f, 0.55f), b.z * 0.5f); }
+      else { wide = A->half * (0.55f + 0.3f * b.x); tall = wide * 0.5f; X = v3(S->X[0], 0.0f, S->X[2]); Y = v3(0.0f, 1.0f, 0.0f); alpha *= 0.42f * step01(wide * 0.4f, wide * 1.2f, far); }
+    }
+    // On film a flake a hand's breadth from the lens fills the picture with a disc: what is very near fades out, and all that is nearer than nearCut.
+    if (S->film > 0.0f && kind != 4) { uniform float cut = max(1.2f, S->nearCut); alpha *= step01(cut * 0.5f, cut, far); if (alpha <= 0.0f) continue; }
+    uniform float thin = (kind == 0 ? 0.55f : 0.9f) * (S->film > 0.0f ? 0.6f : 1.0f); if (wide < px * thin) { alpha *= max(0.3f, wide / (px * thin)); wide = px * thin; tall = max(tall, wide); }
+    vec3 vx = uni3(S->X); vec3 vy = uni3(S->Y); vec3 vz = uni3(S->Z); vec3 c1 = { dot(vx, p), dot(vy, p), dot(vz, p) }; vec3 A1 = { dot(vx, X) * wide, dot(vy, X) * wide, dot(vz, X) * wide }; vec3 B1 = { dot(vx, Y) * tall, dot(vy, Y) * tall, dot(vz, Y) * tall };
+    Quad q; if (c1.z > -0.05f || !flat(S, c1, A1, B1, 1.0f, 1.0f, q)) continue;
+    q.r = c.x; q.g = c.y; q.b = c.z; q.a = alpha; q.core = 0.0f; q.bristle = 0.0f; q.loose = 0.0f; q.hides = kind == 3 ? 0.0f : 1.0f; q.nx = kind == 4 ? 0.16f : 0.02f; q.ny = kind == 4 ? 0.07f : 0.02f; q.nu = b.x; q.nv = b.y; if (kind == 2) { q.nx *= 3.0f; q.ny *= 3.0f; q.nu *= 3.0f; q.nv *= 3.0f; }
+    q.k = 1.0f; q.type = 1.0f + kind; q.cut = 0.0f; q.gate = 0.0f; q.g1 = 1.0f; q.lod = level(q, -c1.z); q.key = A->trueFar > 0.0f ? far : A->far;
+    int at = n + exclusive_scan_add(1); put(out, at, q); n += reduce_add(1);
+  }
+  return n;
+}
+/** One flat thing given from outside: middle, and how far it goes each way, from the eye, in the world's own axes. For the mark on a spot. */
+export uniform int plane(const uniform Scene * uniform S, const uniform float c[3], const uniform float a[3], const uniform float b[3], const uniform float colour[4], uniform float type, uniform float far, uniform float out[]) {
+  uniform int n = 0;
+  foreach (i = 0 ... 1) {
+    vec3 vx = uni3(S->X); vec3 vy = uni3(S->Y); vec3 vz = uni3(S->Z); vec3 p = uni3(c); vec3 A = uni3(a); vec3 B = uni3(b); vec3 c1 = { dot(vx, p), dot(vy, p), dot(vz, p) }; vec3 A1 = { dot(vx, A), dot(vy, A), dot(vz, A) }; vec3 B1 = { dot(vx, B), dot(vy, B), dot(vz, B) };
+    Quad q; if (!flat(S, c1, A1, B1, 1.0f, 1.0f, q)) continue;
+    q.r = colour[0]; q.g = colour[1]; q.b = colour[2]; q.a = colour[3]; q.core = q.bristle = q.loose = 0.0f; q.hides = 1.0f; q.nx = 0.05f; q.ny = 0.25f; q.nu = 0.0f; q.nv = 0.25f - S->time * 0.03f; q.k = 1.0f; q.type = type; q.cut = 0.0f; q.gate = 0.0f; q.g1 = 1.0f; q.lod = level(q, -c1.z); q.key = far;
+    put(out, 0, q); n = 1;
+  }
+  return n;
+}
+
+// ── the noise ───────────────────────────────────────────────────────────────────────────
+// 256 across and its smaller copies, four neighbours to a word: (x,y) (x+1,y) (x,y+1) (x+1,y+1).
+
+static const uniform int AT[9] = { 0, 65536, 81920, 86016, 87040, 87296, 87360, 87376, 87380 };
+static inline float read(const uniform unsigned int noise[], uniform int level, float u, float v, uniform bool soft) {
+  uniform int n = 256 >> level; uniform int at = AT[level]; uniform int mask = n - 1;
+  float x = u * n - 0.5f; float y = v * n - 0.5f; float fx = floor(x); float fy = floor(y); x -= fx; y -= fy; int i = (int)fx & mask; int j = (int)fy & mask;
+  if (soft) { x = x * x * (3.0f - 2.0f * x); y = y * y * (3.0f - 2.0f * y); }
+  #pragma ignore warning(perf)
+  unsigned int w = noise[at + j * n + i];
+  float a = (float)(int)(w & 255); float b = (float)(int)((w >> 8) & 255); float c = (float)(int)((w >> 16) & 255); float d = (float)(int)((w >> 24) & 255);
+  float p = a + (b - a) * x; float q = c + (d - c) * x; return (p + (q - p) * y) * (1.0f / 255.0f);
+}
+static inline float texture(const uniform unsigned int noise[], uniform float lod, float u, float v, uniform bool soft) {
+  if (lod <= 0.0f) return read(noise, 0, u, v, soft && lod < -1.0f); if (lod >= 8.0f) return read(noise, 8, u, v, false);
+  uniform int l = (int)lod; uniform float f = lod - l; float a = read(noise, l, u, v, false); return f < 0.02f ? a : a + (read(noise, l + 1, u, v, false) - a) * f;
+}
+
+// ── painting a tile, the nearest first ──────────────────────────────────────────────────
+
+#define SIDE 64
+/** Lays quads over one another from the nearest back, until nothing more shows through. `T` is what still shows through. Gives back how many were laid. */
+export uniform int lay(const uniform Scene * uniform S, const uniform float quads[], const uniform int list[], uniform int count, uniform int tx, uniform int ty, uniform int tw, uniform int th, const uniform unsigned int noise[], uniform float T[], uniform float R[], uniform float G[], uniform float B[]) {
+  uniform unsigned int alive = 0xffff; uniform bool film = S->film > 0.0f; uniform bool soft = S->soft > 0.0f; uniform int done = 0;
+  for (uniform int n = 0; n < count; n++) {
+    if ((n & 31) == 31) {
+      alive = 0;
+      for (uniform int by = 0; by < 4; by++) for (uniform int bx = 0; bx < 4; bx++) {
+        if (by * 16 >= th || bx * 16 >= tw) continue; uniform bool some = false;
+        for (uniform int y = by * 16; y < min(by * 16 + 16, th) && !some; y++) { varying float t = *((uniform float * uniform)&T[y * SIDE + bx * 16] + programIndex); if (any(t > EPS)) some = true; }
+        if (some) alive |= 1 << (by * 4 + bx);
+      }
+      if (alive == 0) return done;
+    }
+    const uniform float * uniform q = &quads[list[n] * QUAD];
+    uniform int x0 = max((uniform int)max(q[22] - 1.0f, 0.0f), tx) - tx; uniform int x1 = min((uniform int)min(q[24] + 1.0f, 1e6f), tx + tw - 1) - tx; uniform int y0 = max((uniform int)max(q[23] - 1.0f, 0.0f), ty) - ty; uniform int y1 = min((uniform int)min(q[25] + 1.0f, 1e6f), ty + th - 1) - ty; if (x0 > x1 || y0 > y1) continue;
+    { uniform unsigned int cols = ((2 << (x1 >> 4)) - 1) & ~((1 << (x0 >> 4)) - 1); uniform unsigned int m = 0; for (uniform int b = y0 >> 4; b <= y1 >> 4; b++) m |= cols << (b * 4); if ((m & alive) == 0) continue; }
+    done++;
+    uniform float u0 = q[0] + q[1] * tx + q[2] * ty; uniform float v0 = q[3] + q[4] * tx + q[5] * ty; uniform float w0 = q[6] + q[7] * tx + q[8] * ty; uniform float ux = q[1]; uniform float uy = q[2]; uniform float vx = q[4]; uniform float vy = q[5]; uniform float wx = q[7]; uniform float wy = q[8]; uniform bool plain = wx == 0.0f && wy == 0.0f;
+    if (plain) { uniform float w = 1.0f / w0; u0 *= w; ux *= w; uy *= w; v0 *= w; vx *= w; vy *= w; }
+    uniform float r1 = q[9]; uniform float g1 = q[10]; uniform float b1 = q[11]; uniform float al = q[12]; uniform float core = q[13]; uniform float bristle = q[14]; uniform float loose = q[15]; uniform float hides = q[16]; uniform float nx = q[17]; uniform float ny = q[18]; uniform float nu = q[19]; uniform float nv = q[20]; uniform float lod = q[21]; uniform float k = q[26]; uniform float cut = q[28]; uniform float ig = q[30]; uniform int type = (uniform int)q[27]; uniform int gate = (uniform int)q[29];
+    uniform float icore = 1.0f / (1.0f - core); uniform float far2 = type == 0 ? 8.0f : 2.0f; uniform bool square = !film && k < CUT - 1e-4f;
+    uniform float r2 = r1; uniform float g2 = g1; uniform float b2 = b1;
+    for (uniform int y = y0; y <= y1; y++) {
+      if (((alive >> ((y >> 4) * 4)) & 15) == 0) continue;
+      uniform float Ur = u0 + uy * y; uniform float Vr = v0 + vy * y; uniform float Wr = plain ? 1.0f : w0 + wy * y;
+      uniform float a = ux * ux + vx * vx - (plain ? 0.0f : far2 * wx * wx); uniform float b = ux * Ur + vx * Vr - (plain ? 0.0f : far2 * wx * Wr); uniform float c = Ur * Ur + Vr * Vr - far2 * Wr * Wr; uniform int xa = x0; uniform int xb = x1;
+      if (a > 1e-20f) { uniform float d = b * b - a * c; if (d <= 0.0f) continue; d = sqrt(d); uniform float i = 1.0f / a; xa = max(x0, (uniform int)ceil(max((-b - d) * i, -1.0f))); xb = min(x1, (uniform int)floor(min((-b + d) * i, 1e6f))); }
+      if (xa > xb) continue;
+      uniform int row = y * SIDE;
+      foreach (x = xa ... xb + 1) {
+        float t = T[row + x];
+        cif (t > EPS) {
+          float w = 1.0f; float u; float v; if (plain) { u = Ur + ux * x; v = Vr + vx * x; } else { float W = Wr + wx * x; cif (W <= 0.0f || W > 20.0f) continue; w = 1.0f / W; u = (Ur + ux * x) * w; v = (Vr + vx * x) * w; }
+          float al2; float cr = r2; float cg = g2; float cb = b2;
+          if (type == 0) {
+            float rr = sqrt(u * u + v * v) * 0.35355339f; cif (rr > 1.0f) continue; if (square) { cif (abs(u) > k || abs(v) > k) continue; }
+            float n0 = texture(noise, lod, u * nx + nu, v * ny + nv, soft);
+            float s = max(0.0f, rr - core) * icore; float g = (ex2(-4.0f * s * s) - 0.01831564f) * 1.01865736f;
+            if (bristle > 0.0f) { float dry = step01(0.02f, 0.32f, g - n0 * 0.6f * step01(0.12f, 0.95f, abs(u) * 0.35355339f)); g = mix(g, dry, bristle); }
+            float m = 1.0f + bristle * (0.32f * n0 - 0.16f);
+            if (loose > 0.0f) { float qq = rr + (n0 - 0.5f) * 0.6f; float wash = (1.0f - step01(0.70f, 0.84f, qq)) * (1.0f - step01(0.86f, 1.0f, rr)); float rim = step01(0.42f, 0.72f, qq); g = mix(g, wash * (0.6f + 0.4f * rim), loose); m *= 1.0f - loose * (0.24f * rim - 0.05f + 0.3f * (n0 - 0.5f)); }
+            if (cut != 0.0f) {
+              // How far through the window this pixel of it lies.
+              uniform float px = tx + 0.5f; uniform float py = ty + y + 0.5f; if (plain) w = 1.0f / w0;
+              float dx = ((x + px) * 2.0f / S->W - 1.0f + S->P20) / S->P00; uniform float dy = (py * 2.0f / S->H - 1.0f + S->P21) / S->P11;
+              vec3 D = uni3(S->X) * dx + uni3(S->Y) * dy - uni3(S->Z); vec3 h = doorOf(S, gate, D) * ig; float z = h.z * w;
+              // the change of z from one pixel to the next, both ways
+              uniform float sx = 2.0f / (S->W * S->P00); uniform float sy = 2.0f / (S->H * S->P11); vec3 hx = doorOf(S, gate, uni3(S->X)) * (sx * ig); vec3 hy = doorOf(S, gate, uni3(S->Y)) * (sy * ig);
+              float dzx = hx.z * w - (plain ? 0.0f : h.z * w * w * wx); float dzy = hy.z * w - (plain ? 0.0f : h.z * w * w * wy); float wide = max(abs(dzx) + abs(dzy), 1e-6f); float e = sat((z - 1.0f) / wide + 0.5f);
+              if (e > 0.0f) { vec2 mm = { h.x / h.z, h.y / h.z }; e *= 1.0f - step01(RIM, 1.0f, mouth(mm, abs(cut))); } g *= cut > 0.0f ? e : 1.0f - e;
+            }
+            al2 = al * g; if (!film) { cif (al2 < 0.0039f) continue; }
+            if (bristle > 0.0f || loose > 0.0f) { float mg = max(m, 0.0f); cr *= mg; cg *= mg; cb *= mg; }
+          } else if (type <= 5) {
+            cif (abs(u) > 1.0f || abs(v) > 1.0f) continue; float qx = u * u; float qy = v * v; float rr = qx + qy; float g; uniform int kind = type - 1;
+            if (kind == 0) g = (1.0f - qx) * (1.0f - qy);
+            else { cif (rr > 1.0f) continue; g = 1.0f - rr; if (kind == 4) g *= g * step01(0.25f, 0.8f, texture(noise, lod, u * nx + nu, v * ny + nv, soft)); else if (kind == 3) g = g * g * g * 1.6f; else if (kind == 1) g = min(1.0f, g * 2.2f); else g = min(1.0f, g * (3.5f - 3.0f * texture(noise, lod, u * nx + nu, v * ny + nv, soft))); }
+            al2 = min(1.0f, al * g);
+          } else {
+            cif (abs(u) > 1.0f || abs(v) > 1.0f) continue; float aa; float coreL;
+            if (type == 6) { float rr = sqrt(u * u + v * v); float beat = S->time * 0.4f; beat -= floor(beat); cif (rr > 1.0f) continue; aa = (rr - 0.45f) * 14.0f; float xx = (rr - beat) * 11.0f; coreL = ex2(-aa * aa); aa = 0.7f * coreL + 0.5f * ex2(-xx * xx) * (1.0f - beat) * (1.0f - rr) + 0.22f * (1.0f - rr); }
+            else { float yy = v * 0.5f + 0.5f; float n0 = texture(noise, lod, u * nx + nu, v * ny + nv, soft); coreL = ex2(-u * u * 90.0f); aa = (coreL * 0.75f + 0.3f * ex2(-u * u * 9.0f)) * (1.0f - step01(0.3f, 1.0f, yy)) * (0.75f + 0.5f * n0) * (1.0f - u * u); }
+            aa = min(1.0f, aa * al); float k2 = 0.35f * coreL; al2 = aa * 0.6f; cr = mix(r1, 1.0f, k2) * 2.0f; cg = mix(g1, 1.0f, k2) * 2.0f; cb = mix(b1, 1.0f, k2) * 2.0f;
+          }
+          al2 = min(al2, 1.0f); float ta = t * al2; R[row + x] += cr * ta; G[row + x] += cg * ta; B[row + x] += cb * ta; if (hides > 0.0f) T[row + x] = t - ta;
+        }
+      }
+    }
+  }
+  return done;
+}
+
+// ── the sky ─────────────────────────────────────────────────────────────────────────────
+
+static inline float smoothRead(const uniform unsigned int noise[], float u, float v, uniform bool soft) {
+  if (!soft) return read(noise, 0, u, v, false);
+  // A cubic B-spline out of four ordinary readings: large clouds have no creases in them.
+  float x = u * 256.0f - 0.5f; float y = v * 256.0f - 0.5f; float ix = floor(x); float iy = floor(y); float fx = x - ix; float fy = y - iy;
+  float wx0 = (1.0f - fx) * (1.0f - fx) * (1.0f - fx) / 6.0f; float wx1 = (4.0f - 6.0f * fx * fx + 3.0f * fx * fx * fx) / 6.0f; float wx3 = fx * fx * fx / 6.0f; float wx2 = 1.0f - wx0 - wx1 - wx3;
+  float wy0 = (1.0f - fy) * (1.0f - fy) * (1.0f - fy) / 6.0f; float wy1 = (4.0f - 6.0f * fy * fy + 3.0f * fy * fy * fy) / 6.0f; float wy3 = fy * fy * fy / 6.0f; float wy2 = 1.0f - wy0 - wy1 - wy3;
+  float gx0 = wx0 + wx1; float gx1 = wx2 + wx3; float gy0 = wy0 + wy1; float gy1 = wy2 + wy3; float hx0 = ix - 0.5f + wx1 / gx0; float hx1 = ix + 1.5f + wx3 / gx1; float hy0 = iy - 0.5f + wy1 / gy0; float hy1 = iy + 1.5f + wy3 / gy1;
+  uniform float i = 1.0f / 256.0f; return (read(noise, 0, hx0 * i, hy0 * i, false) * gx0 + read(noise, 0, hx1 * i, hy0 * i, false) * gx1) * gy0 + (read(noise, 0, hx0 * i, hy1 * i, false) * gx0 + read(noise, 0, hx1 * i, hy1 * i, false) * gx1) * gy1;
+}
+/** What is behind everything: the sky of light l. `gate` >= 0: only inside that window. */
+export void heaven(const uniform Scene * uniform S, uniform int l, uniform int gate, uniform int tx, uniform int ty, uniform int tw, uniform int th, const uniform unsigned int noise[], uniform float T[], uniform float R[], uniform float G[], uniform float B[]) {
+  vec3 high = uni3(&S->skyHigh[l * 3]); vec3 low = uni3(&S->skyLow[l * 3]); vec3 sunC = uni3(&S->sunColour[l * 3]); vec3 sun = uni3(&S->sun[l * 3]); vec3 fog = uni3(&S->fog[l * 3]); uniform float t = S->time * (0.0006f + 0.004f * S->wind[l]); uniform bool soft = S->soft > 0.0f;
+  uniform float dk = clamp(((S->skyHigh[l * 3] + S->skyHigh[l * 3 + 1] + S->skyHigh[l * 3 + 2]) * 0.33f - 0.04f) / 0.26f, 0.0f, 1.0f); uniform float dark = 1.0f - dk * dk * (3.0f - 2.0f * dk);
+  for (uniform int y = 0; y < th; y++) foreach (x = 0 ... tw) {
+    float tr = T[y * SIDE + x]; cif (tr <= EPS) continue;
+    float dx = ((x + tx + 0.5f) * 2.0f / S->W - 1.0f + S->P20) / S->P00; uniform float dy = ((y + ty + 0.5f) * 2.0f / S->H - 1.0f + S->P21) / S->P11;
+    vec3 d = norm(uni3(S->X) * dx + uni3(S->Y) * dy - uni3(S->Z)); float open = 1.0f;
+    if (gate >= 0) { vec3 h = doorOf(S, gate, d); vec2 m = { h.x / h.z, h.y / h.z }; open = h.z > 0.0f ? 1.0f - step01(RIM, 1.0f, mouth(m, S->doorIs[gate * 4 + 2])) : 0.0f; cif (open <= 0.0f) continue; }
+    float up = max(d.y, 0.0f); float s = max(0.0f, dot(d, sun)); float lo = 1.0f - step01(0.0f, 0.3f, up);
+    vec3 c = mix3(low, high, powi(up, 0.6f)); float qx = d.x / (up + 0.32f); float qz = d.z / (up + 0.32f);
+    float a = smoothRead(noise, qx * 0.04f + t, qz * 0.055f + t * 0.4f, soft); float b = smoothRead(noise, qx * 0.13f + t * 2.3f, qz * 0.19f, soft); float k = smoothRead(noise, d.x * 0.12f + a * 0.02f, d.y * 1.1f, soft);
+    c = c * (1.0f + (k - 0.5f) * 0.10f * (1.0f - lo));
+    float cloud = step01(0.46f, 0.74f, a * 0.68f + b * 0.32f + (k - 0.5f) * 0.12f) * step01(0.03f, 0.3f, up);
+    vec3 lit = mix3(low * 1.04f + sunC * 0.05f, sunC * 0.62f + low * 0.42f, sat(0.35f + 0.65f * s * s - (a - 0.55f) * 1.6f)); c = mix3(c, lit, cloud * 0.7f);
+    if (dark > 0.0f) { vec3 g = d * 150.0f; vec3 z = { floor(g.x), floor(g.y), floor(g.z) }; vec3 f = g - z - 0.5f; float h = sin(dot(z, v3(127.1f, 311.7f, 74.7f))) * 43758.5453f; h -= floor(h); if (h >= 0.988f) { float q = dark * (1.0f - cloud) * (1.0f - lo) * (1.0f - step01(0.0f, 0.3f, len(f))) * (0.6f + 0.4f * sin(S->time * 2.0f + h * 900.0f)); c = c + v3(0.85f, 0.9f, 1.0f) * q; } }
+    c = c + sunC * (0.10f * powi(s, 5.0f) + 0.20f * powi(s, 60.0f) + 1.1f * step01(0.99935f, 0.9997f, s) * (1.0f - cloud * 0.7f));
+    c = mix3(c, mix3(fog, sunC * 0.8f + fog * 0.35f, 0.35f * powi(s, 10.0f)), (1.0f - step01(-0.01f, 0.20f, d.y)) * 0.82f);
+    if (S->clip > 0.5f) c = c * roll(c);
+    float o = tr * open; R[y * SIDE + x] += o * c.x; G[y * SIDE + x] += o * c.y; B[y * SIDE + x] += o * c.z; T[y * SIDE + x] = tr - o;
+  }
+}
+/** Adds a tile to the picture being added up. */
+export void add(const uniform float R[], const uniform float G[], const uniform float B[], uniform int tw, uniform int th, uniform float weight, uniform float gamma, uniform float out[], uniform int at, uniform int wide) {
+  for (uniform int y = 0; y < th; y++) foreach (x = 0 ... tw) { int o = (at + y * wide + x) * 3; float r = R[y * SIDE + x]; float g = G[y * SIDE + x]; float b = B[y * SIDE + x]; if (gamma != 1.0f) { r = powi(r, gamma); g = powi(g, gamma); b = powi(b, gamma); } out[o] += r * weight; out[o + 1] += g * weight; out[o + 2] += b * weight; }
+}
