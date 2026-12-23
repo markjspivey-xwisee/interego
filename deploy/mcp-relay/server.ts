@@ -267,7 +267,7 @@ import { ingestVault, VAULT_LD_PROFILE } from '@interego/mdvault';
 // Private-note HyperMarkdown projection (extracted for unit-testability; server.ts is self-starting).
 import { noteToHyperMarkdown, inlineRenderedForDescriptor, viewerControls, publishableAuthority } from './note-view.js';
 // The generic HyperMarkdown MCP-App renderer (served as a ui:// resource).
-import { HMD_WIDGET_URI, readHmdWidgetResource } from './hmd-resource.js';
+import { HMD_WIDGET_URI, VIEWER_EXTENSION, hmdWidgetMeta, readHmdWidgetResource } from './hmd-resource.js';
 import { signedActPayload } from './signed-act.js';
 import { loadRequestObservers } from './request-observers.js';
 import { CLIENT_CHECK_HTML, CLIENT_CHECK_CSP } from './client-check.js';
@@ -13186,7 +13186,7 @@ function buildMcpServer(authContext: { agentId: string; ownerWebId?: string; own
   const server = new Server(
     { name: '@interego/mcp-relay', version: MCP_SERVER_VERSION },
     {
-      capabilities: { tools: { listChanged: false }, resources: {}, prompts: {} },
+      capabilities: { tools: { listChanged: false }, resources: {}, prompts: {}, extensions: VIEWER_EXTENSION },
       instructions: SERVER_INSTRUCTIONS,
       requestState: { verify: async (state, ctx) => {
         const auth = ctx.http?.authInfo;
@@ -13205,6 +13205,13 @@ function buildMcpServer(authContext: { agentId: string; ownerWebId?: string; own
     tools: TOOL_SURFACE.tools.map((t) => ({ ...t })) as unknown as Tool[],
     _meta: { [TOOL_SURFACE_META_KEY]: TOOL_SURFACE_DIGEST },
   }));
+
+  // The viewer's sandbox domain, in the format of the host that is asking. Only ChatGPT takes
+  // this relay's origin, and the OAuth client says whether it is calling (resultOptionsForClient:
+  // its name AND its redirect hosts). Any other host is given none and uses its own default.
+  const viewerDomain = async (): Promise<string | undefined> =>
+    (await resultOptionsForClient(authContext?.clientId)).modelReadsStructuredContent
+      ? PUBLIC_BASE_URL || 'https://relay.interego.xwisee.com' : undefined;
 
   // ── Resources: doc:// URIs serve protocol documentation ────
   server.setRequestHandler('resources/list', async () => ({
@@ -13227,14 +13234,9 @@ function buildMcpServer(authContext: { agentId: string; ownerWebId?: string; own
         // MCP Apps widget metadata (required for ChatGPT app submission): an empty
         // CSP — the widget is fully self-contained (inline HTML/CSS/JS, no external
         // scripts/styles/fonts/images/fetch; the only cross-frame message is the
-        // tools/call postMessage to the trusted host) — and a unique app domain.
-        _meta: {
-          ui: {
-            csp: { connectDomains: [], resourceDomains: [], frameDomains: [] },
-            domain: (PUBLIC_BASE_URL || 'https://relay.interego.xwisee.com'),
-          },
-          'openai/widgetCSP': { connect_domains: [], resource_domains: [] },
-        },
+        // tools/call postMessage to the trusted host) — and, for ChatGPT alone, a
+        // unique app domain (see viewerDomain).
+        _meta: hmdWidgetMeta(await viewerDomain()),
       },
     ],
   }));
@@ -13264,7 +13266,7 @@ function buildMcpServer(authContext: { agentId: string; ownerWebId?: string; own
   server.setRequestHandler('resources/read', async (req) => {
     // The generic HyperMarkdown viewer (MCP App UI). Static HTML, no content —
     // the render_hmd tool supplies the document at call time.
-    const widget = readHmdWidgetResource(req.params.uri, PUBLIC_BASE_URL || 'https://relay.interego.xwisee.com');
+    const widget = readHmdWidgetResource(req.params.uri, await viewerDomain());
     if (widget) return widget;
 
     const ns = /^interego:\/\/ns\/([^/]+)\/([^/?#]+)$/.exec(req.params.uri);

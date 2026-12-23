@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 const load = (f: string) => import(new URL(f, import.meta.url).href);
 /** The engine and the host are plain .mjs with no declarations, so what comes out of them has no type here. */
 type Loose = Awaited<ReturnType<typeof load>>;
-const { begin, step, act, stateHash, askOf, would, L, STILL_ACTS } = await load('../engine/world.mjs');
+const { begin, step, act, stateHash, askOf, would, fending, L, STILL_ACTS } = await load('../engine/world.mjs');
 const { makeLand } = await load('../engine/land.mjs');
 const { seeded, pick, sin1, order } = await load('../engine/num.mjs');
 const { sha256, canon } = await load('../engine/hash.mjs');
@@ -168,6 +168,36 @@ describe('eddymoor engine', () => {
     step(S);
     expect(b.by).toBeNull();
     expect(b.cd).toBeLessThan(400);
+  });
+  it('lets a being find its own food when its mind goes quiet, and gives it back at the next act', () => {
+    const S: Loose = begin(genesis), did = 'did:mind:x'; let seq = 0;
+    for (let t = 0; t < 5000; t++) step(S);
+    const land = makeLand(S.seed), near = (o: Loose, p: Loose) => Math.max(Math.abs(o.x - p.x), Math.abs(o.y - p.y)) <= 3;
+    const home = (b: Loose) => land.places.findIndex((p: Loose, i: number) => near(b, p) && S.places[i].s < 0.3);
+    const b = S.beings.find((x: Loose) => x.kind !== 'mirrel' && x.e > 600 && home(x) >= 0), k = home(b), say = (a: Loose) => step(S, [{ seq: seq++, act: { did, ...a } }]).done.at(-1).why;
+    expect(say({ k: 'inhabit', b: b.id })).toBeNull();
+    const at = [b.x, b.y];
+    for (let t = 0; t < 400; t++) { S.places[k].s = 0; S.places[k].l = 0; step(S); }
+    expect([b.x, b.y], 'fed where it was left, so it stays').toEqual(at);
+    // Every place is sour but one, and not the nearest: instinct would mostly pick another sour one.
+    const dist = (i: number) => land.to[i][at[1] * 64 + at[0]], far = land.places.map((_: Loose, i: number) => i).filter((i: number) => dist(i) >= 0).sort((i: number, j: number) => dist(i) - dist(j))[4];
+    const sour = () => { S.places.forEach((p: Loose, i: number) => { p.s = i === far ? 0 : 3; p.l = i === far ? 0 : 2; }); step(S); };
+    expect(say({ k: 'ask' })).toBeNull();
+    for (let t = 0; t < L.quiet - 5; t++) sour();
+    expect([b.x, b.y], 'its mind spoke a moment ago').toEqual(at);
+    for (let t = 0; t < 60 && b.x === at[0] && b.y === at[1]; t++) sour();
+    expect([b.x, b.y], 'unfed and unheard, it goes').not.toEqual(at);
+    expect(fending(S, land, b)).toBe(true);
+    expect(say({ k: 'ask' })).toBeNull();
+    const back = [b.x, b.y];
+    for (let t = 0; t < L.quiet - 5; t++) sour();
+    expect([b.x, b.y], 'its mind has it back').toEqual(back);
+    for (let t = 0; t < 600; t++) sour();
+    expect(near(b, land.places[far]), 'it went to the one place that would feed it').toBe(true);
+    let least = b.e;
+    while (b.by) { sour(); least = Math.min(least, b.e); }
+    expect(S.beings).toContain(b);
+    expect(least, 'and was never without food there').toBeGreaterThan(0);
   });
   it('writes down everything a person did, each thing under its own number', () => {
     const S: Loose = begin(genesis), did = 'did:key:zwitness'; let seq = 0;

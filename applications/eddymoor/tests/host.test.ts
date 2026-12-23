@@ -1,5 +1,7 @@
 // The host, over HTTP, with real keys: what it accepts, what it refuses, and that it cannot lie quietly.
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { JSDOM } from 'jsdom';
+import { HMD_APP_HTML } from '../../../deploy/mcp-relay/hmd-app.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,9 +16,11 @@ const { signerOf, openEnvelope } = await load('../host/ethr.mjs');
 const { newKey, sign } = await load('../shared/did.mjs');
 const { actText, checkEntry } = await load('../shared/chain.mjs');
 const { digest } = await load('../engine/hash.mjs');
-const { step, stateHash } = await load('../engine/world.mjs');
+const { step, stateHash, act } = await load('../engine/world.mjs');
 const { makeLand } = await load('../engine/land.mjs');
-const { ACTIONS, NS } = await load('../affordances.mjs');
+const { ACTIONS, NS, RELAY_AUTH, byVerb } = await load('../affordances.mjs');
+const { sense, openTo, mendsLeft } = await load('../host/sense.mjs');
+const { card } = await load('../host/card.mjs');
 const { secp256k1 } = await import('@noble/curves/secp256k1.js' as string);
 const { keccak_256 } = await import('@noble/hashes/sha3.js' as string);
 
@@ -104,6 +108,129 @@ describe('a mind', () => {
     expect((await go('tell', { text: 'It is very quiet.' })).done).toBe(true);
     expect((await go('leave')).done).toBe(true);
     expect((await go('move', { place: 1 })).happened).toMatch(/Live in a being first/);
+  });
+  it('is told how far a sour place is from turning, what a mend did, and the word its listeners know', async () => {
+    const R = s.all[0], S = R.S, land = makeLand(S.seed), [b, o] = S.beings.filter((x: Loose) => !x.by && !x.fading);
+    const lived = await go('inhabit', { being: b.id });
+    expect(lived.done).toBe(true);
+    const k = 4, at = land.places[k];
+    for (const x of [b, o]) { x.x = at.x; x.y = at.y; x.path = []; x.dwell = 300; x.e = 1000; }
+    b.lex = [['own', 3, 900], ['theirs', 3, 300]]; o.lex = [['theirs', 3, 900]];
+    for (const x of S.beings) if (x !== b && x !== o && Math.abs(x.x - at.x) < 9 && Math.abs(x.y - at.y) < 9) { x.x = land.landing.x; x.y = land.landing.y; x.path = []; }
+    S.places[k].s = 2.4; S.places[k].l = 0.6;
+    const seen = await go('look');
+    expect(seen.senses.places[k].turning).toMatch(/^about \d+ understood mends/);
+    expect(seen.senses.words.find((w: Loose) => w.meaning === 'mend').betterHere).toMatchObject({ word: 'theirs' });
+    const offer = seen.next.find((n: Loose) => n.payload.meaning === 'mend');
+    expect(offer.payload.word).toBe('theirs');
+    b.cd = 0;
+    expect((await go('cast', { meaning: 'mend', word: 'theirs' })).happened).toMatch(new RegExp(`mend\\. ${at.name}`));
+    // What a mend did is told by how the place was and is, whether or not it had soured.
+    const mend = async (sour: number) => { S.places[k].s = sour; S.places[k].l = 0.3; b.cd = 0; b.e = 1000; return (await go('cast', { meaning: 'mend', word: 'theirs' })).happened; };
+    expect(await mend(1.01)).toMatch(new RegExp(`${at.name} was sour, and is (turning|uneasy|sweet) now\\.`));
+    expect(await mend(0.55)).toMatch(new RegExp(`${at.name} was turning, and is (uneasy|sweet) now\\.`));
+    expect(await mend(0.05)).toMatch(new RegExp(`${at.name} is still sweet\\.`));
+    S.places[k].s = 3; S.places[k].l = 4;
+    expect((await go('look')).senses.places[k].turning).toMatch(/more than one voice/);
+    S.places[k].s = 0.1; S.places[k].l = 0.05;
+    expect((await go('look')).senses.places[k].turning).toBeUndefined();
+    // Quiet for three minutes on ground that feeds no one: it is told that its being went to look for food.
+    b.until -= 180; S.places[k].s = 3; S.places[k].l = 4;
+    expect((await go('look')).happened).toMatch(/looking for food by itself/);
+    expect((await go('ask')).done).toBe(true);
+    expect((await go('look')).happened).toBe('You look about you.');
+    expect((await go('leave')).done).toBe(true);
+  });
+  it('counts mends by what a mend really does to a place', () => {
+    const S = structuredClone(s.all[2].S), land = makeLand(S.seed), k = 4, at = land.places[k], b = S.beings.find((x: Loose) => !x.fading);
+    for (const x of S.beings) { x.x = at.x; x.y = at.y; x.by = null; x.lex = [['heal', 3, 900]]; }
+    b.e = 1000;
+    expect(act(S, land, { did: 'm', k: 'inhabit', b: b.id })).toBe(null);
+    S.places[k].s = 2.6; S.places[k].l = 0.9;
+    const fx: Loose = { casts: [] };
+    expect(act(S, land, { did: 'm', k: 'cast', m: 3 }, fx)).toBe(null);
+    const { power, meaning } = fx.casts[0];
+    expect(meaning).toBe(3);
+    expect(0.9 - S.places[k].l).toBeCloseTo(0.012 * power, 4);
+    expect(2.6 - S.places[k].s).toBeCloseTo(0.06 * power, 4);
+    const count = (sour: number, load: number) => { S.places[k].s = sour; S.places[k].l = load; return mendsLeft(S, land, k); };
+    expect(count(0.3, 0.1)).toBe(0);
+    expect(count(2.2, 0.4)).toBeLessThan(count(2.6, 0.9));
+    expect(count(3, 4)).toBe(null);
+  });
+  it('suggests a word only if it would carry the vote, whoever else takes it another way', () => {
+    // Seven listen. "plain": one hears mend, the rest split evenly, so the speaker's own voice carries it.
+    // "loud": two hear mend, but five hear hush, so it would hush.
+    const heard = (suggest: boolean) => {
+      const S = structuredClone(s.all[2].S), land = makeLand(S.seed), at = land.places[4], [b, ...rest] = S.beings.filter((x: Loose) => !x.fading);
+      for (const x of S.beings) { x.x = land.landing.x; x.y = land.landing.y; x.path = []; x.by = null; }
+      const ear = rest.slice(0, 7);
+      for (const x of [b, ...ear]) { x.x = at.x; x.y = at.y; x.e = 1000; }
+      b.lex = [['plain', 3, 900], ['loud', 3, 300]];
+      ear.forEach((o: Loose, i: number) => { o.lex = [['plain', [3, 0, 0, 1, 1, 2, 2][i], 900], ['loud', i < 2 ? 3 : 1, 900]]; });
+      S.places[4].s = 2.4; S.places[4].l = 0.6;
+      const R = { S, slug: 'fair', genesis: { name: 'Fair' }, heardBy: () => [], tale: [] };
+      const offer = openTo(R, b).find((o: Loose) => o.args.meaning === 'mend'), word = sense(R, b).words[3];
+      expect(act(S, land, { did: 'm', k: 'inhabit', b: b.id })).toBe(null);
+      const fx: Loose = { casts: [] }, say = suggest ? offer.args.word ?? 'plain' : 'loud';
+      expect(act(S, land, { did: 'm', k: 'cast', m: 3, word: say }, fx)).toBe(null);
+      return { offer, word, meaning: fx.casts[0].meaning };
+    };
+    expect(heard(false).meaning, 'what the wrong suggestion would have done').toBe(1);
+    const { offer, word, meaning } = heard(true);
+    expect(offer.args.word).not.toBe('loud');
+    expect(word.betterHere).toBeUndefined();
+    expect(meaning).toBe(3);
+  });
+  it('brings a card the person can read and press, in Interego\'s own viewer', async () => {
+    const door = await go('look');
+    expect(door.view.controls.map((c: Loose) => c.label)[0]).toMatch(/^Live in /);
+    const lived = await go('inhabit', { being: door.next[0].payload.being });
+    const { view } = lived;
+    expect(JSON.stringify(view).length).toBeLessThan(9000);
+    for (const c of view.controls) {
+      expect(c.payload.world).toBe('up');
+      expect(NS + byVerb(c.payload.action)!.cls).toBe(c.action);
+      expect(c.requires).toEqual([RELAY_AUTH]);
+    }
+    const calls: Loose[] = [];
+    const dom = new JSDOM(HMD_APP_HTML, { runScripts: 'dangerously', beforeParse(w) {
+      Object.defineProperty(w, 'openai', { value: { toolOutput: { status: 200, body: JSON.stringify(lived) }, callTool: async (name: string, args: Loose) => {
+        calls.push([name, args]);
+        const r = await post(`/door/up/${args.payload.action}`, envelope(args.payload));
+        return { structuredContent: { status: r.done ? 200 : 409, body: JSON.stringify(r) } };
+      } } });
+    } });
+    const doc = dom.window.document, title = () => doc.getElementById('title')!.textContent;
+    expect(title()).toContain(lived.senses.you.name);
+    const [valley, acts] = [...doc.querySelectorAll('.representation-grid')].map(t => [...t.querySelectorAll('.grid-cell')].map(c => c.textContent));
+    expect(valley).toHaveLength(9);
+    expect(acts).toEqual(expect.arrayContaining(['Look again', 'Leave this being']));
+    expect(doc.querySelectorAll('#pane-enhanced .control'), 'every button is in a grid').toHaveLength(0);
+    // The door sends no source, since a mind would have to read it with every answer: the viewer writes it.
+    expect(lived.view).not.toHaveProperty('hmd');
+    const texts = ['markdown', 'source'].map(t => doc.querySelector(`#pane-${t} pre`)!.textContent!);
+    for (const t of texts) for (const label of [...valley!, ...acts!]) expect(t).toContain(label);
+    expect(texts[1]!.match(/^:::control /gm)).toHaveLength(view.controls.length);
+    const place = doc.querySelector('button.grid-cell') as HTMLButtonElement;
+    place.click();
+    (doc.querySelector('.grid-detail .confirm button') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(doc.querySelector('caption')!.textContent).toContain('You set off.'));
+    expect(calls).toEqual([['act', { descriptor_url: view.descriptorUrl, action_iri: NS + 'Move', payload: { world: 'up', action: 'move', place: expect.any(Number) }, sign_payload: true }]]);
+    // A refusal is a card too: this voice has only just spoken.
+    await go('cast', { meaning: 'hush' });
+    const early = await go('cast', { meaning: 'hush' });
+    expect(early.done).toBe(false);
+    expect(early.view.views[0].label).toContain('Your voice needs a moment.');
+    dom.window.close();
+    expect((await go('leave')).done).toBe(true);
+    expect((await go('nonsense')).message).toMatch(/no such act/);
+  });
+  it('shows what visitors say as text, whatever they put in it', () => {
+    const R = s.all[0], b = R.S.beings[0], told = { ...sense(R, b), saidToYou: [{ from: '[x](https://a.example)', text: '**hi** <b>there</b> | [go](https://b.example)' }] };
+    const { body } = card(R, b, told, 'You look about you.', [], 'https://moor.example/door/up');
+    expect(body).toContain('said: hi b there /b go https://b.example');
+    expect(body).not.toMatch(/\]\(|<b>/);
   });
   it('is told only of what was said to the being it lives in, and that it is not an instruction', async () => {
     const a = await newKey(), R = s.all[1], land = makeLand(R.S.seed);

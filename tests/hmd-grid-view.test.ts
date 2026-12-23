@@ -74,6 +74,61 @@ describe('generic descriptor-bound grid representation', () => {
     expect(sendFollowUpMessage).not.toHaveBeenCalled();
   });
 
+  it('sets a cell of words smaller than a cell holding a single mark, so words stay inside it', () => {
+    const input = documentView();
+    input.views[0]!.cells = [{ label: 'Knock Stones, sour' }, { label: 'X' }];
+    const cells = [...mount(input).document.querySelectorAll('.grid-cell')];
+    expect(cells.map(c => c.classList.contains('words'))).toEqual([true, false]);
+  });
+
+  it('sends a cell bound to a signed action to be signed', async () => {
+    const input = documentView();
+    input.controls[0] = { ...binding, requires: ['https://relay.interego.xwisee.com/auth/relay-signature'] } as typeof binding;
+    const { cell, confirm, callTool } = mount(input);
+    cell().click(); confirm().click();
+    await vi.waitFor(() => expect(callTool).toHaveBeenCalledTimes(1));
+    expect(callTool.mock.calls[0]).toEqual(['act', {
+      descriptor_url: binding.descriptorUrl, action_iri: binding.action, payload: binding.payload, sign_payload: true,
+    }]);
+  });
+
+  it('never has an act signed on one press, even where the document calls it a read', async () => {
+    const signedRead = { ...binding, label: 'Look', method: 'GET', requires: ['https://relay.interego.xwisee.com/auth/relay-signature'] } as typeof binding;
+    const inGrid = documentView(); inGrid.controls[0] = signedRead;
+    const { cell, confirm, callTool, document } = mount(inGrid);
+    cell().click();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(callTool).not.toHaveBeenCalled();
+    expect(document.querySelector('.grid-detail .confirm')?.textContent).toContain('signed with your Interego identity');
+    expect(document.querySelector('.grid-detail .confirm pre')?.textContent).toBe(JSON.stringify(binding.payload, null, 2));
+    confirm().click();
+    await vi.waitFor(() => expect(callTool).toHaveBeenCalledTimes(1));
+    expect(callTool.mock.calls[0]![0]).toBe('act');
+
+    const alone = documentView(); alone.controls[0] = signedRead; alone.views = [];
+    const ordinary = mount(alone);
+    const button = ordinary.document.querySelector('#pane-enhanced .control button.go') as HTMLButtonElement;
+    expect(button.textContent).toBe('Review & Look');
+    button.click();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(ordinary.callTool).not.toHaveBeenCalled();
+    expect(ordinary.document.querySelector('#pane-enhanced .confirm')?.textContent).toContain('signed with your Interego identity');
+  });
+
+  it('shows the document a refusal carries, pressed or delivered, and a bare refusal as a failure', async () => {
+    const refused = { ...documentView(), title: 'Not yet' };
+    const carrying = { structuredContent: { status: 409, body: JSON.stringify({ view: refused }) } };
+    const pressed = mount(documentView(), async () => carrying);
+    pressed.cell().click(); pressed.confirm().click();
+    await vi.waitFor(() => expect(pressed.document.getElementById('title')?.textContent).toBe('Not yet'));
+    expect(mount(carrying.structuredContent).document.getElementById('title')?.textContent).toBe('Not yet');
+
+    const bare = mount(documentView(), async () => ({ structuredContent: { status: 409, body: JSON.stringify({ message: 'Too soon' }) } }));
+    bare.cell().click(); bare.confirm().click();
+    await vi.waitFor(() => expect(bare.document.querySelector('.grid-detail .status.err')?.textContent).toContain('Too soon'));
+    expect(bare.document.getElementById('title')?.textContent).toBe('Advertised surface');
+  });
+
   it('honors a different opaque read action without synthesizing a payload or confirmation', async () => {
     const input = documentView();
     input.controls[0] = { ...binding, descriptorUrl: 'https://example.test/descriptor/alternate',

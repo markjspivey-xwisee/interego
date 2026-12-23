@@ -1,0 +1,8 @@
+brotli==1.2.1
+faster-whisper==1.2.1
+fonttools==4.69.1
+kokoro-onnx==0.6.1
+numpy==2.5.3
+pillow==13.0.0
+scipy==1.18.1
+soundfile==0.14.0

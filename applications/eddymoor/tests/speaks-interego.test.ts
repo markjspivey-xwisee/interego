@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { extractAffordancesFromTurtle, parseTrig } from '@interego/core';
+import { alternateTurtleHref, extractAffordancesFromTurtle, parseTrig } from '@interego/core';
 import { parseManifest } from '@interego/solid';
 
 const load = (f: string) => import(new URL(f, import.meta.url).href);
@@ -60,6 +60,13 @@ describe('the vocabulary', () => {
   const ttl = fs.readFileSync(new URL('../ontology/em.ttl', import.meta.url), 'utf8');
   it('is published byte for byte where its IRI points', () => {
     expect(fs.readFileSync(new URL('../../../docs/applications/eddymoor/em.ttl', import.meta.url), 'utf8')).toBe(ttl);
+  });
+  it('has a page at that IRI which leads a machine to the Turtle, a reader to every term, and has not drifted', async () => {
+    const html = fs.readFileSync(new URL('../../../docs/applications/eddymoor/em.html', import.meta.url), 'utf8');
+    expect(alternateTurtleHref(html)).toBe('em.ttl');
+    const declared = [...ttl.matchAll(/^em:([A-Za-z_]\w*) a owl:/gm)].map(m => String(m[1])).sort();
+    expect([...html.matchAll(/ id="([^"]+)"/g)].map(m => String(m[1])).sort()).toEqual(declared);
+    expect(html, 'run node --import tsx applications/eddymoor/ontology/page.mjs').toBe((await load('../ontology/page.mjs')).page(ttl));
   });
   it('declares every em: term the host writes, and declares none it does not', async () => {
     const said = [await text('/r/up/about.ttl'), await text('/door/up/api'), ...await Promise.all(R.S.marvels.map((m: Loose) => text(`/r/up/marvels/${m.id}.ttl`))), await text('/door/up'), fs.readFileSync(new URL('../host/turtle.mjs', import.meta.url), 'utf8')].join('\n').replaceAll(NS, 'em:').replaceAll('${NS}', 'em:');

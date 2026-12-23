@@ -15,6 +15,7 @@
 import { HMD_APP_LOGIC_JS } from './hmd-app-logic.js';
 import { CLIENT_ENCRYPTION_UI_JS } from './client-encryption-bundle.js';
 import { HMD_INTERACTION_JS } from './hmd-interaction.js';
+import { HMD_SOURCE_JS } from './hmd-source-bundle.js';
 
 const STYLE = String.raw`
 :root{--bg:#fff;--fg:#16181d;--muted:#5b616e;--line:#e4e7ec;--card:#f7f8fa;--accent:#3538cd;--accent-fg:#fff;--ok:#067647;--warn:#b42318;--chip:#eef0f4;font-synthesis:none}
@@ -47,6 +48,8 @@ h1.title{font-size:20px;font-weight:650;margin:0;letter-spacing:-.01em;text-wrap
 .prose th.hmd-al-r,.prose td.hmd-al-r{text-align: right}
 .prose th.hmd-al-l,.prose td.hmd-al-l{text-align: left}
 pre.src{white-space:pre-wrap;word-break:break-word;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;margin:0}
+.pane>pre.src{max-height:460px;overflow:auto}
+.pane>pre.src:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .control{border:1px solid var(--line);background:var(--card);border-radius:12px;padding:14px 15px;margin:14px 0}
 .control h3{margin:0 0 2px;font-size:14.5px;font-weight:650;display:flex;align-items:center;gap:8px}
 .badge{font-size:10.5px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;padding:2px 7px;border-radius:6px;background:var(--chip);color:var(--muted)}
@@ -77,12 +80,13 @@ button.go:disabled{opacity:.55;cursor:default}
 .empty{color:var(--muted);font-size:13px}
 .representation-grid{width:100%;max-width:480px;table-layout:fixed;border-spacing:6px;margin:16px 0}
 .representation-grid caption{text-align:left;font-weight:650;margin:0 0 6px}
-.representation-grid td{padding:0;vertical-align:middle}
+.representation-grid td{padding:0;vertical-align:middle;height:1px}
 .grid-cell{display:flex;align-items:center;justify-content:center;min-height:64px;aspect-ratio:1;width:100%;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--fg);font:inherit;font-size:20px;font-weight:600;overflow-wrap:anywhere;text-align:center}
 button.grid-cell{cursor:pointer;background:var(--bg)}
 button.grid-cell:hover{border-color:var(--accent)}
 button.grid-cell:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 button.grid-cell:disabled{cursor:default;opacity:.55}
+.grid-cell.words{aspect-ratio:auto;height:100%;font-size:14px;line-height:1.35;padding:10px 6px}
 .grid-cell.emphasis{border:2px solid var(--ok);color:var(--ok)}
 .grid-detail:empty{display:none}
 `;
@@ -117,6 +121,7 @@ window.addEventListener('message',function(ev){
   if(ev.source!==window.parent) return;
   var m=ev.data; if(!m||typeof m!=='object'||m.jsonrpc!=='2.0') return;
   if(m.method==='ui/notifications/tool-result'){ hydrate((m.params&&m.params.structuredContent)||null); }
+  else if(typeof m.method==='string'){ if(m.id!=null) answerHost(m); }
   else if(!m.method && m.id!=null && PENDING[m.id]){
     var p=PENDING[m.id]; delete PENDING[m.id]; clearTimeout(p.timer);
     if(m.error){
@@ -129,6 +134,13 @@ window.addEventListener('message',function(ev){
     } else p.resolve(m.result);
   }
 });
+// A host may ask the view something too: a ping, or leave to take it down. One that hears nothing
+// back waits for its own time limit and may then show an error in the view's place.
+function answerHost(m){
+  var known=m.method==='ping'||m.method==='ui/resource-teardown';
+  var reply=known?{jsonrpc:'2.0',id:m.id,result:{}}:{jsonrpc:'2.0',id:m.id,error:{code:-32601,message:'Method not found'}};
+  window.parent.postMessage(reply,'*');
+}
 function rpcNotify(method,params){ window.parent.postMessage({jsonrpc:'2.0',method:method,params:params},'*'); }
 function rpcRequest(method,params){
   return new Promise(function(resolve,reject){
@@ -146,7 +158,9 @@ function initializeBridge(){
   BRIDGE_PROMISE=rpcRequest('ui/initialize',{
     appInfo:{name:'interego-hmd',version:'1.0.0'},appCapabilities:{},protocolVersion:'2026-01-26'
   }).then(function(result){
-    if(!result||result.protocolVersion!=='2026-01-26') throw new Error('Unsupported UI protocol');
+    // Any version the host answers with will do, as in the official client. What this viewer uses is
+    // the same in each, and to refuse one is never to say it is ready: the host then shows nothing.
+    if(!result||typeof result!=='object') throw new Error('Unsupported UI protocol');
     rpcNotify('ui/notifications/initialized',{});
     BRIDGE_READY=true;
     LAST_HEIGHT=0;
@@ -190,7 +204,9 @@ function selectTab(name){
 }
 function render(){
   var d=DATA||{};
-  q('private-content').hidden=!!d.interaction||d.toolResult!==undefined;
+  // The encryption panel works from the context render_hmd supplies. Where there is none, as for a
+  // document another service answered an act with, everything in it would fail, so it is not shown.
+  q('private-content').hidden=!!d.interaction||d.toolResult!==undefined||!d.clientEncryption;
   q('title').textContent=d.title||'HyperMarkdown';
   var prov=q('prov'); var a=d.authorship||{}; prov.removeAttribute('title');
   // ★ "Authorship verified" ALONE IS THE OVERCLAIM THIS BADGE USED TO MAKE. The signature
@@ -233,12 +249,34 @@ function render(){
     controls.forEach(function(c){if(c&&!(typeof c.id==='string'&&representations.controlIds[c.id]))enh.appendChild(renderControl(c,d));});
   }
   // Markdown + source
-  q('pane-markdown').innerHTML=''; q('pane-markdown').appendChild(mkpre(d.markdownBody||d.body||'(no body)'));
-  q('pane-source').innerHTML=''; q('pane-source').appendChild(mkpre(d.hmd||'(no source)'));
+  var texts=sourceTexts(d);
+  showText('markdown',texts.markdown);
+  showText('source',texts.source,texts.written?'The app sent this card without its source, so the viewer wrote it from what the card holds.':'');
   // links
   var lw=q('links'); lw.innerHTML='';
   (d.links||[]).forEach(function(l){ var A=el('a',null,l.label||l.href); A.href=sanitizeHref(l.href||'#'); A.target='_blank'; A.rel='noopener noreferrer'; lw.appendChild(A); });
   lw.style.display=(d.links&&d.links.length)?'block':'none';
+}
+// A document that brings its source is shown exactly that. One that is a page alone has both texts
+// written from it, so that neither tab is ever a poorer page than the first.
+function sourceTexts(d){
+  var out={markdown:d.markdownBody||d.body||'',source:d.hmd||'',written:false};
+  if(d.hmd||d.interaction||d.toolResult!==undefined||!isHmdDoc(d)) return out;
+  var grids=gridRepresentations(d).views;
+  out.markdown=InteregoHmdSource.markdown(d,grids);
+  // The renderer refuses what it cannot write truthfully, such as a control block set in the prose.
+  try{ out.source=InteregoHmdSource.source(d,grids); out.written=true; }catch(e){}
+  return out;
+}
+// A tab with nothing in it is not offered.
+function showText(name,text,note){
+  var pane=q('pane-'+name), tab=q('tab-'+name); pane.innerHTML='';
+  tab.hidden=!text;
+  if(!text){ if(tab.getAttribute('aria-selected')==='true') selectTab('enhanced'); return; }
+  if(note) pane.appendChild(el('p','empty',note));
+  // A source can run to hundreds of lines. It scrolls in place, by keyboard too, not down the chat.
+  var pre=mkpre(text); pre.tabIndex=0; pre.setAttribute('role','region'); pre.setAttribute('aria-label',tab.textContent);
+  pane.appendChild(pre);
 }
 function mkpre(t){var p=el('pre','src');p.textContent=t;return p;}
 function renderGrid(view,d){
@@ -247,7 +285,7 @@ function renderGrid(view,d){
   var body=el('tbody'),row,detail=el('div','grid-detail');
   view.cells.forEach(function(cell,index){
     if(index%view.columns===0){row=el('tr');body.appendChild(row);}
-    var td=el('td'),button=el(cell.control?'button':'span','grid-cell'+(cell.emphasis?' emphasis':''),cell.label);
+    var td=el('td'),button=el(cell.control?'button':'span','grid-cell'+(cell.label.length>4?' words':'')+(cell.emphasis?' emphasis':''),cell.label);
     button.setAttribute('aria-label',cell.label||'Cell '+(index+1));
     if(cell.control){button.type='button';renderControl(cell.control,d,{button:button,host:detail});}
     td.appendChild(button);row.appendChild(td);
@@ -302,8 +340,11 @@ function renderControl(c,d,grid){
     return card;
   }
   var actions=el('div','actions');
-  var btn=grid?grid.button:el('button','go'+(kind==='mutate'?' secondary':''));
-  if(!grid)btn.textContent=(kind==='mutate'?'Review & '+(c.label||prettyAction(c.action)):(c.label||prettyAction(c.action)));
+  // The document chooses the method, so calling an act a read must not be enough to have it signed
+  // in the person's name unseen: whatever is signed is confirmed first.
+  var asks=kind!=='read'||signed;
+  var btn=grid?grid.button:el('button','go'+(asks?' secondary':''));
+  if(!grid)btn.textContent=(asks?'Review & '+(c.label||prettyAction(c.action)):(c.label||prettyAction(c.action)));
   btn.type='button';
   var status=el('div','status muted');
   status.setAttribute('role','status');status.setAttribute('aria-live','polite');
@@ -340,6 +381,8 @@ function renderControl(c,d,grid){
         transportError=result.status>=400;
         try{result=JSON.parse(result.body);}catch(e){result={message:result.body};}
       }
+      // A refusal that carries its own document is shown as that document.
+      if(transportError&&result&&isHmdDoc(result.view)){hydrate(result.view);return;}
       if((res&&res.isError)||transportError||(result&&result.error)){
         if(card.isConnected){var failure=el('pre','src result'); failure.textContent=JSON.stringify(result,null,2); card.appendChild(failure);}
         throw new Error(String(result.message||result.error||'Operation refused'));
@@ -358,12 +401,12 @@ function renderControl(c,d,grid){
     confirmBox.style.display='none';
     var r=validateAll(); if(!r){ status.className='status err'; status.textContent='Please fix the highlighted fields.'; return; }
     var payload=fixed?declaredPayload(boundPayload):collectPayload(fields,r.values);
-    if(kind==='read'){ doExecute(payload); return; }
-    // mutation → explicit confirmation before any tools/call. Show the EXACT
+    if(!asks){ doExecute(payload); return; }
+    // mutation or signed → explicit confirmation before any tools/call. Show the EXACT
     // payload (textContent, so untrusted values stay inert) so consent is
     // informed: what you confirm is exactly what is submitted.
     confirmBox.innerHTML=''; confirmBox.style.display='block';
-    confirmBox.appendChild(el('div',null,'This will submit “'+(c.label||prettyAction(c.action))+'” action. It sends:'));
+    confirmBox.appendChild(el('div',null,'This will submit “'+(c.label||prettyAction(c.action))+'” action'+(signed?', signed with your Interego identity':'')+'. It sends:'));
     var pv=el('pre','src'); pv.style.margin='8px 0'; pv.style.maxHeight='none'; pv.textContent=JSON.stringify(payload,null,2); confirmBox.appendChild(pv);
     var row=el('div','actions');
     var yes=el('button','go'); yes.textContent='Confirm & submit';
@@ -396,4 +439,4 @@ function prettyAction(iri){ var n=localName(iri).replace(/[-_]/g,' ').replace(/(
 `;
 
 /** The complete self-contained widget document served at `ui://widget/hmd.html`. */
-export const HMD_APP_HTML = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HyperMarkdown viewer</title><style>${STYLE}</style></head><body><div class="wrap"><header><h1 class="title" id="title">HyperMarkdown</h1><span class="prov" id="prov"></span></header><div id="private-content"></div><div class="tabs" role="tablist"><button class="tab" id="tab-enhanced" role="tab" aria-selected="true">Enhanced</button><button class="tab" id="tab-markdown" role="tab" aria-selected="false">Markdown</button><button class="tab" id="tab-source" role="tab" aria-selected="false">HMD source</button></div><div class="pane on" id="pane-enhanced"></div><div class="pane" id="pane-markdown"></div><div class="pane" id="pane-source"></div><div class="links" id="links"></div></div><script>${CLIENT_ENCRYPTION_UI_JS}\n${HMD_APP_LOGIC_JS}\n${HMD_INTERACTION_JS}\n${BOOT_JS}</script></body></html>`;
+export const HMD_APP_HTML = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HyperMarkdown viewer</title><style>${STYLE}</style></head><body><div class="wrap"><header><h1 class="title" id="title">HyperMarkdown</h1><span class="prov" id="prov"></span></header><div id="private-content"></div><div class="tabs" role="tablist"><button class="tab" id="tab-enhanced" role="tab" aria-selected="true">Enhanced</button><button class="tab" id="tab-markdown" role="tab" aria-selected="false">Markdown</button><button class="tab" id="tab-source" role="tab" aria-selected="false">HMD source</button></div><div class="pane on" id="pane-enhanced"></div><div class="pane" id="pane-markdown"></div><div class="pane" id="pane-source"></div><div class="links" id="links"></div></div><script>${CLIENT_ENCRYPTION_UI_JS}\n${HMD_SOURCE_JS}\n${HMD_APP_LOGIC_JS}\n${HMD_INTERACTION_JS}\n${BOOT_JS}</script></body></html>`;

@@ -1,0 +1,10 @@
+import { U, R, RW, RH } from './core.js';
+import { scene, M, grass, water, sky, lens, expose } from './moor.js';
+await Promise.all(['italic 600 40px Alegreya', '600 40px Alegreya', '400 20px "Alegreya Sans"', '700 20px "Alegreya Sans"'].map(f => document.fonts.load(f)));
+const { SHOTS, reset } = await import('./shots.js?' + Date.now());
+const gl = R.getContext(), buf = new Uint8Array(RW * RH * 4);
+window.names = Object.keys(SHOTS); window.durs = Object.fromEntries(Object.entries(SHOTS).map(([k, s]) => [k, s.dur]));
+let live = null;
+window.enter = n => { if (live === n) return; live = n; reset(); SHOTS[n].set?.(); };
+window.shoot = async (n, t, to, fps = 24) => { window.enter(n); const s = SHOTS[n], a = performance.now(); expose(x => { s.at(x); if (window.over) window.over({ lens, grass, M, U, water, sky, scene, live: SHOTS[n] }); }, t, 1 / fps); R.setRenderTarget(null); gl.readPixels(0, 0, RW, RH, gl.RGBA, gl.UNSIGNED_BYTE, buf); const ms = performance.now() - a; if (to) await fetch(to, { method: 'POST', body: buf }); return Math.round(ms); };
+window.size = [RW, RH]; window.ready = true;

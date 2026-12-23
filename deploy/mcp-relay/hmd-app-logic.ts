@@ -235,6 +235,11 @@ function isHmdDoc(d) {
     && typeof d.descriptorUrl === 'string'
     && ('hmd' in d || 'body' in d || 'controls' in d);
 }
+/** The document a refused request answered with, if it sent one: a refusal may say what to do next. */
+function refusalDocument(response) {
+  if (!response || typeof response.body !== 'string' || !(response.status >= 400)) return null;
+  try { var body = JSON.parse(response.body); return body && isHmdDoc(body.view) ? body.view : null; } catch (e) { return null; }
+}
 function shouldRehydrate(current, next) {
   if (!isHmdDoc(next)) return false; // non-HMD (e.g. an invoke_affordance result) never replaces the doc
   if (current && ['descriptorUrl','hmd','body','markdownBody','title','controls','views','snapshot','authorship','links'].every(function(key){return JSON.stringify(current[key]) === JSON.stringify(next[key]);}) && (!next.clientEncryption || JSON.stringify(current.clientEncryption) === JSON.stringify(next.clientEncryption))) return false; // unchanged
@@ -287,7 +292,10 @@ function gridRepresentations(d) {
         && typeof c.method === 'string' && /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/.test(c.method)) {
         var payload = declaredPayload(c.payload);
         if (payload !== null) bound = { id: c.id, descriptorUrl: c.descriptorUrl, action: c.action, method: c.method,
-          payload: payload, executable: true, fields: [], label: typeof c.label === 'string' ? c.label.slice(0,512) : cell.label };
+          payload: payload, executable: true, fields: [], label: typeof c.label === 'string' ? c.label.slice(0,512) : cell.label,
+          // What the action requires travels with it. Without this a cell bound to a signed action
+          // was sent unsigned, and refused.
+          requires: Array.isArray(c.requires) ? c.requires.filter(function(r){return typeof r === 'string';}).slice(0,16) : [] };
       }
       if (bound) out.controlIds[c.id] = true;
       return { label: cell.label, emphasis: cell.emphasis === true, control: bound };
