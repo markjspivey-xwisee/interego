@@ -67,7 +67,7 @@ What this does not cover:
 
 - **A host can still refuse or delay you.** It orders the log. It cannot forge a person's act or change one that is written, without the hashes showing it.
 - **A mind's act rests on the host's word in part.** Interego signs it, and the log keeps the digest and signature but not the signed text, so an observer can tell that something was signed and by whom. They cannot see that it was this act.
-- **One host keeping three reaches is not a federation.** The reaches share nothing but the crossing, and each has its own key, but it becomes decentralised when other people keep reaches too.
+- **One host keeping three reaches is not a federation.** The reaches share nothing but the crossing and the river, which carries some of the charge each one loses to the next, and each has its own key, but it becomes decentralised when other people keep reaches too.
 - **What people say to a being is not in the log**, only its digest.
 
 ## Layout

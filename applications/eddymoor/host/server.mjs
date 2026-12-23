@@ -21,6 +21,7 @@ import { STILL_ACTS, fending, nearPlace } from '../engine/world.mjs';
 import { makeLand } from '../engine/land.mjs';
 
 const ROOT = path.join(path.dirname(new URL(import.meta.url).pathname), '..');
+const UNDER = LAWS.slice(0, 12);
 const text = (n, max) => typeof n === 'string' && n.length <= max;
 const int = (n, a, b) => Number.isInteger(n) && n >= a && n <= b;
 // What each act of a Still must look like. An act with anything else in it is refused, so
@@ -205,16 +206,18 @@ export async function serve({ data, port = 0, reaches, peers = [], origin = '', 
 
   function live(R, req, res, q) {
     if (R.listeners.size >= 600) return json(req, res, 503, { why: 'The reach is full of watchers.' });
-    const from = Number(req.headers['last-event-id'] || q.get('from')) || R.S.tick, oldest = R.ring[0]?.t ?? Infinity;
+    // A breath's id carries the laws it was lived under. A page coming back under others must be told, or it goes on with the old engine.
+    const back = req.headers['last-event-id'], [at, laws] = back ? String(back).split('.') : [q.get('from'), q.get('laws') || UNDER];
+    const from = Number(at) || R.S.tick, oldest = R.ring[0]?.t ?? Infinity;
     res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no', 'access-control-allow-origin': '*', ...SAFE });
     const as = IS_DID.test(q.get('as') || '') ? q.get('as') : null;
     const L = {
       as,
-      tell: m => { if (res.writableLength > 2e6) return res.destroy(); res.write(`id: ${m.t}\ndata: ${JSON.stringify(m)}\n\n`); },
+      tell: m => { if (res.writableLength > 2e6) return res.destroy(); res.write(`id: ${m.t}.${UNDER}\ndata: ${JSON.stringify(m)}\n\n`); },
       lost: () => { res.write('event: lost\ndata: {}\n\n'); },
     };
     // Too far behind to be caught up from memory: fetch the whole world again.
-    if (from < R.S.tick && from + 1 < oldest) L.lost();
+    if (laws !== UNDER || (from < R.S.tick && from + 1 < oldest)) L.lost();
     else for (const m of R.ring) if (m.t > from) L.tell(m);
     R.listeners.add(L);
     req.on('close', () => R.listeners.delete(L));

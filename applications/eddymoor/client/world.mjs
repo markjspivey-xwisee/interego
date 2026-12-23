@@ -37,7 +37,7 @@ export class World {
     this.start = r.tick; this.checked = 0; this.wrong = null;
     // The state you were handed must hash to what the host says it does.
     if (stateHash(this.S) !== r.hash) this.wrong = 'The host sent a world that does not match its own hash.';
-    const es = this.es = new EventSource(`/r/${slug}/live?from=${r.tick}&as=${encodeURIComponent(this.me.did)}`);
+    const es = this.es = new EventSource(`/r/${slug}/live?from=${r.tick}&laws=${r.reach.laws.slice(0, 12)}&as=${encodeURIComponent(this.me.did)}`);
     this.line = Promise.resolve();
     es.onopen = () => this.emit('link', 'live');
     es.onerror = () => this.emit('link', 'waiting');

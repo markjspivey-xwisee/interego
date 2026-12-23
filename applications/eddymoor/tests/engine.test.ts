@@ -97,6 +97,18 @@ describe('eddymoor engine', () => {
     expect(gap).toBeLessThanOrEqual(0);
     expect(-gap).toBeLessThanOrEqual(poured);
   });
+  it('lets in what the river brings a little at a time, and all of it', () => {
+    const dry: Loose = begin(genesis), wet: Loose = begin(genesis);
+    step(dry); step(wet, [{ seq: 0, act: { k: 'tide', n: 130 } }]);
+    expect(wet.tide).toBe(129); // one grain, on top of the rain
+    let most = 0;
+    for (let t = 0; t < 300; t++) { const was = wet.tide; step(wet); most = Math.max(most, was - wet.tide); }
+    expect(wet.tide).toBe(0);
+    expect(most).toBe(1);
+    // Tides that come faster than they seep do not pile up without end.
+    for (let t = 0; t < 6000; t++) step(wet, t % 300 ? [] : [{ seq: t, act: { k: 'tide', n: 400 } }]);
+    expect(wet.tide).toBeLessThan(800);
+  });
   it('makes a witnessed marvel last and lets an unwitnessed one come apart', () => {
     const S: Loose = begin(genesis), land = makeLand(S.seed);
     act(S, land, { k: 'arrive', did: 'x', name: 'x' }); act(S, land, { k: 'arrive', did: 'y', name: 'y' });
