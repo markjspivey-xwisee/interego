@@ -97,7 +97,9 @@ export async function main(argv: readonly string[], desk: Desk): Promise<number>
 
   // Who drives it is said as far as it is known. Lines out of a file could be anybody's, and nothing is claimed for them.
   const model = flags.get('model'), driver: Driver | null = model !== undefined || desk.driver === 'model' || command === 'seat' ? 'model' : desk.driver === 'person' || (desk.typed === true && !flags.has('script')) ? 'person' : null;
-  const own = new Shelf(desk.home), { shelf, keys } = model === undefined || command === 'walk' ? { shelf: own, keys: own.key(() => newKeys(desk.typed === true ? 'Somebody at a keyboard' : 'Somebody')) } : shelfOf(desk.home, model.trim() === '' ? undefined : model);
+  /** What only looks leaves nothing behind. Anything else may sign, and settles first whose key this folder has. */
+  const looks = ['list', 'read', 'history', 'diff', 'check', 'publish', 'export', 'book', 'splats', 'relay'].includes(command);
+  const own = new Shelf(desk.home), { shelf, keys } = model === undefined || command === 'walk' ? { shelf: own, keys: own.key(() => newKeys(desk.typed === true ? 'Somebody at a keyboard' : 'Somebody'), !looks) } : shelfOf(desk.home, model.trim() === '' ? undefined : model);
   const plv = new Pluriverse(keys, { driver }), mine = join(desk.home, 'universes.txt');
   /** The worlds that come with the engine and, for an agent of yours, those that you have. */
   const worlds = async (to: Pluriverse): ReturnType<typeof loadWorlds> => { const o = await loadWorlds(to); if (existsSync(mine)) to.takeIn(readFileSync(mine, 'utf8')); return o; };

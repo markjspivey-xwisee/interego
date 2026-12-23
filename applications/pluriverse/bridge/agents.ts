@@ -35,11 +35,20 @@ function locked<T>(dir: string, fn: () => T): T {
 /** Whole or not at all: a program stopped while it writes leaves what was there. */
 const write = (file: string, text: string): void => { const next = `${file}.new`; writeFileSync(next, text, { mode: 0o600 }); renameSync(next, file); };
 
-/** One key, and whatever whoever has it has made or taken in. The folder is begun the first time there is something to put in it. The worlds that come with the engine are not written down again. */
+/** One key, and whatever whoever has it has made or taken in. The folder is begun the first time there is something to put in it, or by whoever is about to. The worlds that come with the engine are not written down again. */
 export class Shelf {
   private given = new Map<UniverseId, string>(); private last = ''; private seen = '';
   constructor(readonly dir: string) {}
-  key(otherwise: () => Keys): Keys { const f = join(this.dir, KEY); return existsSync(f) ? readKeys(readFileSync(f, 'utf8')) : otherwise(); }
+  /**
+   * `claim`: whoever comes first writes their key down before anything is signed with it. Without that, two programs that begin a folder at once would each sign with a key
+   * of their own, and what the first one made would have a keeper whose key nobody has.
+   */
+  key(otherwise: () => Keys, claim = false): Keys {
+    const f = join(this.dir, KEY), there = (): Keys | null => (existsSync(f) ? readKeys(readFileSync(f, 'utf8')) : null), had = there();
+    if (had || !claim) return had ?? otherwise();
+    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    return locked(this.dir, () => { const now = there(); if (now) return now; const made = otherwise(); write(f, writeKeys(made)); return made; });
+  }
   /** Called when the worlds that come with the engine are there, and nothing else is. */
   open(plv: Pluriverse): void {
     this.given = new Map([...plv.store.charters.keys()].map((u) => [u, plv.store.heads(u).join()]));
@@ -131,11 +140,11 @@ export class Agents {
   private away(a: Agent): void { a.close(); a.shelf.save(a.plv); void a.company?.then((c) => { c.close(); }, () => undefined); }
   private kept(): Kept[] { return keptIn(this.opts.home); }
   /** Whoever is kept in a folder, or is begun there. */
-  private at(dir: string, otherwise: () => Keys): Promise<Agent> {
+  private at(dir: string, otherwise: () => Keys, claim = false): Promise<Agent> {
     const had = this.live.get(dir);
     if (had) return had;
     const made = (async (): Promise<Agent> => {
-      const shelf = new Shelf(dir), plv = new Pluriverse(shelf.key(otherwise), { driver: 'model' });
+      const shelf = new Shelf(dir), plv = new Pluriverse(shelf.key(otherwise, claim), { driver: 'model' });
       const a: Agent = { dir, shelf, plv, company: null, used: ++this.clock, busy: 0, named: !NAMELESS.test(plv.me.name), ...sit(plv, async () => { const o = await (this.opts.worlds ?? loadWorlds)(plv); shelf.open(plv); return o; }, () => (a.company ??= (async () => new Company(plv, await this.road()))().catch((e: unknown) => { a.company = null; throw e; })), { kept: () => (this.opts.signed ? [] : this.kept().filter((k) => k.named && k.dir !== dir).map((k) => k.name)) }) };
       return a;
     })();
@@ -195,7 +204,7 @@ export class Agents {
     for (const [s, at] of this.spent) if (now - at > SPENT) this.spent.delete(s);
     if (this.spent.has(once)) throw new Refusal('already-said', 'That request has been answered already.', 'Sign it again with a new timestamp.');
     this.spent.set(once, now);
-    const { agent_id: _, timestamp: __, ...rest } = r.payload, mark = short(r.callerDid.toLowerCase()), a = await this.at(join(this.opts.home, 'agents', `did-${mark}`), nameless);
+    const { agent_id: _, timestamp: __, ...rest } = r.payload, mark = short(r.callerDid.toLowerCase()), a = await this.at(join(this.opts.home, 'agents', `did-${mark}`), nameless, true);
     if (naming && typeof rest['name'] === 'string') a.named = true;
     return { a, args: rest };
   }

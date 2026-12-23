@@ -26,8 +26,9 @@ if (relay !== undefined) try { (await dial(relay)).channel.close?.(); } catch (e
 const agents = new Agents({ home: env('PLURIVERSE_HOME') ?? join(homedir(), '.pluriverse'), name: env('PLURIVERSE_NAME'), signed, ...(relay === undefined ? {} : { road: () => dial(relay) }) });
 const affordances = signed ? signedAffordances : pluriverseAffordances;
 const app = createVerticalBridge({ verticalName: 'pluriverse', affordances, handlers: agents.handlers(affordances.map((a) => a.toolName)), deploymentUrl: url, middleware: (a) => { agents.middleware(a); } });
-/** The words the published graphs use, as they are at their own address. */
-app.get('/ns/plv', (_req, res) => { res.type('text/turtle').send(readFileSync(new URL('../ontology/plv.ttl', import.meta.url), 'utf8')); });
+/** The words the published graphs use, as they are at their own address. Read once: whoever asks a thousand times does not keep the disk busy. */
+const vocabulary = readFileSync(new URL('../ontology/plv.ttl', import.meta.url), 'utf8');
+app.get('/ns/plv', (_req, res) => { res.type('text/turtle').send(vocabulary); });
 const server = app.listen(port, host, () => { if (server.listening) process.stdout.write(`pluriverse bridge http://${host}:${port}${relay === undefined ? '' : `, with others at ${new URL(relay).host}`}${signed ? '. Every call has to be signed' : ''}\n`); });
 // Nothing would hear it otherwise, and it would stay about for nothing.
 server.once('error', (e: NodeJS.ErrnoException) => { process.stderr.write(`[pluriverse-bridge] ${e.code === 'EADDRINUSE' ? `Something is listening at port ${port} already. Give another as PORT.` : e.message}\n`); process.exit(1); });

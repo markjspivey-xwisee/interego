@@ -405,14 +405,15 @@ describe('a universe in a pod', () => {
     }
   });
   it('what a second device writes there holds what the first one wrote, also when both write at once', async () => {
-    const kept = new Map<string, { readonly text: string; readonly over: readonly string[] }>(), heads = (): readonly string[] => [...kept.keys()].filter((k) => ![...kept.values()].some((x) => x.over.includes(k)));
+    let made = 0; const kept = new Map<string, { readonly text: string; readonly over: readonly string[] }>(), heads = (): readonly string[] => [...kept.keys()].filter((k) => ![...kept.values()].some((x) => x.over.includes(k)));
     // As much of a relay as this needs: what is written last stands there alone, unless it says what it was to come after.
     const relay = { listTools: () => Promise.resolve({ servers: [{ server: 'pod', tools: ['publish_context', 'discover_context', 'get_descriptor', 'get_current_head'].map((name) => ({ name })) }] }), callTool: (_: string, tool: string, x: Record<string, unknown>) => {
       const at = heads(), all = at.map((k) => ({ descriptorUrl: k, cid: `cid ${k}` }));
       if (tool === 'get_current_head') return Promise.resolve({ payload: all.length > 1 ? { head: null, heads: all } : { head: all[0] ?? null } });
+      if (tool === 'discover_context') return Promise.resolve({ payload: { entries: [...kept.keys()].reverse().map((descriptorUrl) => ({ describes: [phone.plv.publishArgs(phone.u)['graph_iri']], descriptorUrl })) } });
       if (tool === 'get_descriptor') return Promise.resolve({ payload: { graph: { content: kept.get(String(x['url']))?.text } } });
       if (x['if_match'] !== undefined && x['if_match'] !== all[0]?.cid) return Promise.resolve({ payload: { error: 'precondition_failed', code: 412 } });
-      const url = `at ${kept.size}`; kept.set(url, { text: String(x['graph_content']), over: x['auto_supersede_prior'] === false ? [] : at });
+      const url = `https://pod.example/${++made}.ttl`; kept.set(url, { text: String(x['graph_content']), over: x['auto_supersede_prior'] === false ? normalizePublishInputs({ graphContent: String(x['graph_content']) }).supersedes : at });
       return Promise.resolve({ payload: { descriptorUrl: url } });
     } } as unknown as Parameters<typeof findPod>[0];
     const pack = packs[0] as Pack, [phone, desk] = [0, 1].map(() => { const plv = new Pluriverse(ANN), u = plv.load(pack).open.u; return { plv, u: plv.say(u, [S('a:nobody', 'name', 'Nobody')]).u }; }) as [{ plv: Pluriverse; u: UniverseId }, { plv: Pluriverse; u: UniverseId }];
@@ -422,6 +423,12 @@ describe('a universe in a pod', () => {
     const there = (): readonly boolean[] => { expect(heads()).toHaveLength(1); const t = kept.get(heads()[0] as string)?.text ?? ''; return ['From the phone', 'From the desk', 'And again', 'At once'].map((x) => t.includes(x)); };
     expect(await keep_(phone)).toMatchObject({ ok: true }); expect(there()).toEqual([true, false, false, false]); expect((await keep_(desk)).says).toContain('names this universe'); expect(there()).toEqual([true, true, false, false]);
     phone.plv.say(phone.u, [S('a:one', 'says', 'And again')]); desk.plv.say(desk.u, [S('a:two', 'says', 'At once')]); await Promise.all([keep_(phone), keep_(desk)]); expect(there()).toEqual([true, true, true, true]);
+    // The first two to write there at once find nothing to come after. Both stand, both are found, and whoever writes next holds both.
+    kept.clear(); await Promise.all([keep_(phone), keep_(desk)]); expect(heads()).toHaveLength(2); expect((await pod?.find())?.kept).toHaveLength(2);
+    // Two that each read those two and write at once put out of sight what they read, and not each other.
+    phone.plv.say(phone.u, [S('a:one', 'says', 'Third time')]); desk.plv.say(desk.u, [S('a:two', 'says', 'Fourth time')]); await Promise.all([keep_(phone), keep_(desk)]);
+    const both = heads().map((k) => kept.get(k)?.text ?? ''); expect(both).toHaveLength(2); for (const x of ['Third time', 'Fourth time']) expect(both.some((t) => t.includes(x))).toBe(true);
+    await keep_(phone); expect(heads()).toHaveLength(1); for (const x of ['Third time', 'Fourth time']) expect(kept.get(heads()[0] as string)?.text).toContain(x); expect((await pod?.find())?.kept).toHaveLength(1);
   }, 60_000);
   it('gives two keepers two addresses, and refuses what it cannot do', () => {
     const s = new Store(), u = found(s, ANN, { name: 'Two', keepers: [ANN.pub, BEN.pub], salt: 'x' }).id; say(s, BEN, u, [S('x', 'name', 'X')]);

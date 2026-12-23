@@ -97,7 +97,7 @@ export function universeTurtle(store: Store, u: UniverseId): string {
  * `me` is the keeper whose graph this is. Someone who keeps nothing of it, or did not say, gets a copy under its founder's address, or under that of whichever keeper has spoken.
  *
  * A keeper writes at one address from every device, and what is written last stands there alone. So whoever publishes asks for the head there first (get_current_head), takes in
- * what it holds, and gives its cid as `if_match`: see findPod in web/host.ts.
+ * what it holds, and gives its cid as `if_match`. Where there is none yet, or several, no cid can say so, and it names what it has read: see findPod in web/host.ts.
  *
  * It says of itself that it is hypothetical. A relay that is told nothing writes down that all of it is held to be so, and this is a world somebody made up.
  */
@@ -107,6 +107,13 @@ export function publishArgs(store: Store, u: UniverseId, me?: Pubkey): Record<st
   const args = { graph_iri: headIri(head), graph_content, visibility: 'private', modal_status: 'Hypothetical' };
   if (new TextEncoder().encode(JSON.stringify(args)).length > ROOM) throw new Refusal('too-large', 'This universe is larger than a relay takes in one piece.', 'Copy it as text and keep that, or begin a clean copy that holds only what still stands.');
   return args;
+}
+/**
+ * The same, saying which versions it comes in the place of, each by its address. A relay lifts that out of the content, and told not to look for others
+ * (`auto_supersede_prior: false`) puts nothing out of sight but these: what somebody else wrote there meanwhile stays.
+ */
+export function inPlaceOf(args: Record<string, unknown>, urls: readonly string[]): Record<string, unknown> {
+  return urls.length === 0 ? args : { ...args, graph_content: `${String(args['graph_content'])}\n@prefix iep: ${iri(MODES)} .\n${iri(String(args['graph_iri']))} iep:supersedes ${urls.map(iri).join(', ')} .\n` };
 }
 /** The bundle inside published content, or null. Untrusted until ingested. */
 export function bundleIn(content: string): Bundle | null {

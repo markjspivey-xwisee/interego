@@ -1,6 +1,7 @@
 /** What the page can reach beyond itself, wherever it is running. Everything here may be absent; the page works without any of it. */
 import { Refusal, sha256 } from '../src/bytes.js';
 import type { Channel } from '../src/fed.js';
+import { inPlaceOf } from '../src/pod.js';
 import { inMemory } from '../src/scans.js';
 import type { Cupboard } from '../src/scans.js';
 import type { UniverseId } from '../src/types.js';
@@ -17,7 +18,7 @@ export interface Host {
   /** Your key. Null where there is nothing to keep it on: then the key lives as long as the page, and the page says so. */
   readonly key: Ring | null;
   /** The viewer's own Interego connector, or null. */
-  readonly pod: { /** `within` is given what is at that address already, and gives back arguments that hold it as well. */ publish(args: Record<string, unknown>, within?: (there: string) => Record<string, unknown>): Promise<{ readonly ok: boolean; readonly says: string }>; /** Universes the viewer has kept there, the newest of each. `shut` counts those that are there and could not be opened. */ find(): Promise<{ readonly kept: readonly { readonly u: UniverseId; readonly text: string; readonly when: string | null }[]; readonly shut: number }> } | null;
+  readonly pod: { /** `within` is given what is at that address already, and gives back arguments that hold it as well. */ publish(args: Record<string, unknown>, within?: (there: string) => Record<string, unknown>): Promise<{ readonly ok: boolean; readonly says: string }>; /** Universes the viewer has kept there, as each stands now: where two devices wrote at once, both. `shut` counts those that are there and could not be opened. */ find(): Promise<{ readonly kept: readonly { readonly u: UniverseId; readonly text: string; readonly when: string | null }[]; readonly shut: number }> } | null;
   /** False when it was not saved: declined, or not possible here. */
   save(name: string, what: string | Uint8Array): Promise<boolean>;
   /** Splats can only be saved inside a .zip here, of the same name. Say so, since a viewer opens the file and not the .zip. */
@@ -432,11 +433,12 @@ export async function findPod(mcp: Mcp): Promise<Host['pod']> {
       // Another device with this key writes at the same address, and what is written last stands there alone. So what is there goes into it first, and it is written only if that is still what is there.
       for (let tries = 1; ; tries++) {
         const now = await call('get_current_head', { urn: given['graph_iri'] }).catch((): null => null), heads = (now === null ? [] : Array.isArray(now['heads']) ? now['heads'] : [now['head']]).filter(isJson).slice(0, 8);
-        const there = await Promise.all(heads.map((h) => textAt(h['descriptorUrl']))), cid = heads.length === 1 ? heads[0]?.['cid'] : undefined;
+        const urls = heads.map((h) => h['descriptorUrl']).filter((x) => typeof x === 'string'), there = await Promise.all(heads.map((h) => textAt(h['descriptorUrl']))), cid = heads.length === 1 ? heads[0]?.['cid'] : undefined;
         // What cannot be opened here is not put out of sight either. The two stand beside each other.
         beside = now === null || !within || there.includes(null);
         for (const t of there) if (t !== null && within) args = within(t);
-        try { url = (await call('publish_context', { ...args, ...(beside ? { auto_supersede_prior: false } : typeof cid === 'string' ? { if_match: cid } : {}) }))['descriptorUrl']; beside &&= heads.length > 0; break; } catch (e) { if (!(e instanceof Refusal) || e.reason !== 'moved' || tries >= 4) throw e; }
+        // With none there, or several, there is no one thing to match. Then only what was read is put out of sight, by name, and what another device wrote meanwhile is left standing.
+        try { url = (await call('publish_context', !beside && typeof cid === 'string' ? { ...args, if_match: cid } : { ...inPlaceOf(args, beside ? [] : urls), auto_supersede_prior: false }))['descriptorUrl']; beside &&= heads.length > 0; break; } catch (e) { if (!(e instanceof Refusal) || e.reason !== 'moved' || tries >= 4) throw e; }
       }
       if (typeof url !== 'string') return { ok: false, says: `${at} took it and named no address for it, so whether it is there is not known.` };
       // Taken is not the same as there. Ask for it back before saying so.
@@ -448,13 +450,17 @@ export async function findPod(mcp: Mcp): Promise<Host['pod']> {
       return { ok: true, says: 'Your pod has taken it. It cannot be read back yet; look again in a minute.' };
     },
     async find() {
-      const r = await call('discover_context', { sort: 'newest-first', limit: 200 }), entries = Array.isArray(r['entries']) ? (r['entries'] as readonly unknown[]) : [], newest = new Map<string, { readonly u: UniverseId; readonly url: string; readonly when: string | null }>();
+      const r = await call('discover_context', { sort: 'newest-first', limit: 200 }), entries = Array.isArray(r['entries']) ? (r['entries'] as readonly unknown[]) : [], newest = new Map<string, { readonly u: UniverseId; readonly url: string; readonly when: string | null }>(), often = new Set<string>();
       // Each time one is kept it is written at the same address, and the newest comes first.
       for (const e of entries.filter(isJson)) {
         const at = Array.isArray(e['describes']) ? (e['describes'] as readonly unknown[]).map((d) => /^urn:plv:head:([0-9a-f]{64}):[0-9a-f]+$/.exec(String(d))).find((m) => m !== null) : undefined, url = e['descriptorUrl'], when = e['validFrom'];
-        if (at?.[1] !== undefined && typeof url === 'string' && !newest.has(at[0])) newest.set(at[0], { u: at[1], url, when: typeof when === 'string' ? when : null });
+        if (at?.[1] !== undefined && typeof url === 'string') { if (newest.has(at[0])) often.add(at[0]); else newest.set(at[0], { u: at[1], url, when: typeof when === 'string' ? when : null }); }
       }
-      const all = [...newest.values()], got = await Promise.all(all.slice(0, 24).map(async ({ u, url, when }) => { const text = await textAt(url); return text === null ? null : { u, text, when }; })), kept = got.filter((x) => x !== null);
+      // Two devices may have written there at once. Then both stand, and the newest is not all of it.
+      const all = (await Promise.all([...newest].map(async ([urn, n], k) => {
+        const now = often.has(urn) && k < 24 ? (await call('get_current_head', { urn }).catch((): Json => ({})))['heads'] : undefined, urls = (Array.isArray(now) ? (now as readonly unknown[]) : []).flatMap((x) => (isJson(x) && typeof x['descriptorUrl'] === 'string' ? [x['descriptorUrl']] : []));
+        return urls.length > 1 ? urls.map((url) => ({ ...n, url })) : [n];
+      }))).flat(), got = await Promise.all(all.slice(0, 24).map(async ({ u, url, when }) => { const text = await textAt(url); return text === null ? null : { u, text, when }; })), kept = got.filter((x) => x !== null);
       return { kept, shut: all.length - kept.length };
     },
   };

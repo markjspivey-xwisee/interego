@@ -639,6 +639,13 @@ describe('the command line', () => {
     expect(statSync(join(home, 'pluriverse', 'me.txt')).mode & 0o077, 'a key is for one pair of eyes').toBe(0);
     const check = await run(['check', 'your vouchsafe']); expect(check).toMatchObject({ code: 0 }); expect(check.out).toContain('1 of 1 run came to the same ending.');
   }, 60_000);
+  it('two that begin a folder at once are one person, and each world has a keeper whose key is there', async () => {
+    const at = mkdtempSync(join(tmpdir(), 'plv-two-')), out = ['', ''], desk = (k: number): Parameters<typeof main>[1] => ({ out: (s) => { out[k] += s; }, home: at, terminal: false, width: 400, lines: (async function* (): AsyncGenerator<string> { /* Nobody types. */ })() });
+    try {
+      expect(await Promise.all(['First', 'Second'].map((name, k) => main(['begin', name, '--turns', 'Rain falls up.', '--place', 'The yard'], desk(k)))), out.join('')).toEqual([0, 0]);
+      out[0] = ''; await main(['list'], desk(0)); const rows = out[0].split('\n'); for (const name of ['First', 'Second']) expect(rows[rows.indexOf(name) + 2], name).toContain('yours');
+    } finally { rmSync(at, { recursive: true, force: true }); }
+  }, 60_000);
   it('compares, forks, converges and hands on', async () => {
     expect((await run(['diff', 'your vouchsafe', 'vouchsafe'])).out).toContain('Only in Your Vouchsafe'); await run(['fork', 'the hush', 'Louder']);
     const n = readFileSync(join(home, 'pluriverse', 'universes.txt'), 'utf8'), would = await run(['converge', 'louder', 'your vouchsafe']); expect(would.out).toContain('Nothing was changed.'); expect(readFileSync(join(home, 'pluriverse', 'universes.txt'), 'utf8')).toBe(n);

@@ -40430,6 +40430,12 @@ ${parts4.join("\n")}`;
     if (new TextEncoder().encode(JSON.stringify(args)).length > ROOM) throw new Refusal("too-large", "This universe is larger than a relay takes in one piece.", "Copy it as text and keep that, or begin a clean copy that holds only what still stands.");
     return args;
   }
+  function inPlaceOf(args, urls) {
+    return urls.length === 0 ? args : { ...args, graph_content: `${String(args["graph_content"])}
+@prefix iep: ${iri(MODES)} .
+${iri(String(args["graph_iri"]))} iep:supersedes ${urls.map(iri).join(", ")} .
+` };
+  }
   function bundleIn(content) {
     try {
       for (const s of parseTrig(content).subjects) for (const [p, os] of s.properties) if (p === `${PLV_NS}bundle`) {
@@ -46514,11 +46520,11 @@ locked: ${hexed(new Uint8Array(c))}
         let args = given2, url, beside = false;
         for (let tries = 1; ; tries++) {
           const now = await call("get_current_head", { urn: given2["graph_iri"] }).catch(() => null), heads = (now === null ? [] : Array.isArray(now["heads"]) ? now["heads"] : [now["head"]]).filter(isJson).slice(0, 8);
-          const there = await Promise.all(heads.map((h) => textAt(h["descriptorUrl"]))), cid = heads.length === 1 ? heads[0]?.["cid"] : void 0;
+          const urls = heads.map((h) => h["descriptorUrl"]).filter((x) => typeof x === "string"), there = await Promise.all(heads.map((h) => textAt(h["descriptorUrl"]))), cid = heads.length === 1 ? heads[0]?.["cid"] : void 0;
           beside = now === null || !within4 || there.includes(null);
           for (const t of there) if (t !== null && within4) args = within4(t);
           try {
-            url = (await call("publish_context", { ...args, ...beside ? { auto_supersede_prior: false } : typeof cid === "string" ? { if_match: cid } : {} }))["descriptorUrl"];
+            url = (await call("publish_context", !beside && typeof cid === "string" ? { ...args, if_match: cid } : { ...inPlaceOf(args, beside ? [] : urls), auto_supersede_prior: false }))["descriptorUrl"];
             beside &&= heads.length > 0;
             break;
           } catch (e) {
@@ -46534,12 +46540,18 @@ locked: ${hexed(new Uint8Array(c))}
         return { ok: true, says: "Your pod has taken it. It cannot be read back yet; look again in a minute." };
       },
       async find() {
-        const r = await call("discover_context", { sort: "newest-first", limit: 200 }), entries2 = Array.isArray(r["entries"]) ? r["entries"] : [], newest2 = /* @__PURE__ */ new Map();
+        const r = await call("discover_context", { sort: "newest-first", limit: 200 }), entries2 = Array.isArray(r["entries"]) ? r["entries"] : [], newest2 = /* @__PURE__ */ new Map(), often = /* @__PURE__ */ new Set();
         for (const e of entries2.filter(isJson)) {
           const at2 = Array.isArray(e["describes"]) ? e["describes"].map((d) => /^urn:plv:head:([0-9a-f]{64}):[0-9a-f]+$/.exec(String(d))).find((m3) => m3 !== null) : void 0, url = e["descriptorUrl"], when = e["validFrom"];
-          if (at2?.[1] !== void 0 && typeof url === "string" && !newest2.has(at2[0])) newest2.set(at2[0], { u: at2[1], url, when: typeof when === "string" ? when : null });
+          if (at2?.[1] !== void 0 && typeof url === "string") {
+            if (newest2.has(at2[0])) often.add(at2[0]);
+            else newest2.set(at2[0], { u: at2[1], url, when: typeof when === "string" ? when : null });
+          }
         }
-        const all = [...newest2.values()], got = await Promise.all(all.slice(0, 24).map(async ({ u, url, when }) => {
+        const all = (await Promise.all([...newest2].map(async ([urn, n], k) => {
+          const now = often.has(urn) && k < 24 ? (await call("get_current_head", { urn }).catch(() => ({})))["heads"] : void 0, urls = (Array.isArray(now) ? now : []).flatMap((x) => isJson(x) && typeof x["descriptorUrl"] === "string" ? [x["descriptorUrl"]] : []);
+          return urls.length > 1 ? urls.map((url) => ({ ...n, url })) : [n];
+        }))).flat(), got = await Promise.all(all.slice(0, 24).map(async ({ u, url, when }) => {
           const text3 = await textAt(url);
           return text3 === null ? null : { u, text: text3, when };
         })), kept = got.filter((x) => x !== null);
