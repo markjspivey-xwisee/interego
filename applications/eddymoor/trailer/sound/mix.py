@@ -1,11 +1,11 @@
 """Narration, score and sound together, then levelled for the web (-14 LUFS, true peak under -1 dB)."""
-import json, numpy as np, soundfile as sf, subprocess, re
+import io, json, zipfile, numpy as np, soundfile as sf, subprocess, re
 from band import *
-D = 106.0; V = [(v['id'], v['at']) for v in json.load(open('plan.json'))['voice']]
+TAKES = zipfile.ZipFile('takes.zip'); D = 106.0; V = [(v['id'], v['at']) for v in json.load(open('plan.json'))['voice']]
 music, _ = sf.read('build/audio/music.wav', dtype='float32'); fx, _ = sf.read('build/audio/sfx.wav', dtype='float32'); n = int(D * SR); fit = lambda a: np.pad(a, ((0, max(0, n - len(a))), (0, 0)))[:n]; music, fx = fit(music), fit(fx)
 bus = np.zeros((n, 2), np.float32); act = np.zeros(n, np.float32); cues = []
 for k, t in V:
-    a, sr = sf.read(f'takes/{k}.flac', dtype='float32'); P = .925; m = len(a); up = resample_poly(a, 2, 1); q = np.arange(0, len(up) - 2, P); j = q.astype(int); f = q - j; a = up[j] * (1 - f) + up[j + 1] * f  # a little lower and slower: an older voice
+    a, sr = sf.read(io.BytesIO(TAKES.read(f'{k}.flac')), dtype='float32'); P = .925; m = len(a); up = resample_poly(a, 2, 1); q = np.arange(0, len(up) - 2, P); j = q.astype(int); f = q - j; a = up[j] * (1 - f) + up[j + 1] * f  # a little lower and slower: an older voice
     a = bp(a[:, None], 75, None)[:, 0]; lo = bp(a[:, None], 110, 260)[:, 0]; pr = bp(a[:, None], 2600, 5200)[:, 0]; a = a + .30 * lo + .28 * pr
     # tame the esses: whatever is above 3 kHz may not stand above a third of the voice's own level
     from scipy.signal import butter, sosfiltfilt

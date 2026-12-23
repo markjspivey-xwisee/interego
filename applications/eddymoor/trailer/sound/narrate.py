@@ -1,4 +1,4 @@
-"""Speaks the lines in plan.json again. The takes in the film are in takes/; this writes new ones to build/takes/ for you to listen to and copy over.
+"""Speaks the lines in plan.json again. The takes in the film are in takes.zip; this writes new ones to build/takes/ for you to listen to and put in.
 The voice is Kokoro's bf_emma, an AI voice. python sound/narrate.py [01 05 ...]"""
 import json, os, sys, numpy as np, soundfile as sf
 from kokoro_onnx import Kokoro

@@ -1,5 +1,5 @@
 """The cut. python cut.py [preview]   Joins the shots to plan.json, then adds the captions, grain and sound. Writes build/."""
-import subprocess as sp, sys, os, glob, re, json, shutil, soundfile as sf
+import subprocess as sp, sys, os, glob, io, re, json, zipfile, soundfile as sf
 from concurrent.futures import ThreadPoolExecutor
 FIN = 'preview' not in sys.argv; E = 'build/edit/'; os.makedirs(E, exist_ok=True)
 PLAN = json.load(open('plan.json')); SHOTS = PLAN['shots']; VOICE = PLAN['voice']
@@ -9,7 +9,7 @@ def shot(n, d):
     """One shot as one file, with its frames counted. A shot with no name is a black screen; one not drawn yet is a grey card in a preview and an error in the real thing."""
     want = round(d * 24); out = f'{E}{n or "black"}.mkv'; card = lambda c: run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', f'color={c}:s=1920x804:r=24:d={d}', *X264, out])
     if n is None: card('black')
-    elif n == 's14': shutil.copy('shoot/gameplay.mkv', out)
+    elif n == 's14': run(['ffmpeg', '-v', 'error', '-y', '-i', 'shoot/gameplay.mp4', '-c', 'copy', out])
     else:
         ch = sorted(x for x in glob.glob(f'build/shots/{n}_*.mkv') if 'part' not in x); got = sum(min(36, want - int(re.search(r'_(\d+)', x)[1])) for x in ch)
         if got != want:
@@ -20,9 +20,9 @@ def shot(n, d):
 with ThreadPoolExecutor(2) as ex: parts = list(ex.map(lambda p: shot(*p), SHOTS))
 # words: narration under the picture, labels above it
 ts = lambda t: f'{int(t // 3600)}:{int(t // 60 % 60):02d}:{t % 60:05.2f}'
-ev = []
+ev = []; TAKES = zipfile.ZipFile('takes.zip')
 for v, nxt in zip(VOICE, VOICE[1:] + [None]):  # a caption outlasts its line a little, but never into the next one: two at once would stack up into the picture
-    end = v['at'] + sf.info(f"takes/{v['id']}.flac").duration / .925 + .35; ev.append((v['at'] - .08, min(end, nxt['at'] - .14) if nxt else end, 'Sub', r'{\fad(140,180)}' + v['caption']))
+    end = v['at'] + sf.info(io.BytesIO(TAKES.read(v['id'] + '.flac'))).duration / .925 + .35; ev.append((v['at'] - .08, min(end, nxt['at'] - .14) if nxt else end, 'Sub', r'{\fad(140,180)}' + v['caption']))
 ev += [(.5, 4.6, 'Note', r'{\fad(700,700)}Rendered from the game’s own land and creatures. Not gameplay.'), (49.5, 54.0, 'Tag', r'{\fad(80,0)}GAMEPLAY, CAPTURED FROM THE GAME'), (57.75, 60.0, 'Title', r'{\fad(350,0)}Any AI agent connected to Interego\Ncan come and live in one.')]
 ass = '''[Script Info]
 ScriptType: v4.00+

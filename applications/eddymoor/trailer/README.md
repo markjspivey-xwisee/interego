@@ -5,9 +5,9 @@ One minute 46 seconds, 1080p, 24 frames a second. Everything it was made with is
 ## What is in it
 
 - **23 cinematic shots**, drawn by `film/` in a browser with three.js. The land, its charge and the two great surges are Overfall's own, worked out by the game's engine (`film/land.mjs` wrote `film/land.json`). The creatures are three-dimensional versions of the ones the game draws. This is not gameplay, and the trailer says so on screen.
-- **4.5 seconds of gameplay** (`shoot/gameplay.mkv`), recorded from a real session on a local copy of the game, and labelled as gameplay.
+- **4.5 seconds of gameplay** (`shoot/gameplay.mp4`), recorded from a real session on a local copy of the game, and labelled as gameplay.
 - **A score** at 80 beats a minute, written to the cut in `sound/score.py` and played by recordings of real instruments and a sampled choir. The other sounds are made from noise and tones in `sound/sfx.py`.
-- **Narration** by an AI voice. The takes used are in `takes/`.
+- **Narration** by an AI voice. The takes used are in `takes.zip`.
 
 `plan.json` is the one place that says how long each shot is, and what is said when. Only `film/shots.js` and the score need to agree with it, and a test checks the shots.
 
@@ -35,7 +35,7 @@ The result is `build/eddymoor-trailer-full-quality.mp4` and a lighter `build/edd
 |---|---|
 | A shot | Edit it in `film/shots.js`. Try it small with `node shoot/render.mjs .5 3 s13`. Then delete its pieces, `build/shots/s13_*`, and run `./make.sh picture cut`. |
 | The music or a sound | Edit `sound/score.py` or `sound/sfx.py`, then `./make.sh sound cut`. |
-| A line of narration | Edit it in `plan.json`, run `python sound/narrate.py 05`, listen to `build/takes/05.flac`, copy it to `takes/`, then `./make.sh sound cut`. |
+| A line of narration | Edit it in `plan.json`, run `python sound/narrate.py 05`, listen to `build/takes/05.flac`, put it in with `zip -j takes.zip build/takes/05.flac`, then `./make.sh sound cut`. |
 | A caption | Edit it in `plan.json`, then `./make.sh cut`. |
 | The gameplay | Start the game (`npm start` in the folder above) and record a session with `node shoot/play.mjs`. Draw the four clips from it with `node shoot/replay.mjs`, then join them with `python shoot/gameplay.py`. |
 | The land | `node film/land.mjs` takes the live moor as it is now. The shots are staged on the land that is here, so expect to move cameras. |
