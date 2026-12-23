@@ -10,4 +10,6 @@ It now seeps in over about five minutes. Over three hours a joined valley has
 joined as the live ones are, which nothing did before.
 
 This changes the world's laws: each reach seals its log and goes on from where
-it is, and open pages reload.
+it is. Open pages now reload when that happens. They did not before: a page that
+reconnected right after the restart kept the old engine and drifted away from
+the host. The live stream's event ids now carry the laws they were lived under.

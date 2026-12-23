@@ -295,6 +295,17 @@ describe('what a viewer can check', () => {
     await rd.cancel();
     expect(hashes.length).toBeGreaterThan(0);
   }, 50000);
+  it('sends a page that comes back under other laws to start over, and only that page', async () => {
+    const { tick, reach } = await js('/r/up/now'), under = reach.laws.slice(0, 12);
+    const first = async (q: string, id?: string) => {
+      const r = await fetch(`${base}/r/up/live?from=${tick}${q}`, id ? { headers: { 'last-event-id': id } } : {}), rd = r.body!.getReader();
+      const said = new TextDecoder().decode((await rd.read()).value); await rd.cancel(); return said;
+    };
+    // A browser hands back the id of the last breath it had. Before the laws were in it, that was a bare number.
+    const [stale, bare, late, same, fresh] = await Promise.all([first('', `${tick}.000000000000`), first('', String(tick)), first('&laws=000000000000'), first('', `${tick}.${under}`), first(`&laws=${under}`)]);
+    for (const x of [stale, bare, late]) expect(x).toMatch(/^event: lost/);
+    for (const x of [same, fresh]) expect(x).toMatch(new RegExp(`^id: ${tick + 1}\\.${under}\\n`));
+  });
   it('replays an honest reach from genesis and finds nothing wrong', async () => {
     const a = await newKey(), F = s.all[2];
     for (const x of [{ k: 'arrive', name: 'Fenn Gannet' }, { k: 'ground' }, { k: 'walk', x: makeLand('f').places[2].x, y: makeLand('f').places[2].y }]) expect((await doAct('fair', a, x)).code).toBe(200);
