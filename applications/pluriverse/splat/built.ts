@@ -676,21 +676,26 @@ function lathe3(k: Kit, at: Vec3, line: readonly (readonly [number, number])[], 
 
 /** Boards laid across a deck, each its own width and colour, some sprung at one end. `at` is false where there are none. */
 function decking(k: Kit, w: number, d: number, y: number, c: Vec3, at: (z: number) => boolean): void {
-  const n = round(d / (0.27 * k.g)), bd = d / n;
+  // What holds you is drawn whole at any sharpness: the boards do not grow with the rest, or their strokes would pass over one another.
+  const g = min(1.3, k.g), n = round(d / (0.27 * g)), bd = d / n;
   for (let i = 0; i < n; i++) {
     const z = ((i + 0.5) / n - 0.5) * d; if (!at(z)) continue;
-    const ragged = !at(z - bd * 1.6) || !at(z + bd * 1.6), l = w / 2 + 0.07 * k.r() - (ragged ? w * 0.45 * k.r() : 0), off = ragged ? (k.r() - 0.5) * w * 0.35 : 0.04 * (k.r() - 0.5), tone = vary(k.r, mix3(c, [0.62, 0.58, 0.52], 0.12 + 0.25 * k.r()), 0.13), yaw = ragged ? 0.12 * (k.r() - 0.5) : 0.012 * (k.r() - 0.5), run = unit([1, 0, yaw]), m = max(2, round((2 * l) / (0.8 * k.g)));
-    for (let j = 0; j < m; j++) { const hl = (l / m) * 1.42, x = clamp(((j + 0.5) / m) * 2 * l - l, -l + hl * 0.9, l - hl * 0.9) + off, worn = 0.22 * clamp(1 - abs(x) / (w * 0.32)); mark(k, [x, y - 0.004 - 0.008 * k.r(), z + x * yaw], UP, run, hl, bd * 0.53, vary(k.r, mix3(tone, [0.78, 0.72, 0.62], worn), 0.05, 0.01), { hard: 14 }); }
+    const ragged = !at(z - bd * 1.6) || !at(z + bd * 1.6), l = w / 2 + 0.07 * k.r() - (ragged ? w * 0.45 * k.r() : 0), off = ragged ? (k.r() - 0.5) * w * 0.35 : 0.04 * (k.r() - 0.5), tone = vary(k.r, mix3(c, [0.62, 0.58, 0.52], 0.12 + 0.25 * k.r()), 0.13), yaw = ragged ? 0.12 * (k.r() - 0.5) : 0.012 * (k.r() - 0.5), run = unit([1, 0, yaw]), m = max(2, round((2 * l) / (0.8 * g)));
+    for (let j = 0; j < m; j++) { const hl = (l / m) * 1.42, x = clamp(((j + 0.5) / m) * 2 * l - l, -l + hl * 0.9, l - hl * 0.9) + off, worn = 0.22 * clamp(1 - abs(x) / (w * 0.32)); mark(k, [x, y - 0.004 - 0.008 * k.r(), z + x * yaw], UP, run, hl, bd * 0.6, vary(k.r, mix3(tone, [0.78, 0.72, 0.62], worn), 0.05, 0.01), { hard: 14 }); }
     for (const e of [-1, 1]) { mark(k, [off + e * (l - bd * 0.4), y - 0.003, z + e * l * yaw], UP, run, bd * 0.56, bd * 0.5, times(tone, 1.04), { hard: 14 }); mark(k, [off + e * (l + 0.01), y - 0.05, z + e * l * yaw], [e, 0, 0], [0, 0, 1], bd * 0.5, 0.055, times(tone, 0.85), { hard: 14 }); if (k.g < 1.4) mark(k, [e * (w / 2 - 0.2), y + 0.008, z], UP, [0, 0, 1], 0.022, 0.022, IRON, { hard: 14 }); }
+    // Under each board its own shade, broader than the board, so no water shows between one and the next.
+    for (const e of [-1, 0, 1]) mark(k, [off + e * l * 0.6, y - 0.045, z + e * l * 0.6 * yaw], UP, run, l * 0.42, bd * 0.95, times(tone, 0.6), { hard: 14 }, [off, y, z]);
     // Faces of the boards, seen from the side they end at.
     if (ragged) for (const e of [-1, 1]) mark(k, [off, y - 0.05, z + e * bd * 0.5], [0, 0, e], [1, 0, 0], l * 0.9, 0.05, times(tone, 0.8), { hard: 13 });
   }
 }
 /** What a deck of h metres stands on: the ground may fall away under it, so its legs go down well past the foot. */
 const DEEP = 2.6;
+/** How wide a deck is drawn, m. The ground that holds is in squares of half a metre, so one can stand a little past the width it was given: the boards and the rails go out as far. */
+const decked = (w: number): number => max(1.2, w) + 0.5;
 
 const bridge: Painter = (b) => {
-  const [w, h, d] = b.size, broken = min(0.9, amount(b, 'broken', 'ruin')), style = styleOf(b), c = b.stuff(), gap = (d / 2) * broken, on = (z: number): boolean => abs(z) >= gap, wood = times(c, 0.78), k = kit(b, box(w, 0.2, d, [0, h - 0.24, 0]), (w * d) / 40, -DEEP), hw = w / 2;
+  const [w0, h, d] = b.size, w = decked(w0), broken = min(0.9, amount(b, 'broken', 'ruin')), style = styleOf(b), c = b.stuff(), gap = (d / 2) * broken, on = (z: number): boolean => abs(z) >= gap, wood = times(c, 0.78), k = kit(b, box(w, 0.2, d, [0, h - 0.24, 0]), (w * d) / 40, -DEEP), hw = w / 2;
   if (style === 'stone' || style === 'brick') {
     const ends = 0.6, span = d - ends * 2, arcs = max(1, round(span / 7)), sw = span / arcs, foot = -DEEP, R = sw / 2 - 0.35, rise = min(h - 0.45 - foot, R * 1.15) * 0.92, spring = h - 0.45 - rise, open: Hole = (z, y) => { for (let i = 0; i < arcs; i++) { const q = z - (-span / 2 + (i + 0.5) * sw); if (abs(q) < R && (y < spring || (q / R) ** 2 + ((y - spring) / rise) ** 2 < 1)) return true; } return false; };
     for (const i of [1, 3]) stones(k, side(i, hw, d / 2, foot, h - foot), { h: 0.26, l: 0.5, c, wild: 0.5, moss: 0.35, hole: (s, t) => { const z = i === 1 ? d / 2 - s : s - d / 2, y = t + foot; return open(z, y) || (broken > 0 && abs(z) < gap + 0.35 * sin(y * 5) - 0.12 * y); } });
@@ -703,7 +708,7 @@ const bridge: Painter = (b) => {
   }
   decking(k, w, d, h, c, on);
   const bays = max(2, round(d / 3.4)), low = -DEEP;
-  for (const e of [-1, 1]) for (const [a, z] of broken ? [[-d / 2, -gap - 0.1], [gap + 0.1, d / 2]] as const : [[-d / 2, d / 2]] as const) if (z - a > 0.4) beam(k, [e * (hw - 0.28), h - 0.22, a], [e * (hw - 0.28), h - 0.22, z], 0.16, 0.24, wood, { long: 1 });
+  for (const e of [-1, 1]) for (const [a, z] of broken ? [[-d / 2, -gap - 0.1], [gap + 0.1, d / 2]] as const : [[-d / 2, d / 2]] as const) if (z - a > 0.4) beam(k, [e * (hw - 0.28), h - 0.26, a], [e * (hw - 0.28), h - 0.26, z], 0.16, 0.24, wood, { long: 0.7 / k.g });
   for (let i = 0; i <= bays; i++) {
     const z = (i / bays - 0.5) * (d - 0.5), gone = !on(z), lean = broken ? 0.1 * (k.r() - 0.5) : 0; if (gone && k.r() < 0.35) continue;
     const top = gone ? h - 0.5 - 1.1 * k.r() : h - 0.1;
@@ -716,10 +721,10 @@ const bridge: Painter = (b) => {
 };
 
 const pier: Painter = (b) => {
-  const [w, h, d] = b.size, c = b.stuff(), broken = min(0.9, amount(b, 'broken', 'ruin')), gap = (d / 2) * broken, on = (z: number): boolean => !broken || abs(z) >= gap, k = kit(b, box(w, 0.2, d, [0, h - 0.24, 0]), (w * d) / 34, -DEEP), hw = w / 2, wet = mix3(c, [0.2, 0.2, 0.16], 0.45);
+  const [w0, h, d] = b.size, w = decked(w0), c = b.stuff(), broken = min(0.9, amount(b, 'broken', 'ruin')), gap = (d / 2) * broken, on = (z: number): boolean => !broken || abs(z) >= gap, k = kit(b, box(w, 0.2, d, [0, h - 0.24, 0]), (w * d) / 34, -DEEP), hw = w / 2, wet = mix3(c, [0.2, 0.2, 0.16], 0.45);
   decking(k, w, d, h, c, on);
   const bays = max(2, round(d / 2.8));
-  for (const e of [-1, 1]) for (const [a, z] of broken ? [[-d / 2, -gap], [gap, d / 2]] as const : [[-d / 2, d / 2]] as const) if (z - a > 0.4) beam(k, [e * (hw - 0.3), h - 0.22, a], [e * (hw - 0.3), h - 0.22, z], 0.15, 0.22, times(c, 0.75), { long: 1 });
+  for (const e of [-1, 1]) for (const [a, z] of broken ? [[-d / 2, -gap], [gap, d / 2]] as const : [[-d / 2, d / 2]] as const) if (z - a > 0.4) beam(k, [e * (hw - 0.3), h - 0.26, a], [e * (hw - 0.3), h - 0.26, z], 0.15, 0.22, times(c, 0.75), { long: 0.7 / k.g });
   for (let i = 0; i <= bays; i++) {
     const z = (i / bays - 0.5) * (d - 0.4), tall = (i + abs(b.seed)) % 2 === 0; if (!on(z) && k.r() < 0.4) continue;
     for (const e of [-1, 1]) {
@@ -823,19 +828,27 @@ const stall: Painter = (b) => {
 
 // ── lamps, bells, ovens, furniture ──────────────────────────────────────────────────────
 
+/** Where a lamp's light hangs, metres, and how big it is. On a tall post it is slung low on an arm, where a hand can reach it and whoever lights it can see it. */
+export const lanternOf = (w: number, h: number): { readonly x: number; readonly y: number; readonly r: number; readonly th: number; readonly top: number } => (h > 4.4 ? { x: 0.62, y: 2.2, r: 0.27, th: 0.3, top: 3.2 } : { x: 0, y: h * 0.77, r: min(0.17, w * 0.42), th: h * 0.075, top: h });
+/** The colour a lamp burns: a lamp of a strong colour has glass of that colour. */
+export const lampGlass = (c: Vec3): Vec3 | null => { const top = max(...c), low = min(...c); return top > 0.35 && (top - low) / top > 0.55 ? [c[0] / top, c[1] / top, c[2] / top] : null; };
 const lamp: Painter = (b) => {
-  const [w, h] = b.size, c = times(b.stuff(), 0.8), hi = mix3(c, [0.8, 0.8, 0.82], 0.3), k = kit(b, cylinder(0.05, h * 0.7), 1, 0, 0.2), r = min(0.17, w * 0.42), y = h * 0.77, th = h * 0.075, stone = b.stuff('stone'), ruin = amount(b, 'broken', 'ruin');
+  const [w, h] = b.size, { x: X, y, r, th, top } = lanternOf(w, h), tall = X > 0, own = lampGlass(b.stuff()), c = times(own && tall ? mix3(b.stuff(), b.stuff('iron'), 0.25) : b.stuff(), 0.8), hi = mix3(c, [0.8, 0.8, 0.82], 0.3), k = kit(b, cylinder(0.05, h * 0.7), 1, 0, 0.2), stone = b.stuff('stone'), ruin = amount(b, 'broken', 'ruin');
   block(k, [0, -0.08, 0], w * 0.5, 0.2, w * 0.5, stone, { fine: 0.26, wild: 0.15 });
   lathe3(k, [0, 0.12, 0], [[w * 0.36, 0], [w * 0.3, 0.1], [w * 0.16, 0.2], [w * 0.19, 0.27], [w * 0.13, 0.34]], c);
-  pole(k, [0, 0.4, 0], [0, y - 0.1, 0], 0.045, c, 0.034); for (const t of [0.3, 0.62]) for (let i = 0; i < 6; i++) { const a = (i / 6) * TAU, n: Vec3 = [cos(a), 0, sin(a)]; mark(k, plus([0, h * t, 0], n, 0.055), n, [-sin(a), 0, cos(a)], 0.045, 0.028, hi, { hard: 13 }); }
-  // Two scrolls carry the lantern.
+  pole(k, [0, 0.4, 0], [0, tall ? h - 0.1 : y - 0.1, 0], tall ? 0.075 : 0.045, c, tall ? 0.04 : 0.034); for (const t of tall ? [0.12, 0.24, 0.46, 0.7] : [0.3, 0.62]) for (let i = 0; i < 6; i++) { const a = (i / 6) * TAU, n: Vec3 = [cos(a), 0, sin(a)]; mark(k, plus([0, h * t, 0], n, 0.055), n, [-sin(a), 0, cos(a)], 0.045, 0.028, hi, { hard: 13 }); }
+  if (tall) { // An arm and its brace, a line up to the masthead to run it up by, and white bands for whoever steers by it.
+    beam(k, [-0.12, top + 0.2, 0], [X + 0.12, top + 0.2, 0], 0.07, 0.07, c); beam(k, [0.04, top - 0.35, 0], [X - 0.12, top + 0.17, 0], 0.045, 0.05, c); rod(k, [X, top + 0.18, 0], [X, top, 0], 0.012, IRON, 1);
+    beam(k, [-0.34, h - 0.35, 0], [0.34, h - 0.35, 0], 0.055, 0.055, hi); rod(k, [0.3, h - 0.38, 0], [X, top + 0.24, 0], 0.008, ROPE, 5); lump(k, [0, h, 0], [0.09, 0.1, 0.09], b.stuff('bronze'), { n: 7 });
+    for (const t of [0.42, 0.6, 0.78]) for (let i = 0; i < 6; i++) { const a = (i / 6) * TAU, n: Vec3 = [cos(a), 0, sin(a)]; mark(k, plus([0, h * t, 0], n, 0.07), n, UP, 0.2, 0.045, [0.9, 0.88, 0.82], { hard: 12 }); }
+  } else // Two scrolls carry the lantern.
   for (const e of [-1, 1]) strand(b, [0, 1, 2, 3, 4, 5, 6, 7].map((i): Vec3 => { const t = i / 7, a = t * 4.6; return [e * (0.02 + 0.15 * sin(a * 0.5) * (1 - 0.35 * t)), y - 0.42 + 0.34 * t + 0.03 * sin(a), 0]; }), { r: 0.014, colour: hi, n: 12 });
-  const at = (a: number, t: number, q = 1): Vec3 => { const rr = r * (0.7 + 0.3 * t) * q; return [cos(a) * rr, y + th * 2 * t - 0.02, sin(a) * rr]; };
-  mark(k, [0, y - 0.03, 0], UP, [1, 0, 0], r, r, hi, { kind: KIND.CORE, hard: 13 }); for (let i = 0; i < 6; i++) { const a = ((i + 0.5) / 6) * TAU, z = ((i + 1.5) / 6) * TAU; rod(k, at(a, 0), at(a, 1), 0.012, c, 2); rod(k, at(a, 1), at(z, 1), 0.013, c, 1); rod(k, at(a, 0), at(z, 0), 0.013, c, 1); }
-  tilesCone(k, [0, y + th * 2 - 0.02, 0], r * 1.35, h - y - th * 2 - 0.05, c); lump(k, [0, h, 0], [0.028, 0.045, 0.028], b.stuff('bronze'), { n: 5 });
-  const lit = isLit(b) && !ruin, glass = lit ? [1, 0.82, 0.5] as const : mix3(b.stuff('glass'), [0.4, 0.44, 0.48], 0.4);
+  const at = (a: number, t: number, q = 1): Vec3 => { const rr = r * (0.7 + 0.3 * t) * q; return [X + cos(a) * rr, y + th * 2 * t - 0.02, sin(a) * rr]; };
+  mark(k, [X, y - 0.03, 0], UP, [1, 0, 0], r, r, hi, { kind: KIND.CORE, hard: 13 }); for (let i = 0; i < 6; i++) { const a = ((i + 0.5) / 6) * TAU, z = ((i + 1.5) / 6) * TAU; rod(k, at(a, 0), at(a, 1), 0.012, c, 2); rod(k, at(a, 1), at(z, 1), 0.013, c, 1); rod(k, at(a, 0), at(z, 0), 0.013, c, 1); }
+  tilesCone(k, [X, y + th * 2 - 0.02, 0], r * 1.35, top - y - th * 2 - 0.05, c); lump(k, [X, top, 0], [0.028, 0.045, 0.028], b.stuff('bronze'), { n: 5 });
+  const lit = isLit(b) && !ruin, burns: Vec3 = own ? mix3([1, 0.72, 0.38], own, 0.8) : [1, 0.72, 0.38], glass = lit ? (own ? mix3(own, [1, 0.8, 0.6], 0.15) : [1, 0.82, 0.5] as const) : mix3(own ? times(own, 0.75) : b.stuff('glass'), [0.4, 0.44, 0.48], own ? 0.15 : 0.4);
   if (!lit) for (let i = 0; i < 6; i++) { if (ruin && i % 2) continue; const a = (i + 1) / 6 * TAU, n: Vec3 = [cos(a), 0, sin(a)]; b.cloud.push(at(a, 0.5, 0.9), facing(n, UP), [th * 0.5, r * 0.26, 0.004], glass, 0.4, { kind: KIND.CORE, hard: 10, ao: 230 }); }
-  else shine(k, [0, y + th, 0], [() => { const p: Vec3 = [0, y + th * 0.85, 0]; for (let i = 0; i < 6; i++) { const a = (i + 1) / 6 * TAU; b.cloud.push(at(a, 0.5, 0.88), facing([cos(a), 0, sin(a)], UP), [th * 0.5, r * 0.27, 0.004], glass, 0.4, { kind: KIND.CORE, hard: 8, glow: 230 }); } b.cloud.push(p, [0, 0, 0, 1], [0.03, 0.06, 0.03], [1, 0.95, 0.78], 1, { kind: KIND.CORE, hard: 9, glow: 255 }); glow(b, p, 1.3, [1, 0.72, 0.38], 25, 0.7); }]);
+  else shine(k, [X, y + th, 0], [() => { const p: Vec3 = [X, y + th * 0.85, 0], s = r / 0.17; for (let i = 0; i < 6; i++) { const a = (i + 1) / 6 * TAU; b.cloud.push(at(a, 0.5, 0.88), facing([cos(a), 0, sin(a)], UP), [th * 0.5, r * 0.27, 0.004], glass, 0.4, { kind: KIND.CORE, hard: 8, glow: 230 }); } b.cloud.push(p, [0, 0, 0, 1], [0.03 * s, 0.06 * s, 0.03 * s], own ? mix3(own, [1, 0.95, 0.78], 0.55) : [1, 0.95, 0.78], 1, { kind: KIND.CORE, hard: 9, glow: 255 }); glow(b, p, 1.3 * s, burns, 25, 0.7); }]);
 };
 /** A small cap of sheet metal, in ribs. */
 function tilesCone(k: Kit, at: Vec3, r: number, h: number, c: Vec3): void { const n = 9, l = hypot(r, h); for (let i = 0; i < n; i++) { const a = (i / n) * TAU, o: Vec3 = [cos(a), 0, sin(a)], nn = unit(plus(times(o, h), UP, r)), run = unit(plus(times(o, -r), UP, h)); mark(k, plus(plus(at, o, r * 0.62), UP, h * 0.38), nn, run, l * 0.46, (PI * r) / n * 0.85, vary(k.r, times(c, 1.1), 0.1), { hard: 12 }); mark(k, plus(plus(at, o, r * 0.25), UP, h * 0.75), nn, run, l * 0.3, (PI * r) / n * 0.5, vary(k.r, times(c, 1.2), 0.1), { hard: 12 }); } mark(k, plus(at, UP, -0.004), DOWN, [1, 0, 0], r, r, times(c, 0.6), { hard: 13 }); }
@@ -847,13 +860,31 @@ const bell: Painter = (b) => {
     beam(k, [e * hw, h * 0.3, -hd * 0.78], [e * hw, h * 0.3, hd * 0.78], 0.09, 0.11, wood); beam(k, [e * hw * 0.95, h * 0.62, -hd * 0.5], [e * hw * 0.95, h * 0.62, hd * 0.5], 0.09, 0.1, wood); beam(k, [e * hw * 0.93, top - 0.42, 0], [e * hw * 0.45, top - 0.02, 0], 0.08, 0.1, wood); lashing(k, [e * hw * 0.93, top - 0.16, 0], 0.16, 3);
   }
   beam(k, [-hw - 0.18, top, 0], [hw + 0.18, top, 0], 0.19, 0.2, wood); const what = roofOf(b, 'timber', 'slate', 'thatch'); pitched(k, { turn: 1, y: top + 0.05, half: d * 0.52, long: w / 2, rise: h - top - 0.06, kind: roofKind(what), colour: b.stuff(what), wood });
-  // The rope is made fast to one leg, out of the way.
-  const R = min(w * 0.19, 0.46), H = R * 1.75, crown = top - 0.2; hung(k, [R * 1.1, crown - 0.02, 0], [hw * 0.95, h * 0.33, -hd * 0.7], 0.12, 0.018, ROPE); lashing(k, [hw, h * 0.33, -hd * 0.72], 0.1, 4);
-  b.part('bell', [0, top - 0.06, 0]); beam(k, [-R * 1.15, top - 0.15, 0], [R * 1.15, top - 0.15, 0], 0.13, 0.12, times(wood, 0.8)); for (const e of [-1, 1]) rod(k, [e * 0.07, crown + 0.05, 0], [e * 0.07, crown - 0.08, 0], 0.025, IRON, 1);
-  const y = crown - 0.06 - H, f = lathe([[R, y], [R * 0.86, y + H * 0.12], [R * 0.68, y + H * 0.42], [R * 0.58, y + H * 0.72], [R * 0.42, y + H * 0.92], [R * 0.08, y + H]]), rows = 6;
-  for (let j = 0; j < rows; j++) { const n = max(8, round(15 / k.g ** 0.5)), t = ((j + 0.5) / rows) * f.h, fit = f.fit!(t); for (let i = 0; i < n; i++) { const s = ((i + (j & 1) * 0.5) / n) * f.w, q = f.at(s, t), green = clamp(noise3(q.p[0] * 9, q.p[1] * 5, q.p[2] * 9) * 2.2 - 1.05); put(k, f, s, t, (f.h / rows) * 0.7, ((f.w * fit) / n) * 0.66, vary(k.r, mix3(times(c, 1.05), [0.34, 0.52, 0.44], green * 0.75), 0.1), { up: 0, rise: true, hard: 13 }); } }
-  for (const [t, q] of [[0.045, 1.25], [0.2, 0.75], [0.7, 0.72]] as const) for (let i = 0; i < 14; i++) put(k, f, (i / 14) * f.w, t * f.h, (f.w * f.fit!(t * f.h)) / 24, 0.022, times(c, q), { up: 0.018, hard: 13 });
-  put(k, f, f.w * 0.57, f.h * 0.42, f.h * 0.24, R * 0.075, [1, 0.92, 0.7], { up: 0.02, rise: true, alpha: 0.7, hard: 6 }); mark(k, [0, y + 0.03, 0], DOWN, [1, 0, 0], R * 0.92, R * 0.92, times(c, 0.25), { hard: 13 }); rod(k, [0, y + H * 0.4, 0], [0, y - 0.06, 0], 0.025, IRON, 2); lump(k, [0, y - 0.05, 0], [0.065, 0.075, 0.065], IRON, { n: 7 });
+  // Cracked, it still hangs, split from the lip. Broken any other way it is down: on its side under the frame with a piece out of it, and its rope cut.
+  const down = /^(broken|fallen|cut|ruined|smashed|shattered|silenced)$/.test(b.state) || amount(b, 'ruin', 'broken') >= 0.3, split = down || /^(cracked|split)$/.test(b.state) || b.params['cracked'] === true, tongue = b.params['tongue'] !== false;
+  const R = min(w * 0.19, 0.46), H = R * 1.75, crown = top - 0.2;
+  if (down) {
+    strand(b, [[R * 1.1, crown + 0.1, 0], [R * 1.14, crown - 0.3, 0.03], [R * 1.08, crown - 0.62, 0.05]], { r: 0.018, colour: ROPE, n: 6, tipSway: 90 }); for (let i = 0; i < 5; i++) rod(k, [R * 1.08, crown - 0.6, 0.05], [R * 1.08 + 0.07 * cos(i * 1.3), crown - 0.72, 0.05 + 0.07 * sin(i * 1.3)], 0.006, ROPE, 1);
+    strand(b, [0, 1, 2, 3, 4, 5, 6, 7, 8].map((i): Vec3 => [hw * 0.72 + (0.24 - 0.012 * i) * cos(i * 1.15), 0.05 + 0.012 * i, -hd * 1.1 + (0.2 - 0.01 * i) * sin(i * 1.15)]), { r: 0.018, colour: ROPE, n: 18, sway: 0, tipSway: 0 });
+    beam(k, [-R * 1.15, top - 0.15, 0], [R * 1.15, top - 0.19, 0], 0.13, 0.12, times(wood, 0.8)); rod(k, [-0.07, top - 0.2, 0], [-0.09, top - 0.36, 0.02], 0.025, IRON, 1);
+  } else { // The rope is made fast to one leg, out of the way.
+    hung(k, [R * 1.1, crown - 0.02, 0], [hw * 0.95, h * 0.33, -hd * 0.7], 0.12, 0.018, ROPE); lashing(k, [hw, h * 0.33, -hd * 0.72], 0.1, 4);
+  }
+  const from = b.cloud.n, y = crown - 0.06 - H;
+  if (!down) { b.part('bell', [0, top - 0.06, 0]); beam(k, [-R * 1.15, top - 0.15, 0], [R * 1.15, top - 0.15, 0], 0.13, 0.12, times(wood, 0.8)); for (const e of [-1, 1]) rod(k, [e * 0.07, crown + 0.05, 0], [e * 0.07, crown - 0.08, 0], 0.025, IRON, 1); }
+  // A crack goes up from the lip, crooked; where a piece is gone the inside shows.
+  const f = lathe([[R, y], [R * 0.86, y + H * 0.12], [R * 0.68, y + H * 0.42], [R * 0.58, y + H * 0.72], [R * 0.42, y + H * 0.92], [R * 0.08, y + H]]), rows = 6, seam = f.w * 0.54, bend = (t: number): number => seam + 0.05 * f.w * sin((t / f.h) * 9 + 1), torn: Hole = (s, t) => down && abs(s - bend(t)) < f.w * 0.17 * (1 - t / (f.h * 0.52));
+  for (let j = 0; j < rows; j++) { const n = max(8, round(15 / k.g ** 0.5)), t = ((j + 0.5) / rows) * f.h, fit = f.fit!(t); for (let i = 0; i < n; i++) { const s = ((i + (j & 1) * 0.5) / n) * f.w; if (torn(s, t)) continue; const q = f.at(s, t), green = clamp(noise3(q.p[0] * 9, q.p[1] * 5, q.p[2] * 9) * 2.2 - 1.05); put(k, f, s, t, (f.h / rows) * 0.7, ((f.w * fit) / n) * 0.66, vary(k.r, mix3(times(c, 1.05), [0.34, 0.52, 0.44], green * 0.75), 0.1), { up: 0, rise: true, hard: 13 }); } }
+  for (const [t, q] of [[0.045, 1.25], [0.2, 0.75], [0.7, 0.72]] as const) for (let i = 0; i < 14; i++) if (!torn((i / 14) * f.w, t * f.h)) put(k, f, (i / 14) * f.w, t * f.h, (f.w * f.fit!(t * f.h)) / 24, 0.022, times(c, q), { up: 0.018, hard: 13 });
+  if (!down) put(k, f, f.w * 0.57, f.h * 0.42, f.h * 0.24, R * 0.075, [1, 0.92, 0.7], { up: 0.02, rise: true, alpha: 0.7, hard: 6 }); mark(k, [0, y + 0.03, 0], DOWN, [1, 0, 0], R * 0.92, R * 0.92, times(c, 0.25), { hard: 13 }); if (tongue && !down) { rod(k, [0, y + H * 0.4, 0], [0, y - 0.06, 0], 0.025, IRON, 2); lump(k, [0, y - 0.05, 0], [0.065, 0.075, 0.065], IRON, { n: 7 }); }
+  if (split) for (let i = 0, n = 9; i < n; i++) { const t = f.h * (down ? 0.44 + 0.4 * ((i + 0.5) / n) : (0.72 * (i + 0.5)) / n), s = bend(t), wide = 0.02 * (1 - (0.8 * i) / n) + 0.004; put(k, f, s, t, f.h * 0.055, wide, [0.05, 0.045, 0.05], { up: 0.03, rise: true, slant: i % 2 ? 0.5 : -0.4, hard: 14, ao: 90 }); put(k, f, s + wide * 1.5, t, f.h * 0.05, 0.007, mix3(c, [1, 0.86, 0.6], 0.5), { up: 0.034, rise: true, slant: i % 2 ? 0.5 : -0.4, hard: 13 }); }
+  if (!down) return;
+  // It lies on its side where it fell, across the way in, so its shape and what is missing from it are both seen.
+  const lie = 1.8, over = (p: Vec3): Vec3 => { const u = p[1] - y; return [p[0] * cos(lie) - u * sin(lie) + H * 0.45, R * 0.95 + p[0] * sin(lie) + u * cos(lie), p[2] - R * 0.5]; }, half = lie / 2, cl = b.cloud;
+  for (let i = from; i < cl.n; i++) { const a = i * 3, q = i * 4, p = over([cl.pos[a]!, cl.pos[a + 1]!, cl.pos[a + 2]!]), s = sin(half), cc = cos(half), [x0, y0, z0, w0] = [cl.quat[q]!, cl.quat[q + 1]!, cl.quat[q + 2]!, cl.quat[q + 3]!]; cl.pos.set(p, a); cl.quat.set([cc * x0 - s * y0, cc * y0 + s * x0, cc * z0 + s * w0, cc * w0 - s * z0], q); cl.sun[i] = round(cl.sun[i]! * 0.7); cl.ao[i] = min(255, round(cl.ao[i]! * 1.2)); }
+  for (const [x, z, s] of [[R * 1.5, -R * 1.7, 0.3], [-R * 1.3, -R * 2.1, 0.17], [R * 0.6, -R * 2.6, 0.11]] as const) { mark(k, [x, 0.05 + s * 0.12, z], unit([0.3, 1, -0.25]), [1, 0, s * 2], s, s * 0.62, mix3(times(c, 1.1), [0.34, 0.52, 0.44], 0.25), { hard: 14 }); mark(k, [x, 0.03, z], UP, [1, 0, s * 2], s * 1.05, s * 0.68, times(c, 0.35), { hard: 12 }); }
+  if (tongue) { rod(k, [-R * 0.4, 0.06, -R * 2.3], [R * 0.25, 0.07, -R * 2], 0.025, IRON, 2); lump(k, [R * 0.3, 0.08, -R * 1.97], [0.075, 0.07, 0.07], IRON, { n: 7 }); }
+  rubble(b, [0, 0, -R], R * 1.6, 7, 0.09, b.stuff('stone'));
 };
 
 const kiln: Painter = (b) => {
@@ -960,9 +991,15 @@ const stones_: Painter = (b) => {
 };
 
 const cairn: Painter = (b) => {
-  const [w, h] = b.size, c = b.stuff(), R = w * 0.47, k = kit(b, cone(R, h), (w * h) / 1.7), r = k.r, g = min(1.35, k.g); let y = 0;
-  for (let j = 0; y < h * 0.86; j++) { const t = y / h, rr = R * (1 - t) ** 0.85, sz = (0.17 - 0.05 * t) * g, m = max(1, round((TAU * max(0.02, rr - sz * 0.5)) / (sz * 1.75))), lift = sz * 0.82; for (let i = 0; i < m; i++) { const a = ((i + 0.5 * (j & 1) + 0.25 * (r() - 0.5)) / m) * TAU, q = m > 1 ? rr - sz * 0.55 : 0, tone = mix3(times(c, 0.8 + 0.36 * r()), [0.5, 0.44, 0.38], 0.4 * r()); lump(k, [cos(a) * q, y + lift * 0.5, sin(a) * q], [sz * (0.95 + 0.35 * r()), lift * 0.5, sz * (0.75 + 0.2 * r())], y < 0.12 ? mix3(tone, MOSS, 0.35) : tone, { n: 9, turn: a + PI / 2 + 0.6 * (r() - 0.5) }); } y += lift * 0.86; }
-  lump(k, [0.02, y + 0.09, 0], [0.13, 0.12, 0.11], times(c, 1.15), { n: 11 }); rubble(b, [0, 0, 0], w * 0.56, round(8 / k.g), 0.16, c); tufts(k, [0, 0, 0], [R, 0, R], 14, 0.2);
+  const [w, h] = b.size, c = b.stuff(), R = w * 0.47, k = kit(b, cone(R, h), (w * h) / 1.7), r = k.r, g = min(1.35, k.g), worn = madeOf(b, 'leather', 'cloth'); let y = 0;
+  // A heap of worn-out leather is soles: each lies flat, pointing out, broad at the ball and narrow at the waist, with some thrown on top any way up.
+  if (worn) {
+    const sole = (p: Vec3, up: Vec3, to: Vec3, s: number, tone: Vec3): void => { const run = unit(to), at = (t: number): Vec3 => plus(p, run, t * s); mark(k, at(0.3), up, run, 0.36 * s, 0.2 * s, tone, { hard: 13 }); mark(k, at(-0.05), up, run, 0.3 * s, 0.125 * s, tone, { hard: 13 }); mark(k, at(-0.42), up, run, 0.2 * s, 0.155 * s, times(tone, 0.72), { hard: 14 }); };
+    for (const [t, q, up] of [[0.08, 0.72, 0.1], [0.25, 0.58, 0.12], [0.43, 0.42, 0.12], [0.6, 0.28, 0.1], [0.75, 0.16, 0.08]] as const) lump(k, [0, h * t, 0], [R * q, h * up, R * q], times(c, 0.4), { n: 24 });
+    const s0 = 0.5 * g; for (let j = 0; y < h * 0.95; j++) { const t = y / h, rr = R * (1 - t ** 1.25) * (1 + 0.06 * sin(j * 1.7)), m = max(3, round((TAU * rr) / (s0 * 0.52))); for (let i = 0; i < m; i++) { const a = ((i + 0.5 * (j & 1) + 0.5 * (r() - 0.5)) / m) * TAU, o: Vec3 = [cos(a), 0, sin(a)], odd = r(), tone = mix3(times(c, 0.75 + 0.75 * r()), odd < 0.12 ? [0.62, 0.3, 0.22] : odd < 0.26 ? [0.74, 0.62, 0.44] : odd < 0.36 ? [0.3, 0.34, 0.4] : c, 0.55), q = max(0.05, rr - s0 * 0.35 + 0.12 * (r() - 0.5)), s = s0 * (0.8 + 0.35 * r()); sole([o[0] * q, y + 0.05, o[2] * q], unit([o[0] * 0.75, 1, o[2] * 0.75]), [o[0] + 0.7 * (r() - 0.5), -0.75, o[2] + 0.7 * (r() - 0.5)], s, tone); if (r() < 0.6) lump(k, [o[0] * (q + s * 0.12), y - 0.02, o[2] * (q + s * 0.12)], [s * 0.34, 0.035, s * 0.14], times(tone, 0.55), { n: 3, turn: a }); } y += 0.145 * g; }
+    for (let i = 0; i < 16 / g; i++) { const a = r() * TAU, q = R * (1.02 + 0.3 * r()); sole([cos(a) * q, 0.05, sin(a) * q], [0.15 * (r() - 0.5), 1, 0.15 * (r() - 0.5)], [r() - 0.5, 0, r() - 0.5], s0 * 0.9, times(c, 0.8 + 0.5 * r())); }
+  } else for (let j = 0; y < h * 0.86; j++) { const t = y / h, rr = R * (1 - t) ** 0.85, sz = (0.17 - 0.05 * t) * g, m = max(1, round((TAU * max(0.02, rr - sz * 0.5)) / (sz * 1.75))), lift = sz * 0.82; for (let i = 0; i < m; i++) { const a = ((i + 0.5 * (j & 1) + 0.25 * (r() - 0.5)) / m) * TAU, q = m > 1 ? rr - sz * 0.55 : 0, tone = mix3(times(c, 0.8 + 0.36 * r()), [0.5, 0.44, 0.38], 0.4 * r()); lump(k, [cos(a) * q, y + lift * 0.5, sin(a) * q], [sz * (0.95 + 0.35 * r()), lift * 0.5, sz * (0.75 + 0.2 * r())], y < 0.12 ? mix3(tone, MOSS, 0.35) : tone, { n: 9, turn: a + PI / 2 + 0.6 * (r() - 0.5) }); } y += lift * 0.86; }
+  if (!worn) { lump(k, [0.02, y + 0.09, 0], [0.13, 0.12, 0.11], times(c, 1.15), { n: 11 }); rubble(b, [0, 0, 0], w * 0.56, round(8 / k.g), 0.16, c); } tufts(k, [0, 0, 0], [R, 0, R], 14, 0.2);
   // Someone tied a strip of cloth to a stick in the top of it.
   if (b.seed % 3) { rod(k, [0.05, y - 0.15, 0.03], [0.13, y + 0.62, 0.05], 0.013, b.stuff('timber')); for (let i = 0; i < 3; i++) sheet(b, (u, v) => [0.12 + u * (0.42 - 0.13 * i), y + 0.56 - i * 0.17 - v * 0.055 - u * (0.05 + 0.08 * i), 0.05 + 0.05 * sin(u * 7 + i * 2)], { spacing: 0.036, hard: 13, colour: [b.stuff('cloth'), [0.86, 0.8, 0.66], times(b.stuff('cloth'), 0.7)][i] as unknown as Vec3, sway: (u) => u * 110 }); }
 };
@@ -1002,6 +1039,15 @@ const fence: Painter = (b) => {
 
 const sign: Painter = (b) => {
   const [w, h] = b.size, c = b.stuff(), k = kit(b, () => 9, 1, 0, 0.2), r = k.r, kind = b.params['points'] !== undefined ? 0 : abs(b.seed) % 3, grey = mix3(c, [0.56, 0.53, 0.48], 0.2), ink: Vec3 = [0.16, 0.13, 0.12], pale = mix3(c, [0.9, 0.82, 0.66], 0.55), said = text(b, 'bears') ?? text(b, 'mark') ?? String(b.seed), lean = 0.06 * (r() - 0.5);
+  // Of metal it is a plate: cast, cut with its words, and set sloping on a stone where you look down to read it.
+  if (kind !== 0 && madeOf(b, 'bronze', 'metal', 'iron')) {
+    const st = b.stuff('stone'), H = min(1.15, h * 0.5), pw = min(0.62, w * 0.55), n = unit([0, 0.62, -0.78]), up = unit([0, 0.78, 0.62]), mid: Vec3 = [0, H + 0.24, -pw * 0.3], put = (x: number, y: number, out: number): Vec3 => plus(plus([mid[0] + x, mid[1], mid[2]], up, y), n, out), hy = pw * 0.62;
+    block(k, [0, -0.15, 0], pw * 1.15, 0.33, pw * 0.95, st, { fine: 0.24, moss: 0.5, wild: 0.3 }); block(k, [0, 0.18, 0], pw * 0.82, H - 0.2, pw * 0.6, times(st, 1.08), { fine: 0.26, moss: 0.15, wild: 0.2 }); lump(k, [0, H + 0.08, pw * 0.2], [pw * 0.72, 0.2, pw * 0.36], times(st, 0.9), { n: 18 });
+    const m = 7; for (let i = 0; i < m; i++) { const y = ((i + 0.5) / m - 0.5) * 2 * hy; mark(k, put(0, y, 0), n, [1, 0, 0], pw * 1.02, (hy / m) * 1.6, mix3(c, [1, 0.86, 0.5], 0.12 + 0.4 * (i / m) + 0.12 * r()), { hard: 14 }); }
+    for (const e of [-1, 1]) { mark(k, put(e * pw, 0, 0.012), n, up, hy * 1.05, 0.032, mix3(c, [1, 0.9, 0.62], 0.55), { hard: 13 }); mark(k, put(0, e * hy, 0.012), n, [1, 0, 0], pw * 1.05, 0.032, mix3(c, [1, 0.9, 0.62], 0.6), { hard: 13 }); for (const q of [-1, 1]) lump(k, put(e * pw * 0.9, q * hy * 0.86, 0.02), [0.03, 0.03, 0.03], times(c, 0.7), { n: 4 }); }
+    const words = said.split(/\s+/).slice(0, 14), lines = min(4, max(2, Math.ceil(words.length / 3))); for (let j = 0; j < lines; j++) { const row = words.slice(Math.floor((j * words.length) / lines), Math.floor(((j + 1) * words.length) / lines)), len = row.reduce((a, x) => a + x.length + 1, -1), step = min(0.105, (pw * 1.62) / max(1, len)); let x = -((len - 1) * step) / 2; for (const word of row) { for (let i = 0; i < word.length; i++) { const p = put(x, hy * (0.62 - (1.24 * (j + 0.5)) / lines + 0.02), 0.016); mark(k, p, n, plus(up, [1, 0, 0], 0.5 * (r() - 0.5)), (hy / lines) * 0.4, 0.012, ink, { hard: 13 }); if (r() < 0.7) mark(k, plus(p, up, (r() - 0.5) * 0.05), n, [1, 0, 0], step * 0.4, 0.01, ink, { hard: 13 }); x += step; } x += step; } }
+    tufts(k, [0, 0, 0], [pw * 1.2, 0, pw], 14, 0.2); return;
+  }
   pole(k, [0, -0.2, 0], [lean, h * (kind === 2 ? 1.02 : 0.98), 0], 0.055, grey, 0.048); rubble(b, [0, 0, 0], 0.22, 9, 0.12, b.stuff('stone')); tufts(k, [0, 0, 0], [0.22, 0, 0.16], 12, 0.22);
   // Letters: short strokes in lines, as many as there are words to say.
   const write = (p: Vec3, n: Vec3, u: Vec3, wide: number, tall: number, lines: number, col: Vec3): void => { for (let j = 0; j < lines; j++) { const m = 5 + floor(r() * 3), y = tall * (0.5 - (j + 0.5) / lines); for (let i = 0; i < m - (j === lines - 1 ? 2 : 0); i++) { const x = ((i + 0.5) / m - 0.5) * wide, q = plus(plus(p, u, x), UP, y); mark(k, plus(q, n, 0.03), n, r() < 0.5 ? UP : plus(u, UP, r() - 0.5), (tall / lines) * 0.33, 0.011, col, { hard: 13 }); if (r() < 0.75) mark(k, plus(plus(q, n, 0.032), u, 0.012), n, plus(u, UP, r() - 0.5), (wide / m) * 0.36, 0.01, col, { hard: 13 }); } } };

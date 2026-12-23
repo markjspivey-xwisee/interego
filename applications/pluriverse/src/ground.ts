@@ -10,7 +10,7 @@
  * (x cos t - z sin t, x sin t + z cos t), so a turn of 256 (a quarter) faces it east.
  */
 import type { Dials, Ground, Id, Site, V3, Val, World } from './types.js';
-import { FORM, UNFORMED, WORLD } from './vocab.js';
+import { FORM, UNFORMED, WORLD, filed } from './vocab.js';
 import type { Foot } from './vocab.js';
 import { cos1024, dist, fbm, isqrt, noise, sin1024 } from './fixed.js';
 
@@ -74,7 +74,7 @@ export function outline(s: Pick<Site, 'form' | 'size' | 'at' | 'turn'>): Outline
   const [w, , d] = s.size, at = { x: s.at[0], z: s.at[2], turn: s.turn }, foot = footOf(s.form);
   const wide = Math.max(w, d) >> 1;
   if (foot === 'round' || weightOf(s) === 'loose') {
-    const crown = CROWN[s.form];
+    const crown = filed(CROWN, s.form);
     return { ...at, r: Math.max(150, crown ? Math.floor((wide * crown[1]) / 1000) : wide), hw: 0, hd: 0, hollow: 0 };
   }
   if (foot === 'ring') return { ...at, r: wide, hw: 0, hd: 0, hollow: Math.max(0, (Math.min(w, d) >> 1) - RIM) };
@@ -182,7 +182,7 @@ function blocks(s: Site, lx: number, lz: number): boolean {
   const hw = s.size[0] >> 1, hd = s.size[2] >> 1, ax = Math.abs(lx), az = Math.abs(lz);
   switch (footOf(s.form)) {
     case 'none': case 'deck': return false;
-    case 'round': { const r = Math.max(360, Math.floor((Math.max(hw, hd) * (CROWN[s.form]?.[0] ?? 1000)) / 1000)); return ax * ax + az * az <= r * r; }
+    case 'round': { const r = Math.max(360, Math.floor((Math.max(hw, hd) * (filed(CROWN, s.form)?.[0] ?? 1000)) / 1000)); return ax * ax + az * az <= r * r; }
     // Never thinner than a cell is wide, or a walker would slip between the cells of a fence.
     case 'box': return ax <= Math.max(260, hw) && az <= Math.max(260, hd);
     case 'gate': return ax <= hw && ax >= hw - Math.max(450, Math.floor((hw * 3) / 10)) && az <= Math.max(260, hd);
@@ -251,7 +251,7 @@ const RELIEF: Readonly<Record<string, number>> = { island: 6000, valley: 8000, p
 export function landOf(world: World, place: Id, seed: number, span: number): Land {
   const said = world.get(place, 'relief'), relief = fields(said);
   const word = typeof relief['kind'] === 'string' ? relief['kind'] : typeof said === 'string' ? said : 'plain';
-  const kind = RELIEF[word] === undefined ? 'plain' : word;
+  const kind = filed(RELIEF, word) === undefined ? 'plain' : word;
   const high = amount(relief['high'], 1000, 0, 30_000, RELIEF[kind] ?? 1000);
   const rough = amount(relief['rough'], 1000, 0, 1000, 300);
   const water = world.get(place, 'sea'), sea = typeof water === 'number' ? amount(water, 1000, -20_000, 20_000, 0) : kind === 'island' ? 0 : DRY;

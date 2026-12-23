@@ -2,40 +2,66 @@
  * Pluriverse from the command line: `npx tsx applications/pluriverse/tools/cli.ts help`.
  * Your key and whatever you have made are kept in PLURIVERSE_HOME (~/.pluriverse unless said), which is begun the first time something is written.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { pluriverseAffordances } from '../affordances.js';
+import { Agents, Shelf, shelfOf } from '../bridge/agents.js';
+import { byCommand, inside, overBridge, refusal, seat as sitIn, walk as walkAs, type Hands, type Mind, type Reply, type Turns } from '../bridge/drive.js';
 import { Company, createPluriverseHandlers, dial, loadWorlds, openRelay } from '../bridge/handlers.js';
-import { newKeys, readKeys, writeKeys } from '../src/bytes.js';
+import { newKeys } from '../src/bytes.js';
+import { gist } from '../src/codex.js';
 import { Pluriverse, Refusal, type Landed } from '../src/engine.js';
 import { hashOf, scanOf } from '../src/scans.js';
-import type { UniverseId } from '../src/types.js';
+import type { Driver, Fact, UniverseId } from '../src/types.js';
 import { openScan } from '../splat/cloud.js';
 import { hangScan, takePlace } from '../splat/paint.js';
 
-/** Where it reads and writes, so that a test can stand in for a terminal. */
-export interface Desk { readonly out: (s: string) => void; readonly lines: AsyncIterable<string>; readonly home: string; readonly terminal: boolean; readonly width?: number }
+/**
+ * Where it reads and writes, so that a test can stand in for a terminal. `typed`: whether somebody is typing here, as far as can be told. `driver`: who drives it, where that was said.
+ */
+export interface Desk { readonly out: (s: string) => void; readonly lines: AsyncIterable<string>; readonly home: string; readonly terminal: boolean; readonly typed?: boolean; readonly driver?: string | undefined; readonly width?: number; readonly signal?: AbortSignal }
 
 const HELP = `Pluriverse
 
   list                                     the universes here
-  read <universe> [chapter or entry]       the codex, or one part of it        --as <id>: as that telling has it
+  read <universe> [chapter or entry]       the codex, or one part of it        --as <who>: as that telling has it
+                                           --all: with how it ends and how it works
   play [universe]                          stand in it and act, a line at a time; help says what a line can be
-                                           --place <id>  --as <id>  --script <file>
+                                           --place <place>  --as <who>  --script <file>
                                            --with <address>: with whoever else is on that relay
-  relay [--port <n>]                       starts a relay on this machine, for others to meet on
-                                           --host <address>: other than this machine only   --word <word>: the end of its address
+  begin <name> --turns <what it turns over>   a universe of your own           --question <words>  --place <its first place>
+  say <universe> <entry> <what> <words>    says something of an entry: say "My Row" Marta wants "One quiet loaf."
+  say <universe> --kind <kind> --name <name> [--says <words>] [--is <json>]    begins an entry
+  council <universe> [seat]                what the six seats have to say, and what they would ask you
+                                           --say <words>: your answer  --name <name>: what it is called  --take <n>: writes one in
+  history <universe> [entry]               who wrote what, and whether a person or a model did where they said
   fork <universe> <name> [what is otherwise there]
   diff <universe> <universe>               what each says that the other does not
   converge <into> <from> [--yes]           what would come of it; with --yes, does it
   check <commit or universe>               replays the runs in it
   export <universe>... --out <file>        as text anybody can take in         --anyway: though it looks like it holds a secret
-  import <file>                            takes in what somebody exported
-  book <universe> [--out <file>]           the whole world as one text
+  import <file>                            takes in what somebody exported or published
+  publish <universe> [--out <file>]        what the publish_context tool of an Interego relay takes, to keep it in a pod. Sends nothing
+  book <universe> [--out <file>]           the whole world as somebody would read it
+                                           --change: with its workings, to be changed and given back in the page's Codex
   splats <universe> [place] --out <file>   a place as a .spz, .ply or .splat that any splat viewer opens
                                            --sky: with its sky and far hills   --density <0.1 to 3>
+  relay [--port <n>]                       starts a relay on this machine, for others to meet on
+                                           --host <address>: other than this machine only   --word <word>: the end of its address
+
+An agent of yours can do any of this, and say so with --model <name>: it has a key and universes of its own then. It can also be run from here, a turn at a time.
+Its command is given each charge on its standard input and answers on its standard output.
+
+  seat <universe> [seat] --run <command>   sits it in one seat of your council, or in all six in turn. What passes the gate is written in as only possible
+                                           --share: with --with, gives whoever is there the universe and every answer
+  walk [universe] --run <command>          walks it through a world, and keeps what comes of that    --aim <what it is to do>  --place <place>
+                                           --together: with whoever else is there, as it is with --with
+
+  For both: --times <turns>  --every <seconds between them>  --patience <seconds it may take>  --model <what it goes by>
+            --with <address>: over a relay   --bridge <address>: by a bridge that is running, where its worlds are kept
 
 A universe is named by its name, in quotes when it has spaces, or by the start of its id.`;
 const LINES = `  look [thing]        what is here, or one thing closely
@@ -52,16 +78,16 @@ const LINES = `  look [thing]        what is here, or one thing closely
   say <words>         to those you walk with; it is not kept
   alone               go your own way`;
 
-interface Seen { readonly place: string; readonly hour: number; readonly at: readonly number[]; readonly doing: string; readonly carries: readonly { readonly name: string }[]; readonly sees: readonly { readonly id: string; readonly name: string; readonly far: number; readonly to: string; readonly doing?: string; readonly says?: string }[];
-  readonly offers: readonly { readonly deed: string; readonly on?: string; readonly name: string; readonly account?: string; readonly ready: boolean; readonly need?: string }[]; readonly quests: readonly { readonly title: string; readonly done: boolean; readonly now?: string; readonly at?: readonly number[]; readonly from: string }[] }
-interface Choice { readonly act: string; readonly label: string; readonly means: string; readonly ready: boolean; readonly need?: string; readonly asks?: readonly { readonly id: string; readonly label: string; readonly required: boolean; readonly options?: readonly { readonly value: string; readonly label: string }[] }[] }
+interface Seen { readonly place: string; readonly hour: number; readonly at: readonly number[]; readonly doing?: string; readonly carries?: readonly { readonly name: string }[]; readonly sees?: readonly { readonly id: string; readonly name: string; readonly far: number; readonly to: string; readonly doing?: string; readonly says?: string }[];
+  readonly offers?: readonly { readonly deed: string; readonly on?: string; readonly name: string; readonly account?: string; readonly need?: string }[]; readonly quests?: readonly { readonly title: string; readonly done?: boolean; readonly now?: string; readonly at?: readonly number[] }[] }
+interface Choice { readonly act: string; readonly label: string; readonly means: string; readonly need?: string; readonly asks?: readonly { readonly id: string; readonly label: string; readonly optional?: boolean; readonly oneOf?: string | readonly string[] | Readonly<Record<string, string>> }[] }
 interface Answer { readonly kind?: string; readonly run?: string; readonly universe?: string; readonly commit?: string | null; readonly check?: { readonly result: string; readonly why: string };
-  readonly writtenByStrangers: { readonly what?: string; readonly next?: string; readonly happened?: readonly { readonly name: string; readonly kind: string; readonly text: string }[]; readonly perceive?: Seen; readonly choices?: readonly Choice[]; readonly wouldBe?: object; readonly held?: string; readonly crossed?: string; readonly name?: string; readonly note?: string; readonly did?: string; readonly company?: readonly { readonly kind: string; readonly name?: string; readonly text: string }[]; readonly here?: readonly { readonly name: string; readonly universes: readonly { readonly name: string }[] }[]; readonly asks?: readonly { readonly ask: string; readonly name: string }[] }
+  readonly writtenByStrangers: { readonly happened?: readonly { readonly name: string; readonly kind: string; readonly text: string }[]; readonly perceive?: Seen; readonly choices?: readonly Choice[]; readonly lists?: Readonly<Record<string, readonly string[] | Readonly<Record<string, string>>>>; readonly wouldBe?: object; readonly held?: string; readonly crossed?: string; readonly name?: string; readonly note?: string; readonly did?: string; readonly company?: readonly { readonly kind: string; readonly name?: string; readonly text: string }[]; readonly here?: readonly { readonly name: string; readonly universes: Readonly<Record<string, string>> }[]; readonly asks?: readonly { readonly ask: string; readonly name: string }[] }
   readonly walking?: unknown; readonly asks?: readonly { readonly ask: string; readonly yours: boolean }[]; readonly nowDo?: string }
 
 export async function main(argv: readonly string[], desk: Desk): Promise<number> {
-  const words: string[] = [], flags = new Map<string, string>(), BARE = new Set(['yes', 'anyway', 'help', 'sky']);
-  for (let i = 0; i < argv.length; i++) { const a = argv[i] as string; if (!a.startsWith('--')) words.push(a); else if (BARE.has(a.slice(2))) flags.set(a.slice(2), 'yes'); else flags.set(a.slice(2), argv[++i] ?? ''); }
+  const words: string[] = [], flags = new Map<string, string>(), BARE = new Set(['yes', 'anyway', 'help', 'sky', 'share', 'together', 'all', 'change']);
+  for (let i = 0; i < argv.length; i++) { const a = argv[i] as string; if (!a.startsWith('--')) words.push(a); else if (BARE.has(a.slice(2))) flags.set(a.slice(2), 'yes'); else flags.set(a.slice(2), argv[i + 1]?.startsWith('--') === false ? argv[++i] as string : ''); }
   const [command = 'help', ...rest] = words, width = desk.width ?? 100, bold = (s: string): string => (desk.terminal ? `\u001b[1m${s}\u001b[0m` : s), faint = (s: string): string => (desk.terminal ? `\u001b[2m${s}\u001b[0m` : s);
   /** Letters that would move the cursor or change its colour are for this program to print, and not for a world. */
   const clean = (s: string): string => s.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '');
@@ -69,57 +95,69 @@ export async function main(argv: readonly string[], desk: Desk): Promise<number>
   const say = (s = '', indent = 0): void => { desk.out(`${wrap(s, indent)}\n`); }, head = (s: string): void => { desk.out(`${bold(clean(s))}\n`); }, aside = (s: string, indent = 0): void => { desk.out(`${faint(wrap(s, indent))}\n`); };
   if (command === 'help' || flags.has('help')) { desk.out(`${HELP}\n`); return 0; }
 
-  const KEY = join(desk.home, 'me.txt'), WORLDS = join(desk.home, 'universes.txt'), plv = new Pluriverse(existsSync(KEY) ? readKeys(readFileSync(KEY, 'utf8')) : newKeys('Somebody at a keyboard'));
-  const opens = await loadWorlds(plv), heads = (u: UniverseId): string => plv.store.heads(u).join(), given = new Map([...plv.store.charters.keys()].map((u) => [u, heads(u)]));
-  if (existsSync(WORLDS)) plv.takeIn(readFileSync(WORLDS, 'utf8'));
-  /** The worlds that come with the engine are not written down again. */
-  const save = (): void => { mkdirSync(desk.home, { recursive: true, mode: 0o700 }); if (!existsSync(KEY)) writeFileSync(KEY, writeKeys(plv.me), { mode: 0o600 }); writeFileSync(WORLDS, plv.copyText([...plv.store.charters.keys()].filter((u) => given.get(u) !== heads(u)))); };
+  // Who drives it is said as far as it is known. Lines out of a file could be anybody's, and nothing is claimed for them.
+  const model = flags.get('model'), driver: Driver | null = model !== undefined || desk.driver === 'model' || command === 'seat' ? 'model' : desk.driver === 'person' || (desk.typed === true && !flags.has('script')) ? 'person' : null;
+  const own = new Shelf(desk.home), { shelf, keys } = model === undefined || command === 'walk' ? { shelf: own, keys: own.key(() => newKeys(desk.typed === true ? 'Somebody at a keyboard' : 'Somebody')) } : shelfOf(desk.home, model.trim() === '' ? undefined : model);
+  const plv = new Pluriverse(keys, { driver }), mine = join(desk.home, 'universes.txt');
+  /** The worlds that come with the engine and, for an agent of yours, those that you have. */
+  const worlds = async (to: Pluriverse): ReturnType<typeof loadWorlds> => { const o = await loadWorlds(to); if (existsSync(mine)) to.takeIn(readFileSync(mine, 'utf8')); return o; };
+  const opens = await (shelf === own ? loadWorlds : worlds)(plv); shelf.open(plv);
+  const save = (): void => { shelf.save(plv); };
+  /** What an agent has on a bridge, for what is asked here. */
+  const hands = (company: Company | null = null, saves = true): Hands => { const tools = createPluriverseHandlers(plv, () => Promise.resolve(opens), company); return async (verb, args) => { const r = await tools[`plv.${verb}`]?.({ ...args }) as Reply; if (saves) save(); return r; }; };
   const universe = (said: string | undefined): UniverseId => {
     if (said === undefined) throw new Refusal('needs-words', 'Which universe?', 'Give its name, or the start of its id. list shows them.');
-    const all = [...plv.store.charters.values()], ids = all.filter((c) => /^[0-9a-f]{6,}$/.test(said) && c.id.startsWith(said)), found = ids.length > 0 ? ids : all.filter((c) => c.name.toLowerCase() === said.toLowerCase());
+    const all = [...plv.store.charters.values()], ids = all.filter((c) => /^[0-9a-f]{6,}$/.test(said) && c.id.startsWith(said)), shown = ids.length > 0 ? ids : all.filter((c) => plv.title(c.id).toLowerCase() === said.toLowerCase()), found = shown.length > 0 ? shown : all.filter((c) => c.name.toLowerCase() === said.toLowerCase());
     if (found.length === 1) return (found[0] as (typeof found)[number]).id;
     throw new Refusal('unknown-universe', found.length === 0 ? `Nothing here goes by ${said}.` : `${found.length} universes here go by ${said}.`, found.length === 0 ? 'list shows what there is.' : `Give an id: ${found.map((c) => c.id.slice(0, 12)).join(', ')}.`);
   };
-  const name = (u: UniverseId): string => plv.store.charters.get(u)?.name ?? u, some = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
+  const name = (u: UniverseId): string => plv.title(u), some = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
   const landed = (r: Landed): void => { save(); say(r.commit ? `${r.forked ? 'In a branch that is yours' : 'In'}: ${name(r.u)}. ${r.commit.note ?? ''}` : 'Nothing was written.'); if (r.commit) aside(`commit ${r.commit.id}`); };
 
   const list = (): number => {
     for (const c of plv.cards()) {
-      const from = c.from.map(name), stand = c.places.map((p) => p.id);
+      const from = c.from.map(name), stand = c.places.map((p) => `${p.name} [${p.id}]`);
       head(c.name); say(c.why, 2);
       aside([c.u.slice(0, 12), c.how === 'root' ? 'begun from nothing' : c.how === 'fork' ? `left ${from.join(', ')}` : `${from.join(' and ')}, brought together`, `${some(c.facts, 'claim')}, ${c.open} unsettled`, stand.length === 0 ? 'nowhere to stand yet' : `stand in ${stand.join(', ')}`, ...(c.mine ? ['yours'] : []), ...(c.missing > 0 ? [`${some(c.missing, 'commit')} missing`] : [])].join('; '), 2);
     }
     return 0;
   };
   const read = (): number => {
-    const u = universe(rest[0]), chapters = plv.codex(u, flags.get('as')), what = rest[1], ch = chapters.find((c) => c.id === what), every = chapters.flatMap((c) => c.entries), hits = every.filter((e) => e.name.toLowerCase() === what?.toLowerCase()), entry = every.find((e) => e.id === what) ?? hits[0];
+    const u = universe(rest[0]), chapters = plv.codex(u, flags.get('as')), what = rest[1], ch = chapters.find((c) => c.id === what), every = chapters.flatMap((c) => c.entries), hits = every.filter((e) => e.name.toLowerCase() === what?.toLowerCase()), entry = every.find((e) => e.id === what || what?.endsWith(` [${e.id}]`) === true) ?? hits.find((e) => e.name === what) ?? hits[0];
     if (what === undefined) {
       head(name(u));
-      for (const c of chapters) { say(`${c.title} (${c.id}): ${c.entries.length === 0 ? 'nothing yet' : some(c.entries.length, 'entry', 'entries')}`); if (c.entries.length > 0) aside(c.entries.map((e) => e.name).join(', '), 2); }
+      for (const c of chapters) { say(`${c.title} (${c.id}): ${c.entries.length === 0 ? 'nothing yet' : some(c.entries.filter((e) => !e.bare).length, 'entry', 'entries')}`); if (c.entries.length > 0) aside(c.entries.filter((e) => !e.bare).map((e) => e.name).join(', '), 2); }
       return 0;
     }
-    if (ch) { head(ch.title); for (const e of ch.entries) { say(`${e.name}${e.disputed > 0 ? ' (disputed)' : ''}`, 2); if (e.lead) aside(e.lead.text, 4); } return 0; }
-    if (!entry) throw new Refusal('unknown-entry', `There is no chapter or entry ${what} in ${name(u)}.`, 'Leave it out to see the chapters.');
+    if (ch) { head(ch.title); const also = ch.entries.filter((e) => e.bare); for (const e of ch.entries.filter((x) => !x.bare)) { say(`${e.name}${e.disputed > 0 ? ' (disputed)' : ''}`, 2); if (e.lead) aside(e.lead.text, 4); } if (also.length > 0) say(`Also here: ${[...new Set(also.map((e) => e.name))].join(', ')}.`, 2); return 0; }
+    if (!entry) { const near = every.filter((e) => what.length > 2 && e.name.toLowerCase().includes(what.toLowerCase())).slice(0, 6); throw new Refusal('unknown-entry', `There is no chapter or entry ${what} in ${name(u)}.`, near.length > 0 ? `There is ${near.map((e) => e.name).join(', ')}.` : 'Leave it out to see the chapters.'); }
     head(entry.name);
-    for (const x of [...(entry.lead ? [entry.lead] : []), ...entry.body]) say(x.text, 2);
+    if (entry.lead) { say(entry.lead.text, 2); if (entry.by.length > 0) aside(entry.by.map((k) => plv.who(k).name).join(' and '), 2); }
+    if (entry.body.length > 0) say(entry.body.map((x) => x.text).join(' '), 2);
     if (entry.spoken.length > 0) { say(); aside('Elsewhere:', 2); for (const x of entry.spoken) say(x.text, 2); }
+    const more = (title: string, xs: readonly { readonly text: string }[]): void => { if (xs.length > 0) { say(); aside(title, 2); for (const x of xs) say(x.text, 2); } };
+    if (flags.has('all')) { more(entry.kind === 'thread' ? 'How it ends:' : 'Only found out later:', entry.later); more('How it works:', entry.works); }
+    else if (entry.later.length + entry.works.length > 0) { say(); aside(`${[...(entry.later.length > 0 ? [entry.kind === 'thread' ? 'how it ends' : 'what is only found out later'] : []), ...(entry.works.length > 0 ? ['how it works'] : [])].join(' and ').replace(/^h|^w/, (x) => x.toUpperCase())}: --all tells it.`, 2); }
     const others = hits.filter((e) => e.id !== entry.id);
-    if (others.length > 0) aside(`Of the same name: ${others.map((e) => `${e.id} (${e.kind})`).join(', ')}`);
+    if (others.length > 0) aside(`Of the same name: ${others.map((e) => `the ${e.kind} ${e.name} [${e.id}]`).join(', ')}`);
     return 0;
   };
   const fork = (): number => { const u = plv.fork(universe(rest[0]), { name: rest[1] ?? '', ...(rest[2] === undefined ? {} : { why: rest[2] }) }); save(); say(`Begun: ${name(u)}. It has everything ${name(universe(rest[0]))} had, and goes its own way from here.`); aside(u); return 0; };
   const claims = (title: string, xs: readonly string[]): void => { if (xs.length === 0) return; head(`${title} (${xs.length})`); for (const x of xs.slice(0, 40)) say(x, 2); if (xs.length > 40) aside(`and ${xs.length - 40} more`, 2); };
+  /** Claims out of a whole world: what is worth hearing, first things first, and the rest counted. */
+  const worth = (title: string, u: UniverseId, w: ReturnType<Pluriverse['words']>, facts: readonly Fact[]): void => { const g = gist(plv.view(u), facts); claims(title, g.told.map((f) => w.claim(f))); if (g.smaller > 0) aside(`${g.told.length > 0 ? 'and ' : `${title}: `}${g.smaller.toLocaleString('en')} smaller ${g.smaller === 1 ? 'thing' : 'things'}`, g.told.length > 0 ? 2 : 0); };
   const diff = (): number => {
     const a = universe(rest[0]), b = universe(rest[1]), d = plv.compare(a, b), wa = plv.words(a), wb = plv.words(b);
     say(d.same ? `${name(a)} and ${name(b)} say the same.` : `${name(a)} and ${name(b)} have ${some(d.shared, 'claim')} in common.`);
-    claims(`Only in ${name(a)}`, d.onlyA.map((f) => wa.claim(f))); claims(`Only in ${name(b)}`, d.onlyB.map((f) => wb.claim(f)));
     claims(`Unsettled only in ${name(a)}`, d.paradoxA.map((p) => p.says)); claims(`Unsettled only in ${name(b)}`, d.paradoxB.map((p) => p.says));
+    worth(`Only in ${name(a)}`, a, wa, d.onlyA); worth(`Only in ${name(b)}`, b, wb, d.onlyB);
     return 0;
   };
   const converge = (): number => {
     const into = universe(rest[0]), from = universe(rest[1]), p = plv.preview(into, from), w = plv.words(from), here = plv.words(into);
-    claims('Gained', p.gained.map((f) => w.claim(f))); claims('Lost', p.lost.map((x) => here.claim(x.fact))); claims('What would hold here from then on', p.turns.map((f) => w.claim(f))); claims('Where your name would stand', p.names.map((x) => x.says));
-    claims('Would stand unsettled', p.opened.map((x) => x.says)); claims('Would heal', p.healed.map((x) => x.says)); claims('It asks to be read otherwise, which is left out', p.asks.map((x) => x.says));
+    const turns = new Set(p.turns.map((f) => f.k));
+    claims('What would hold here from then on', p.turns.map((f) => w.claim(f))); claims('Where your name would stand', p.names.map((x) => x.says)); claims('What would be told two ways', p.opened.map((x) => x.says)); claims('Disputes that would be over', p.healed.map((x) => x.says));
+    worth('What would be gained', from, w, p.gained.filter((f) => !turns.has(f.k))); worth('What would no longer stand', into, here, p.lost.map((x) => x.fact)); claims('It asks to be read otherwise, which is left out', p.asks.map((x) => x.says));
     if (!flags.has('yes')) { aside('Nothing was changed. Say it again with --yes to do it.'); return 0; }
     landed(plv.converge(into, from)); return 0;
   };
@@ -147,10 +185,10 @@ export async function main(argv: readonly string[], desk: Desk): Promise<number>
     claims('Not taken', r.refused.map((x) => `${x.why} ${x.next}`));
     return 0;
   };
-  const book = (): number => { const t = plv.book(universe(rest[0])); if (flags.has('out')) { writeFileSync(file(), t); say(`Written: ${file()}`); } else desk.out(`${clean(t)}\n`); return 0; };
+  const book = (): number => { const u = universe(rest[0]), t = flags.has('change') ? plv.book(u) : plv.reading(u); if (flags.has('out')) { writeFileSync(file(), t); say(`Written: ${file()}`); } else desk.out(`${clean(t)}\n`); return 0; };
 
   const splats = async (): Promise<number> => {
-    const u = universe(rest[0]), to = file(), as = (['spz', 'ply', 'splat'] as const).find((x) => to.toLowerCase().endsWith(`.${x}`)), places = plv.card(u).places, place = places.find((p) => p.id === (rest[1] ?? places[0]?.id)), dense = Number(flags.get('density') ?? 1);
+    const u = universe(rest[0]), to = file(), as = (['spz', 'ply', 'splat'] as const).find((x) => to.toLowerCase().endsWith(`.${x}`)), places = plv.card(u).places, place = rest[1] === undefined ? places[0] : places.find((p) => p.id === rest[1] || p.name.toLowerCase() === rest[1]?.toLowerCase()), dense = Number(flags.get('density') ?? 1);
     if (!as) throw new Refusal('needs-words', 'What sort of file?', 'End its name in .spz, .ply or .splat.');
     if (!place) throw new Refusal('unknown-place', rest[1] === undefined ? `There is nowhere to stand in ${name(u)} yet.` : `There is no place ${rest[1]} in ${name(u)}.`, 'list shows the places there are.');
     if (!(dense >= 0.1 && dense <= 3)) throw new Refusal('needs-words', 'How dense?', 'Say a number from 0.1 to 3.');
@@ -169,68 +207,73 @@ export async function main(argv: readonly string[], desk: Desk): Promise<number>
     try { return await stand(others); } finally { others?.close(); }
   };
   const stand = async (others: Company | null): Promise<number> => {
-    const tools = createPluriverseHandlers(plv, () => Promise.resolve(opens), others), ask = async (verb: string, args: Record<string, unknown>): Promise<Answer> => await tools[`plv.${verb}`]?.(args) as Answer;
+    const tools = hands(others, false), ask = async (verb: string, args: Record<string, unknown>): Promise<Answer> => await tools(verb, args) as unknown as Answer;
     let now: Seen | undefined, choices: readonly Choice[] = [];
-    const offers = (): void => {
-      now?.offers.slice(0, 14).forEach((o, i) => { say(`${String(i + 1).padStart(2)}  ${o.name}${o.account === undefined ? '' : `: ${o.account}`}`, 2); if (!o.ready && o.need !== undefined) aside(o.need, 6); });
-    };
-    const quest = (): void => { const q = now?.quests.find((x) => !x.done); if (q?.now !== undefined) say(`${q.title}. ${q.now}${q.at ? ` (${q.at.join(' ')})` : ''}`); };
-    const show = (): void => { if (!now) return; say(`${now.place}, ${String(Math.floor(now.hour)).padStart(2, '0')}:${String(Math.floor((now.hour % 1) * 60)).padStart(2, '0')}. You are ${now.doing} at ${now.at.join(' ')}${now.carries.length > 0 ? `, with ${now.carries.map((x) => x.name).join(', ')}` : ''}.`); for (const x of now.sees) say(`${x.name}, ${x.far} m ${x.to}${x.doing === undefined ? '' : `, ${x.doing}`}`, 2); };
+    const offers = (): void => { now?.offers?.slice(0, 14).forEach((o, i) => { say(`${String(i + 1).padStart(2)}  ${o.name}${o.account === undefined ? '' : `: ${o.account}`}`, 2); if (o.need !== undefined) aside(o.need, 6); }); };
+    const quest = (): void => { const q = now?.quests?.find((x) => x.done !== true && x.now !== undefined); if (q) say(`${q.title}. ${q.now ?? ''}${q.at ? ` (${q.at.join(' ')})` : ''}`); };
+    const show = (): void => { if (!now) return; say(`${now.place}, ${String(Math.floor(now.hour)).padStart(2, '0')}:${String(Math.floor((now.hour % 1) * 60)).padStart(2, '0')}. You are ${now.doing ?? 'standing'} at ${now.at.join(' ')}${now.carries ? `, with ${now.carries.map((x) => x.name).join(', ')}` : ''}.`); for (const x of now.sees ?? []) say(`${x.name}, ${x.far} m ${x.to}${x.doing === undefined ? '' : `, ${x.doing}`}`, 2); };
     /** Words of somebody else's, marked as theirs. */
     const heard = (xs: Answer['writtenByStrangers']['company']): void => { for (const x of xs ?? []) say(x.kind === 'said' ? `${x.name ?? 'Somebody'} says: ${x.text}` : x.text, 2); };
-    const answer = (r: Answer): void => {
-      const w = r.writtenByStrangers;
-      if (r.kind === 'refusal') { say(`${w.what ?? ''} ${w.next ?? ''}`); return; }
-      heard(w.company);
-      for (const e of w.happened ?? []) say(e.kind === 'said' && e.name !== 'you' ? `${e.name}: ${e.text}` : e.kind === 'met' ? `You meet ${e.text}` : e.text, 2);
+    const past = (r: Answer): void => { heard(r.writtenByStrangers.company); for (const e of r.writtenByStrangers.happened ?? []) say(e.kind === 'said' && e.name !== 'you' ? `${e.name}: ${e.text}` : e.kind === 'met' ? `You meet ${e.text}` : e.text, 2); };
+    const answer = async (r: Answer): Promise<void> => {
+      const no = refusal(r as unknown as Reply);
+      if (no !== null) { say(no); return; }
+      past(r); const w = r.writtenByStrangers;
       for (const t of [w.held, w.crossed, w.did]) if (t !== undefined) say(t);
-      now = w.perceive ?? now; choices = w.choices ?? [];
+      choices = w.choices ?? [];
+      // An act tells only what is new. Here the whole of it stands on the screen each time.
+      const all = await ask('perceive', { run }); if (all.kind !== 'refusal') { past(all); now = all.writtenByStrangers.perceive ?? now; }
       if (r.nowDo !== undefined && choices.length === 0) say(r.nowDo);
-      if (choices.length > 0) { say('This is yours to say.'); choices.forEach((c, i) => { say(`${i + 1}  ${c.label}`, 2); aside(c.ready ? c.means : c.need ?? '', 5); for (const x of c.asks ?? []) aside(`${x.label}${x.options ? ` One of: ${x.options.slice(0, 12).map((y) => y.value).join(', ')}` : ''}${x.required ? '' : ' (may be left out)'}`, 5); }); } else { offers(); quest(); }
+      if (choices.length === 0) { offers(); quest(); return; }
+      say('This is yours to say.');
+      const oneOf = (x: NonNullable<Choice['asks']>[number]): readonly string[] => { const o = typeof x.oneOf === 'string' ? w.lists?.[x.oneOf] : x.oneOf; return o === undefined ? [] : Array.isArray(o) ? o as readonly string[] : Object.keys(o); };
+      choices.forEach((c, i) => { say(`${i + 1}  ${c.label}`, 2); aside(c.need ?? c.means, 5); for (const x of c.asks ?? []) { const of = oneOf(x); aside(`${x.label}${of.length > 0 ? ` One of: ${of.slice(0, 12).join(', ')}` : ''}${x.optional === true ? ' (may be left out)' : ''}`, 5); } });
     };
     const find = (said: string): string => { const l = said.toLowerCase(), all = now?.sees ?? []; return (all.find((x) => x.id === said) ?? all.find((x) => x.name.toLowerCase().includes(l)))?.id ?? said; };
     const began = await ask('begin_run', { ...(rest[0] === undefined ? {} : { universe: universe(rest[0]) }), ...(flags.has('place') ? { place: flags.get('place') } : {}), ...(flags.has('as') ? { as: flags.get('as') } : {}) });
-    if (began.kind === 'refusal') { answer(began); return 1; }
-    let run = began.run; now = began.writtenByStrangers.perceive; show(); answer(began); aside('help says what can be typed.');
-    const keep = async (): Promise<void> => { const r = await ask('keep', { run }); if (r.kind === 'refusal') { answer(r); return; } heard(r.writtenByStrangers.company); if (r.commit) { save(); say(`Kept in ${r.writtenByStrangers.name ?? ''}. ${r.writtenByStrangers.note ?? ''} ${r.check?.why ?? ''}`); aside(`commit ${r.commit}`); } else say('Nothing to keep.'); };
+    let run = began.run;
+    if (began.kind === 'refusal') { await answer(began); return 1; }
+    now = began.writtenByStrangers.perceive; show(); await answer(began); aside('help says what can be typed.');
+    const keep = async (): Promise<void> => { const r = await ask('keep', { run }); if (r.kind === 'refusal') { await answer(r); return; } heard(r.writtenByStrangers.company); if (r.commit) { save(); say(`Kept in ${r.writtenByStrangers.name ?? ''}. ${r.writtenByStrangers.note ?? ''} ${r.check?.why ?? ''}`); aside(`commit ${r.commit}`); } else say('Nothing to keep.'); };
     const script = flags.get('script'), lines = script === undefined ? desk.lines : readFileSync(script, 'utf8').split('\n');
     /** Does one line. False when it was the last. */
     const one = async (line: string): Promise<boolean> => {
       const [verb = '', ...more] = line.split(/\s+/), what = more.join(' ');
       if (line === '' || line.startsWith('%')) return true;
       if (script !== undefined || !desk.terminal) aside(`> ${line}`);
-      const pick = /^\d+$/.test(verb) ? now?.offers[Number(verb) - 1] : verb === 'do' ? now?.offers.find((o) => o.name.toLowerCase().startsWith(what.toLowerCase())) : undefined;
+      const pick = /^\d+$/.test(verb) ? now?.offers?.[Number(verb) - 1] : verb === 'do' ? now?.offers?.find((o) => o.name.toLowerCase().startsWith(what.toLowerCase())) : undefined;
       if (verb === 'quit') return false;
       if (verb === 'help') { desk.out(`${LINES}\n`); return true; }
       if (verb === 'keep') { await keep(); return true; }
       if (verb === 'company') {
         const r = await ask('company', what === '' ? {} : { seconds: Number(what) });
-        if (r.kind === 'refusal') { answer(r); return true; }
+        if (r.kind === 'refusal') { await answer(r); return true; }
         const { here = [], asks = [], company } = r.writtenByStrangers;
-        say(here.length === 0 ? 'Nobody else is here yet.' : `Here: ${here.map((x) => `${x.name}${x.universes.length === 0 ? '' : `, who shares ${x.universes.map((u) => u.name).join(', ')}`}`).join('; ')}.`);
+        say(here.length === 0 ? 'Nobody else is here yet.' : `Here: ${here.map((x) => `${x.name}${Object.keys(x.universes).length === 0 ? '' : `, who shares ${Object.values(x.universes).join(', ')}`}`).join('; ')}.`);
         for (const x of asks) say(r.asks?.find((a) => a.ask === x.ask)?.yours === true ? 'You ask for company.' : `${x.name} asks for company. Type together to go along.`, 2);
         heard(company); return true;
       }
       if (verb === 'together') {
         const c = await ask('company', {}), theirs = c.asks?.find((a) => !a.yours);
-        if (c.kind === 'refusal') { answer(c); return true; }
+        if (c.kind === 'refusal') { await answer(c); return true; }
         const r = await ask('walk_together', { run, ...(theirs ? { ask: theirs.ask } : {}), ...(what === '' ? {} : { others: Number(what) }), seconds: 45, ...(flags.has('anyway') ? { anyway: 'yes' } : {}) });
-        run = r.run ?? run; answer(r); if (r.walking === false) say('Nobody has set out with you yet. Type together again to wait longer.');
+        run = r.run ?? run; await answer(r); if (r.walking === false) say('Nobody has set out with you yet. Type together again to wait longer.');
         return true;
       }
-      if (verb === 'say') { const r = await ask('speak', { text: what }); if (r.kind === 'refusal') answer(r); else heard(r.writtenByStrangers.company); return true; }
-      if (verb === 'alone') { answer(await ask('go_alone', { run })); return true; }
+      if (verb === 'say') { const r = await ask('speak', { text: what }); if (r.kind === 'refusal') await answer(r); else heard(r.writtenByStrangers.company); return true; }
+      if (verb === 'alone') { await answer(await ask('go_alone', { run })); return true; }
       if (verb === 'look' && what === '') { show(); offers(); quest(); return true; }
       if (verb === 'choose') {
         const c = choices[Number(more[0]) - 1], said = more.slice(1).join(' ').split('|').map((x) => x.trim());
         if (!c) { say('There is no such choice. The numbers are beside them.'); return true; }
         const r = await ask('do', { run, act: c.act, input: Object.fromEntries((c.asks ?? []).map((x, i) => [x.id, said[i] ?? '']).filter(([, v]) => v !== '')) });
-        answer(r.kind === 'refusal' ? { ...r, writtenByStrangers: { ...r.writtenByStrangers, choices } } : r); if (r.commit) save(); return true;
+        if (r.kind === 'refusal') { say(refusal(r as unknown as Reply) ?? ''); return true; }
+        run = r.run ?? run; await answer(r); if (r.commit) save(); return true;
       }
       const spot = more.map(Number), args = pick ? { do: 'deed', deed: pick.deed, ...(pick.on === undefined ? {} : { on: pick.on }) } : verb === 'do' ? { do: 'deed', deed: more[0] ?? '', ...(more[1] === undefined ? {} : { on: more[1] }) }
         : verb === 'go' ? (spot.length === 2 && spot.every(Number.isFinite) ? { do: 'go', to: spot } : { do: 'go', on: find(what) }) : verb === 'wait' ? { do: 'wait', seconds: what === '' ? 5 : Number(what) } : verb === 'look' ? { do: 'look', on: find(what) } : null;
       if (!args) { say(`Nothing is called ${verb} here. help says what can be typed.`); return true; }
-      answer(await ask('act', { run, ...args }));
+      await answer(await ask('act', { run, ...args }));
       return true;
     };
     const prompt = (): void => { if (desk.terminal && script === undefined) desk.out('> '); };
@@ -253,7 +296,89 @@ export async function main(argv: readonly string[], desk: Desk): Promise<number>
     await r.close(); return 0;
   };
 
-  const commands: Readonly<Record<string, () => number | Promise<number>>> = { list, read, play, relay, fork, diff, converge, check, export: give, import: takeIn, book, splats };
+  const word = (x: unknown): string => (typeof x === 'string' ? x : ''), must = (r: Reply): Reply => { const no = refusal(r); if (no !== null) throw new Refusal('not-done', no, ''); return r; };
+  /** What came of something that was written. */
+  const wrote = (r: Reply): number => { const u = word(r['universe']), c = [...plv.store.charters.keys()].find((x) => x.startsWith(u)); say(r['commit'] === null ? 'All of that is said here already.' : `${r['forked'] === true ? 'In a branch that is yours' : 'In'}: ${c === undefined ? u : name(c)}. ${word(inside(r)['note'])}`); if (typeof r['entry'] === 'string') aside(`entry ${r['entry']}`); return 0; };
+  const begin = async (): Promise<number> => {
+    const r = must(await hands()('begin', { name: rest[0], turns: flags.get('turns'), question: flags.get('question'), place: flags.get('place') }));
+    say(`Begun: ${word(inside(r)['name'])}. It is yours, and has nothing in it but what you said.`); aside(word(r['universe'])); aside(flags.has('place') ? 'say puts things in it, council says what it lacks, and play stands you there.' : 'say with --kind place gives it somewhere to stand, and council says what it lacks.'); return 0;
+  };
+  const tell = async (): Promise<number> => {
+    const [u, entry, p, ...words1] = rest, o = words1.join(' '), of = (k: string): Record<string, string> => (flags.has(k) ? { [k]: flags.get(k) ?? '' } : {});
+    return wrote(must(await hands()('say', { universe: universe(u), ...(entry === undefined ? {} : { entry }), ...(p === undefined ? {} : { p, o }), ...of('kind'), ...of('name'), ...of('says'), ...of('is'), ...of('in') })));
+  };
+  const council = async (): Promise<number> => {
+    const u = universe(rest[0]), role = rest[1], ask = hands();
+    if (role === undefined) {
+      const seats = must(await ask('propose', { universe: u }))['seats'] as readonly { readonly role: string; readonly name: string; readonly has: number }[];
+      for (const s of seats) say(`${s.name} (${s.role}): ${s.has === 0 ? 'nothing by rule, and a question' : some(s.has, 'proposal')}`);
+      aside(`council "${name(u)}" ${seats[0]?.role ?? ''} says what that seat has.`); return 0;
+    }
+    const r = must(await ask('propose', { universe: u, role })), w = inside(r), all = w['proposals'] as readonly { readonly act: string; readonly title: string; readonly why: string; readonly claims: readonly string[] }[], asks = w['asks'] as { readonly id: string; readonly says: string } | undefined;
+    if (flags.has('take')) { const p = all[Number(flags.get('take')) - 1]; if (!p) throw new Refusal('moved-on', 'There is no proposal with that number.', `There ${all.length === 1 ? 'is 1' : `are ${all.length}`}.`); return wrote(must(await ask('do', { universe: u, act: p.act }))); }
+    if (flags.has('say')) { if (!asks) throw new Refusal('moved-on', 'That seat asks nothing now.', 'say says something of any entry.'); return wrote(must(await ask('say', { universe: u, opening: asks.id, says: flags.get('say'), ...(flags.has('name') ? { name: flags.get('name') } : {}) }))); }
+    all.forEach((p, i) => { say(`${i + 1}  ${p.title}`); aside(p.why, 3); for (const c of p.claims) say(c, 3); });
+    if (all.length > 0) aside('--take and a number writes one in.'); else say('By rule alone, nobody in that seat has anything to say. That is an answer too.');
+    if (asks) { say(`It would ask: ${asks.says}`); aside('--say and your words answers it.'); }
+    return 0;
+  };
+  const history = async (): Promise<number> => {
+    const r = must(await hands()('history', { universe: universe(rest[0]), ...(rest[1] === undefined ? {} : { entry: rest[1] }), count: 100 })), all = inside(r)['commits'] as readonly { readonly commit: string; readonly by: string; readonly driver?: string; readonly for?: string; readonly says: number; readonly note: string }[];
+    for (const c of all) { say(c.note === '' ? some(c.says, 'claim') : c.note); aside(`${c.commit}, by ${c.by}${c.driver === undefined ? '' : `, a ${c.driver}`}${c.for === undefined ? '' : `, for ${c.for}`}`, 2); }
+    if (Number(r['count']) > all.length) aside(`and ${Number(r['count']) - all.length} before that`);
+    return 0;
+  };
+  const publish = async (): Promise<number> => {
+    const r = must(await hands()('publish', { universe: universe(rest[0]), long: 'yes', ...(flags.has('anyway') ? { anyway: 'yes' } : {}) })), w = inside(r), alarms = w['alarms'] as readonly string[] | undefined, out = w['args'];
+    if (out === undefined) { claims('This looks like a secret', alarms ?? []); say('Not given. Say it again with --anyway if it is not one.'); return 1; }
+    const t = JSON.stringify(out);
+    if (!flags.has('out')) { desk.out(`${t}\n`); return 0; }
+    writeFileSync(file(), t); say(`Written: ${file()}. Nothing was sent: give what is in it to the publish_context tool of an Interego relay.`); return 0;
+  };
+
+  // ── an agent of yours, run from here ──
+  const turnsOf = (most: number): Turns => {
+    const n = (k: string, otherwise: number): number => { const x = flags.has(k) ? Number(flags.get(k)) : otherwise; if (!(x >= 0)) throw new Refusal('needs-words', `--${k} is not a number.`, `Give --${k} in digits.`); return x; };
+    return { times: n('times', most), every: n('every', 0), tell: say, signal: desk.signal };
+  };
+  const mind = (): Mind => {
+    const c = flags.get('run'), n = Number(flags.get('patience') ?? 300);
+    if (c === undefined || c.trim() === '') throw new Refusal('needs-words', 'What runs your agent?', 'Give --run and a command that reads its standard input and answers on its standard output.');
+    if (!(n > 0)) throw new Refusal('needs-words', 'How long may it take?', 'Give --patience in seconds.');
+    return byCommand(c, n, desk.signal);
+  };
+  /** What it goes by where nothing was said: what its command is called. */
+  const called = (): string => (model !== undefined && model.trim() !== '' ? model.trim() : (/^(?:\S*[/\\])?([^\s/\\]+)/.exec(flags.get('run') ?? '')?.[1] ?? 'Agent').slice(0, 60));
+  const road = flags.get('with'), far = flags.get('bridge');
+  const seat = async (): Promise<number> => {
+    const m = mind(), role = rest[1] === 'all' ? undefined : rest[1], turns = turnsOf(12);
+    if (rest[0] === undefined) universe(undefined);
+    if (far !== undefined) { const r = await sitIn(overBridge(far, called()), m, { ...turns, universe: rest[0] ?? '', role, share: flags.has('share') }); say(`${r.written === 0 ? 'Nothing was' : some(r.written, 'proposal')} written in, in ${r.universe}, under the name ${called()} on that bridge.`); return 0; }
+    const company = road === undefined ? null : new Company(plv, await dial(road));
+    try {
+      const ask = hands(company);
+      // A universe that somebody else shares takes a moment to come over.
+      if (company) for (let i = 0; i < 10 && refusal(await ask('openings', { universe: rest[0] ?? '' })) !== null; i++) { await ask('company', { seconds: 1 }); await new Promise((ok) => setTimeout(ok, 500)); }
+      if (flags.has('share') && company) say('Whoever is on that relay is given this universe, with everything ever said in it. It cannot be taken back.');
+      const r = await sitIn(ask, m, { ...turns, universe: rest[0] ?? '', role, share: company !== null && flags.has('share') });
+      say(r.written === 0 ? 'Nothing was written in.' : `${some(r.written, 'proposal')} written in as only possible, in ${name(universe(r.universe))}, until a person takes ${r.written === 1 ? 'it' : 'them'} up.`); return 0;
+    } finally { company?.close(); save(); }
+  };
+  const walk = async (): Promise<number> => {
+    const m = mind(), o = { ...turnsOf(20), universe: rest[0], place: flags.get('place'), aim: flags.get('aim'), together: flags.has('together') || road !== undefined };
+    if (far !== undefined) { const r = await walkAs(overBridge(far, called()), m, o); say(`It is in ${r.universe}, under the name ${called()} on that bridge.`); return 0; }
+    // It walks as somebody of its own, and has whatever you have.
+    const agents = new Agents({ home: desk.home, name: called(), ...(road === undefined ? {} : { road: () => dial(road) }), worlds }), all = agents.handlers(pluriverseAffordances.map((a) => a.toolName)), ask: Hands = async (verb, args) => await all[`plv.${verb}`]?.({ ...args }) as Reply;
+    try {
+      const r = await walkAs(ask, m, o);
+      if (!r.kept) return 0;
+      const t = inside(await ask('export', { universes: r.universe, long: 'yes' }))['text'];
+      if (typeof t !== 'string') { say('Something in it looks like a secret, so it stays with your agent.'); return 0; }
+      plv.takeIn(t); save(); say(`It is among your universes: ${name(universe(r.universe))}.`); return 0;
+    } finally { await agents.close(); }
+  };
+
+  const commands: Readonly<Record<string, () => number | Promise<number>>> = { list, read, play, begin, say: tell, council, history, publish, seat, walk, relay, fork, diff, converge, check, export: give, import: takeIn, book, splats };
   try {
     const go = Object.hasOwn(commands, command) ? commands[command] : undefined;
     if (!go) { say(`There is no command ${command}.`); desk.out(`${HELP}\n`); return 2; }
@@ -265,8 +390,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const terminal = process.stdout.isTTY === true && process.env['NO_COLOR'] === undefined;
   // Whoever reads this may stop reading, as head does. That is not a fault.
   process.stdout.on('error', (e: NodeJS.ErrnoException) => { if (e.code !== 'EPIPE') throw e; });
+  // An agent that is being run is let go of, and what it did is kept. Said twice, it is the end.
+  const stopped = new AbortController(); if (process.argv[2] === 'seat' || process.argv[2] === 'walk') process.once('SIGINT', () => { stopped.abort(); });
   process.exitCode = await main(process.argv.slice(2), {
-    out: (s) => { process.stdout.write(s); }, home: process.env['PLURIVERSE_HOME'] ?? join(homedir(), '.pluriverse'), terminal, width: Math.min(100, process.stdout.columns ?? 100),
+    out: (s) => { process.stdout.write(s); }, home: process.env['PLURIVERSE_HOME'] ?? join(homedir(), '.pluriverse'), terminal, typed: process.stdin.isTTY === true, driver: process.env['PLURIVERSE_DRIVER'], signal: stopped.signal, width: Math.min(100, process.stdout.columns ?? 100),
     // Made when it is first asked for: a command that reads no lines must not wait for any.
     lines: { [Symbol.asyncIterator]: () => createInterface({ input: process.stdin })[Symbol.asyncIterator]() },
   });

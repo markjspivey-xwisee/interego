@@ -7,7 +7,7 @@
 import { KIND, cross, dice, dot, facing, fbm3, matQ, mix3, mulQ, spinQ, unit } from './cloud.js';
 import type { Cloud, SplatOptions, Vec3 } from './cloud.js';
 import type { Site, Being, Look, Val } from '../src/types.js';
-import { STUFF } from '../src/vocab.js';
+import { STUFF, filed } from '../src/vocab.js';
 
 /** What a painter is given. Positions are metres in the form's own frame: origin at the middle of its foot, y up, front toward -z. */
 export interface Brush {
@@ -68,7 +68,7 @@ export function turnPoint(p: Vec3, turn: number): Vec3 {
 export function makeBrush(o: BrushOptions): OpenBrush {
   const { cloud } = o, turn = o.turn ?? 0, at = o.at ?? [0, 0, 0], from = cloud.n;
   const parts: { obj: number; name: string; pivot: Vec3 }[] = [];
-  const colour = (name: string): Vec3 | undefined => { const c = o.colours[name] ?? STUFF[name]; return c && [c[0] / 255, c[1] / 255, c[2] / 255]; };
+  const colour = (name: string): Vec3 | undefined => { const c = o.colours[name] ?? filed(STUFF, name); return c && [c[0] / 255, c[1] / 255, c[2] / 255]; };
   const own = colour(o.stuff) ?? colour('slate') ?? [0.42, 0.45, 0.5];
   const part = (name: string, pivot: Vec3 = [0, 0, 0]): number => { const obj = o.next(); parts.push({ obj, name, pivot }); cloud.pen.obj = obj; return obj; };
   cloud.pen.uni = o.uni ?? 0;
@@ -481,6 +481,6 @@ export function water(b: Brush, at: Vec3, radius: number, o: WaterOptions): void
   }
 }
 /** Haze that drifts: ground mist, smoke, a bank of cloud. */
-export function mist(b: Brush, centre: Vec3, radii: Vec3, n: number, size: number, colour: Vec3, alpha = 0.22, lit = 120): void {
+export function mist(b: Brush, centre: Vec3, radii: Vec3, n: number, size: number, colour: Vec3, alpha = 0.22, lit = 90): void {
   clump(b, centre, radii, n, { size, colour, alpha, kind: KIND.GAUSS, hard: 0, sway: 200, glow: lit, shell: 2.4 });
 }

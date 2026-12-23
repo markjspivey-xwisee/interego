@@ -5,7 +5,7 @@ import { along, box, clump, cut, dab, glow, paintSurface, rotate, rough, rubble,
 import type { Brush, Painter, Painters, Sdf } from './brush.js';
 import type { Pose } from './paint.js';
 import type { Val } from '../src/types.js';
-import { STUFF } from '../src/vocab.js';
+import { STUFF, filed } from '../src/vocab.js';
 
 const { PI, abs, cos, max, min, round, sign, sin, sqrt } = Math;
 const TAU = 2 * PI;
@@ -33,7 +33,7 @@ function colourIn(b: Brush, v: Val | undefined): Vec3 | null {
   const text = wordsOf(v), hex = /#([0-9a-f]{6})\b/.exec(text);
   if (hex?.[1]) return rgb(parseInt(hex[1], 16));
   let found: Vec3 | null = null;
-  for (const w of text.split(/[^a-z]+/)) found = COLOURS[w] ?? (w in STUFF ? b.stuff(w) : COLOURS[w.replace(/(ish|en|y)$/, '')]) ?? found;
+  for (const w of text.split(/[^a-z]+/)) found = filed(COLOURS, w) ?? (filed(STUFF, w) ? b.stuff(w) : filed(COLOURS, w.replace(/(ish|en|y)$/, ''))) ?? found;
   return found && (/\b(dark|deep)/.test(text) ? shade(found, 0.62) : /\b(pale|light|faded|bleached)/.test(text) ? mix3(found, [0.88, 0.85, 0.78], 0.45) : found);
 }
 const kindIn = <K extends string>(v: Val | undefined, table: readonly (readonly [RegExp, K])[]): K | null => { const t = wordsOf(v); return t ? table.find(([re]) => re.test(t))?.[1] ?? null : null; };
@@ -46,12 +46,16 @@ const lengthIn = (v: Val | undefined): number | null => (typeof v === 'number' &
 interface Patch {
   /** The first row lies lower and shorter, so nothing sticks up past the top edge. */
   readonly tuck?: boolean;
+  /** It slopes off from its top edge, as shoulders do: strokes near the top hang down from where they are laid. */
+  readonly sloped?: boolean;
   /** Strokes each way at density 1. */
   readonly nu: number; readonly nv: number;
   readonly colour: Vec3 | ((u: number, v: number) => Vec3);
   /** The side strokes face: away from this point. */
   readonly away: Vec3 | ((p: Vec3) => Vec3);
   readonly flow?: 'u' | 'v';
+  /** Strokes face the other way: a lining, which is not there for whoever stands outside. */
+  readonly inward?: boolean;
   /** 0 leaves out the dark coat that closes the gaps. */
   readonly under?: number;
   /** Share of strokes that get a light one on top. */
@@ -59,20 +63,25 @@ interface Patch {
   readonly sway?: (u: number, v: number) => number;
   readonly ao?: (u: number, v: number) => number;
   readonly wander?: number; readonly glow?: number; readonly fat?: number; readonly seed?: number;
+  /** How far under the strokes the dark coat lies, as a share of their length: long cloth seen from above wants it, or the coat of one row covers the strokes of the row over it. */
+  readonly sunk?: number;
 }
 /** Paints cloth, skin or hide laid over a surface: a dark coat that can be seen from both sides, strokes that follow it, and a few catching the light. */
 function patch(b: Brush, at: (u: number, v: number) => Vec3, o: Patch): void {
   const k = sqrt(b.density), nu = max(3, round(o.nu * k)), nv = max(1, round(o.nv * k)), r = dice(b.seed * 131 + (o.seed ?? 0) * 7879 + nu * 17 + nv), flowU = o.flow === 'u', fat = o.fat ?? 1, wander = o.wander ?? 0.1, under = o.under ?? 1;
   const colour = (u: number, v: number): Vec3 => (typeof o.colour === 'function' ? o.colour(u, v) : o.colour);
   const spot = (u: number, v: number): { p: Vec3; n: Vec3; along: Vec3; long: number; wide: number } => {
-    const h = 0.5 / nu, g = 0.5 / nv, p = at(u, v), a = at(u + h, v), a0 = at(u - h, v), c = at(u, v + g), c0 = at(u, v - g);
+    const h = 0.5 / nu, g = 0.5 / nv, p: [number, number, number] = [...at(u, v)], a = at(u + h, v), a0 = at(u - h, v), c = at(u, v + g), c0 = at(u, v - g);
     const du: Vec3 = [a[0] - a0[0], a[1] - a0[1], a[2] - a0[2]], dv: Vec3 = [c[0] - c0[0], c[1] - c0[1], c[2] - c0[2]], from = typeof o.away === 'function' ? o.away(p) : o.away, lu = Math.hypot(...du), lv = Math.hypot(...dv);
-    let n = unit(cross(du, dv)); if (dot(n, [p[0] - from[0], p[1] - from[1], p[2] - from[2]]) < 0) n = [-n[0], -n[1], -n[2]];
-    return { p, n, along: flowU ? du : dv, long: max(0.012, flowU ? lu : lv), wide: max(0.01, flowU ? lv : lu) };
+    let n = unit(cross(du, dv)); if (dot(n, [p[0] - from[0], p[1] - from[1], p[2] - from[2]]) < 0 !== (o.inward === true)) n = [-n[0], -n[1], -n[2]];
+    // A stroke is straight: where the surface turns a corner it is laid shorter, or its end would stand off like a spike.
+    const e: Vec3 = [p[0] - c0[0], p[1] - c0[1], p[2] - c0[2]], z: Vec3 = [c[0] - p[0], c[1] - p[1], c[2] - p[2]], near = o.sloped ? clamp(1 - v / 0.42) : 0, straight = flowU ? 1 : (1 - 0.3 * near) * clamp(2.4 * dot(e, z) / max(1e-9, Math.hypot(...e) * Math.hypot(...z)) - 1.4, 0.36, 1);
+    for (const i of [0, 1, 2] as const) p[i] += dv[i] * 0.3 * near;
+    return { p, n, along: flowU ? du : dv, long: max(0.012, flowU ? lu : lv * straight), wide: max(0.01, flowU ? lv : lu) };
   };
   for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
     const u0 = (i + (j & 1 ? 0.75 : 0.25)) / nu, v0 = (j + 0.5) / nv, ao = 255 * (o.ao?.(u0, v0) ?? 0.92), sway = o.sway?.(u0, v0) ?? 0;
-    if (under > 0) { const { p, n, along: d, long, wide } = spot(u0, clamp(v0 + (o.tuck && j === 0 ? 0.16 / nv : 0))), q = min(long, wide) * 0.1; b.cloud.push([p[0] - n[0] * q, p[1] - n[1] * q, p[2] - n[2] * q], facing(n, d), [long * (flowU ? 0.42 : 0.38), wide * 0.5, min(long, wide) * 0.1], mix3(colour(u0, v0), DARK, 0.22 * under), 1, { kind: KIND.CORE, hard: 13, ao: ao * 0.86, sun: 11, sway, glow: o.glow ?? 0 }); }
+    if (under > 0) { const { p, n, along: d, long, wide } = spot(u0, clamp(v0 + (o.tuck && j === 0 ? 0.16 / nv : 0))), q = min(long, wide) * 0.1 + (flowU ? 0 : (o.sunk ?? 0) * long); b.cloud.push([p[0] - n[0] * q, p[1] - n[1] * q, p[2] - n[2] * q], facing(n, d), [long * (flowU ? 0.42 : 0.38), wide * 0.5, min(long, wide) * 0.1], mix3(colour(u0, v0), DARK, 0.22 * under), 1, { kind: KIND.CORE, hard: 13, ao: ao * 0.86, sun: 11, sway, glow: o.glow ?? 0 }); }
     const u = u0 + (0.5 * (r() - 0.5)) / nu, top = o.tuck === true && j === 0, v = clamp(v0 + (0.5 * (r() - 0.5) + (top ? 0.3 : 0)) / nv, 0.01, 0.99), s = spot(u, v), c = colour(u, v), w = 1 + wander * (2 * r() - 1), warm = 0.03 * (r() - 0.5), tilt = (): number => 0.14 * (r() - 0.5);
     dab(b, [s.p[0] + s.n[0] * 0.004, s.p[1] + s.n[1] * 0.004, s.p[2] + s.n[2] * 0.004], [s.n[0] + tilt(), s.n[1] + tilt(), s.n[2] + tilt()], [s.along[0] + s.long * tilt(), s.along[1] + s.long * tilt(), s.along[2] + s.long * tilt()], s.long * (top ? 0.62 : 0.86) * fat, s.wide * 0.62 * fat, [c[0] * w + warm, c[1] * w, c[2] * w - warm], { ao, sway, hard: 9, glow: o.glow ?? 0, alpha: 0.96 });
     if (r() < (o.over ?? 0.2)) { const t = spot(u + (0.6 * (r() - 0.5)) / nu, v), l = shade(mix3(c, [1, 0.9, 0.72], 0.05), 1.16); dab(b, [t.p[0] + t.n[0] * 0.008, t.p[1] + t.n[1] * 0.008, t.p[2] + t.n[2] * 0.008], t.n, t.along, t.long * 0.8, t.wide * 0.17, l, { ao: 250, sway, hard: 4, alpha: 0.75 }); }
@@ -164,10 +173,11 @@ const person: Painter = (b) => {
   // a skirt of some kind hangs from the hip and swings on its own
   if (f.cut === 'coat' || long || f.cut === 'plain') {
     b.part('skirt', [0, hip, 0]);
-    const hem = f.cut === 'coat' ? hip * 0.44 : long ? 0.13 * k + 0.05 * r() : hip * 0.74, flare = f.cut === 'coat' ? 1.5 : long ? 1.62 : 1.18, c = f.cut === 'coat' || f.cut === 'robe' ? lead : long ? skirt : top, open = f.cut === 'coat' ? 0.16 : 0;
+    const hem = f.cut === 'coat' ? hip * 0.44 : long ? 0.13 * k + 0.05 * r() : hip * 0.74, flare = f.cut === 'coat' ? 1.5 : long ? (f.cut === 'cloak' ? 1.28 : 1.62) : 1.18, c = f.cut === 'coat' || f.cut === 'robe' ? lead : long ? skirt : top, open = f.cut === 'coat' ? 0.16 : 0, half = f.cut === 'cloak';
     lathe(b, [[hip + 0.05 * k, 0.148 * w * sqrt(belly), 0.114 * w * belly], [mix(hip, hem, 0.3), 0.172 * w, 0.142 * w * belly], [mix(hip, hem, 0.7), 0.155 * w * mix(1, flare, 0.72), 0.14 * w * mix(1, flare, 0.72)], [hem, 0.155 * w * flare, 0.142 * w * flare]],
-      { nu: long ? 21 : 17, nv: long ? 5 : 3, ...(open ? { from: open, to: TAU - open } : {}), folds: long ? 8 : 6, deep: 0.075, colour: (_, v) => dusty(shade(c, 1.02 - 0.12 * v), long ? v : v * 0.8), sway: (_, v) => 16 * v * v, ao: (_, v) => 0.9 - 0.12 * v, under: 1.1 });
-    if (trimmed && (long || f.cut === 'coat')) lathe(b, [[hem + 0.03 * k, 0.167 * w * flare, 0.154 * w * flare], [hem - 0.02 * k, 0.169 * w * flare, 0.156 * w * flare]], { fat: 1.3, nu: 19, nv: 1, flow: 'u', ...(open ? { from: open, to: TAU - open } : {}), colour: dusty(trim, 0.88), sway: () => 15, under: 0, over: 0.1 });
+      // Under a cloak only the front of it is ever seen, and the rest would push through the cloth at every step.
+      { nu: half ? 11 : long ? 21 : 17, nv: long ? 5 : 3, ...(open ? { from: open, to: TAU - open } : half ? { from: -1.5, to: 1.5 } : {}), folds: long ? 8 : 6, deep: 0.075, colour: (_, v) => dusty(shade(c, 1.02 - 0.12 * v), long ? v : v * 0.8), sway: (_, v) => 16 * v * v, ao: (_, v) => 0.9 - 0.12 * v, under: 1.1 });
+    if (trimmed && (long || f.cut === 'coat')) lathe(b, [[hem + 0.03 * k, 0.167 * w * flare, 0.154 * w * flare], [hem - 0.02 * k, 0.169 * w * flare, 0.156 * w * flare]], { fat: 1.05, nu: half ? 10 : 19, nv: 1, flow: 'u', ...(open ? { from: open, to: TAU - open } : half ? { from: -1.5, to: 1.5 } : {}), colour: dusty(trim, 0.88), sway: () => 15, under: 0, over: 0.1 });
     if (long && f.cut !== 'robe' && r() < 0.5) lathe(b, [[hip + 0.05 * k, 0.16 * w, 0.13 * w * belly], [mix(hip, hem, 0.35), 0.19 * w, 0.17 * w * belly], [mix(hip, hem, 0.74), 0.21 * w, 0.225 * w]], { nu: 7, nv: 4, from: -0.75, to: 0.75, folds: 3, deep: 0.05, colour: COLOURS['linen']!, sway: (_, v) => 14 * v });
   }
 
@@ -183,13 +193,14 @@ const person: Painter = (b) => {
   }
 
   // arms and hands
-  const sleeve = f.cut === 'coat' || f.cut === 'robe' ? lead : inner, loose = f.cut === 'robe' ? 1 : f.cut === 'coat' ? 0.35 : 0.1;
+  // Under a cloak the upper arm is slighter and of the cloak's own cloth, so where it lifts the cloth it reads as a fold and not as a hole.
+  const sleeve = f.cut === 'coat' || f.cut === 'robe' ? lead : inner, loose = f.cut === 'robe' ? 1 : f.cut === 'coat' ? 0.35 : 0.1, under = f.cut === 'cloak' || f.cut === 'cape' || f.cut === 'poncho', upper = under ? shade(lead, 0.9) : sleeve, slim = under ? 0.8 : 1;
   for (const s of [-1, 1] as const) {
     const n = s < 0 ? 'L' : 'R', x = s * across, y = shoulder - 0.045 * k, elbow = y - f.upper, wrist = elbow - f.fore;
-    b.part('arm' + n, [x, y, 0]); mass(b, [x, y, 0], [0.05 * w, 0.05 * w, 0.05 * w], sleeve); limb(b, [x, y + 0.026 * k, 0], [x, elbow - 0.01, 0], 0.052 * w, (0.041 + 0.012 * loose) * w, sleeve, 8, 3, { cap: true, tuck: true });
-    for (let i = 0; i < 5; i++) { const a = (i / 4 - 0.5) * 2.6; dab(b, [x + s * 0.024 * w * cos(a), y + 0.034 * w, 0.034 * w * sin(a)], [s * 0.6 * cos(a), 0.8, 0.8 * sin(a)], [s, -0.75, 0], 0.052 * w, 0.026 * w, shade(sleeve, 1 + 0.12 * r()), { ao: 240 }); }
+    b.part('arm' + n, [x, y, 0]); if (!under) mass(b, [x, y, 0], [0.05 * w, 0.05 * w, 0.05 * w], sleeve); limb(b, [x, y + 0.026 * k * slim, 0], [x, elbow - 0.01, 0], 0.052 * w * slim, (0.041 + 0.012 * loose) * w * slim, upper, 8, 3, { cap: true, tuck: true });
+    if (!under) for (let i = 0; i < 5; i++) { const a = (i / 4 - 0.5) * 2.6; dab(b, [x + s * 0.024 * w * cos(a), y + 0.034 * w, 0.034 * w * sin(a)], [s * 0.6 * cos(a), 0.8, 0.8 * sin(a)], [s, -0.75, 0], 0.052 * w, 0.026 * w, shade(sleeve, 1 + 0.12 * r()), { ao: 240 }); }
     b.part('fore' + n, [x, elbow, 0]); limb(b, [x, elbow + 0.015, 0], [x, wrist + 0.012, 0], (0.041 + 0.012 * loose) * w, (0.031 + 0.045 * loose) * w, sleeve, 8, 2, { sway: (_, v) => 10 * loose * v });
-    if (trimmed) limb(b, [x, wrist + 0.045 * k, 0], [x, wrist + 0.012 * k, 0], (0.039 + 0.049 * loose) * w, (0.041 + 0.052 * loose) * w, trim, 7, 1, { flow: 'u', fat: 1.2, under: 0, over: 0.1, sway: () => 10 * loose });
+    if (trimmed) limb(b, [x, wrist + 0.045 * k, 0], [x, wrist + 0.012 * k, 0], (0.039 + 0.049 * loose) * w, (0.041 + 0.052 * loose) * w, mix3(trim, sleeve, 0.35), 8, 1, { flow: 'u', fat: 0.8, under: 0, over: 0.1, sway: () => 10 * loose });
     mass(b, [x, wrist - 0.045 * k, -0.004], [0.03 * k, 0.052 * k, 0.034 * k], skin, { dark: 0.2 });
     for (let i = 0; i < 5; i++) dab(b, [x + s * 0.018 * k, wrist - (0.02 + 0.016 * i) * k, (i - 2) * 0.012 * k], [s, 0.1, -0.2], [0, -1, -0.15], 0.032 * k, 0.012 * k, shade(skin, 0.95 + 0.2 * r()), { ao: 225 });
   }
@@ -197,13 +208,21 @@ const person: Painter = (b) => {
   // cloak: open in front, dark inside
   if (f.cut === 'cloak' || f.cut === 'cape' || f.cut === 'poncho') {
     b.part('cloak', [0, shoulder + 0.03 * k, 0.02]);
-    const hem = f.cut === 'cloak' ? (0.13 + 0.14 * r()) * k : f.cut === 'cape' ? hip * 0.98 : hip * 0.72, gap = f.cut === 'poncho' ? 0 : f.cut === 'cape' ? 0.42 : 0.5 + 0.2 * r(), wd = f.cut === 'cape' ? 0.97 : 1, side = across + 0.05 * w, colour = (u: number, v: number): Vec3 => (trimmed && gap > 0 && abs(u - 0.5) > 0.475 ? trim : dusty(shade(lead, 1.08 - 0.16 * v), f.cut === 'cloak' ? v : 0));
-    const rows: (readonly [number, number, number, number])[] = [[shoulder + 0.07 * k, 0.062 * w, 0.068 * w, 0.008], [shoulder + 0.03 * k, side * 0.52, 0.1 * w, 0.012], [shoulder - 0.045 * k, side * 0.88, 0.13 * w, 0.016], [shoulder - 0.15 * k, side * 1.03, 0.155 * w, 0.02], [mix(shoulder, hem, 0.45), side * 1.1 * wd, 0.2 * w * wd, 0.035], [hem, side * 1.3 * wd, 0.265 * w * wd, 0.05]];
-    const cloth: Lathe = { nu: f.cut === 'cloak' ? 25 : 21, nv: f.cut === 'cloak' ? 7 : 4, from: gap || PI, to: gap ? TAU - gap : PI + TAU, folds: 7, deep: 0.075, colour, sway: (_, v) => 30 * v * v, ao: (_, v) => 0.98 - 0.12 * v, over: 0.26, tuck: true };
+    const hem = f.cut === 'cloak' ? (0.13 + 0.14 * r()) * k : f.cut === 'cape' ? hip * 0.98 : hip * 0.72, gap = f.cut === 'poncho' ? 0 : f.cut === 'cape' ? 0.42 : 0.5 + 0.2 * r(), wd = f.cut === 'cape' ? 0.97 : 1, side = across + 0.075 * w, colour = (u: number, v: number): Vec3 => (trimmed && gap > 0 && abs(u - 0.5) > 0.48 ? mix3(trim, lead, 0.45) : dusty(shade(lead, 1.08 - 0.16 * v), f.cut === 'cloak' ? v : 0));
+    const rows: (readonly [number, number, number, number])[] = [[shoulder + 0.07 * k, 0.062 * w, 0.068 * w, 0.008], [shoulder + 0.035 * k, side * 0.48, 0.1 * w, 0.012], [shoulder - 0.006 * k, side * 0.76, 0.12 * w, 0.014], [shoulder - 0.07 * k, side * 0.91, 0.138 * w, 0.017], [shoulder - 0.2 * k, side * 1.03, 0.16 * w, 0.022], [mix(shoulder, hem, 0.45), side * 1.1 * wd, 0.2 * w * wd, 0.035], [hem, side * 1.3 * wd, 0.265 * w * wd, 0.05]];
+    const cloth: Lathe = { nu: f.cut === 'cloak' ? 25 : 21, nv: f.cut === 'cloak' ? 7 : 4, from: gap || PI, to: gap ? TAU - gap : PI + TAU, folds: 7, deep: 0.075, sunk: 0.055, sloped: true, colour, sway: (_, v) => 30 * v * v, ao: (_, v) => 0.98 - 0.12 * v, over: 0.26, tuck: true };
     lathe(b, rows, cloth);
-    if (trimmed) { const [y, a, d, z] = rows[rows.length - 1]!; lathe(b, [[y + 0.03 * k, a * 1.06, d * 1.07, z], [y - 0.02 * k, a * 1.07, d * 1.08, z]], { ...cloth, folds: 0, deep: 0, fat: 1.3, nu: 24, nv: 1, tuck: false, flow: 'u', colour: trim, under: 0, over: 0.1, sway: () => 28 }); }
-    if (gap) { const inside = rows.map(([y, a, d, z]) => [y, a * 0.95, d * 0.95, z] as const); lathe({ ...b, seed: b.seed + 1 }, inside.slice(1), { nu: 8, nv: 5, from: gap, to: TAU - gap, colour: mix3(shade(lead, 0.42), DARK, 0.4), under: 0, over: 0, ao: () => 0.4 }); dab(b, [0, shoulder + 0.045 * k, -0.092 * w], [0, 0.3, -1], [1, 0, 0], 0.024, 0.02, b.stuff('bronze'), { hard: 11 }); }
-    if (f.cut !== 'poncho' && f.hat !== 'hood' && r() < 0.65) lathe(b, [[shoulder + 0.1 * k, 0.085 * w, 0.085 * w, 0.02], [shoulder + 0.055 * k, 0.12 * w, 0.115 * w, 0.03], [shoulder + 0.02 * k, 0.1 * w, 0.11 * w, 0.035]], { nu: 11, nv: 3, flow: 'u', from: 0.35, to: TAU - 0.35, colour: shade(lead, 0.88), deep: 0.05, folds: 5 });
+    if (trimmed) { const [y, a, d, z] = rows[rows.length - 1]!; lathe(b, [[y + 0.03 * k, a * 1.06, d * 1.07, z], [y - 0.02 * k, a * 1.07, d * 1.08, z]], { ...cloth, folds: 0, deep: 0, fat: 1.05, nu: 24, nv: 1, tuck: false, flow: 'u', colour: mix3(trim, lead, 0.3), under: 0, over: 0.1, sway: () => 28 }); }
+    // The lining faces in, or from behind it would show through the folds as holes.
+    if (gap) { const inside = rows.map(([y, a, d, z]) => [y, a * 0.92, d * 0.92, z] as const); lathe({ ...b, seed: b.seed + 1 }, inside.slice(3), { nu: 9, nv: 5, inward: true, from: gap, to: TAU - gap, colour: mix3(shade(lead, 0.42), DARK, 0.4), under: 0, over: 0, ao: () => 0.4 }); dab(b, [0, shoulder + 0.045 * k, -0.092 * w], [0, 0.3, -1], [1, 0, 0], 0.024, 0.02, b.stuff('bronze'), { hard: 11 }); }
+    // Seen from behind: a collar turned up, or a hood let down between the shoulders.
+    if (f.cut !== 'poncho' && f.hat !== 'hood') { if (r() < 0.45) lathe(b, [[shoulder + 0.1 * k, 0.085 * w, 0.085 * w, 0.02], [shoulder + 0.055 * k, 0.12 * w, 0.115 * w, 0.03], [shoulder + 0.02 * k, 0.1 * w, 0.11 * w, 0.035]], { nu: 11, nv: 3, flow: 'u', from: 0.35, to: TAU - 0.35, colour: shade(lead, 0.88), deep: 0.05, folds: 5 });
+      else {
+        const y = shoulder - 0.055 * k, z = 0.125 * w, at: Vec3 = [0, y, z], hw = 0.135 * w, hh = 0.13 * k, hd = 0.075 * w;
+        patch(b, (u, v) => { const a = (u - 0.5) * PI, q = 0.1 + v * 0.86, wide = sin(q * PI * 0.62 + 0.35) ** 0.8, low = 1 - 0.3 * abs(sin(a)); return [hw * wide * sin(a), y + hh * (1 - 1.9 * q * low), z + hd * sin(q * PI * 0.8) * cos(a) - 0.05 * w * abs(sin(a))]; }, { nu: 9, nv: 5, away: [0, y, 0], tuck: true, colour: (u, v) => shade(lead, 1.12 - 0.24 * v - 0.1 * cos(u * TAU * 3)), over: 0.3, ao: (_, v) => 0.98 - 0.16 * v });
+        mass(b, at, [hw * 0.75, hh * 0.7, hd * 0.55], lead, { dark: 0.3 });
+        lathe(b, [[shoulder + 0.095 * k, 0.1 * w, 0.095 * w, 0.03], [shoulder + 0.045 * k, 0.128 * w, 0.125 * w, 0.034]], { nu: 11, nv: 1, flow: 'u', from: 0.5, to: TAU - 0.5, colour: shade(lead, 1.06), over: 0.3 });
+      } }
   }
 
   b.part('head', [0, f.chin, 0.004]);
@@ -307,12 +326,16 @@ function bookAt(b: Brush, at: Vec3, [w, h, d]: Vec3, c: Vec3, upright: boolean):
   // Drawn lying with its spine toward -x, then stood up against the chest if it is carried.
   const put = (p: Vec3): Vec3 => (upright ? [at[0] + p[0], at[1] + p[2], at[2] - p[1]] : [at[0] + p[0], at[1] + p[1], at[2] + p[2]]), turn = (n: Vec3): Vec3 => (upright ? [n[0], n[2], -n[1]] : n), r = dice(b.seed + 23), page: Vec3 = [0.86, 0.81, 0.69];
   mass(b, put([0, h * 0.5, 0]), upright ? [w * 0.5, d * 0.5, h * 0.5] : [w * 0.5, h * 0.5, d * 0.5], c, { dark: 0.4 });
-  const plate = (y: number, n: number): void => { for (let i = 0; i < 4; i++) for (let j = 0; j < 5; j++) dab(b, put([(i / 3 - 0.5) * w * 0.86, y, (j / 4 - 0.5) * d * 0.88]), turn([0, n, 0]), turn([0.1 * (r() - 0.5), 0, 1]), d * 0.16, w * 0.17, shade(c, 0.88 + 0.35 * r()), { hard: 10 }); };
+  const plate = (y: number, n: number): void => { for (let i = 0; i < 4; i++) for (let j = 0; j < 5; j++) dab(b, put([(i / 3 - 0.5) * w * 0.8, y, (j / 4 - 0.5) * d * 0.8]), turn([0, n, 0]), turn([0.1 * (r() - 0.5), 0, 1]), d * 0.2, w * 0.2, shade(c, 1.0 + 0.1 * r()), { hard: 13 }); };
   plate(h, 1); plate(0, -1);
   for (const [n, long] of [[[1, 0, 0], d], [[0, 0, 1], w], [[0, 0, -1], w]] as const) for (let i = 0; i < 5; i++) for (const y of [0.3, 0.7]) { const t = (i / 4 - 0.5) * long * 0.8; dab(b, put(n[0] ? [w * 0.47, h * y, t] : [t, h * y, n[2] * d * 0.47]), turn(n), turn(n[0] ? [0, 0, 1] : [1, 0, 0]), long * 0.13, h * 0.17, shade(page, 0.85 + 0.2 * r()), { hard: 8, ao: 215 }); }
   for (let j = 0; j < 5; j++) dab(b, put([-w * 0.51, h * 0.5, (j / 4 - 0.5) * d * 0.86]), turn([-1, 0, 0]), turn([0, 0, 1]), d * 0.14, h * 0.5, shade(c, 0.8 + 0.2 * r()), { hard: 10 });
-  const brass = b.stuff('bronze'); for (const t of [-0.28, 0.28]) dab(b, put([w * 0.2, h * 1.03, t * d]), turn([0, 1, 0]), turn([1, 0, 0]), w * 0.3, d * 0.03, brass, { hard: 11 });
-  dab(b, put([-0.02 * w, h * 1.03, 0]), turn([0, 1, 0]), turn([0, 0, 1]), d * 0.12, w * 0.1, mix3(brass, c, 0.3), { hard: 9 });
+  // Boards a little larger than the leaves, their edges catching the light; bands across the back, a tooled frame, and a title.
+  const brass = b.stuff('bronze'), worn = mix3(c, [0.95, 0.85, 0.66], 0.42);
+  for (const y of [0.04, 0.96]) { dab(b, put([w * 0.51, h * y, 0]), turn([1, 0, 0]), turn([0, 0, 1]), d * 0.3, h * 0.07, worn, { hard: 13 }); for (const e of [-1, 1]) dab(b, put([0, h * y, e * d * 0.51]), turn([0, 0, e]), turn([1, 0, 0]), w * 0.3, h * 0.07, worn, { hard: 13 }); }
+  for (const t of [-0.3, 0, 0.3]) dab(b, put([-w * 0.53, h * 0.5, t * d]), turn([-1, 0.2, 0]), turn([0, 1, 0]), h * 0.36, d * 0.022, shade(c, 1.35), { hard: 11 });
+  for (const e of [-1, 1]) { dab(b, put([0.03 * w, h * 1.03, e * d * 0.36]), turn([0, 1, 0]), turn([1, 0, 0]), w * 0.2, d * 0.008, brass, { hard: 11 }); dab(b, put([(0.03 + e * 0.36) * w, h * 1.03, 0]), turn([0, 1, 0]), turn([0, 0, 1]), d * 0.19, w * 0.01, brass, { hard: 11 }); }
+  for (const [t, l] of [[-0.1, 0.13], [0.02, 0.09]] as const) dab(b, put([0.03 * w, h * 1.035, t * d]), turn([0, 1, 0]), turn([1, 0, 0]), w * l, d * 0.022, mix3(brass, [1, 0.93, 0.7], 0.35), { hard: 10 });
 }
 function jarAt(b: Brush, at: Vec3, r: number, h: number, c: Vec3): void {
   const [x, y, z] = at, rows: Vec3[] = [[h, r * 0.56, 0], [h * 0.93, r * 0.6, 0], [h * 0.84, r * 0.5, 0], [h * 0.68, r * 0.92, 0], [h * 0.45, r * 1.02, 0], [h * 0.18, r * 0.78, 0], [0, r * 0.52, 0]], band = mix3(c, [0.92, 0.86, 0.72], 0.6);
@@ -320,12 +343,34 @@ function jarAt(b: Brush, at: Vec3, r: number, h: number, c: Vec3): void {
   patch(b, (u, v) => { const a = u * TAU, q = along(rows, v); return [x + q[1] * sin(a), y + q[0], z + q[1] * cos(a)]; }, { nu: 13, nv: 9, flow: 'u', away: (p) => [x, y + mix(h * 0.45, p[1] - y, 0.7), z], colour: (u, v) => (abs(v - 0.44) < 0.05 || (abs(v - 0.55) < 0.05 && sin(u * 44) > 0) ? band : shade(c, 1.06 - 0.25 * v)), over: 0.25 });
   mass(b, [x, y + h * 0.97, z], [r * 0.46, h * 0.03, r * 0.46], shade(c, 0.35));
 }
+/** A sand-glass: two bulbs and a waist between two boards, the sand running through. w across the boards, h high. */
+function sandglass(b: Brush, w: number, h: number): void {
+  const wood = mix3(b.stuff('timber'), [0.3, 0.17, 0.1], 0.45), glass = mix3(b.stuff('glass'), [0.86, 0.95, 0.98], 0.35), sand = mix3(b.stuff('sand'), [1, 0.72, 0.3], 0.5), r = dice(b.seed * 5 + 3), R = w * 0.46, th = h * 0.045, y0 = th * 2.2, y1 = h - th * 2.2, mid = (y0 + y1) / 2, half = (y1 - y0) / 2, g = 1 / sqrt(max(0.3, b.density));
+  // How wide the glass is, from the waist (0) out to either end (1).
+  const wide = (q: number): number => R * 0.74 * (0.07 + 0.93 * sin(PI * clamp(0.08 + 0.72 * q ** 0.85) * 0.62) ** 1.7 * (q > 0.86 ? sqrt(max(0, 1 - ((q - 0.86) / 0.15) ** 2)) * 0.45 + 0.55 : 1));
+  for (const s of [-1, 1]) { const y = s < 0 ? th : h - th; mass(b, [0, y, 0], [R, th * 0.9, R], wood, { dark: 0.3 }); mass(b, [0, y - s * th * 1.1, 0], [R * 0.8, th * 0.5, R * 0.8], shade(wood, 0.85), { dark: 0.3 });
+    const n = round(16 / g); for (let i = 0; i < n; i++) { const a = (i / n) * TAU, o: Vec3 = [sin(a), 0, cos(a)]; dab(b, [o[0] * R, y, o[2] * R], o, [o[2], 0, -o[0]], (PI * R) / n * 1.25, th * 0.75, shade(wood, 0.9 + 0.35 * r()), { hard: 12 }); dab(b, [o[0] * R * 0.6, y + th * 0.95, o[2] * R * 0.6], [0, 1, 0], [1, 0, 0.1], R * 0.42, (PI * R) / n, shade(wood, 1.05 + 0.25 * r()), { hard: 10 }); } }
+  for (let i = 0; i < 4; i++) { const a = (i + 0.5) / 4 * TAU, x = R * 0.88 * sin(a), z = R * 0.88 * cos(a); strand(b, [[x, y0 * 0.6, z], [x, mid, z], [x, h - y0 * 0.6, z]], { r: w * 0.032, colour: wood, n: 9 }); mass(b, [x, mid, z], [w * 0.05, h * 0.03, w * 0.05], shade(wood, 1.15), { dark: 0.2 }); }
+  // Sand: a hollow going down above, a hill growing below, and a thread between them.
+  const heap = (from: number, to: number, up: number): void => { const n = round(5 / g), m = round(14 / g); for (let j = 0; j < n; j++) for (let i = 0; i < m; i++) { const q = mix(from, to, (j + 0.5) / n), a = ((i + 0.5 * (j & 1)) / m) * TAU, k = wide(q) * 0.93, o: Vec3 = [sin(a), 0, cos(a)]; dab(b, [o[0] * k, mid + up * q * half, o[2] * k], unit([o[0], -up * 0.35, o[2]]), [o[2], 0, -o[0]], (PI * k) / m * 1.5, (abs(to - from) * half) / n * 0.85, shade(sand, 0.86 + 0.3 * r()), { hard: 8 }); } };
+  heap(0.05, 0.42, 1); heap(0.6, 0.98, -1); mass(b, [0, mid + 0.24 * half, 0], [wide(0.3) * 0.8, 0.17 * half, wide(0.3) * 0.8], sand, { dark: 0.15 }); mass(b, [0, mid - 0.82 * half, 0], [wide(0.8) * 0.9, 0.17 * half, wide(0.8) * 0.9], sand, { dark: 0.15 });
+  for (const [q, up, e] of [[0.42, 1, -0.05], [0.6, -1, 0.13]] as const) for (let i = 0; i < 9; i++) { const a = (i / 9) * TAU, k = wide(q) * 0.55; dab(b, [sin(a) * k, mid + up * q * half + e * half * 0.5, cos(a) * k], unit([sin(a) * 0.5 * -up, 1, cos(a) * 0.5 * -up]), [cos(a), 0, -sin(a)], k * 0.55, k * 0.55, shade(sand, 1.1 + 0.15 * r()), { hard: 7 }); }
+  for (let i = 0; i < 12; i++) b.cloud.push([0, mup(i), 0], [0, 0, 0, 1], [w * 0.008, half * 0.035, w * 0.008], shade(sand, 1.2), 0.95, { kind: KIND.CORE, hard: 8, ao: 250, sway: 8 });
+  function mup(i: number): number { return mid + half * (0.06 - 0.6 * (i / 11)); }
+  // The glass: thin panes the far side shows through, and the light it catches down one side.
+  const rows = round(9 / g), cols = round(12 / g); for (const up of [-1, 1]) for (let j = 0; j < rows; j++) { const q = (j + 0.5) / rows, k = wide(q), slope = (wide(min(1, q + 0.05)) - wide(max(0, q - 0.05))) / (0.1 * half); for (let i = 0; i < cols; i++) { const a = ((i + 0.5 * (j & 1)) / cols) * TAU, o: Vec3 = [sin(a), 0, cos(a)], nn = unit([o[0], -up * slope, o[2]]); b.cloud.push([o[0] * k, mid + up * q * half, o[2] * k], facing(nn, [slope * o[0], up, slope * o[2]]), [(half / rows) * 0.62, (PI * k) / cols * 0.62, 0.003], mix3(glass, [1, 1, 1], 0.35 * r()), 0.2, { kind: KIND.CORE, hard: 5, ao: 255 }); }
+    for (const [a, l] of [[2.5, 0.8], [-0.7, 0.8], [0.95, 0.45], [-2.2, 0.45]] as const) if (q > 0.2 && q < 0.93) dab(b, [sin(a) * k * 1.01, mid + up * q * half, cos(a) * k * 1.01], unit([sin(a), -up * slope, cos(a)]), [slope * sin(a), up, slope * cos(a)], half / rows * 0.75, w * 0.012, [0.98, 1, 1], { hard: 6, alpha: l, glow: 60 }); }
+}
 function bundleAt(b: Brush, at: Vec3, s: Vec3, c: Vec3): void {
-  const [x, y, z] = at, r = dice(b.seed + 37), cord = b.stuff('reed');
-  mass(b, at, [s[0] * 0.95, s[1] * 0.95, s[2] * 0.95], c, { dark: 0.4 });
-  patch(b, (u, v) => { const a = u * TAU, q = v * PI, k = 1 + 0.07 * sin(a * 5 + b.seed) * sin(q), neck = 1 - 0.55 * clamp(1 - v * 4); return [x + s[0] * k * neck * sin(q + 0.12) * sin(a), y + s[1] * k * cos(q), z + s[2] * k * neck * sin(q + 0.12) * cos(a)]; }, { nu: 13, nv: 7, away: at, colour: (u, v) => shade(c, (1.08 - 0.3 * v) * (1 + 0.18 * sin(u * TAU * 5 + b.seed))), over: 0.25, ao: (_, v) => 0.98 - 0.35 * v });
-  for (let i = 0; i < 9; i++) { const a = (i / 9) * TAU + r(); dab(b, [x + s[0] * 0.2 * sin(a), y + s[1] * (1.12 + 0.12 * r()), z + s[2] * 0.2 * cos(a)], [sin(a), 0.5, cos(a)], [0.6 * sin(a), 1, 0.6 * cos(a)], s[1] * 0.26, s[0] * 0.13, shade(c, 0.95 + 0.3 * r()), {}); }
-  for (const [ax, az] of [[1, 0], [0, 1]] as const) { const p: Vec3[] = []; for (let i = 0; i <= 8; i++) { const a = -1.5 + (i / 8) * 3; p.push([x + ax * s[0] * 1.05 * sin(a), y + s[1] * 1.04 * cos(a), z + az * s[2] * 1.05 * sin(a)]); } strand(b, p, { r: s[0] * 0.05, colour: cord, n: 11 }); }
+  const [x, y, z] = at, r = dice(b.seed + 37);
+  // A square of cloth round something, its corners brought up and knotted: it sits broad and squarish, draws in under the knot, and the folds all run to it.
+  const out = (a: number, v0: number): readonly [number, number] => { const v = clamp(v0), q = v < 0.3 ? 0.2 + 0.72 * sin((v / 0.3) * 1.35) : 0.9 + 0.12 * sin(((v - 0.3) / 0.7) * PI) - 0.16 * clamp((v - 0.8) / 0.2); return [q * (1 + 0.09 * cos(4 * a)) * (1 + 0.035 * sin(a * 9 + b.seed) * (1 - v)), 0.98 - 1.98 * v ** 0.85]; };
+  const on = (a: number, v: number, off = 1): Vec3 => { const [q, h] = out(a, v); return [x + s[0] * q * off * sin(a), y + s[1] * h, z + s[2] * q * off * cos(a)]; };
+  mass(b, [x, y - s[1] * 0.12, z], [s[0] * 0.86, s[1] * 0.82, s[2] * 0.86], c, { dark: 0.4 });
+  patch(b, (u, v) => on(u * TAU, v), { nu: 14, nv: 7, away: at, colour: (u, v) => shade(c, (1.12 - 0.34 * v) * (1 + 0.1 * sin(u * TAU * 9 + b.seed) * (1 - 0.6 * v))), over: 0.3, ao: (_, v) => 0.98 - 0.35 * v });
+  for (let i = 0; i < 9; i++) { const a = ((i + 0.6 * r()) / 9) * TAU, to = 0.35 + 0.35 * r(); strand(b, [on(a, 0.04, 1.02), on(a + 0.05, 0.2, 1.02), on(a + 0.12 * (r() - 0.5), to, 1.015)], { r: s[0] * 0.03, tip: s[0] * 0.008, colour: shade(c, 0.6), n: 7, hard: 6 }); }
+  const knot: Vec3 = [x, y + s[1] * 1.08, z]; mass(b, knot, [s[0] * 0.24, s[1] * 0.22, s[2] * 0.24], shade(c, 1.02), { dark: 0.25 });
+  for (let i = 0; i < 4; i++) { const a = b.seed + i * (TAU / 4) + 0.5 * (r() - 0.5), l = 0.5 + 0.22 * r(), w: Vec3 = [sin(a), 0, cos(a)]; for (let j = 0; j < 4; j++) { const t = (j + 0.5) / 4, p: Vec3 = [knot[0] + w[0] * s[0] * l * t, knot[1] + s[1] * (0.3 * sin(t * 2.7) - 0.2 * t), knot[2] + w[2] * s[2] * l * t]; dab(b, p, unit([-w[0] * 0.5, 1, -w[2] * 0.5]), unit([w[0], 1.1 - 2 * t, w[2]]), s[0] * l * 0.27, s[0] * (0.1 + 0.13 * t) * (j === 3 ? 0.75 : 1), shade(c, 1.0 + 0.22 * t + 0.1 * r()), {}); } }
 }
 function toolAt(b: Brush, at: Vec3, h: number, colour: Vec3 | null, carried: boolean): void {
   const wood = b.stuff('timber'), iron = colour ?? b.stuff('iron'), r = dice(b.seed + 41), [x, y, z] = at, kind = kindIn(said(b.params, 'kind', 'like', 'carries'), [[/spade|shovel/, 'spade'], [/hammer|mallet/, 'hammer'], [/hoe|rake|pick|scythe/, 'rake'], [/axe/, 'axe']] as const) ?? (['spade', 'hammer', 'rake', 'axe'] as const)[b.seed & 3]!;
@@ -458,11 +503,12 @@ const inMouth = (m: NonNullable<ReturnType<typeof mouthOf>>, x: number, y: numbe
 };
 /** A stone with an eye through it. When a moment is held there, a drop of slow light hangs in the eye. */
 const waystone: Painter = (b) => {
-  const [w, h, d] = b.size, m = mouthOf('waystone', b.size)!, held = HELD.test(b.state) || b.params['held'] === true, c = b.stuff(), pale = mix3(c, [0.9, 0.91, 0.93], 0.42), dark = mix3(c, [0.14, 0.15, 0.24], 0.5), warm: Vec3 = [1, 0.8, 0.5], cold: Vec3 = [0.55, 0.72, 0.95];
+  const [w, h, d] = b.size, m = mouthOf('waystone', b.size)!, held = HELD.test(b.state) || b.params['held'] === true, c = mix3(b.stuff(), [0.56, 0.6, 0.68], 0.4), pale = mix3(c, [0.9, 0.91, 0.93], 0.6), dark = mix3(c, [0.22, 0.24, 0.34], 0.5), warm: Vec3 = [1, 0.8, 0.5], cold: Vec3 = [0.55, 0.72, 0.95];
   const slab: Sdf = (x, y, z) => { const t = y / h, half = (w / 2) * (0.8 + 0.42 * t - 0.62 * t * t * t), thick = (d / 2) * (0.92 - 0.42 * t * t); const q = Math.hypot(x / half, z / thick); return max((q ** 0.8 - 1) * min(half, thick) * 0.8, t > 0.86 ? (Math.hypot(x / half * 0.9, (y - h * 0.8) / (h * 0.2)) - 1) * h * 0.17 : -1); };
   const eye: Sdf = (x, y) => inMouth(m, x, y), stone = rough(cut(slab, eye), 0.02 * h / 2.6, 0.3, b.seed % 13), lo: Vec3 = [-w * 0.6, -0.05, -d * 0.6], hi: Vec3 = [w * 0.6, h * 1.04, d * 0.6];
-  paintSurface(b, stone, lo, hi, { spacing: 0.062 * (h / 2.6), flow: (p) => { const near = clamp(1 - eye(p[0], p[1], 0) * 4); return [mix(0.12, -(p[1] - m.at[1]), near), mix(-1, p[0] * 2.4, near), 0.05]; },
-    colour: (p, n) => { const e = eye(p[0], p[1], 0), ring = e < 0.3 && abs(n[2]) > 0.5 ? clamp(sin(e * 62) * 1.6 - 0.55) * clamp(1 - e * 2.6) : 0; let k = mix3(dark, pale, clamp(0.28 + 0.75 * fbm3(p[0] * 3, p[1] * 1.6, p[2] * 3 + b.seed % 7, 3) + 0.12 * (p[1] / h))); if (e < 0.035) k = held ? mix3(k, warm, 0.62) : mix3(k, cold, 0.35); return p[1] < 0.35 ? mix3(k, b.stuff('peat'), 0.45 * (1 - p[1] / 0.35)) : mix3(k, held ? mix3(pale, warm, 0.45) : [0.86, 0.9, 0.95], ring * 0.7); } });
+  // The slab's measure runs short of the true distance, which would leave its broad faces in the dark.
+  paintSurface(b, stone, lo, hi, { spacing: 0.062 * (h / 2.6), shade: (x, y, z) => min(1.9 * stone(x, y, z), y + 0.02), flow: (p) => { const near = clamp(1 - eye(p[0], p[1], 0) * 4); return [mix(0.12, -(p[1] - m.at[1]), near), mix(-1, p[0] * 2.4, near), 0.05]; },
+    colour: (p, n) => { const e = eye(p[0], p[1], 0), ring = e < 0.3 && abs(n[2]) > 0.5 ? clamp(sin(e * 62) * 1.6 - 0.55) * clamp(1 - e * 2.6) : 0; let k = mix3(dark, pale, clamp(0.5 + 0.7 * fbm3(p[0] * 3, p[1] * 1.6, p[2] * 3 + b.seed % 7, 3) + 0.12 * (p[1] / h))); if (e < 0.035) k = held ? mix3(k, warm, 0.62) : mix3(k, cold, 0.35); return p[1] < 0.35 ? mix3(k, b.stuff('peat'), 0.45 * (1 - p[1] / 0.35)) : mix3(k, held ? mix3(pale, warm, 0.45) : [0.86, 0.9, 0.95], ring * 0.7); } });
   // the lip of the eye keeps a little light even when nothing is held there
   const n = round(26 * b.density); for (let i = 0; i < n; i++) { const t = (i / n) * 2 - 1, y = m.at[1] + m.half[1] * 0.96 * abs(t) * sign(t), side = i & 1 ? 1 : -1; let x = 0; while (eye(x, y, 0) < -0.004 && x < 1) x += 0.004; const z = d * 0.36 * (i % 3 - 1); dab(b, [side * x, y, z], [-side, 0, 0], [0, 1, 0], 0.07, 0.035, held ? warm : cold, { glow: held ? 230 : 120, hard: 5, alpha: held ? 0.9 : 0.55 }); }
   rubble(b, [0, 0, 0], w * 0.75, round(18 * b.density), 0.1, mix3(c, b.stuff('rock'), 0.5));
@@ -474,7 +520,7 @@ const waystone: Painter = (b) => {
 };
 /** A way through: two leaning stones and what is left of the third, hanging where it broke, and the light of the other side on all of it. */
 const rift: Painter = (b) => {
-  const [w, h, d] = b.size, m = mouthOf('rift', b.size)!, met = !SLATE.test(b.state), light = met ? colourIn(b, b.params['glow']) ?? b.stuff('rift') : mix3(b.stuff('slate'), [0.62, 0.66, 0.72], 0.4), rock = met ? mix3(b.stuff('rock'), [0.2, 0.2, 0.32], 0.5) : b.stuff('slate'), pale = mix3(rock, [0.78, 0.76, 0.8], 0.5), r = dice(b.seed * 11 + 7), a = m.half[0], spring = m.at[1] + m.half[1] - a * 1.15;
+  const [w, h, d] = b.size, m = mouthOf('rift', b.size)!, met = !SLATE.test(b.state), light = met ? colourIn(b, b.params['glow']) ?? b.stuff('rift') : mix3(b.stuff('slate'), [0.62, 0.66, 0.72], 0.4), rock = met ? mix3(b.stuff('rock'), [0.3, 0.31, 0.44], 0.45) : b.stuff('slate'), pale = mix3(rock, [0.78, 0.76, 0.8], 0.5), r = dice(b.seed * 11 + 7), a = m.half[0], spring = m.at[1] + m.half[1] - a * 1.15;
   const mouth: Sdf = (x, y) => inMouth(m, x, y), legs: Sdf = union(rotate(box(w * 0.2, spring + 0.75, d * 0.95, [-a - w * 0.1, 0, 0], 0.09), 'z', -0.035, [-a, 0, 0]), rotate(box(w * 0.17, spring + 0.25, d * 0.82, [a + w * 0.09, 0, 0], 0.09), 'z', 0.05, [a, 0, 0])), broken = rough(cut(legs, mouth, rotate(box(3, 2, 3, [-a - 0.3, spring + 0.52, 0]), 'z', 0.5, [-a - 0.3, spring + 0.5, 0]), rotate(box(3, 2, 3, [a + 0.3, spring + 0.0, 0]), 'z', -0.42, [a + 0.3, spring, 0])), 0.045, 0.42, b.seed % 11);
   const lit = (p: Vec3, n: Vec3): number => clamp(1.15 - mouth(p[0], p[1], 0) * 3.2) * clamp(0.35 - n[0] * sign(p[0]) * 0.75 + (p[1] > spring ? -n[1] * 0.6 : 0));
   const paint = (f: Sdf, lo: Vec3, hi: Vec3, seed: number): void => paintSurface(b, f, lo, hi, { spacing: 0.115 * (h / 4.6), seed, flow: [0.2, -1, 0.1], colour: (p, n) => mix3(mix3(shade(rock, 0.75), pale, clamp(fbm3(p[0] * 1.7, p[1] * 1.1, p[2] * 1.9 + seed, 3) * 1.7 - 0.4)), mix3(light, [1, 1, 1], 0.2), met ? 0.85 * lit(p, n) : 0.2 * lit(p, n)) });
@@ -511,12 +557,13 @@ export const unformed: Painter = (b) => {
   const n = round(clamp(26 * (w + d) * h * 0.4, 60, 320) * b.density); for (let i = 0; i < n; i++) { const f = i & 3, t = r() * 2 - 1, y = r() ** 1.5 * 0.92, n2: Vec3 = f === 0 ? [0, 0, -1] : f === 1 ? [0, 0, 1] : f === 2 ? [1, 0, 0] : [-1, 0, 0], p = f < 2 ? at(t * 0.95, y, n2[2] * 0.97) : at(n2[0] * 0.97, y, t * 0.95); dab(b, p, n2, [n2[2] + 0.2 * j(), 1.1, n2[0]], big * 0.075 * (0.6 + 0.8 * r()), thick * (0.9 + 2.2 * r()), mix3(slate, chalk, 0.4 * r()), { hard: 3, alpha: 0.5 + 0.35 * r(), ao: 225 }); dab(b, p, [-n2[0], 0, -n2[2]], [n2[2], 1.1, n2[0]], big * 0.07, thick * 1.6, shade(slate, 0.72), { hard: 3, alpha: 0.45, ao: 150 }); }
 };
 
+const pot = small((b, [x, y]) => jarAt(b, [0, 0, 0], 0.19 * x, 0.56 * y, b.stuff()), [0.4, 0.6, 0.4]);
 export const BODIES: Painters = {
   person, beast, bird, motes, waystone, rift, key, seed: seedling, unformed,
   bundle: small((b, [x, y, z]) => bundleAt(b, [0, 0.15 * y, 0], [0.22 * x, 0.15 * y, 0.21 * z], b.stuff()), [0.5, 0.4, 0.5]),
   book: small((b, [x, y, z]) => bookAt(b, [0, 0.03, 0], [0.42 * x, 0.12 * y, 0.32 * z], b.stuff(), false), [0.5, 0.2, 0.4]),
   lantern: small((b, [, y]) => lanternAt(b, [0, 0, 0], y, b.state !== 'out', b.stuff()), [0.4, 0.5, 0.4]),
-  jar: small((b, [x, y]) => jarAt(b, [0, 0, 0], 0.19 * x, 0.56 * y, b.stuff()), [0.4, 0.6, 0.4]),
+  jar: (b) => (/sand|hour/.test(String(said(b.params, 'kind', 'like'))) ? sandglass(b, b.size[0], b.size[1]) : pot(b)),
   tool: small((b, [, y]) => toolAt(b, [0, -0.06, 0], 1.0 * y, b.stuff(), false), [0.3, 1.2, 0.3]),
 };
 
@@ -606,7 +653,7 @@ function personMover(seed: number, params: Params): Mover {
       put('thigh' + n, times(W, about([s * f.hipX, f.hip, 0], q.upper, S))); put('shin' + n, times(W, about([s * f.hipX, f.ankle + f.leg, 0], q.lower, q.joint)));
     }
     const wide = max(...feet.map((q) => abs(q.at[2]))), lead = feet[0]!.at[2] + feet[1]!.at[2];
-    put('skirt', times(W, about(hip0, turns(swing(yaw), tilt(-lean * 0.35 + 0.05 * v * on + lead * 0.18), [1 + 0.02 * on, 0, 0, 0, 1 - 0.1 * up, 0, 0, 0, 1 + (robed || f.cut === 'coat' ? 0.95 : 1.15) * max(0, wide / l - 0.06) * on + 0.45 * up]), hips)));
+    put('skirt', times(W, about(hip0, turns(swing(yaw), tilt(-lean * 0.35 + 0.05 * v * on + lead * 0.18), [1 + 0.02 * on, 0, 0, 0, 1 - 0.1 * up, 0, 0, 0, 1 + (robed || f.cut === 'coat' ? 0.95 : f.cut === 'cloak' ? 0.45 : 0.8) * max(0, wide / l - 0.06) * on + 0.45 * up]), hips)));
 
     const neck = apply(chest, [0, f.shoulder + 0.03 * k, 0.02]);
     put('cloak', times(W, about([0, f.shoulder + 0.03 * k, 0.02], turns(swing(-yaw * 0.4), roll(0.05 * on * sin(phase * TAU + 0.8)), tilt(-lean * 0.5 + on * (0.045 * v + 0.13 * fast) + 0.028 * on * sin(phase * 2 * TAU)), [1, 0, 0, 0, 1, 0, 0, 0, 1 + on * (0.12 + 0.22 * fast) + 0.12 * up]), neck)));
@@ -615,7 +662,7 @@ function personMover(seed: number, params: Params): Mover {
 
     let handed: Affine = whole;
     for (const s of [-1, 1] as const) {
-      const n = s < 0 ? 'L' : 'R', S0: Vec3 = [s * f.across, f.shoulder - 0.045 * k, 0], S = apply(chest, S0), forward = -feet[s < 0 ? 1 : 0]!.at[2] / max(0.2, l * 0.5), cloaked = f.cut === 'cloak' || f.cut === 'cape' ? 0.62 : 1;
+      const n = s < 0 ? 'L' : 'R', S0: Vec3 = [s * f.across, f.shoulder - 0.045 * k, 0], S = apply(chest, S0), forward = -feet[s < 0 ? 1 : 0]!.at[2] / max(0.2, l * 0.5), cloaked = f.cut === 'cloak' || f.cut === 'cape' || f.cut === 'poncho' ? mix(0.34, 0.6, fast) : 1;
       const A = on * (forward * mix(0.62, 0.72, fast) * cloaked - 0.22 * fast) + 0.03 + (1 - on) * 0.03 * breath * s, B = 0.16 + 0.22 * on * max(0, forward) + 1.35 * fast, inward = s * (0.05 + 0.03 * on) * k;
       let T: Vec3 = [S[0] + s * 0.03 * k - inward * max(0, sin(A + B)) * 2.2, S[1] - f.upper * cos(A) - arms * cos(A + B), S[2] - f.upper * sin(A) - arms * sin(A + B)], way: Vec3 = [s * 0.35, -0.25, 1];
       const to = (x: number, y: number, z: number, much: number, e: Vec3 = way): void => { T = mix3(T, [x, y, z], much); way = mix3(way, e, much); };

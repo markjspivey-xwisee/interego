@@ -1,21 +1,30 @@
 /** Codex: the world to read, question and write. */
 import { Refusal, uniq } from '../src/bytes.js';
-import { sentence } from '../src/codex.js';
+import { rooms, sentence } from '../src/codex.js';
 import type { CodexChapter, Entry, Sentence } from '../src/codex.js';
+import { idOf } from '../src/deeds.js';
 import type { Landed } from '../src/engine.js';
+import { placeOf, threads } from '../src/quests.js';
 import { again } from '../src/settle.js';
 import type { Act, Commit, Fact, Id, Modal, Op, Opening, Place, Pubkey, Span, UniverseId, Val, View } from '../src/types.js';
 import { factKey, inside, viewOf } from '../src/view.js';
-import { BODY_KINDS, CHAPTERS, CHAPTER_OF_KIND, FORMS, LIMITS, PREDICATES, STUFF, WORLD, asOf, isRef } from '../src/vocab.js';
+import { BODY_KINDS, CHAPTERS, CHAPTER_OF_KIND, FORMS, LIMITS, PREDICATES, STUFF, WORLD, asOf, filed, isRef } from '../src/vocab.js';
 import type { Predicate } from '../src/vocab.js';
 import type { App, Pane } from './app.js';
 import { PARTS as RULES, beginsWith, deskIs, doneWith, makeDesk } from './rules.js';
 import type { Desk, Kind, Wanted } from './rules.js';
+import { clarity } from './ui.js';
 import type { Child } from './ui.js';
 
 export interface CodexPane extends Pane {
   /** Opens the book at an entry of the universe the page is in, or at its first page. */
   open(id?: Id): void;
+  /** Where the book lies open, as text, and that again: it is there when the page is loaded again. */
+  readonly leaf: string;
+  turnTo(leaf: string): void;
+  /** How many leaves one has come through to this one, and the last of them again. */
+  readonly behind: number;
+  back(): void;
 }
 /** Where the book lies open. */
 type Leaf = { readonly at: 'front' | 'asks' | 'index' | 'desk' } | { readonly at: 'years'; readonly year?: number } | { readonly at: 'chapter' | 'entry'; readonly id: string };
@@ -39,6 +48,11 @@ export const BOOK = `
 .book .claim.denied{text-decoration:none;color:var(--soft)}
 .book .text.two{border-left:1px solid var(--pending);margin:.4em 0 .4em -11px;padding-left:10px;text-indent:0}.book .text.two+.text{margin-top:0}
 .book .name{text-decoration-color:var(--line)}
+/* Whose account it is, small, where a writer signs. */
+.book .by{font:400 .8125em/1 var(--serif);font-variant-caps:all-small-caps;letter-spacing:.07em;color:var(--soft);margin-left:.35em;white-space:nowrap}.book .by a{color:inherit;text-decoration:none}.book .by a:hover{text-decoration:underline;text-decoration-color:var(--line)}
+.book details.fold{margin-top:22px;border-top:1px solid var(--line);padding-top:2px}.book details.fold+details.fold{margin-top:0}.book details.fold[open]{padding-bottom:16px}.book details.fold+*{margin-top:0}.book details.fold>summary{font:400 1.0625rem/1.3 var(--serif);font-style:italic;color:var(--soft)}
+.book details.fold .text{font-size:1.0625rem;line-height:1.55}.book details.fold .text+.text{text-indent:0;margin-top:.35em}.book article details.fold{border-top:0;margin-top:2px}
+.book .also{margin-top:34px;border-top:1px solid var(--line);padding-top:12px}
 .book .running{position:sticky;top:0;z-index:2;background:var(--ground);border-bottom:1px solid transparent;transition:border-color .2s}
 .book .running>div{max-width:37rem;margin:0 auto;display:flex;align-items:center;justify-content:space-between;gap:14px;padding:env(safe-area-inset-top) var(--r) 0 var(--l)}
 .book .running.on{border-bottom-color:var(--line)}
@@ -94,7 +108,7 @@ export const BOOK = `
 .sheet .question:hover,:is(.sheet,.book) .names button:hover{text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:.2em}
 .sheet .question small{display:block;font:400 .875rem/1.35 var(--sans);color:var(--soft)}
 /* News over a page is lifted off it: by night the strip would otherwise be the colour of the paper. */
-#frame:is([data-surface=codex],[data-surface=council]) #news::before{background:#25313c}
+#frame:is([data-surface=codex],[data-surface=council]) .note-line::before{background:#25313c}
 @media (min-width:1080px){
   .book .page.with-chapters{max-width:62rem}.book .page.with-chapters>.leaf{max-width:37rem}
   .book .running>div{max-width:62rem}
@@ -127,18 +141,37 @@ export const voicesIn = (view: View): number => new Set(view.facts.flatMap((f) =
 export function undo(app: App, u: UniverseId, commits: readonly Commit[]): void {
   const { plv, ui } = app, first = commits[0]; if (!first) return;
   const before = viewOf(plv.store, u, first.parents), now = plv.view(u), v = inside(now), all = commits.flatMap((c) => c.ops.map((o, i) => ({ o, dot: `${c.id}/${i}` })));
-  const over = new Set(all.flatMap(({ o }) => (o.op === 'say' || o.op === 'unsay' ? o.over ?? [] : []))), dots = all.filter(({ o, dot }) => o.op === 'say' && v.stands(dot) === true && !before.fact(factKey(o))).map((x) => x.dot);
+  const over = new Set(all.flatMap(({ o }) => (o.op === 'say' || o.op === 'unsay' ? o.over ?? [] : []))), dots = all.filter(({ o, dot }) => o.op === 'say' && v.stands(dot) === true && ((o.over ?? []).length === 0 || !before.fact(factKey(o)))).map((x) => x.dot);
   const ops: Op[] = before.facts.filter((f) => !now.fact(f.k) && f.dots.some((d) => over.has(d))).map((f) => again(inside(before), f)), founding = all.some(({ o }) => o.op === 'say' && o.axiom === true);
   for (let i = 0; i < dots.length; i += LIMITS.over) ops.push({ op: 'unsay', over: dots.slice(i, i + LIMITS.over), ...(founding ? { ratify: u } : {}) });
   if (ops.length > 0) app.land(plv.say(u, ops, { note: `Undone: ${commits[commits.length - 1]?.note ?? 'the last thing said'}`.slice(0, LIMITS.text) }));
   ui.tell(ops.length > 0 ? 'Undone. The history keeps both.' : 'There is nothing left of that to undo.');
 }
+let nameless = true;
+/** Whoever makes something that carries a name is asked for theirs, once: they may leave it, and go on. */
+export async function signed(app: App): Promise<void> { if (!nameless) return; nameless = false; await app.callMe(); }
+/** Begins a world of one's own, and stands in it. */
+export async function beginWorld(app: App): Promise<void> {
+  const { ui, plv } = app, got = await ui.ask('Begin a world', [
+    { id: 'name', label: 'What is it called?', need: true }, { id: 'inversion', label: 'What one thing is otherwise there, and never turned back?', long: true, need: true, hint: 'One sentence. Everything else follows from it.' },
+    { id: 'question', label: 'What does this world keep asking?', hint: 'You may leave this until you know.' },
+    { id: 'place', label: 'Where would you stand first?', hint: 'The name of a place. It is bare ground until you put something there.' },
+  ], 'Begin it', app.host.shelf.keeps ? 'It is yours from the first word, and stays on this device until you hand it on.' : 'It is yours from the first word. This page can keep nothing here, so save it to a file before you close it.');
+  if (!got) return;
+  await signed(app);
+  const u = plv.begin({ name: got['name'] ?? '', inversion: got['inversion'] ?? '', ...(got['question'] ? { question: got['question'] } : {}), place: got['place'] || 'The first place' }); if (app.named) plv.signed(u);
+  app.reveal('loom'); if (drawable(app)) await app.enter(u); else app.read(u);
+  ui.tell(`${plv.card(u).name} is begun, and this is the first of it.`, { tone: 'good' });
+}
+/** Why nothing can be walked in on this device, or null where it can. What does not work here is not drawn. */
+const unseen = (app: App): string | null => { try { void app.renderer; return null; } catch (e) { return e instanceof Refusal ? `${e.message} ${e.next}` : 'The place could not be opened on this device. Everything here can be read and written all the same.'; } };
+const drawable = (app: App): boolean => unseen(app) === null;
 /** Moves the page to where something landed, and says so with Undo beside it. */
 export function landed(app: App, r: Landed, said: string, commits: readonly Commit[] = r.commit ? [r.commit] : []): void {
-  const moved = r.forked && r.u !== app.u;
+  // Where it landed is told by the page itself, when that is somewhere new.
   app.land(r);
   if (commits.length === 0) { app.ui.tell('That is how it stands already.'); return; }
-  app.ui.tell(moved ? `${said} It is in ${app.plv.card(r.u).name}, a branch of your own.` : said, { tone: 'good', act: { label: 'Undo', run: () => { try { undo(app, r.u, commits); } catch (e) { app.ui.wrong(e); } } } });
+  app.ui.tell(said, { tone: 'good', act: { label: 'Undo', run: () => { try { undo(app, r.u, commits); } catch (e) { app.ui.wrong(e); } } } });
 }
 /** Does an act by the page's one road, and offers to undo it where that can be done by saying the opposite. */
 export async function carryOut(app: App, a: Act): Promise<void> {
@@ -159,7 +192,8 @@ export function makeCodex(app: App): CodexPane {
   const el = h('div', { class: 'pane reads book', tabindex: '-1' }), head = h('div', { class: 'running' }), page = h('div', { class: 'page' });
   el.append(h('style', {}, BOOK), head, page);
 
-  let leaf: Leaf = { at: 'front' }, telling: Id | undefined, drawn = '', shown = false, wide = 0;
+  let leaf: Leaf = { at: 'front' }, telling: Id | undefined, drawn = '', shown = false, wide = 0, explained = false;
+  const blind = unseen(app);
   const past: { readonly leaf: Leaf; readonly y: number }[] = [];
 
   // ── what is being read ──
@@ -198,15 +232,45 @@ export function makeCodex(app: App): CodexPane {
     if (s.facts.length === 0) return h('span', {}, ...bits);
     return ui.claim(bits, () => why(s, self), s.disputed ? 'disputed' : s.m === 'Hypothetical' ? 'perhaps' : s.m === 'Counterfactual' ? 'denied' : undefined);
   };
+  /** What a sentence is about, so that a page turns to a new line where it turns to something else: how somebody is met, what is known of them, what they are after, and whom they know. */
+  const SORTS: readonly ReadonlySet<string>[] = [['wears', 'form', 'tells', 'says'], ['wants', 'burden', 'fears', 'believes', 'aim'], ['knows', 'owes', 'rival', 'who'], ['step']].map((l) => new Set(l));
+  const sortOf = (s: Sentence): number => { const v = plv.view(app.u); for (const k of s.facts) { const p = v.fact(k)?.p; if (p !== undefined && p !== 'name' && p !== 'kind') return s.step ?? 10 + SORTS.findIndex((x) => x.has(p)); } return -1; };
   /** Sentences run on as prose. What is disputed stands in a paragraph of its own, with a line beside it. */
   const prose = (ss: readonly Sentence[], self?: Id, cls = ''): HTMLElement[] => {
-    const out: HTMLElement[] = []; let two: boolean | null = null;
+    const out: HTMLElement[] = []; let two: boolean | null = null, sort = -1, long = 0;
     for (const s of ss) {
-      if (s.disputed !== two) { out.push(h('p', { class: `text ${cls} ${s.disputed ? 'two' : ''}`.replace(/\s+/g, ' ').trim() })); two = s.disputed; }
+      const now = sortOf(s), turned = now !== sort && long > 160; sort = now; long = turned ? s.text.length : long + s.text.length;
+      if (s.disputed !== two || turned) { out.push(h('p', { class: `text ${cls} ${s.disputed ? 'two' : ''}`.replace(/\s+/g, ' ').trim() })); two = s.disputed; }
       out[out.length - 1]!.append(...(out[out.length - 1]!.childNodes.length > 0 ? [' '] : []), line(s, self));
     }
     return out;
   };
+  /** Whose words an account is in, unless the heading has said so. */
+  const speaker = (e: Entry): HTMLElement | null => {
+    const names = uniq(e.by.map((k) => plv.who(k).name)).filter((n) => n !== 'someone' && bare(n) !== bare(e.name)); if (names.length === 0 || !e.lead) return null;
+    return h('span', { class: 'by' }, ...names.flatMap((n, i) => { const id = meant(n); return [i === 0 ? '' : i === names.length - 1 ? ' and ' : ', ', id === undefined || id === e.id ? n : link(id, n)]; }));
+  };
+  const account = (e: Entry, first = false): HTMLElement | null => { if (!e.lead) return null; const p = first ? opening(e.lead, e.id) : prose([e.lead], e.id)[0]!, by = speaker(e); if (by) p.append(' ', by); return p; };
+  /** The steps of a story that are behind whoever reads, and the next. What comes after them waits until it is asked for. */
+  const reached = (e: Entry): { readonly body: readonly Sentence[]; readonly later: readonly Sentence[] } => {
+    const steps = e.later.filter((s) => s.step !== undefined), q = steps.length === 0 || !app.session || app.session.u !== app.u ? undefined : app.session.perceive().quests.find((x) => x.from === 'thread' && x.id === e.id), done = q ? q.steps.filter((x) => x.done).length : 0;
+    if (done === 0) return { body: e.body, later: e.later };
+    const come = q?.done === true ? e.later : steps.filter((s) => (s.step ?? 0) <= done), at = e.body.findIndex((s) => s.step !== undefined) + 1;
+    return { body: [...e.body.slice(0, at), ...come, ...e.body.slice(at)], later: e.later.filter((s) => !come.includes(s)) };
+  };
+  const theirsOf = (e: Entry): string => (crowd(e) ? theirs(e.id)[1] : 'it');
+  const crowd = (e: Entry): boolean => ['person', 'people', 'god', 'faction'].includes(e.kind);
+  /** What a reader is not shown unasked: what is still to come of it, and how it is made to work. */
+  const folds = (e: Entry, later: readonly Sentence[]): HTMLElement[] => {
+    const view = plv.view(app.u), w = words(), kept1 = e.quiet.flatMap((k) => { const f = view.fact(k); return f && f.p !== 'worn' ? [f] : []; }), fold = (title: string, ...kids: Child[]): HTMLElement => h('details', { class: 'part fold' }, h('summary', {}, title), ...kids);
+    const told = later.length === 0 ? null : fold(e.kind === 'thread' ? 'How it ends' : crowd(e) ? `What ${theirs(e.id)[0]} may say later` : 'What is only found out later', ...later.map((s) => prose([s], e.id)[0]!));
+    const works = e.works.length + (e.denied ? 0 : kept1.length) === 0 ? null : fold('How it works', ...prose(e.works, e.id),
+      kept1.length === 0 || e.denied ? null : h('p', { class: 'meta', style: 'margin-top:10px' }, 'Written down as well, for whoever builds here: ', ...uniqInOrder(kept1.map((f) => f.p)).flatMap((p, i) => { const fs = kept1.filter((f) => f.p === p); return [i > 0 ? ', ' : '', ui.claim(w.label(p), () => why({ text: `${cap(w.name(e.id))}: ${w.label(p)}.`, facts: fs.map((f) => f.k) }, e.id))]; }), '.'));
+    return [told, works].filter((x): x is HTMLElement => x !== null);
+  };
+  /** What a world calls somebody: they, unless it says he or she. */
+  const theirs = (id: Id): readonly [is: string, them: string] => { const p = plv.world(app.u).text(id, 'pronoun'); return p === 'he' ? ['he', 'him'] : p === 'she' ? ['she', 'her'] : p === 'it' ? ['it', 'it'] : ['they', 'them']; };
+
   /** The first words of a chapter, with a letter let down into them where there are lines enough to hold it. */
   const opening = (s: Sentence, self?: Id): HTMLElement => { const p = prose([s], self)[0]!; if (s.text.length > 100 && /^[A-Za-z]/.test(s.text) && !s.disputed) p.classList.add('drop'); return p; };
 
@@ -217,16 +281,29 @@ export function makeCodex(app: App): CodexPane {
   };
 
   // ── why ──
-  const why = (s: Pick<Sentence, 'text' | 'facts'>, self?: Id): void => {
+  const why = (s: Pick<Sentence, 'text' | 'facts'> & { readonly disputed?: boolean }, self?: Id): void => {
     const u = app.u, view = plv.view(u), w = words(), whole = voicesIn(view) > 1, all = s.facts.flatMap((k) => [...plv.why(u, { fact: k })]), disputes = uniq(all.flatMap((x) => x.disputes)), world = plv.world(u), count = plv.canon(u);
     app.reveal('codex');
-    const told = (f: Fact): string => sentence(world, view, count, f).text, turn = (f: Fact): HTMLElement => h('li', {}, ui.claim(told(f), () => why({ text: told(f), facts: [f.k] }, f.s)));
+    const told = (f: Fact): string => sentence(world, view, count, f).text.trim() || `${w.claim(f)}.`, turn = (f: Fact): HTMLElement => h('li', {}, ui.claim(told(f), () => why({ text: told(f), facts: [f.k] }, f.s)));
     const who = (pub: Pubkey): HTMLElement => {
       const x = plv.who(pub), weight = plv.lens.weights[pub] ?? plv.lens.other;
-      return h('span', { class: 'row' }, keyed(x.kind === 'you' ? `${x.name}, which is you` : x.name, x.mark), whole ? h('button', { type: 'button', class: 'word', onclick: () => {
+      if (x.kind === 'you') return h('span', { class: 'row' }, h('button', { type: 'button', class: 'word', title: 'Change what you are called', onclick: async () => { if (await app.callMe(true)) why(s, self); } }, `${x.name}, which is you`, h('span', { class: 'mark' }, ` ${x.mark}`)));
+      return h('span', { class: 'row' }, keyed(x.name, x.mark), whole ? h('button', { type: 'button', class: 'word', onclick: () => {
         plv.setLens({ ...plv.lens, name: 'yours', weights: { ...plv.lens.weights, [pub]: weight === 0 ? 1000 : 0 } });
         ui.tell(weight === 0 ? `${x.name} counts again. Only your copy changed.` : `${x.name} is muted, and counts for nothing in how settled a thing is. Only your copy changed.`); if (view.fact(s.facts[0] ?? '')) why(s, self);
       } }, weight === 0 ? 'Count this voice' : 'Mute') : null);
+    };
+    // Yes is said first, and in one's own voice: a world comes into focus by people agreeing about it. No takes back that voice and nobody else's.
+    const again1 = (r: Landed, news: string): void => {
+      landed(app, r, news); const v = plv.view(app.u); if (s.facts.every((k) => v.fact(k))) why(s, self);
+    };
+    const agreeing = (of: typeof all): HTMLElement | null => {
+      const ks = of.map((x) => x.fact.k), mine = of.filter((x) => x.said.some((y) => plv.who(y.by).kind === 'you')), rest = of.filter((x) => !mine.includes(x)), others = mine.filter((x) => x.said.some((y) => plv.who(y.by).kind !== 'you'));
+      return h('div', { class: 'row' }, rest.length > 0 ? ui.button('I say so too', async () => {
+        await signed(app); const r = plv.agree(app.u, ks), now = Math.min(...ks.map((k) => plv.canon(r.u).get(k)?.focus ?? 0)), voices = Math.min(...ks.map((k) => plv.canon(r.u).get(k)?.who.length ?? 1));
+        again1(r, `You say so too. ${cap(many(voices, 'voice'))} now, ${clarity(now)}.`);
+      }, { kind: 'main' }) : others.length > 0 ? ui.button('Take my word back', () => again1(plv.disagree(app.u, others.map((x) => x.fact.k)), 'You no longer say so. Whoever else does goes on saying it.'), { kind: 'quiet' })
+        : h('p', { class: 'meta' }, 'Only you have said so yet. It sharpens when somebody else does.'));
     };
     const part = (title: string, fs: readonly Fact[], most = 5): HTMLElement | null => (fs.length === 0 ? null : h('section', { class: 'part' }, h('h3', {}, title), h('ul', { class: 'list' }, ...fs.slice(0, most).map(turn)), fs.length > most ? h('p', { class: 'meta' }, `And ${fs.length - most} more.`) : null));
     const each = all.map((x) => {
@@ -234,18 +311,22 @@ export function makeCodex(app: App): CodexPane {
       return h('section', { class: all.length > 1 ? 'part' : '' },
         all.length > 1 ? h('p', { class: 'says' }, `${told(f)}`) : null,
         h('div', { class: 'meta' }, h('span', {}, 'Said by '), ...by.map(who)),
-        first?.commit.note ? h('p', { class: 'meta' }, `${x.said.length > 1 ? 'First written' : 'Written'} in “${cut(first.commit.note.replace(/\.$/, ''), 110)}”.`) : null,
+        first?.commit.note ? h('p', { class: 'meta' }, first.commit.note.startsWith(w.claim(f).slice(0, 60)) ? `Said of ${w.name(f.s)}, by itself. ` : `${x.said.length > 1 ? 'First written' : 'Written'} in “${cut(first.commit.note.replace(/\.$/, ''), 110)}”. `, plv.cause(first.commit.id)) : null,
         whole ? ui.focus(x.focus, count.get(f.k)?.who.length ?? by.length) : null,
         x.used.length > 0 ? h('p', { class: 'meta' }, `${cap(many(x.used.length, 'more voice'))} ${x.used.length === 1 ? 'relies' : 'rely'} on it.`) : null,
         x.strangers > 0 ? h('p', { class: 'meta' }, `${cap(many(x.strangers, 'of these voices', 'of these voices'))} ${x.strangers === 1 ? 'is' : 'are'} heard nowhere else here.`) : null,
         x.was.length > 0 ? h('p', { class: 'meta' }, 'Before that: ', ...x.was.slice(-3).flatMap((o, i) => [i > 0 ? ', then ' : '', h('span', { class: 'struck' }, cut(o.o, 160))])) : null,
+        all.length > 1 && s.disputed === true ? agreeing([x]) : null,
         h('div', { class: 'row' }, quiet ? null : ui.button('Say it otherwise', () => edit(f.s, f.p, f), { kind: 'quiet' }), ui.button('Take it back', () => { ui.closeSheet(); landed(app, plv.unsay(app.u, { fact: f.k }), 'Taken back. The history keeps it.'); }, { kind: 'quiet' })));
     });
     const about = uniq(all.map((x) => x.fact.s)).filter((id) => id !== self && id !== WORLD && view.of(id).length > 0);
+    const habit = !explained; explained = true;
     ui.sheet('Why this is said', [
       h('p', { class: 'said' }, setType(s.text)),
+      s.disputed === true && all.length > 1 ? null : agreeing(all),
       ...disputes.flatMap((id) => { const p = view.paradoxes.find((x) => x.id === id); return p ? [h('section', { class: 'part' }, h('h3', {}, p.held ? 'Kept against each other, on purpose' : 'They cannot both be so'), h('p', { class: 'says' }, p.says), h('ul', { class: 'list' }, ...plv.acts(u, { paradox: id }).map((a) => actLine(app, a))))] : []; }),
       ...each,
+      habit ? h('p', { class: 'meta' }, 'Some things happen by habit, some by chance, some because somebody wanted them to.') : null,
       part('It rests on', uniq(all.flatMap((x) => x.because.map((f) => f.k))).flatMap((k) => view.fact(k) ?? [])),
       part('What rests on it', uniq(all.flatMap((x) => x.upholds.map((f) => f.k))).flatMap((k) => view.fact(k) ?? [])),
       about.length > 0 ? h('div', { class: 'row' }, ...about.slice(0, 3).map((id) => ui.button(`Read of ${w.name(id)}`, () => entryAt(id), { kind: 'quiet' }))) : null,
@@ -320,7 +401,7 @@ export function makeCodex(app: App): CodexPane {
   /** Questions whose answer has parts a person can give one by one. A list of words: choose among them; `#`: a number; `@`: an entry. */
   const PARTS: Readonly<Record<string, readonly (readonly [field: string, label: string, how: '#' | '@' | '' | readonly string[]])[]>> = {
     'relief': [['kind', 'The lie of it', ['island', 'valley', 'plain', 'ridge', 'bowl', 'shelf', 'terraces']], ['high', 'Metres high', '#']], 'tide': [['rise', 'Metres it rises', '#'], ['seconds', 'Seconds from high to high', '#']],
-    'leads': [['to', 'Where to?', '@'], ['name', 'By what way?', ''], ['days', 'Days it takes', '#']], 'wears': [['cloak', 'Cloak', ''], ['hair', 'Hair', ''], ['hat', 'Hat', ''], ['carries', 'Carrying', '']],
+    'leads': [['to', 'Where to?', '@'], ['name', 'By what way?', ''], ['days', 'Days it takes', '#']], 'wears': [['cloak', 'Cloak', ''], ['hair', 'Hair', ''], ['skin', 'Skin', ''], ['hat', 'Hat', ''], ['carries', 'Carrying', '']],
   };
   /** The vocabulary asks in one breath with the marks an agent has to answer in. A person is asked only the question, and told below it how to answer. */
   const ASKED: Readonly<Record<string, readonly [question: string, hint?: string]>> = {
@@ -334,21 +415,27 @@ export function makeCodex(app: App): CodexPane {
     'on': ['What can it be done to?'], 'needs-that': ['What must be true first?'], 'costs': ['What is spent?', 'A law with no cost needs a reason.'], 'does': ['What changes?'], 'takes': ['How long does it take?', 'In seconds.'], 'reach': ['From how far?', 'In metres.'], 'each': ['When does it happen by itself?', 'To everything it is true of.'], 'every': ['How often does it happen by itself?', 'In seconds, to everything it is true of.'],
     'wants': ['What do they want badly enough to be unreasonable about?'], 'tells': ['What will they tell you?'], 'step': ['What happens, in order?'], 'after': ['What changes when the last step is done?'], 'lost': ['What would end it badly, and what changes then?'], 'says': ['What would you tell a newcomer?'], 'ruler': ['Who rules it?', 'The years go below.'], 'wed': ['Whom did they marry?', 'The years go below.'], 'zero': ['Which year of the world is its year one?'],
   };
-  const asked = (p: Pick<Predicate, 'p' | 'label' | 'asks'>): readonly [string, string?] => ASKED[p.p] ?? [p.asks || cap(p.label)];
+  /** The same, of somebody. */
+  const WHOM: Readonly<Record<string, readonly [question: string, hint?: string]>> = {
+    'name': ['What are they called?'], 'called': ['What else are they called, and by whom?'], 'says': ['What would you tell a newcomer about them?'], 'part-of': ['What do they belong to?', 'You can say more than one, one at a time.'], 'within': ['Where are they to be found?'], 'lives': ['Where do they live?'],
+    'at': ['Where do they stand in their place?', 'Metres east of the middle, then metres south: 12, -4'], 'turn': ['Which way do they face?', 'In degrees: 0 is north, 90 east.'], 'form': ['What are they to look at?'], 'state': ['How are they now?', 'In a word: awake, resting, gone.'], 'credit': ['Whose likeness is it, and on what terms may it be passed on?'],
+  };
+  const WHO: ReadonlySet<string> = new Set(['person', 'god', 'people', 'faction']);
+  const asked = (p: Pick<Predicate, 'p' | 'label' | 'asks'>, kind = ''): readonly [string, string?] => (WHO.has(kind) ? WHOM[p.p] : undefined) ?? ASKED[p.p] ?? [p.asks.replace(/\s*[[{].*$/s, '') || cap(p.label)];
   const PARTLY: ReadonlySet<string> = new Set(['who', 'knows', 'owes', 'member']);
   const numberIn = (text: string, label: string): number => { const n = Number(text); if (!Number.isFinite(n)) throw new Refusal('not-an-answer', `${label}: ${cut(text, 40)} is not a number.`, 'Write it in figures.'); return n; };
   const fieldsOf = (v: Val | undefined): Readonly<Record<string, Val>> => (typeof v === 'object' && v !== null && !Array.isArray(v) ? v as Readonly<Record<string, Val>> : {});
   /** One question of the vocabulary as something to write in. */
-  const draft = (p: string, was?: Val): Draft => {
+  const draft = (p: string, was?: Val, kind = ''): Draft => {
     const row: Pick<Predicate, 'p' | 'label' | 'type' | 'asks' | 'plain'> = PREDICATES.get(p) ?? { p, label: p, type: typeof was === 'number' ? 'number' : isRef(was) ? 'ref' : typeof was === 'object' ? 'json' : 'text', asks: '' };
-    const [title, hint] = asked(row);
+    const [title, hint] = asked(row, kind);
     if (row.type === 'ref') {
-      const to = pointer(title, hint, LIKELY[p] ?? [], isRef(was) ? was.ref : undefined), part = PARTLY.has(p) ? h('input', { type: 'text', autocomplete: 'off', value: asOf(was) ?? '' }) : null;
+      const to = pointer(title, hint, filed(LIKELY, p) ?? [], isRef(was) ? was.ref : undefined), part = PARTLY.has(p) ? h('input', { type: 'text', autocomplete: 'off', value: asOf(was) ?? '' }) : null;
       return { el: h('div', { class: 'form' }, to.el, part ? boxed('As what?', 'In a few words: the one who drew the water.', part) : null), read: (pen) => { const id = to.read(pen), as = part?.value.trim() ?? asOf(was) ?? ''; return id === undefined ? undefined : { ref: id, ...(as === '' ? {} : { as }) }; } };
     }
-    if (WORDS[p] && (was === undefined || typeof was === 'string')) { const c = choice(title, WORDS[p], typeof was === 'string' ? was : undefined, hint); return { el: c.el, read: () => c.at.value || undefined }; }
+    if (filed(WORDS, p) && (was === undefined || typeof was === 'string')) { const c = choice(title, p === 'form' && (kind === 'person' || kind === 'creature') ? FORMS.filter((f) => f.group === 'body').map((f) => f.name) : filed(WORDS, p) ?? [], typeof was === 'string' ? was : undefined, hint); return { el: c.el, read: () => c.at.value || undefined }; }
     if (row.type === 'yes') { const c = choice(title, ['yes', 'no'], was === undefined ? undefined : was === true ? 'yes' : 'no'); return { el: c.el, read: () => (c.at.value === '' ? undefined : c.at.value === 'yes') }; }
-    const parted = PARTS[p];
+    const parted = filed(PARTS, p);
     if (parted && (was === undefined || Object.keys(fieldsOf(was)).length > 0)) {
       const old = fieldsOf(was), fields = parted.map(([k, l, how]) => {
         const v = old[k];
@@ -398,8 +485,8 @@ export function makeCodex(app: App): CodexPane {
    * Writes something down. `read` takes what is on the page and gives what will say it. It is read once to see that it can be, so that a refusal leaves nothing
    * half begun, and again when whatever it names for the first time is begun.
    */
-  const write = (said: string | (() => string), read: (pen: Pen) => (u: UniverseId) => Landed, then?: () => void): void => {
-    read({ entry: () => 'x' });
+  const write = async (said: string | (() => string), read: (pen: Pen) => (u: UniverseId) => Landed, then?: () => void): Promise<void> => {
+    read({ entry: () => 'x' }); await signed(app);
     let u = app.u, forked = false; const commits: Commit[] = [], begun = new Map<string, Id>(), add = <T extends Landed>(r: T): T => { if (r.commit) commits.push(r.commit); u = r.u; forked ||= r.forked; return r; };
     const make = read({ entry: (name, kind) => { const k = `${kind} ${bare(name)}`, id = begun.get(k) ?? add(plv.add(u, { name, kind })).id; begun.set(k, id); return id; } });
     add(make(u)); ui.closeSheet(); landed(app, { u, commit: commits[commits.length - 1] ?? null, forked }, typeof said === 'string' ? said : said(), commits); then?.();
@@ -407,7 +494,7 @@ export function makeCodex(app: App): CodexPane {
 
   const edit = (s: Id, p: string, was?: Fact): void => {
     const rule = ruleKind(s); if (rule && !WORDY.has(p) && RULES[rule].includes(p)) { lay({ id: s }); return; }
-    const d = draft(p, was?.o), sl = slots(was), name = s === WORLD ? 'this world' : words().name(s), open = !!was && (was.t !== undefined || was.in !== undefined || was.m !== 'Asserted');
+    const d = draft(p, was?.o, s === WORLD ? WORLD : plv.world(app.u).text(s, 'kind')), sl = slots(was), name = s === WORLD ? 'this world' : words().name(s), open = !!was && (was.t !== undefined || was.in !== undefined || was.m !== 'Asserted');
     ui.sheet(was ? cap(PREDICATES.get(p)?.label ?? p) : cap(name), [
       h('div', { class: 'form' }, d.el),
       h('details', { class: 'part', open }, h('summary', {}, 'When, and who says so'), sl.el),
@@ -461,7 +548,7 @@ export function makeCodex(app: App): CodexPane {
   /** The questions an entry has not answered yet, and those that take another answer. */
   const ask = (s: Id): void => {
     const view = plv.view(app.u), world = plv.world(app.u), kind = s === WORLD ? WORLD : world.text(s, 'kind'), rule = ruleKind(s), home = CHAPTER_OF_KIND.get(kind), all = questionsOf(kind).filter((p) => (!p.one || view.of(s, p.p).length === 0) && !(rule && !WORDY.has(p.p) && RULES[rule].includes(p.p))).sort((a, b) => Number(b.chapter === home) - Number(a.chapter === home));
-    const row = (p: Predicate): HTMLElement => h('button', { type: 'button', class: 'question', onclick: () => edit(s, p.p) }, asked(p)[0], h('small', {}, cap(p.label), view.of(s, p.p).length > 0 ? ', and one more' : ''));
+    const row = (p: Predicate): HTMLElement => h('button', { type: 'button', class: 'question', onclick: () => edit(s, p.p) }, asked(p, kind)[0], h('small', {}, cap(p.label), view.of(s, p.p).length > 0 ? ', and one more' : ''));
     const mine = all.filter((p) => !marks(p)), engine = all.filter(marks), first = mine.slice(0, 8);
     ui.sheet(s === WORLD ? 'What is so of this world?' : `What is so of ${words().name(s)}?`, [
       mine.length === 0 ? h('p', { class: 'note' }, 'Every question asked of a thing like this has its answer. Tap a sentence to change one.') : null,
@@ -480,8 +567,8 @@ export function makeCodex(app: App): CodexPane {
       const own = questionsOf(kind).filter((p) => p.of.includes(kind) && p.p !== 'within' && ['text', 'ref', 'number', 'json'].includes(p.type) && !marks(p) && !(p.type === 'json' && PARTS[p.p])), home = CHAPTER_OF_KIND.get(kind), where = questionsOf(kind).some((p) => p.p === 'within' && p.of.includes(kind));
       const main = [...(where ? ['within'] : []), ...own.filter((p) => p.chapter === home).map((p) => p.p)].slice(0, 4), side = questionsOf(kind).filter((p) => p.chapter === home || p.of.includes(kind)).map((p) => p.p).filter((p) => !main.includes(p) && !['name', 'says', 'called', 'part-of'].includes(p) && !marks(PREDICATES.get(p)!) && (['word', 'point', 'size'].includes(PREDICATES.get(p)!.type) || PARTS[p] !== undefined || ['turn', 'span', 'sea', 'salt'].includes(p)));
       const here = o.within ?? (['place', 'region'].includes(kind) ? undefined : places.length === 1 ? places[0]!.id : places.find((p) => p.id === app.place)?.id), typed = name?.read({ entry: () => 'x' });
-      name = draft('name', typed ?? o.name);
-      const d = (p: string): { readonly p: string; readonly d: Draft } => ({ p, d: draft(p, p === 'within' && here !== undefined && world.get(here, 'kind') !== undefined ? { ref: here } : undefined) });
+      name = draft('name', typed ?? o.name, kind);
+      const d = (p: string): { readonly p: string; readonly d: Draft } => ({ p, d: draft(p, p === 'within' && here !== undefined && world.get(here, 'kind') !== undefined ? { ref: here } : undefined, kind) });
       const first = ['says', ...main].map(d), later = side.map(d);
       rest = [...first, ...later];
       form.replaceChildren(...(kinds.length > 1 ? [h('fieldset', { class: 'field' }, h('legend', {}, 'What sort of thing is it?'), h('div', { class: 'sure' }, ...kinds.map((k) => h('label', {}, h('input', { type: 'radio', name: 'kind', checked: k === kind, onchange: () => { kind = k; lay(); } }), an(k)))))] : []),
@@ -490,7 +577,7 @@ export function makeCodex(app: App): CodexPane {
     lay();
     ui.sheet(o.name ? `Say what ${o.name} is` : kinds.length === 1 ? `Begin ${an(kind0)}` : 'Begin an entry', [form], { foot: [ui.button('Begin it', () => {
       let made: Id | undefined; const typed0 = (): string => { const n = name.read({ entry: () => 'x' }); return typeof n === 'string' ? n : 'It'; };
-      write(() => `${cap(typed0())} is begun.`, (pen) => {
+      return write(() => `${cap(typed0())} is begun.`, (pen) => {
         const called = name.read(pen);
         if (typeof called !== 'string') throw new Refusal('needs-words', 'An entry begins with a name.', 'Give it one. It can be given another later.');
         const got = rest.map((x) => [x.p, x.d.read(pen)] as const).filter((x): x is readonly [string, Val] => x[1] !== undefined);
@@ -505,47 +592,45 @@ export function makeCodex(app: App): CodexPane {
   /** Any chapter's kinds, for whoever knows only that something is missing. */
   const beginAny = (): void => { ui.sheet('What would you add?', [h('div', {}, ...CHAPTERS.filter((c) => c.kinds.length > 0).map((c) => h('button', { type: 'button', class: 'question', onclick: () => begin(c.kinds) }, cap(listed(c.kinds.map(an)).replace(/ and (?=an? \S+$)/, ' or ')), h('small', {}, c.about))))]); };
 
-  const found = async (): Promise<void> => {
-    const got = await ui.ask('Begin a world', [
-      { id: 'name', label: 'What is it called?', need: true }, { id: 'inversion', label: 'What one thing is otherwise there, and never turned back?', long: true, need: true, hint: 'One sentence. Everything else follows from it.' },
-      { id: 'question', label: 'What does this world keep asking?', hint: 'You may leave this until you know.' },
-      { id: 'place', label: 'Where would you stand first?', hint: 'The name of a place. It is bare ground until you put something there.' },
-    ], 'Begin it', 'It is yours from the first word, and stays on this device until you hand it on.');
-    if (!got) return;
-    const u = plv.begin({ name: got['name'] ?? '', inversion: got['inversion'] ?? '', ...(got['question'] ? { question: got['question'] } : {}), place: got['place'] || 'The first place' });
-    telling = undefined; past.length = 0; app.reveal('loom'); await app.enter(u); ui.tell(`${plv.card(u).name} is begun, and this is the first of it.`, { tone: 'good' });
-  };
+  const found = (): Promise<void> => beginWorld(app);
 
   // ── the book as a file ────────────────────────────────────────────────────────────────
 
   const take = (): void => {
-    const c = plv.card(app.u), text = plv.book(app.u), file = `${slug(c.name) || 'world'}.md`;
+    const c = plv.card(app.u), one = (title: string, says: string, text: string, file: string): HTMLElement => h('section', { class: 'part' }, h('h3', {}, title), h('p', { class: 'says' }, says), h('p', { class: 'meta' }, `${Math.ceil(text.split(/\s+/).length / 100) * 100} words or so, as plain text.`),
+      h('div', { class: 'row' }, ui.button('Save it', async () => { ui.tell(await app.host.save(file, text) ? `Saved as ${file}.` : 'This page could not save a file here. Copy it instead.'); }), ui.button('Copy it', async () => { ui.tell(await app.host.copy(text) ? 'Copied: the whole book.' : 'It would not copy. Open the text and copy it by hand.'); }, { kind: 'quiet' })),
+      h('details', {}, h('summary', {}, 'The text itself'), h('textarea', { class: 'raw', readonly: true, rows: '9', 'aria-label': title, value: text })));
+    const stem = slug(c.name) || 'world';
     ui.sheet('Take the book', [
-      h('p', { class: 'says' }, `The whole of ${c.name} as plain text you can write in anywhere: ${many(named().all.length, 'entry', 'entries')}, ${Math.ceil(text.split(/\s+/).length / 100) * 100} words or so.`),
-      h('p', { class: 'note' }, 'Change a line, add one, or begin a heading of your own. Then give it back, and only what you changed is taken.'),
-      h('textarea', { class: 'raw', readonly: true, rows: '9', 'aria-label': 'The book', value: text }),
-    ], { foot: [ui.button('Save it', async () => { ui.tell(await app.host.save(file, text) ? `Saved as ${file}.` : 'This page could not save a file here. Copy it instead.'); }, { kind: 'main' }), ui.button('Copy it', async () => { ui.tell(await app.host.copy(text) ? 'Copied: the whole book.' : 'It would not copy. Select the text and copy it by hand.'); })] });
+      one('To read', `${c.name} as somebody would read it: every account, chapter by chapter, with whoever gave it named. It does not say how any of it ends.`, plv.reading(app.u), `${stem}.md`),
+      one('To change and give back', 'The same world with its workings showing. Change a line, add one, or begin a heading of your own under any chapter. Then give it back here, and only what you changed is taken.', plv.book(app.u), `${stem}-to-change.md`),
+    ]);
   };
   const give = (): void => {
     const t = h('textarea', { class: 'raw', rows: '10', spellcheck: 'false' }), file = h('input', { type: 'file', accept: '.md,.txt,text/markdown,text/plain', hidden: true });
     file.addEventListener('change', () => { void file.files?.[0]?.text().then((x) => { t.value = x; read(); }).catch(ui.wrong); });
     const read = (): void => {
       if (t.value.trim() === '') throw new Refusal('needs-words', 'There is no book there.', 'Paste it, or choose the file.');
-      const u = app.u, view = plv.view(u), w = words(), { says, unread } = plv.readBook(u, t.value), heads = new Map(says.filter((x) => x.p === 'name' && typeof x.o === 'string').map((x) => [x.s, x.o as string]));
+      const u = app.u, view = plv.view(u), w = words(), { says, begins, unread, dropped } = plv.readBook(u, t.value), kinds = new Map(begins.map((x) => [x.s, x.kind])), heads = new Map(says.filter((x) => x.p === 'name' && typeof x.o === 'string').map((x) => [x.s, x.o as string]));
       const told = (v: Val, p: string): string => setType(cut(typeof v === 'string' ? bareText(v) : w.value(v, p), 420));
       const name = (id: Id): string => cap(view.of(id).length > 0 ? w.name(id) : heads.get(id) ?? w.name(id));
-      ui.sheet(says.length === 0 ? 'Nothing was changed' : `${cap(many(says.length, 'change'))}`, [
+      const old1 = says.filter((x) => !kinds.has(x.s)), left = unread.length, news = [begins.length > 0 ? many(begins.length, 'new entry', 'new entries') : '', old1.length > 0 ? many(old1.length, 'change') : ''].filter(Boolean).join(' and ');
+      ui.sheet(says.length === 0 ? 'Nothing was changed' : cap(news), [
+        dropped.length > 0 ? h('p', { class: 'loss' }, `${cap(listed(dropped.map((x) => `“${x}”`)))} ${dropped.length === 1 ? 'was' : 'were'} left out, with everything under ${dropped.length === 1 ? 'it' : 'them'}. What to do is below.`) : null,
+        ...begins.map((x) => h('section', { class: 'part gain' }, h('h3', {}, cap(x.name)), x.kinds.length > 1 ? h('fieldset', { class: 'field' }, h('legend', {}, 'A new entry. What sort of thing is it?'), h('div', { class: 'sure' }, ...x.kinds.map((k) => h('label', {}, h('input', { type: 'radio', name: `kind-${x.s}`, checked: k === x.kind, onchange: () => { kinds.set(x.s, k); } }), an(k))))) : h('p', { class: 'meta' }, `A new entry: ${an(x.kind)}.`),
+          ...says.filter((y) => y.s === x.s && y.p !== 'name' && y.p !== 'kind').map((y) => h('div', {}, y.p === 'says' ? null : h('p', { class: 'meta' }, cap(w.label(y.p))), h('p', { class: 'says' }, told(y.o, y.p)))))),
         says.length === 0 ? h('p', { class: 'note' }, unread.length > 0 ? 'What was written there could not be read as something said. It is below, with what to do.' : 'The book says just what the world says already.') : null,
-        h('ul', { class: 'list' }, ...says.map((x) => { const was = x.was === undefined ? undefined : view.fact(x.was); return h('li', {}, h('p', { class: 'meta' }, `${name(x.s)}, ${w.label(x.p)}`), was ? h('p', { class: 'loss says struck' }, told(was.o, x.p)) : null, h('p', { class: 'gain says' }, told(x.o, x.p), x.t || x.in !== undefined ? h('span', { class: 'meta' }, ` ${[x.t ? w.years(x.t).trim() : '', x.in === undefined ? '' : w.scope(x.in)].filter(Boolean).join(', ')}`) : null)); })),
-        unread.length > 0 ? h('details', { class: 'part', open: says.length === 0 }, h('summary', {}, `${cap(many(unread.length, 'line'))} left as they were`), h('ul', { class: 'list' }, ...unread.map((x) => h('li', { class: 'meta' }, x)))) : null,
-      ], { foot: [says.length > 0 ? ui.button(says.length === 1 ? 'Let it stand' : 'Let them stand', () => {
+        h('ul', { class: 'list' }, ...old1.map((x) => { const was = x.was === undefined ? undefined : view.fact(x.was); return h('li', {}, h('p', { class: 'meta' }, `${name(x.s)}, ${w.label(x.p)}`), was ? h('p', { class: 'loss says struck' }, told(was.o, x.p)) : null, h('p', { class: 'gain says' }, told(x.o, x.p), x.t || x.in !== undefined ? h('span', { class: 'meta' }, ` ${[x.t ? w.years(x.t).trim() : '', x.in === undefined ? '' : w.scope(x.in)].filter(Boolean).join(', ')}`) : null)); })),
+        left > 0 ? h('details', { class: 'part', open: true }, h('summary', {}, `${cap(many(left, 'thing'))} that could not be taken`), h('ul', { class: 'list' }, ...unread.map((x) => h('li', { class: 'meta' }, x)))) : null,
+      ], { foot: [says.length > 0 ? ui.button(says.length === 1 ? 'Let it stand' : 'Let them stand', async () => {
+        await signed(app);
         const old = (k: string | undefined): Fact | undefined => (k === undefined ? undefined : view.fact(k)), to = says.some((x) => old(x.was)?.axiom) ? plv.mine(u).u : u;
-        const ops = says.map((x): Op => { const was = old(x.was); return { op: 'say', s: x.s, p: x.p, o: x.o, ...(x.t ? { t: x.t } : {}), ...(x.in === undefined ? {} : { in: x.in }), ...(x.m === undefined ? {} : { m: x.m }), ...(was ? { over: was.dots.slice(0, LIMITS.over), ...(was.axiom ? { axiom: true as const, ratify: to } : {}) } : {}) }; });
-        ui.closeSheet(); landed(app, plv.say(to, ops, { note: `The book was given back with ${many(says.length, 'change')}.` }), `${cap(many(says.length, 'change'))} taken in.`);
+        const ops = says.map((x): Op => { const was = old(x.was); return { op: 'say', s: x.s, p: x.p, o: x.p === 'kind' ? kinds.get(x.s) ?? x.o : x.o, ...(x.t ? { t: x.t } : {}), ...(x.in === undefined ? {} : { in: x.in }), ...(x.m === undefined ? {} : { m: x.m }), ...(was ? { over: was.dots.slice(0, LIMITS.over), ...(was.axiom ? { axiom: true as const, ratify: to } : {}) } : {}) }; });
+        ui.closeSheet(); landed(app, plv.say(to, ops, { note: `The book was given back with ${news}.` }), `${cap(news)} taken in.`);
       }, { kind: 'main' }) : null, ui.button('Look at the text again', () => { give0(t.value); }, { kind: 'quiet' })] });
     };
     const give0 = (text: string): void => { give(); const x = document.querySelector<HTMLTextAreaElement>('.sheet textarea.raw'); if (x) x.value = text; };
-    ui.sheet('Give it back', [h('p', { class: 'note' }, 'Paste the book you took, with what you wrote in it. You see every change before any of it is so.'), boxed('The book', undefined, t), file],
+    ui.sheet('Give it back', [h('p', { class: 'note' }, 'Paste the book you took to change, with what you wrote in it. You see every change before any of it is so.'), boxed('The book', undefined, t), file],
       { foot: [ui.button('See what changed', read, { kind: 'main' }), ui.button('Choose the file', () => { file.click(); }, { kind: 'quiet' })] });
   };
 
@@ -674,7 +759,7 @@ export function makeCodex(app: App): CodexPane {
     const draw1 = (): void => {
       const t = sense.value.trim(); keep.replaceChildren(); out.textContent = ''; if (t === '') return;
       const made = plv.coin(app.u, tongue, t, kind); out.textContent = made;
-      keep.append(ui.button(kind === 'word' ? 'Write it in the book' : `Begin ${an(kind)} called ${made}`, () => { if (kind !== 'word') { begin([kind], { name: made }); return; } write(`${cap(made)} is a word now.`, () => (u) => plv.add(u, { kind: 'word', name: made, more: [['of-tongue', { ref: tongue }], ['sense', t]] })); }));
+      keep.append(ui.button(kind === 'word' ? 'Write it in the book' : `Begin ${an(kind)} called ${made}`, () => { if (kind !== 'word') { begin([kind], { name: made }); return undefined; } return write(`${cap(made)} is a word now.`, () => (u) => plv.add(u, { kind: 'word', name: made, more: [['of-tongue', { ref: tongue }], ['sense', t]] })); }));
     };
     sense.addEventListener('input', draw1);
     return h('section', { class: 'aside' }, h('h3', { class: 'sc' }, 'Ask it for a word'), boxed('What should it mean?', undefined, sense), h('div', { class: 'row' }, ...(['word', 'person', 'place'] as const).map((k) => h('label', { class: 'row' }, h('input', { type: 'radio', name: 'coin', checked: k === kind, onchange: () => { kind = k; draw1(); } }), k === 'word' ? 'a word' : `a name for ${an(k)}`))), out, keep);
@@ -706,34 +791,35 @@ export function makeCodex(app: App): CodexPane {
     return out;
   };
   const asking = (o: Opening): void => {
-    const u = app.u, as = plv.acts(u, { opening: o.id }).filter((a) => a.act !== 'say' || a.how !== undefined || a.on?.startsWith('?')), entry = o.about !== WORLD && plv.view(u).of(o.about).length > 0, w = words();
+    const u = app.u, as = plv.acts(u, { opening: o.id }).filter((a) => a.act !== 'say' || a.how !== undefined || (a.on?.startsWith('?') && !of)), entry = o.about !== WORLD && plv.view(u).of(o.about).length > 0, w = words(), of = o.asks && 'p' in o.asks ? o.asks : null;
     ui.sheet('What is open', [h('p', { class: 'said' }, setType(o.says)),
-      h('div', { class: 'acts' }, o.kind === 'promise' ? ui.button(`Say what ${w.name(o.about)} is`, () => { const c = CHAPTERS.find((x) => x.id === o.chapter); begin(c && c.kinds.length > 0 ? c.kinds : ['person', 'place', 'thing', 'event'], { id: o.about, name: cap(w.name(o.about)) }); }, { kind: 'main' }) : null,
-        entry ? ui.button(`Write of ${w.name(o.about)}`, () => ask(o.about)) : null, entry ? ui.button(`Read of ${w.name(o.about)}`, () => entryAt(o.about), { kind: 'quiet' }) : null, o.kind === 'promise' ? null : ui.button('Begin something that answers it', beginAny, { kind: 'quiet' })),
+      h('div', { class: 'acts' }, of ? ui.button('Say it', () => edit(of.s, of.p), { kind: 'main' }) : null, o.kind === 'promise' ? ui.button(`Say what ${w.name(o.about)} is`, () => { const c = CHAPTERS.find((x) => x.id === o.chapter); begin(c && c.kinds.length > 0 ? c.kinds : ['person', 'place', 'thing', 'event'], { id: o.about, name: cap(w.name(o.about)) }); }, { kind: 'main' }) : null,
+        entry ? ui.button(`Write of ${w.name(o.about)}`, () => ask(o.about)) : null, entry ? ui.button(`Read of ${w.name(o.about)}`, () => entryAt(o.about), { kind: 'quiet' }) : null, o.kind === 'promise' || of ? null : ui.button('Begin something that answers it', beginAny, { kind: 'quiet' })),
       as.length > 0 ? h('ul', { class: 'list' }, ...as.map((a) => actLine(app, a))) : null]);
   };
   const askRow = (says: string, small: string, run: () => void): HTMLElement => h('li', {}, h('p', { class: 'sc' }, small), h('p', { class: 'text' }, h('span', { class: 'claim', role: 'button', tabindex: '0', onclick: run, onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); run(); } } }, setType(says))));
   const KIND: Readonly<Record<Opening['kind'], string>> = { 'paradox': 'Two accounts', 'promise': 'Spoken of, never told', 'orphan': 'Nobody mentions it', 'silent-chapter': 'Not written of', 'one-voice': 'One voice for it', 'loose-end': 'A loose end', 'consequence': 'What follows?', 'crossover': 'Are they one?', 'custom': 'Is it a custom?' };
 
   const front = (): HTMLElement[] => {
-    const u = app.u, c = plv.card(u), chapters = book(), premise = chapters[0]?.entries.find((e) => e.id === WORLD), asks = plv.openings(u), want = wanting(), years = plv.timeline(u), inversion = c.inversion || c.why, places = plv.acts(u).filter((a) => a.act === 'walk' && a.on !== undefined), rest = premise?.body.filter((s) => !s.facts.some((k) => plv.view(u).fact(k)?.p === 'inversion')) ?? [], young = want.length > 0 && plv.view(u).facts.length < 60, first = places.find((a) => a.on === app.place) ?? places[0];
+    const u = app.u, c = plv.card(u), chapters = book(), premise = chapters[0]?.entries.find((e) => e.id === WORLD), asks = plv.openings(u), want = wanting(), years = plv.timeline(u), inversion = c.inversion || c.why, places = blind === null ? plv.acts(u).filter((a) => a.act === 'walk' && a.on !== undefined) : [], own = plv.cards().some((x) => x.mine && x.how === 'root'), rest = premise?.body.filter((s) => !s.facts.some((k) => plv.view(u).fact(k)?.p === 'inversion')) ?? [], young = want.length > 0 && plv.view(u).facts.length < 60, first = places.find((a) => a.on === app.place) ?? places[0];
     const todo = young ? [h('h3', { class: 'sc' }, 'What it still wants'), h('ul', { class: 'list asks' }, ...want.slice(0, 4).map((x) => askRow(x.says, x.small, x.run)))] : [];
     return [
       ...(telling === undefined ? [] : [telledLine()!]),
+      blind === null ? null : h('p', { class: 'telling' }, blind),
       h('p', { class: 'sc' }, c.how === 'root' ? (c.mine ? 'A world you keep' : 'A world') : c.how === 'fork' ? `A branch of ${listed(c.from.map((x) => plv.store.charters.get(x)?.name ?? 'something not met here'))}` : `Two made one: ${listed(c.from.map((x) => plv.store.charters.get(x)?.name ?? 'something not met here'))}`),
       h('h1', {}, c.name), inversion ? h('p', { class: 'lede' }, ui.claim(setType(inversion), () => { const f = plv.view(u).of(WORLD, 'inversion')[0]; if (f) why({ text: inversion, facts: [f.k] }, WORLD); })) : h('p', { class: 'lede' }, 'Nobody has said yet what is otherwise here.'),
       c.how !== 'root' && c.why && c.why !== inversion ? h('p', { class: 'text', style: 'margin-top:12px' }, c.why) : null,
       premise?.lead || rest.length > 0 ? h('div', { class: 'rule', 'aria-hidden': 'true' }, '∗∗∗') : null,
-      premise?.lead ? opening(premise.lead, WORLD) : null, ...prose(rest, WORLD),
+      premise ? account(premise, true) : null, ...prose(rest, WORLD), ...(premise ? folds(premise, premise.later) : []),
       ...(todo.length > 0 ? [h('div', { class: 'aside' }, ...todo)] : []),
-      h('div', { class: 'row', style: 'margin-top:18px' }, first ? ui.button(first.label, () => app.act(first), { kind: young ? 'main' : 'plain' }) : null, plv.tellings(u).length > 0 && telling === undefined ? ui.button('Read it as someone else tells it', tellings, { kind: 'quiet' }) : null, ui.button('Say something of this world', () => ask(WORLD), { kind: 'quiet' })),
+      h('div', { class: 'row', style: 'margin-top:18px' }, first ? ui.button(first.label, () => app.act(first), { kind: young ? 'main' : 'plain' }) : null, own ? null : ui.button('Begin a world of your own', found), plv.tellings(u).length > 0 && telling === undefined ? ui.button('Read it as someone else tells it', tellings, { kind: 'quiet' }) : null, ui.button('Say something of this world', () => ask(WORLD), { kind: 'quiet' })),
       h('h2', {}, 'Contents'),
-      h('nav', { class: 'toc', 'aria-label': 'Contents' }, ...chapters.filter((x) => x.id !== 'premise').map((x) => h('button', { type: 'button', onclick: () => go({ at: 'chapter', id: x.id }) }, h('span', { class: 'sc' }, (ROMAN[chapters.indexOf(x) - 1] ?? '').toLowerCase()), h('span', { class: x.entries.length > 0 ? 't' : 't bare' }, x.title), x.id === 'physics' ? h('span') : h('i'), h('span', { class: 'n' }, x.id === 'physics' ? '' : x.entries.length > 0 ? String(x.entries.length) : 'unwritten'))),
+      h('nav', { class: 'toc', 'aria-label': 'Contents' }, ...chapters.filter((x) => x.id !== 'premise').map((x) => h('button', { type: 'button', onclick: () => go({ at: 'chapter', id: x.id }) }, h('span', { class: 'sc' }, (ROMAN[chapters.indexOf(x) - 1] ?? '').toLowerCase()), h('span', { class: x.entries.length > 0 ? 't' : 't bare' }, x.title), x.id === 'physics' ? h('span') : h('i'), h('span', { class: 'n' }, x.id === 'physics' ? '' : x.entries.length > 0 ? String(x.entries.filter((e) => !e.bare).length || x.entries.length) : 'unwritten'))),
         years.length > 0 ? h('button', { type: 'button', onclick: () => go({ at: 'years' }) }, h('span'), h('span', { class: 't' }, 'The years'), h('i'), h('span', { class: 'n' }, `${years[0]!.year} to ${years[years.length - 1]!.year}`)) : null,
         asks.length + want.length > 0 ? h('button', { type: 'button', onclick: () => go({ at: 'asks' }) }, h('span'), h('span', { class: 't' }, 'Unsettled'), h('i'), h('span', { class: 'n' }, String(asks.length + (young ? want.length : 0)))) : null,
         named().all.length > 0 ? h('button', { type: 'button', onclick: () => go({ at: 'index' }) }, h('span'), h('span', { class: 't' }, 'Index'), h('i'), h('span', { class: 'n' }, String(named().all.length))) : null),
       h('div', { class: 'row', style: 'margin-top:26px' }, ui.button('Add an entry', beginAny), ui.button('Take the book', take, { kind: 'quiet' }), ui.button('Give it back', give, { kind: 'quiet' })),
-      h('div', { class: 'aside row' }, ui.button('Begin a world', found, { kind: 'quiet' }), plv.cards().length > 1 ? ui.button('Read another universe', shelf, { kind: 'quiet' }) : null),
+      h('div', { class: 'aside row' }, own ? ui.button('Begin a world', found, { kind: 'quiet' }) : null, plv.cards().length > 1 ? ui.button('Read another universe', shelf, { kind: 'quiet' }) : null),
     ].filter((x): x is HTMLElement => x !== null);
   };
   /** Whether two keepers here go by one name, so that only their keys tell them apart. */
@@ -743,17 +829,26 @@ export function makeCodex(app: App): CodexPane {
   };
 
   /** An entry as it stands in its chapter. */
-  const inChapter = (e: Entry, first: boolean): HTMLElement => h('article', {}, h('header', {}, h('h2', {}, h('button', { type: 'button', onclick: () => entryAt(e.id) }, setType(cap(e.name)))), kindOf(e) ? h('span', { class: 'sc' }, kindOf(e)) : null), e.lead ? (first ? opening(e.lead, e.id) : prose([e.lead], e.id)[0]!) : null, ...prose(e.body, e.id));
+  const inChapter = (e: Entry, first: boolean, only?: readonly Sentence[], more = ''): HTMLElement => {
+    const { body, later } = reached(e);
+    return h('article', {}, h('header', {}, h('h2', {}, h('button', { type: 'button', onclick: () => entryAt(e.id) }, setType(cap(e.name)))), kindOf(e) && !e.denied ? h('span', { class: 'sc' }, kindOf(e)) : null), account(e, first), ...prose(only ? body.filter((s) => only.includes(s)) : body, e.id), more === '' ? null : h('p', { class: 'text' }, more), ...(e.kind === 'thread' && later.length > 0 ? folds(e, later).slice(0, 1) : []));
+  };
+  /** What nobody has written a word of: something to know of, at the end of a chapter, and not somewhere to be taken. */
+  const alsoHere = (es: readonly Entry[]): HTMLElement | null => {
+    if (es.length === 0) return null;
+    const by = new Map<string, Entry[]>(); for (const e of es) { const l = by.get(e.name); if (l) l.push(e); else by.set(e.name, [e]); }
+    return h('p', { class: 'text also' }, 'Also here: ', ...[...by].flatMap(([name, l], i) => [i === 0 ? '' : ', ', link(l[0]!.id, name.replace(/^(The|A|An) (?=\S)/, (x) => x.toLowerCase())), ...(l.length > 1 ? [' (and ', ...l.slice(1).flatMap((e, n) => [n > 0 ? ', ' : '', link(e.id, 'another')]), ')'] : [])]), '.');
+  };
   const kindOf = (e: Entry): string => { const own = CHAPTER_OF_KIND.get(e.kind), c = CHAPTERS.find((x) => x.id === own); return c && c.kinds.length < 2 ? '' : e.kind; };
   const chapter = (id: string): HTMLElement[] => {
     const all = book(), at = all.findIndex((c) => c.id === id), c = all[at]; if (!c) return front();
-    const w = words(), groups = new Map<string, Entry[]>(), kinds = CHAPTERS.find((x) => x.id === id)?.kinds ?? [], next = all[at + 1], prev = all[at - 1];
-    for (const e of c.entries) { const g = id === 'things' ? e.partOf[0] ?? '' : '', l = groups.get(g); if (l) l.push(e); else groups.set(g, [e]); }
+    const kinds = CHAPTERS.find((x) => x.id === id)?.kinds ?? [], next = all[at + 1], prev = all[at - 1], told = c.entries.filter((e) => !e.bare), u = app.u, groups = id === 'things' ? rooms(plv.world(u, telling === undefined ? {} : { through: telling }), plv.view(u), plv.canon(u), told) : [];
     let first = true;
     return [
       telledLine(), h('p', { class: 'sc' }, `Chapter ${(ROMAN[at - 1] ?? '').toLowerCase()}`), h('h1', {}, c.title), h('p', { class: 'lede' }, c.about),
-      ...(id === 'physics' ? [...c.entries.flatMap((e) => prose(e.body, e.id).map((p, i) => { if (i === 0) p.style.marginTop = '26px'; return p; })), h('div', { class: 'row', style: 'margin-top:18px' }, ui.button('Turn a dial', () => ask(WORLD), { kind: 'quiet' }))]
-        : [...groups].flatMap(([g, es]) => [g && groups.size > 1 ? h('h2', { class: 'sc' }, w.scope(g)) : null, ...es.map((e) => { const x = inChapter(e, first); first = false; return x; })])),
+      ...(id === 'physics' ? [...c.entries.flatMap((e) => [...prose(e.body, e.id).map((p, i) => { if (i === 0) p.style.marginTop = '26px'; return p; }), ...folds(e, e.later)]), h('div', { class: 'row', style: 'margin-top:18px' }, ui.button('Turn a dial', () => ask(WORLD), { kind: 'quiet' }))]
+        : groups.length > 1 ? groups.flatMap((g) => [h('h2', { class: 'sc' }, g.title), g.note === '' ? null : h('p', { class: 'telling', style: 'text-align:center;border:0;margin:12px 0 0;padding:0' }, g.note), ...g.entries.map((x) => { const y = inChapter(x.entry, first, x.body, x.more); first = false; return y; })])
+          : told.map((e) => { const x = inChapter(e, first); first = false; return x; })), alsoHere(c.entries.filter((e) => e.bare)),
       c.entries.length === 0 ? h('p', { class: 'text', style: 'margin-top:26px' }, 'Nothing is written here yet.') : null,
       kinds.length > 0 ? h('div', { class: 'row', style: 'margin-top:30px' }, ui.button(c.entries.length > 0 ? 'Add to this chapter' : `Begin ${an(kinds[0]!)}`, () => begin(kinds)), desks.get(app.u)?.desk.unsaid() && kinds.some(isRule) ? ui.button('Go on with what is on the desk', toDesk, { kind: 'quiet' }) : null) : null,
       turning(prev ? [prev.id === 'premise' ? 'Contents' : prev.title, prev.id === 'premise' ? { at: 'front' } : { at: 'chapter', id: prev.id }] : null, next ? [next.title, { at: 'chapter', id: next.id }] : null),
@@ -761,21 +856,26 @@ export function makeCodex(app: App): CodexPane {
   };
   const turning = (prev: readonly [string, Leaf] | null, next: readonly [string, Leaf] | null): HTMLElement => h('nav', { class: 'turn', 'aria-label': 'Turn the page' }, prev ? h('button', { type: 'button', onclick: () => go(prev[1]) }, h('small', { class: 'sc' }, 'before'), prev[0]) : h('span'), next ? h('button', { type: 'button', onclick: () => go(next[1]) }, h('small', { class: 'sc' }, 'after'), next[0]) : null);
 
+  /** A story is walked from where it begins. One that has been begun is walked again as if it had not been. */
+  const story = (id: Id): HTMLElement | null => {
+    const world = plv.world(app.u), first = threads(world).find((t) => t.id === id)?.steps[0], at = idOf(first?.at), place = at === null ? undefined : placeOf(world, at) ?? undefined, begun = app.session?.u === app.u && app.session.perceive().quests.some((q) => q.id === id && q.steps.some((x) => x.done));
+    return first && blind === null ? ui.button(begun ? 'Walk it from the beginning' : 'Walk it', () => app.enter(app.u, place, begun ? { fresh: true } : {})) : null;
+  };
   const entry = (id: Id): HTMLElement[] => {
     const u = app.u, c = chapterOf(id), i = c?.entries.findIndex((e) => e.id === id) ?? -1, e = c?.entries[i], w = words(), view = plv.view(u);
     if (!c || !e) return [h('p', { class: 'sc' }, 'Spoken of, never told'), h('h1', {}, cap(w.name(id))), h('p', { class: 'text' }, `Somebody has named ${w.name(id)}, and nobody has said yet what it is.`), h('div', { class: 'row', style: 'margin-top:18px' }, ui.button(`Say what ${w.name(id)} is`, () => begin(['person', 'place', 'thing', 'event', 'people', 'text'], { id, name: cap(w.name(id)) }), { kind: 'main' }))];
-    const acts = plv.acts(u, { entity: id }), ready = acts.filter((a) => a.act !== 'say' && a.ready), walk = ready.find((a) => a.act === 'walk'), others = ready.filter((a) => a !== walk), standing = view.of(id).filter((f) => f.p !== 'worn' && f.p !== 'vouched'), who = new Set(standing.flatMap((f) => plv.canon(u).get(f.k)?.who ?? [])), part = e.partOf.filter((x) => x !== WORLD).slice(0, 2);
+    const acts = plv.acts(u, { entity: id }), ready = acts.filter((a) => a.act !== 'say' && a.ready && (a.act !== 'walk' || blind === null) && (!e.denied || a.act === 'unsay' || a.act === 'carry')), walk = ready.find((a) => a.act === 'walk'), swear = ready.filter((a) => a.act === 'vouch'), others = ready.filter((a) => a !== walk && !(a.act === 'vouch' && swear.length === 1)), { body, later } = reached(e), standing = view.of(id).filter((f) => f.p !== 'worn' && f.p !== 'vouched'), who = new Set(standing.flatMap((f) => plv.canon(u).get(f.k)?.who ?? [])), part = e.partOf.filter((x) => x !== WORLD).slice(0, 2);
     const region = e.kind === 'region' ? map(id) : null, place = e.kind === 'place' ? h('div', {}) : null, kin = e.kind === 'person' || e.kind === 'creature' ? family(id) : null, rule = reigns(id);
     if (place) setTimeout(() => { if (!place.isConnected) return; try { place.append(plan(plv.place(u, id))); } catch { /* It cannot be stood in yet, so there is nothing to survey. */ } }, 30);
-    const prev = c.entries[i - 1], next = c.entries[i + 1];
+    const near = c.entries.filter((x) => !x.bare || x === e), n0 = near.indexOf(e), prev = near[n0 - 1], next = near[n0 + 1];
     return [
-      telledLine(), h('p', { class: 'sc' }, kindOf(e) || c.title, ...(part.length > 0 ? [' in ', ...part.flatMap((x, n) => [n > 0 ? ', ' : '', link(x, w.name(x))])] : [])), h('h1', {}, setType(cap(e.name))),
-      region, e.lead ? opening(e.lead, id) : null, e.kind === 'word' ? descent(id) : null, kin, rule, place, ...prose(e.body, id),
+      telledLine(), h('p', { class: 'sc' }, e.denied ? c.title : kindOf(e) || c.title, ...(part.length > 0 ? [' in ', ...part.flatMap((x, n) => [n > 0 ? ', ' : '', link(x, w.name(x))])] : [])), h('h1', {}, setType(cap(e.name))),
+      region, account(e, true), e.kind === 'word' ? descent(id) : null, kin, rule, place, ...prose(body, id),
       e.spoken.length > 0 ? h('section', { class: 'aside' }, h('h3', { class: 'sc' }, 'Spoken of elsewhere'), ...prose(e.spoken, id)) : null,
       e.madeOf.length > 0 ? h('section', { class: 'aside' }, h('h3', { class: 'sc' }, 'To be found in it'), h('p', { class: 'text' }, ...e.madeOf.flatMap((x, n) => [n > 0 ? ', ' : '', link(x, w.name(x))]), '.')) : null,
-      e.kind === 'tongue' ? coining(id) : null,
+      e.kind === 'tongue' ? coining(id) : null, ...folds(e, later),
       voicesIn(view) > 1 ? h('p', { class: 'aside' }, ui.focus(plv.world(u, telling === undefined ? {} : { through: telling }).focusOf(id), who.size)) : null,
-      h('div', { class: 'row', style: 'margin-top:26px' }, isRule(e.kind) ? ui.button('Open it on the desk', () => lay({ id })) : null, ui.button('Write in it', () => ask(id), { kind: isRule(e.kind) ? 'quiet' : 'plain' }), BODY_KINDS.includes(e.kind) ? ui.button('What can be done with it', () => doneWith(app, id), { kind: 'quiet' }) : null, walk ? ui.button(walk.label, () => app.act(walk), { kind: 'quiet' }) : null, e.kind === 'person' && walk?.on !== undefined ? ui.button(`See it all as ${w.name(id)} does`, () => app.enter(u, walk.on, { through: id }), { kind: 'quiet' }) : null),
+      h('div', { class: 'row', style: 'margin-top:26px' }, isRule(e.kind) ? ui.button('Open it on the desk', () => lay({ id })) : null, e.kind === 'thread' && blind === null ? story(id) : null, ui.button('Write in it', () => ask(id), { kind: isRule(e.kind) ? 'quiet' : 'plain' }), swear.length === 1 ? ui.button(swear[0]!.label, () => carryOut(app, swear[0]!), { kind: 'quiet' }) : null, BODY_KINDS.includes(e.kind) && !e.denied ? ui.button(`What can be done with ${theirsOf(e)}`, () => doneWith(app, id), { kind: 'quiet' }) : null, walk ? ui.button(walk.label, () => app.act(walk), { kind: 'quiet' }) : null, e.kind === 'person' && walk?.on !== undefined ? ui.button(`See it all as ${w.name(id)} does`, () => app.enter(u, walk.on, { through: id }), { kind: 'quiet' }) : null),
       others.length > 0 ? h('details', { class: 'part', style: 'margin-top:14px' }, h('summary', {}, 'Change it, or take it elsewhere'), h('ul', { class: 'list' }, ...others.map((a) => actLine(app, a)))) : null,
       turning(prev ? [cap(prev.name), { at: 'entry', id: prev.id }] : [c.title, { at: 'chapter', id: c.id }], next ? [cap(next.name), { at: 'entry', id: next.id }] : null),
     ].filter((x): x is HTMLElement => x !== null);
@@ -802,28 +902,31 @@ export function makeCodex(app: App): CodexPane {
     const first = Math.min(...all.map((x) => x.year)), now1 = plv.world(u).year, last = Math.max(now1, ...all.map((x) => x.year)), width = W(), x = (n: number): number => round(7 + ((n - first) / Math.max(1, last - first)) * (width - 14)), many1 = new Map<number, number>();
     for (const e of all) { const k = Math.round(x(e.year) / 3); many1.set(k, (many1.get(k) ?? 0) + 1); }
     const most = Math.max(...many1.values()), needle = svg('path', { class: 'k', d: 'M0 0V34' }), big = h('span', {}, ''), then = h('p', { class: 'text' }), slider = h('input', { type: 'range', min: String(first), max: String(last), step: '1', 'aria-label': 'The year' }), row = new Map<number, HTMLElement>();
-    let at = year ?? now1, wait = 0, mine1 = false;
+    let at = year ?? now1, wait = 0;
     const items = all.map((e) => { const li = h('li', {}, h('span', { class: 'y' }, `${e.about ? 'c. ' : ''}${e.year}`), h('p', { class: `text ${e.disputed ? 'two' : ''}` }, ui.claim(setType(e.text), () => why(e), e.disputed ? 'disputed' : undefined))); if (!row.has(e.year)) row.set(e.year, li); return { e, li }; });
     const where = plv.card(u).places.find((p) => p.id === app.place) ?? plv.card(u).places[0], go1 = h('div', { class: 'row' });
     const set = (n: number, scroll: boolean): void => {
       at = Math.max(first, Math.min(last, Math.round(n))); slider.value = String(at); slider.setAttribute('aria-valuetext', `the year ${at}`); big.textContent = String(at); needle.setAttribute('transform', `translate(${x(at)} 0)`);
       for (const { e, li } of items) li.classList.toggle('now', e.year === at);
-      if (scroll) { const to = [...row.keys()].find((k) => k >= at) ?? [...row.keys()].pop()!; mine1 = true; row.get(to)?.scrollIntoView({ block: 'start', behavior: 'auto' }); requestAnimationFrame(() => requestAnimationFrame(() => { mine1 = false; })); }
+      if (scroll) { const to = [...row.keys()].find((k) => k >= at) ?? [...row.keys()].pop()!; const li = row.get(to); if (li) el.scrollTop += li.getBoundingClientRect().top - el.getBoundingClientRect().top - (parseFloat(getComputedStyle(li).scrollMarginTop) || 0); byHand = false; }
       clearTimeout(wait); wait = window.setTimeout(() => {
         const world = plv.world(u, { year: at }), rule = new Map<Id, string[]>(), alive = world.facts.filter((f) => f.p === 'born' && typeof f.o === 'number' && f.o <= at && (world.get(f.s, 'died') === undefined || world.num(f.s, 'died') > at)).length;
         for (const f of world.facts) if (f.p === 'ruler' && isRef(f.o)) rule.set(f.o.ref, uniq([...(rule.get(f.o.ref) ?? []), w.name(f.s)]));
         then.textContent = `${[...rule].slice(0, 2).map(([id, over]) => `${cap(w.name(id))} rules ${listed(over)}. `).join('')}${alive > 0 ? `${cap(many(alive, 'person', 'people'))} in this book ${alive === 1 ? 'is' : 'are'} alive.` : ''}`;
-        go1.replaceChildren(...(where ? [ui.button(at === now1 ? `Walk in ${w.name(where.id)} as it is` : `Walk in ${w.name(where.id)} as it was in ${at}`, () => app.enter(u, where.id, at === now1 ? {} : { year: at }), { kind: 'quiet' })] : []));
+        go1.replaceChildren(...(where && blind === null ? [ui.button(at === now1 ? `Walk in ${w.name(where.id)} as it is` : `Walk in ${w.name(where.id)} as it was in ${at}`, () => app.enter(u, where.id, at === now1 ? {} : { year: at }), { kind: 'quiet' })] : []));
       }, 90);
     };
     slider.addEventListener('input', () => set(Number(slider.value), true));
-    onScroll = () => { if (mine1) return; const line1 = el.getBoundingClientRect().top + (el.querySelector<HTMLElement>('.dial')?.offsetHeight ?? 190) + 60, hit = items.find(({ li }) => li.getBoundingClientRect().bottom > line1); if (hit && hit.e.year !== at) set(hit.e.year, false); };
-    setTimeout(() => set(at, year !== undefined), 0);
+    // Only a hand on the list moves the year: not where the year itself has put the list.
+    onScroll = () => { if (!byHand) return; const line1 = el.getBoundingClientRect().top + (el.querySelector<HTMLElement>('.dial')?.offsetHeight ?? 190) + 60, hit = items.find(({ li }) => li.getBoundingClientRect().bottom > line1); if (hit && hit.e.year !== at) set(hit.e.year, false); };
+    // It opens at the year that is now there, with that year's line under the dial: the first line of the list would otherwise answer for it, being the first in sight.
+    byHand = false; const begin1 = at; setTimeout(() => set(begin1, true), 0);
     return [h('h1', {}, 'The years'), h('p', { class: 'lede' }, `${cap(many(all.length, 'thing'))} with a year to them, from ${first} to ${last}.`),
       h('div', { class: 'dial' }, h('div', { class: 'big-year' }, big, then), plate(width, 34, 'Everything dated', svg('path', { class: 'h', d: `M7 30H${width - 7}` }), ...[...many1].map(([k, n]) => svg('path', { d: `M${k * 3} 30v${-round(5 + (n / most) * 19)}`, stroke: 'var(--soft)', 'stroke-width': 1.4, 'stroke-linecap': 'round' })), needle), slider, go1),
       h('ul', { class: 'list years' }, ...items.map((i) => i.li))];
   };
-  let onScroll: (() => void) | null = null;
+  let onScroll: (() => void) | null = null, byHand = false;
+  for (const e of ['wheel', 'touchmove', 'pointerdown', 'keydown']) el.addEventListener(e, () => { byHand = true; }, { passive: true });
 
   // ── putting it on the page ────────────────────────────────────────────────────────────
 
@@ -852,6 +955,11 @@ export function makeCodex(app: App): CodexPane {
     show() { shown = true; if (drawn !== key()) redraw(); },
     hide() { shown = false; },
     refresh() { if (drawn !== key()) redraw(); },
+    get leaf() { return JSON.stringify(leaf); }, get behind() { return past.length; }, back,
+    turnTo(text) {
+      let x: { readonly at?: unknown; readonly id?: unknown; readonly year?: unknown }; try { x = JSON.parse(text) as typeof x; } catch { return; } if (typeof x !== 'object' || x === null) return;
+      const { at, id, year } = x; past.length = 0; if (at === 'front' || at === 'asks' || at === 'index') leaf = { at }; else if (at === 'years') leaf = { at, ...(typeof year === 'number' ? { year } : {}) }; else if ((at === 'chapter' || at === 'entry') && typeof id === 'string') leaf = { at, id }; else return; if (shown) { draw(); top(); }
+    },
     open(id) { past.length = 0; leaf = id === undefined || id === WORLD ? { at: 'front' } : { at: 'entry', id }; if (shown) { draw(); top(); } },
   };
 }

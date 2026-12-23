@@ -1,15 +1,17 @@
 /** The simulation: integer state, integer ticks, simultaneous intents, no clock and no dice but its own. */
-import type { Being, CastMember, Deed, Ground, Hex, Id, Intent, LogEntry, Offer, Percept, Place, Seen, Sim, SimBeing, SimEvent, SimState, Site, V3, Val, World } from './types.js';
-import { FORM, RUN, STROLL, TICKS, UNFORMED, WORLD } from './vocab.js';
+import type { Being, CastMember, Deed, Effect, Ground, Hex, Id, Intent, LogEntry, Offer, Percept, Place, Seen, Sim, SimBeing, SimEvent, SimState, Site, V3, Val, World } from './types.js';
+import { FORM, LIMITS, RUN, STROLL, TICKS, UNFORMED, WORLD, filed } from './vocab.js';
 import { bearing, die, dist, isqrt, sin1024, cos1024, tag } from './fixed.js';
 import { Refusal, by, canonical, sha256 } from './bytes.js';
 import { DRY, WADE, away, canStep, cellAt, floats, heightAt, isHere, middle, nearest, open, outline, reach, route, weightOf, seaAt, toWorld, track } from './ground.js';
 import type { Firm, Outline } from './ground.js';
-import { MARKER, GONE, SWORE, attempt, become, byItself, enact, idOf, parseDeed, phrase, plain, progress, readDeeds, readTell, readWant, reliedOn, satisfy, touch, unpaid } from './deeds.js';
+import { MARKER, GONE, OWN, SWORE, asleep, attempt, become, byItself, enact, entryOf, gave, idOf, parseDeed, phrase, plain, progress, readDeeds, readTell, readWant, reliedOn, satisfy, sworn, tallied, theyDo, touch, unpaid } from './deeds.js';
 import type { Account, Bind, Scene, Tell } from './deeds.js';
 import { TELL, decide } from './minds.js';
 import type { Want } from './minds.js';
-import { advance, questsFor } from './quests.js';
+import { advance, leading, mark, questsFor, toMeet } from './quests.js';
+import { inVain, mendsOf, next } from './next.js';
+import type { Asking, Feet, Passage } from './next.js';
 
 // ── how bodies move ─────────────────────────────────────────────────────────────────────
 
@@ -25,8 +27,10 @@ const ASIDE: readonly (readonly [number, number])[] = [16, 32, 48, 64, 80, 96, 1
 const LIE = 2 * TICKS, THINK = 2 * TICKS;
 /** Ticks of getting nowhere before another way is looked for, and before it is given up. */
 const STUCK = 12, ENOUGH = 48;
-/** How near somebody comes before whoever they are coming to hears them, mm. */
-const CALL = 14_000;
+/** How near somebody comes before whoever they are coming to hears them, and how near one stands to hear what somebody says to somebody else, mm. */
+const CALL = 14_000, EARSHOT = 9000;
+/** Ticks it takes to read something without hurrying: two seconds to find it, and fifteen letters in each one after. */
+export const reading = (text: string): number => Math.min(40 * TICKS, 2 * TICKS + Math.ceil((text.length * TICKS) / 15));
 /** A deed longer than this is broken off by walking away; a shorter one is finished first. */
 const BRIEF = 3 * TICKS;
 /** Within this many mm a being is offered what can be done. It walks the last of the way by itself. */
@@ -74,12 +78,12 @@ class Lore {
     // A dial said of the place wins there, and the world is asked about through the place one is in.
     if (DIALS.has(p) && (s === WORLD || s === place.id)) {
       const v = world.get(place.id, p) ?? world.get(WORLD, p), d = place.dials;
-      return v !== undefined ? [v] : p === 'weather' ? [d.weather] : p === 'firm' ? [d.firm] : p === 'word' ? [d.word] : NONE;
+      return v !== undefined ? [v] : p === 'weather' ? [d.weather] : p === 'firm' ? [d.firm] : p === 'word' ? [d.word] : p === 'hour' ? [(d.hour * 24) / 1000] : NONE;
     }
     const here = this.local.has(`${s}\n${p}`) ? place.id : undefined;
     if (world.functional.has(p)) { const v = world.get(s, p, here); if (v !== undefined) return [v]; }
     else { const vs = world.all(s, p, here); if (vs.length > 0) return vs; }
-    return this.bodies.get(s)?.[p] ?? NONE;
+    return filed(this.bodies.get(s) ?? {}, p) ?? NONE;
   }
 }
 /** What a body here is taken to be where the lore has not said: what it is drawn as. */
@@ -132,12 +136,11 @@ function copied<T>(from: Readonly<Record<string, T>>, one: (x: T) => T = (x) => 
   return out;
 }
 
-/** What a visitor who is no one in the lore is called, in a run and in the claims it leaves. */
-export function visitorId(pub: string): Id { return `walker:${pub.toLowerCase().replace(/[^0-9a-z]/g, '').slice(0, 12)}`; }
+export { visitorId } from './bytes.js';
 /** A body for a cast member the place does not have. */
 export function beingOf(m: CastMember, place: Place): Being {
   const at: V3 = m.at ?? place.start;
-  return { id: m.who, form: 'person', at, turn: bearing(-at[0], -at[2]), name: m.name ?? 'a walker', focus: 333, look: m.wears ?? {}, facts: [], pace: RUN };
+  return { id: m.who, form: 'person', at, turn: m.at === undefined && place.facing !== undefined ? place.facing : bearing(-at[0], -at[2]), name: m.name ?? 'a walker', focus: 333, look: m.wears ?? {}, facts: [], pace: RUN };
 }
 
 const whole = (n: unknown, most: number): number => (typeof n === 'number' && Number.isFinite(n) ? Math.min(most, Math.max(-most, Math.trunc(n))) : 0);
@@ -151,6 +154,8 @@ function tidy(i: Intent): Intent {
     case 'stop': return { do: 'stop' };
   }
 }
+/** A count that went up, or what somebody no longer keeps in mind: nobody sees that happen. A name that comes off a thing is seen. */
+const unseen = (e: Effect): boolean => 'add' in e || ('drop' in e && e.drop[1] !== 'vouched');
 const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 const metres = (mm: number): number => Math.round(mm / 100) / 10;
 
@@ -161,6 +166,11 @@ const metres = (mm: number): number => Math.round(mm / 100) / 10;
  * against the state at the start of the tick; the last intent of each driven being; minds; walking and falling; deeds that finish; then `trail` and `was`.
  * An intent is logged only when it differs from the one in force, under the number of ticks gone since the run began when it was given. Perceiving never writes state:
  * hash() is the same however often anybody looks.
+ *
+ * A being whose `state` is `asleep` and whom nobody drives lies where it is: it neither walks nor thinks nor speaks, and cannot be talked to until that has changed.
+ *
+ * Saying: a want is said aloud once to each listener, and again only when it has been had and lost since. Nobody says the same line twice running, unless
+ * they are asked. Whoever a story sends somebody to meet speaks when they come, and the step is over when they have spoken.
  *
  * Falling: on a deck short of names a being drops, lies `fallen` two seconds, and stands up at the nearest dry open cell to where it stepped off. What it
  * carried lies at the edge. The event names the thing, its count and the two remedies.
@@ -210,7 +220,8 @@ class Run implements Sim {
     for (const m of cast) if (!this.bodyOf.has(m.who)) this.bodyOf.set(m.who, beingOf(m, place));
     for (const s of place.sites) {
       if (!s.side?.out) this.siteOf.set(s.id, s);
-      if (s.side && !s.side.paradox.startsWith('passed:')) { const l = this.sides.get(s.id); if (l) l.push(s); else this.sides.set(s.id, [s]); }
+      if (s.side?.paradox.startsWith('passed:')) this.each.add(s.id);
+      else if (s.side) { const l = this.sides.get(s.id); if (l) l.push(s); else this.sides.set(s.id, [s]); }
     }
     this.lore = new Lore(world, place, drawn(place, world, cast));
     this.beyond = place.sites.filter((s) => s.form === 'waystone' && isHere(s)).flatMap((s) => this.lore.values(s.id, 'leads-to')).flatMap((v) => (typeof v === 'object' && v !== null && !Array.isArray(v) && typeof (v as Readonly<Record<string, Val>>)['universe'] === 'string' ? [String((v as Readonly<Record<string, Val>>)['universe'])] : [])).sort(by).join(' + ');
@@ -223,7 +234,7 @@ class Run implements Sim {
 
     const things: SimState['things'] = Object.create(null) as SimState['things'], hands = new Map<Id, Id>(), roles = new Map(cast.map((m) => [m.who, m]));
     for (const s of place.sites) { const h = s.params['carried-by']; if (typeof h === 'string' && this.bodyOf.has(h) && !hands.has(s.id)) hands.set(s.id, h); }
-    for (const id of [...this.bodyOf.keys()].sort(by)) for (const v of this.lore.values(id, 'carrying')) { const x = idOf(v); if (x !== null && !hands.has(x)) hands.set(x, id); }
+    for (const id of [...this.bodyOf.keys()].sort(by)) for (const v of this.lore.values(id, 'carrying')) { const x = entryOf(v); if (x !== null && !hands.has(x)) hands.set(x, id); }
     for (const m of cast) for (const x of m.carries ?? []) hands.set(x, m.who);
     for (const s of place.sites) if (isHere(s) && FORM.get(s.form)?.group !== 'body' && !hands.has(s.id)) things[s.id] = [s.at[0], s.at[1], s.at[2], s.turn];
     const did: SimState['did'] = Object.create(null) as SimState['did'];
@@ -275,9 +286,13 @@ class Run implements Sim {
     this.risen = g.sea === DRY ? 0 : this.sea - g.sea;
   }
   private seaThen(tick: number): number { return seaAt(this.place.ground, this.place.dials, tick).y; }
+  /** The hour at the first tick, in thousandths of a day: what the lore says, unless something done here has moved it since. */
+  private get dawned(): number { const f = this.state.facts, v = (f[this.place.id]?.['hour'] ?? f[WORLD]?.['hour'])?.[0]; return typeof v === 'number' ? (((Math.round((v * 1000) / 24) % 1000) + 1000) % 1000) : this.place.dials.hour; }
   /** Where in its day a tick falls, in ticks from midnight. */
-  private inDay(tick: number): number { const { day, hour } = this.place.dials; return (tick + Math.floor((hour * day) / 1000)) % day; }
-  private get hour(): number { const { day, hour } = this.place.dials; return day === 0 ? hour : Math.floor((this.inDay(this.state.tick) * 1000) / day); }
+  private inDay(tick: number): number { const { day } = this.place.dials; return (tick + Math.floor((this.dawned * day) / 1000)) % day; }
+  private get hour(): number { const { day } = this.place.dials; return day === 0 ? this.dawned : Math.floor((this.inDay(this.state.tick) * 1000) / day); }
+  /** The hour as somebody looking on has it, 0 to 1000: `ahead` ticks from now, with the part of a tick. */
+  hourAt(ahead = 0): number { const { day } = this.place.dials; return day === 0 ? this.dawned : ((((this.state.tick + ahead + Math.floor((this.dawned * day) / 1000)) % day) + day) % day) * 1000 / day; }
   /** Ticks until a law next acts by itself, or null. */
   private until(d: Deed, tick: number): number | null {
     const { day, tide, tidePeriod: n } = this.place.dials, ahead = (now: number, at: number, all: number): number => ((at - now - 1 + 2 * all) % all) + 1;
@@ -380,6 +395,7 @@ class Run implements Sim {
         if (t) t[1] = this.floor(t[0], t[2]);
         if (this.horizon > 0) this.trace(false, id);
       },
+      hourAs: (h) => { const { day } = this.place.dials, gone = day === 0 ? 0 : ((this.state.tick % day) * 24_000) / day, then = Math.round(h * 1000 - gone); return (((then % 24_000) + 24_000) % 24_000) / 1000; },
     };
   }
 
@@ -435,6 +451,8 @@ class Run implements Sim {
     const given = state.tick - this.clock;
     state.tick++;
     this.water();
+    // Before the laws too: what one of them puts down lies on what bears now, whether or not anybody has looked since a name was given.
+    this.weigh();
     this.enactLaws();
     this.weigh();
     for (const who of [...last.keys()].sort(by)) {
@@ -444,7 +462,10 @@ class Run implements Sim {
       const took = this.heed(b, i, false) ?? (JSON.stringify(b) === was ? null : i);
       if (took) this.log.push([given, who, took]);
     }
-    for (const b of state.beings) if (!this.driven.has(b.id) && !this.waits(b) && (state.tick + tag(b.id)) % THINK === 0) this.think(b);
+    for (const b of state.beings) {
+      if (this.driven.has(b.id)) continue;
+      if (this.sleeps(b.id)) { if (b.act === 'walk' || b.act === 'deed') this.halt(b); } else if (!this.waits(b) && (state.tick + tag(b.id)) % THINK === 0) this.think(b);
+    }
     for (const b of state.beings) this.move(b);
     this.makeRoom();
     // Nobody is always first: who finishes ahead of whom at one tick goes round.
@@ -462,8 +483,16 @@ class Run implements Sim {
   /** What was changed since the last time it was asked. */
   private changed(): Change[] { const s = this.sets; this.sets = []; return s; }
   private enter(who: Id, deed: Id, on: Id | null, uses: readonly (readonly [Id, string])[]): boolean {
-    const sets = this.changed(), driven = this.driven.has(who);
+    const sets = this.changed(), driven = this.driven.has(who), written = new Set<Id>(), d = this.known.get(deed);
     if (sets.length > 0 || driven) this.entries.push({ tick: this.state.tick, who, deed, on, driven, sets, uses });
+    // Words that have just come to stand on something are what was done, and are shown as such. What a law writes by itself is told as what the law did.
+    for (const [s, p, before] of d && byItself(d) ? [] : sets) {
+      const v = p === 'bears' && !written.has(s) ? this.values(s, p)[0] : undefined;
+      if (typeof v !== 'string' || v === '' || before?.[0] === v) continue;
+      written.add(s);
+      const text = plain(v, this.scene);
+      this.say({ kind: 'bears', who, on: s, deed, text, ...(driven ? { hold: reading(text) } : {}) });
+    }
     return sets.length > 0;
   }
 
@@ -481,7 +510,7 @@ class Run implements Sim {
     }
     for (const { d, it, bind } of hits) {
       const out = enact([...d.pays, ...d.then], bind, this.scene, d.id).filter((e) => e.kind !== 'world');
-      if (this.enter(it, d.id, null, [[d.id, 'does'], ...reliedOn([...d.on, ...d.when], bind)])) this.say({ kind: 'changed', who: it, deed: d.id, ...(d.then.every((e) => 'add' in e) ? {} : { text: it === this.place.id ? `${d.name}.` : `${d.name}: ${this.name(it)}.` }) });
+      if (this.enter(it, d.id, null, [[d.id, 'does'], ...reliedOn([...d.on, ...d.when], bind)])) this.say({ kind: 'changed', who: it, deed: d.id, ...(d.then.every(unseen) ? {} : { text: it === this.place.id ? `${d.name}.` : `${d.name}: ${this.name(it)}.` }) });
       this.events.push(...out);
     }
   }
@@ -518,7 +547,7 @@ class Run implements Sim {
       if (!did || did.includes(`look:${i.on}`)) return mind ? i : null;
       this.record(b.id, 'look', i.on);
       this.enter(b.id, 'look', i.on, []);
-      this.say({ kind: 'did', who: b.id, deed: 'look', on: i.on, text: `${this.you(b.id) ? 'You look' : `${cap(this.name(b.id))} looks`} closely at ${this.name(i.on)}.` });
+      this.say({ kind: 'did', who: b.id, deed: 'look', on: i.on, text: `${this.you(b.id) ? 'You look' : `${cap(this.name(b.id))} looks`} closely at ${this.name(i.on)}.`, what: `Look closely at ${this.name(i.on)}` });
       return { do: 'look', on: i.on };
     }
     if (b.act === 'fallen') return no('You are down. In a moment you will be on your feet.');
@@ -565,6 +594,9 @@ class Run implements Sim {
     return base === 'vouch' && arg !== null ? this.toSide(b.id, on, arg) : this.distance(b.id, on);
   }
   private record(who: Id, what: string, on: Id | null): void { const l = this.state.did[who]; if (!l) return; for (const x of on === null ? [what] : [what, `${what}:${on}`]) if (!l.includes(x)) l.push(x); l.sort(by); this.state.did[who] = l; }
+
+  /** Notes who was given what, so that it can be asked for again. */
+  private hand(who: Id, what: Id | null, to: Id): void { const l = this.state.did[who], m = what === null ? '' : gave(what, to); if (l && m !== '' && m.length <= LIMITS.id * 2 && !l.includes(m)) this.state.did[who] = [...l, m].sort(by); }
 
   // ── finding the way ───────────────────────────────────────────────────────────────────
 
@@ -622,12 +654,28 @@ class Run implements Sim {
       const [a, d] = middle(g, c);
       return dist(a, d, x, z) <= 4000 ? route(land, from, [a, 0, d], 0, sea, holds, f !== this.tread, this.state.worn) : null;
     };
+    // Whoever is told to stand on boards that will not hold sets foot on them, and is shown. Nobody is led over such boards on the way to somewhere else.
+    const onto = this.driven.has(b.id) ? this.onto(b, x, z) : null;
+    if (onto) return onto;
     const straight = near(this.sea, firm);
     if (straight) return straight;
     // Whoever drives it may set foot on a thing that will not hold. Those who live here know better.
     if (this.driven.has(b.id)) { const bold = near(this.sea, this.tread); if (bold) return bold; }
     if (this.risen > 0 && near(g.sea, firm)) return 'The water is over the way. Wait for it to fall, or go round.';
     return 'There is no way there on foot. Look for a bridge, or a door.';
+  }
+  /** The way to a spot on boards that would let go: to the nearest place where one can step onto them, and one step on. Null when it is no such spot. */
+  private onto(b: SimBeing, x: number, z: number): (readonly [number, number])[] | null {
+    const g = this.place.ground, end = cellAt(g, x, z), { n } = g; if (!this.gives(end)) return null;
+    const { g: land, firm: holds, can } = this.walkable(b, this.sea, this.tread); let best: readonly [number, number] | null = null, far = Number.MAX_SAFE_INTEGER;
+    for (let c = 0; c < g.kind.length; c++) {
+      if (g.owner[c] !== g.owner[end] || !this.gives(c)) continue;
+      const [cx, cz] = middle(g, c), d = dist(cx, cz, x, z); if (d >= far) continue;
+      for (const k of [c - 1, c + 1, c - n, c + n]) { if (k < 0 || k >= n * n || !can(k)) continue; const [a, e] = middle(g, k); if (canStep(g, a, e, cx, cz, this.sea, this.tread)) { best = [k, c]; far = d; break; } }
+    }
+    if (!best) return null;
+    const [from, on] = best, [a, d] = middle(g, from), path = route(land, [b.x, b.y, b.z], [a, 0, d], 0, this.sea, holds, false, this.state.worn);
+    return path && [...path, middle(g, on), [x, z]];
   }
   /** A way to where something can be reached from, or why there is none. It is looked for where it appears to be. */
   private toBody(b: SimBeing, id: Id, deed: Id | null, reach: number): (readonly [number, number])[] | string {
@@ -807,8 +855,11 @@ class Run implements Sim {
     }
     const lost = had.length === 0 ? '' : ` ${cap(had.slice(0, 3).map(this.name).join(', '))} ${had.length > 1 ? 'lie' : 'lies'} at the edge.`, need = this.dial('firm');
     if (!s) { this.say({ kind: 'fell', who: b.id, text: `The water is over ${you ? 'your' : 'the'} waist here and carries ${you ? 'you' : who} in to dry ground.${lost} ${this.risen > 0 ? 'Wait for it to fall' : 'Look for a way over'}, or go round.` }); return; }
-    const n = this.names(s.id);
-    this.say({ kind: 'fell', who: b.id, on: s.id, text: need > 0 && n < need ? `${cap(this.name(s.id))} has ${n} ${n === 1 ? 'name' : 'names'} of ${need}, so it did not hold ${you ? 'you' : who}. Stand behind it yourself, or ask somebody to.${lost}` : `${cap(this.name(s.id))} is not there to hold ${you ? 'you' : who}. Look for another way over.${lost}` });
+    const n = this.names(s.id), most = this.word(b.id, this.values(b.id, 'word')), on = sworn(b.id, this.scene), there = on.includes(s.id);
+    this.record(b.id, 'fell', s.id);
+    // What to do about it is what can be done: a name that is on something else has to come off that first.
+    const mend = there ? 'Ask somebody to stand behind it with you.' : most > 0 && on.length >= most ? `Take ${you ? 'your' : 'their'} name off ${this.name(on[0] as Id)} and give it here, or ask somebody to stand behind it.` : 'Stand behind it yourself, or ask somebody to.';
+    this.say({ kind: 'fell', who: b.id, on: s.id, text: need > 0 && n < need ? `${cap(this.name(s.id))} has ${n === 0 ? 'no name behind it' : `${n} ${n === 1 ? 'name' : 'names'} of ${need}`}, so it did not hold ${you ? 'you' : who}. ${mend}${lost}` : `${cap(this.name(s.id))} is not there to hold ${you ? 'you' : who}. Look for another way over.${lost}` });
   }
   /** Looks for another way to the same end. Gives up, with a reason, when there have been enough of them. */
   private reroute(b: SimBeing): void {
@@ -844,7 +895,7 @@ class Run implements Sim {
     const l = this.state.beings;
     for (let i = 0; i < l.length; i++) {
       const b = l[i] as SimBeing;
-      if (b.act !== 'still' || this.driven.has(b.id)) continue;
+      if (b.act !== 'still' || this.driven.has(b.id) || this.sleeps(b.id)) continue;
       for (let k = 0; k < l.length; k++) {
         const o = l[k] as SimBeing, dx = b.x - o.x, dz = b.z - o.z;
         if (k === i || dx > 550 || dx < -550 || dz > 550 || dz < -550 || o.act === 'fallen' || (k > i && o.act === 'still' && !this.driven.has(o.id))) continue;
@@ -879,58 +930,95 @@ class Run implements Sim {
     if (base === TELL.id) { this.rest(b, base, on); this.speak(b, on); return; }
     if (base === 'talk' && on !== null) this.answer(b, on);
     else {
-      this.say({ kind: 'did', who: b.id, deed: id, ...(on === null ? {} : { on }), text: this.told(d, arg, bind, b.id, this.you(b.id)) });
+      const text = this.told(d, arg, bind, b.id, this.you(b.id)), what = phrase(d, arg, bind, this.scene);
       if (other && on !== null) { if (you) become(this.scene, b.id, SWORE, [...this.values(b.id, SWORE), `${on}|${side as string}`]); }
       if (base === 'unvouch' && on !== null) become(this.scene, b.id, SWORE, this.values(b.id, SWORE).filter((v) => !String(v).startsWith(`${on}|`)));
-      const out = enact(other ? d.then.filter((e) => 'world' in e) : [...d.pays, ...d.then], bind, this.scene, id);
-      this.events.push(...out.filter((e) => e.kind !== 'world' || you));
+      const out = enact(other ? d.then.filter((e) => 'world' in e) : [...d.pays, ...d.then], bind, this.scene, id), heard = you ? out : out.filter((e) => e.kind !== 'world' && (e.kind !== 'said' || this.newly(b.id, e.text ?? '')));
+      // Where the deed has words of its own, those are what is said of it.
+      this.say({ kind: 'did', who: b.id, deed: id, ...(on === null ? {} : { on }), ...(!OWN.includes(d) && out.some((e) => e.kind === 'said') ? {} : { text }), what });
+      this.events.push(...heard);
       if (base === 'vouch' && you && on !== null) touch(this.state, 'vouched', on, typeof side === 'string' ? side : '');
     }
     const uses: (readonly [Id, string])[] = [...(this.lore.values(base, 'kind').length > 0 ? [[base, 'does'] as const] : []), ...reliedOn([...d.on, ...d.when], bind)];
-    if (you) { if (base === 'hold' && on !== null) this.anew(b.id, on); if (base === 'unvouch' && on !== null) this.disown(b.id, on); this.record(b.id, base, on); for (const [s, p] of uses) touch(this.state, 'used', s, p); this.enter(b.id, id, on, uses); this.notice(b.id); }
+    if (you) { if (base === 'hold' && on !== null) this.anew(b.id, on); if (base === 'unvouch' && on !== null) this.disown(b.id, on); this.record(b.id, base, on); if (base === 'give' && on !== null) this.hand(b.id, idOf(bind['?what']), on); for (const [s, p] of uses) touch(this.state, 'used', s, p); this.enter(b.id, id, on, uses); this.notice(b.id); }
     else { this.rest(b, id, on); this.enter(b.id, id, on, uses); }
   }
-  /** What was done, said to whoever did it, or of them. */
+  /** What was done, said to whoever did it, or of them. A name given to the account that is not walked is counted among the names behind that one. */
   private told(d: Deed, arg: string | null, bind: Bind, who: Id, you: boolean): string {
-    const it = idOf(bind['?it']), name = it === null ? '' : this.name(it), them = cap(this.name(who)), n = this.names(it ?? ''), need = this.dial('firm');
+    const it = idOf(bind['?it']), name = it === null ? '' : this.name(it), them = cap(this.name(who)), n = this.names(it ?? ''), need = this.dial('firm'), stood = (k: number): string => (need > 0 ? ` It has ${tallied(k, need)}.` : '');
     switch (d.id) {
-      case 'take': return `${you ? 'You take' : `${them} takes`} ${name}.`;
+      case 'take': { const from = this.state.beings.find((b) => b.id !== who && it !== null && b.carries.includes(it)); return `${you ? 'You take' : `${them} takes`} ${name}${from ? ` back from ${this.name(from.id)}` : ''}.`; }
       case 'put': return `${you ? 'You put' : `${them} puts`} down ${name}.`;
       case 'give': return `${you ? 'You give' : `${them} gives`} ${this.name(idOf(bind['?what']) ?? arg ?? '')} to ${name}.`;
       case 'vouch': {
         const side = this.accounts(it ?? '').find((a) => a.key === bind['?side']);
-        if (side && !side.now) return `${you ? 'You stand' : `${them} stands`} behind the other account of ${name}: ${side.says}`;
-        return `${you ? 'You stand' : `${them} stands`} behind ${name}.${need > 0 ? ` It has ${n + 1} of ${need} names.` : ''}`;
+        if (side && !side.now) {
+          const at = (this.sides.get(it ?? '') ?? [])[this.accounts(it ?? '').findIndex((a) => a.key === side.key)], had = (at?.names ?? []).filter((x) => x !== who).length + this.state.beings.filter((b) => b.id !== who && this.values(b.id, SWORE).includes(`${it}|${side.key}`)).length;
+          return `${you ? 'You stand' : `${them} stands`} behind the other account of ${name}: ${side.says}${stood(had + 1)}`;
+        }
+        return `${you ? 'You stand' : `${them} stands`} behind ${name}.${stood(n + 1)}`;
       }
-      case 'unvouch': return `${you ? 'You take your' : `${them} takes their`} name off ${name}.${need > 0 ? ` It has ${Math.max(0, n - 1)} of ${need} names.` : ''}`;
+      case 'unvouch': {
+        const mine = this.values(it ?? '', 'vouched').some((v) => idOf(v) === who);
+        return `${you ? 'You take your' : `${them} takes their`} name off ${name}.${mine ? stood(Math.max(0, n - 1)) : ''}`;
+      }
       case 'ask': return `${you ? 'You ask' : `${them} asks`} ${name} to stand behind ${this.name(idOf(bind['?what']) ?? '')}. ${cap(name)} says yes${you ? ', and you owe them for it' : ''}.`;
       case 'hold': return `${you ? 'You hold' : `${them} holds`} this moment.`;
       case 'look': return `${you ? 'You look' : `${them} looks`} closely at ${name}.`;
-      default: { const what = phrase(d, arg, bind, this.scene); return `${you ? 'Done' : them}: ${what.charAt(0).toLowerCase()}${what.slice(1)}${it === null || what.includes(name) ? '' : ` (${name})`}.`; }
+      // Nothing is settled or joined by the deed. It is where one turns to do so, and what is chosen comes after.
+      case 'settle': return `${you ? 'You turn' : `${them} turns`} to what is told two ways ${name === MARKER ? 'here' : `of ${name}`}.`;
+      case 'converge': return `${you ? 'You turn' : `${them} turns`} to bringing the two together at ${name}.`;
+      default: { const what = phrase(d, arg, bind, this.scene), low = `${what.charAt(0).toLowerCase()}${what.slice(1)}`, at = it === null || what.includes(name) ? '' : ` (${name})`; return you ? `Done: ${low}${at}.` : `${them} ${theyDo(d, what, bind, this.scene) ?? `does this: ${low}`}${at}.`; }
     }
   }
+  /** Whether this is something other than what this mouth said last. It is remembered when it is. */
+  private newly(who: Id, text: string): boolean { const k = `${who}|line:last|`, t = tag(text); if (this.state.tried[k] === t) return false; this.state.tried[k] = t; return true; }
   /** What someone says to whoever talks to them: what fits how things are first, then what they have not said, then what they want, then what they said longest ago. */
   private line(me: Id, it: Id): { readonly text: string; readonly key: string; readonly fresh: boolean } | null {
     const bind: Bind = { '?me': { ref: me }, '?it': { ref: it }, '?place': { ref: this.place.id } }, { tried } = this.state, key = (i: string): string => `${me}|line:${i}|${it}`;
     const tells = this.values(it, 'tells').map((v, i) => ({ t: readTell(v), k: key(String(i)) })).filter((x): x is { t: Tell; k: string } => x.t !== null && 'bind' in satisfy(x.t.when, bind, this.scene));
-    const wants = this.wants(it).map((w, i) => ({ w, k: key(`want${i}`) })).filter(({ w }) => w.says !== undefined && (!w.that || progress([w.that], { ...bind, '?me': { ref: it } }, this.scene) < 1000));
+    const wants = this.wants(it).map((w) => ({ w, k: key(lineOf(w)) })).filter(({ w }) => w.says !== undefined && (!w.that || progress([w.that], { ...bind, '?me': { ref: it } }, this.scene) < 1000));
     const lines = [...tells.filter((x) => x.t.when.length > 0), ...tells.filter((x) => x.t.when.length === 0)].map((x) => ({ text: x.t.text, k: x.k, once: x.t.once }));
     const all = [...lines, ...wants.map(({ w, k }) => ({ text: w.says ?? '', k, once: false }))], unsaid = all.find((x) => tried[x.k] === undefined);
     if (unsaid) return { text: unsaid.text, key: unsaid.k, fresh: true };
     const again = all.filter((x) => !x.once).sort((a, b) => (tried[a.k] ?? 0) - (tried[b.k] ?? 0))[0];
     return again ? { text: again.text, key: again.k, fresh: false } : null;
   }
+  /** Whether somebody has anything to say to this one, now. */
+  private owes(me: Id, it: Id): boolean { return !this.driven.has(it) && this.being(it) !== undefined && !asleep(it, this.scene) && this.line(me, it) !== null; }
   private answer(b: SimBeing, it: Id): void {
-    const them = this.being(it), l = this.line(b.id, it), you = this.driven.has(b.id);
+    const them = this.being(it), l = this.line(b.id, it), you = this.driven.has(b.id), name = this.name(it);
     if (them && them.act === 'still' && !this.driven.has(it)) them.turn = bearing(b.x - them.x, b.z - them.z);
-    if (!l) { if (you) this.say({ kind: 'did', who: b.id, on: it, deed: 'talk', text: `${cap(this.name(it))} has nothing more to tell you now. Look closely at what is here, and ask again when something has changed.` }); return; }
+    if (!l) {
+      const mute = !this.driven.has(it) && this.values(it, 'tells').length === 0 && !this.wants(it).some((w) => w.says !== undefined);
+      if (you) this.say({ kind: 'did', who: b.id, on: it, deed: 'talk', what: `Talk to ${name}`, ...(mute ? { mute: true as const } : {}), text: mute ? `Nobody has said yet what ${name} would tell you.` : this.driven.has(it) ? `${cap(name)} walks here as you do, and speaks for themself.` : `${cap(name)} has nothing more to tell you now. Look closely at what is here, and ask again when something has changed.` });
+      return;
+    }
     this.state.tried[l.key] = this.state.tick;
-    this.say({ kind: 'said', who: it, on: b.id, deed: 'talk', text: plain(l.text, this.scene, { '?me': { ref: b.id }, '?it': { ref: it } }) });
+    this.newly(it, l.text);
+    if (you) this.record(b.id, 'heard', it);
+    const text = plain(l.text, this.scene, { '?me': { ref: b.id }, '?it': { ref: it } });
+    this.say({ kind: 'said', who: it, on: b.id, deed: 'talk', text, ...(you ? { hold: reading(text) } : {}) });
   }
-  /** Someone says aloud what they want and do not have. */
+  /** Who would hear it if this one spoke now: whoever it is said to, or, said at a thing, whoever stands about; and nobody but the thing where nobody does. */
+  private ears(b: SimBeing, on: Id | null): readonly Id[] {
+    if (on !== null && this.being(on)) return [on];
+    const near = this.state.beings.filter((o) => o.id !== b.id && dist(o.x, o.z, b.x, b.z) <= EARSHOT && this.values(o.id, 'kind').includes('person') && !asleep(o.id, this.scene)).map((o) => o.id);
+    return near.length > 0 ? near : on === null ? [] : [on];
+  }
+  /** What someone wants and does not have, that whoever would hear it now has not heard. To those who live here it is never said twice running. */
+  private toSay(b: SimBeing, on: Id | null): Want | null {
+    const { tried } = this.state, ears = this.ears(b, on), last = tried[`${b.id}|line:last|`];
+    return this.wants(b.id).find((w) => w.says !== undefined && (!w.that || progress([w.that], { '?me': { ref: b.id }, '?place': { ref: this.place.id } }, this.scene) < 1000)
+      && ears.some((id) => tried[`${id}|line:${lineOf(w)}|${b.id}`] === undefined && (this.driven.has(id) || last !== tag(w.says ?? '')))) ?? null;
+  }
+  /** Someone says aloud what they want and do not have. Whoever stands about has heard it then. */
   private speak(b: SimBeing, on: Id | null): void {
-    const w = this.wants(b.id).find((x) => x.says !== undefined && (!x.that || progress([x.that], { '?me': { ref: b.id }, '?place': { ref: this.place.id } }, this.scene) < 1000));
-    if (w?.says !== undefined) this.say({ kind: 'said', who: b.id, ...(on === null ? {} : { on }), text: plain(w.says, this.scene, { '?me': { ref: b.id } }) });
+    const w = this.toSay(b, on), { tried, tick } = this.state;
+    if (w?.says === undefined) return;
+    this.newly(b.id, w.says);
+    for (const id of new Set([...this.ears(b, on), ...this.ears(b, null)])) tried[`${id}|line:${lineOf(w)}|${b.id}`] = tick;
+    this.say({ kind: 'said', who: b.id, ...(on === null ? {} : { on }), text: plain(w.says, this.scene, { '?me': { ref: b.id } }) });
   }
   /** What someone wants, strongest first, and last the customs of their people. */
   private wants(who: Id): Want[] {
@@ -942,13 +1030,15 @@ class Run implements Sim {
     }
     return out;
   }
+  /** Things here with an account that is so in one telling and another that is so in another. */
+  private readonly each = new Set<Id>();
   /** What the waystones here open on: the other morning this one is one of two with. Empty when there is only this one. */
   private readonly beyond: string;
   /**
    * What can only be told across two mornings, kept in `did`, which goes along when somebody crosses. `stands:<on>|<account>|<which morning>` is an account somebody swore
    * to there; from those, `vouch-one:<on>` and `vouch-both:<on>` say whether they stand behind one account of it or more, `vouch-elsewhere:<on>` that they do in a
    * morning other than this, and `vouch-together:<on>` that they stand behind more than one in this one, so that there is nothing to bring in. `disputed:<on>` is that they have been where there were two accounts, and `settled:<on>` that there are not any more, or `settled-elsewhere:<on>`
-   * that there are not in the other morning, where nothing can be sworn to any longer.
+   * that there are not in the other morning, where nothing can be sworn to any longer. `settled-each:<on>` is that they were not chosen between: each is so in somebody's telling.
    */
   private tally(who: Id): void {
     const did = this.state.did[who];
@@ -956,7 +1046,7 @@ class Run implements Sim {
     const now = new Set(did), here = `|${this.beyond}`, swore = this.values(who, SWORE);
     for (const on of this.sides.keys()) {
       const all = this.accounts(on);
-      if (all.length > 0) { now.add(`disputed:${on}`); now.delete(`settled:${on}`); }
+      if (all.length > 0) { now.add(`disputed:${on}`); now.delete(`settled:${on}`); now.delete(`settled-each:${on}`); }
       for (const { key, now: walked } of all) {
         const at = `stands:${on}|${key}`;
         if (walked ? this.values(on, 'vouched').some((v) => idOf(v) === who) : swore.includes(`${on}|${key}`)) { if (!walked || !now.has(`held-sworn:${on}`)) now.add(at + here); }
@@ -965,6 +1055,7 @@ class Run implements Sim {
       }
     }
     for (const m of [...now]) if (m.startsWith('disputed:') && this.siteOf.has(m.slice(9)) && this.accounts(m.slice(9)).length === 0) { now.delete(m); now.add(`settled:${m.slice(9)}`); now.add(`ended:${m.slice(9)}${here}`); }
+    for (const on of this.each) if (now.has(`settled:${on}`)) now.add(`settled-each:${on}`);
     for (const on of this.sides.keys()) { const e = `settled-elsewhere:${on}`; if (this.beyond !== '' && [...now].some((m) => m.startsWith(`ended:${on}|`) && !m.endsWith(here))) now.add(e); else now.delete(e); }
     // What was sworn to at the hold is in both mornings, and cannot be the reason for having been in the other one: it counts for the one they went on in.
     if (this.beyond !== '') for (const m of [...now]) if (m.startsWith('stands:') && m.endsWith('|held')) { now.delete(m); now.add(m.slice(0, -5) + here); }
@@ -1003,14 +1094,27 @@ class Run implements Sim {
       this.say({ kind: 'met', who, on: o.id, text: `${cap(this.name(o.id))}.` });
     }
     this.tally(who);
-    for (const { thread, marks, off, end } of advance(who, this.scene, this.place.id)) {
+    const bind: Bind = { '?me': { ref: who }, '?place': { ref: this.place.id } }, lead = leading(this.world, this.state.did[who] ?? []), next = (): number => lead?.steps.findIndex((s, i) => s.done !== null && !(this.state.did[who] ?? []).includes(mark(lead, i + 1))) ?? -1, was = next(), to = lead?.steps[was];
+    const them = to && b.act !== 'fallen' ? toMeet(to, this.scene) : null;
+    if (them !== null && !(this.state.did[who] ?? []).includes(`heard:${them}`) && this.owes(who, them) && 'bind' in satisfy(to?.done ?? [], bind, this.scene)) {
+      const o = this.being(them);
+      if (o && o.act === 'walk') this.halt(o);
+      this.answer(b, them);
+    }
+    for (const { thread, marks, off, end } of advance(who, this.scene, this.place.id, (id) => this.owes(who, id))) {
       this.state.did[who] = [...new Set([...(this.state.did[who] ?? []).filter((x) => !off.includes(x)), ...marks])].sort(by);
-      if (!end) continue;
-      const bind: Bind = { '?me': { ref: who }, '?place': { ref: this.place.id } }, then = end === 'done' ? thread.after : thread.lost?.then ?? [];
+      if (!end) {
+        // Something it had to have, and had, is gone again: a race was lost, or a name taken back.
+        const now = next(), gone = thread === lead && now !== -1 && (was === -1 || now < was) ? thread.steps[now] : undefined;
+        if (gone && off.includes(mark(thread, now + 1)) && this.state.tick > this.clock + 1) { const text = plain(gone.gone ?? 'What you had done for this no longer stands, and it has to be done again.', this.scene); this.say({ kind: 'undone', who, deed: thread.id, text, hold: reading(text) }); }
+        continue;
+      }
+      const then = end === 'done' ? thread.after : thread.lost?.then ?? [];
       this.changed();
-      this.events.push(...enact(then, bind, this.scene, thread.id));
+      this.events.push(...enact(then, bind, this.scene, thread.id).map((e) => (e.kind === 'said' ? { ...e, hold: reading(e.text ?? '') } : e)));
       this.enter(who, thread.id, null, [[thread.id, end === 'done' ? 'after' : 'lost']]);
-      if (end === 'lost' && thread.lost && thread.lost.says !== '') this.say({ kind: 'said', who, deed: thread.id, text: plain(thread.lost.says, this.scene) });
+      if (end === 'lost' && thread.lost && thread.lost.says !== '') { const text = plain(thread.lost.says, this.scene); this.say({ kind: 'said', who, deed: thread.id, text, hold: reading(text) }); }
+      this.say({ kind: 'ended', who, deed: thread.id, how: end, text: `“${thread.name}” is ${end}.` });
     }
   }
 
@@ -1025,6 +1129,8 @@ class Run implements Sim {
     this.face(b, to.id);
     return true;
   }
+  /** Whether this is somebody nobody drives, who is asleep. Whoever is driven gets up when they are told to. */
+  private sleeps(id: Id): boolean { return !this.driven.has(id) && asleep(id, this.scene); }
   private think(b: SimBeing): void {
     if (b.act === 'fallen' || b.act === 'deed') return;
     if (b.act === 'still' && this.sea - b.y > 100) { const [x, , z] = this.ashore(b.x, b.z); this.heed(b, { do: 'go', to: [x, z] }, true); return; }
@@ -1039,8 +1145,11 @@ class Run implements Sim {
       const v = seen[q];
       return v === undefined ? NONE : !this.world.functional.has(q) && Array.isArray(v) ? v as readonly Val[] : [v];
     };
+    const wants = this.wants(who);
+    // What has been had may be lost again, and then there is something to say of it again.
+    for (const w of wants) if (w.says !== undefined && w.that && progress([w.that], { '?me': { ref: who }, '?place': { ref: this.place.id } }, this.scene) >= 1000) { const end = `|line:${lineOf(w)}|${who}`; for (const k of Object.keys(tried)) if (k.endsWith(end)) delete tried[k]; }
     const intent = decide(who, p, {
-      wants: this.wants(who), deeds: this.deeds, believes, sheltered: this.sheltered, tideHigh: this.tideHigh,
+      unsaid: (on) => this.toSay(b, on) !== null, wants, deeds: this.deeds, believes, sheltered: this.sheltered, tideHigh: this.tideHigh,
       knows: (q) => (q === 'carrying' ? [who, ...p.sees.filter((s) => s.facts['carrying'] !== undefined).map((s) => s.id)] : this.state.facts[who]?.[q] !== undefined || p.sees.some((s) => s.facts[q] !== undefined && !this.lore.subjects(q).includes(s.id)) ? [...new Set([...this.lore.subjects(q), who, ...p.sees.filter((s) => s.facts[q] !== undefined).map((s) => s.id)])].sort(by) : this.lore.subjects(q)),
       house: { name: this.name, firm: this.dial('firm'), word: (w) => this.word(w, believes(w, 'word')), accounts: this.accounts, dispute: this.dispute, exit: (id) => this.place.exits.find((e) => e.to === id) },
       lately: (deed, on) => { const t = tried[`${who}|${deed}|${on ?? ''}`]; return t === undefined || this.rested(t) ? null : t; },
@@ -1188,14 +1297,77 @@ class Run implements Sim {
     if (act === 3) return 'lying where they fell';
     // What someone is about can be seen only while it is still what they are about.
     if (act === 2) return d ? (d.id === TELL.id ? 'talking' : `busy: ${d.name}${on === '' ? '' : `, ${on}`}`) : 'busy';
-    return act === 1 ? (on === '' ? 'walking' : `going to ${on}`) : 'standing';
+    return act === 1 ? (on === '' ? 'walking' : `going to ${on}`) : this.sleeps(id) ? 'asleep' : 'standing';
   }
   perceive(who: Id): Percept {
     const b = this.being(who);
     if (!b) throw new Refusal('nobody', `${this.name(who)} is not in ${this.place.name}.`, 'Ask for someone who is here, or go where they are.');
     this.weigh();
-    const p = this.look(b), open = this.world.paradoxes.filter((x) => !x.held && !x.soft), quests = questsFor(who, this.scene, this.place, open, this.world);
-    return { ...p, offers: this.offers(b, quests.find((q) => !q.done)?.about), disputes: this.disputes(), quests, soon: this.soon(p) };
+    const p = this.look(b), open = this.world.paradoxes.filter((x) => !x.held && !x.soft), vain = new Set<string>(), k0: Asking = { who, scene: this.scene, place: this.place, world: this.world, deeds: this.deeds, offers: [], quests: [], vain, feet: this.feetOf(b) };
+    let quests = questsFor(who, this.scene, this.place, open, this.world);
+    // What somebody wants and cannot be helped to is not what one is asked for next.
+    for (let i = 0; i < 12; i++) { const q = quests.find((x) => !x.done), key = q && inVain(q, k0); if (!key) break; vain.add(key); quests = questsFor(who, this.scene, this.place, open, this.world, vain); }
+    const offers = this.offers(b, quests.find((q) => !q.done)?.about), k: Asking = { ...k0, offers, quests };
+    let asked = 3;
+    const mended = offers.map((o) => { if (o.ready || o.on === undefined || o.far > 6 || asked-- <= 0) return o; const mends = mendsOf(o, k); return mends.length > 0 ? { ...o, mends } : o; });
+    return { ...p, offers: mended, disputes: this.disputes(), quests, soon: this.soon(p), next: next({ ...k, offers: mended }) };
+  }
+  // ── the way somewhere, for whoever works out what comes first ─────────────────────────
+
+  private feetOf(b: SimBeing): Feet {
+    const { ground: g, dials } = this.place, clock = (at: number): number | null => { const { day } = dials; return day === 0 ? null : ((Math.floor((at * day) / 1000) - this.inDay(this.state.tick) + 2 * day) % day) || day; };
+    return {
+      passage: (to, within, side) => this.passage(b, to, within, side), offBy: (id, then) => this.offBy(b, id, then), present: () => this.present(), until: (d) => this.until(d, this.state.tick), hour: clock,
+      far: (deed, on) => this.reachTo(b, deed, on), at: (id) => { const p = this.now(id); return p && [p[0], p[1], p[2]]; },
+      since: (deed, on) => { for (let i = this.entries.length - 1; i >= 0; i--) { const e = this.entries[i] as Entry; if (e.who === b.id && e.deed === deed && e.on === on) return this.state.tick - e.tick; } return null; },
+      tide: (want) => { if (dials.tide === 0) return null; const { tick } = this.state; for (let t = 1; t <= dials.tidePeriod; t += 5) if (seaAt(g, dials, tick + t).high === (want === 'high')) return t; return null; },
+      rising: () => {
+        const dry = (y: number): boolean => open(g, b.x, b.z, y, this.bear); if (dials.tide === 0 || b.act === 'walk' || !dry(this.sea)) return null;
+        for (let t = 10; t <= 10 * TICKS; t += 10) if (!dry(this.seaThen(this.state.tick + t))) { const c = nearest(g, b.x, b.z, (k) => g.kind[k] !== 3 && open(g, ...middle(g, k), g.sea + dials.tide + WADE / 2, this.bear)); if (c === -1) return null; const [x, z] = middle(g, c); return [x, g.y[c] ?? 0, z]; }
+        return null;
+      },
+    };
+  }
+  /** The ground a thing or a spot can be got at from, within so many mm. */
+  private about(to: Id | V3, within: number, side?: string): { readonly o: Outline; readonly near: number } | null {
+    if (typeof to !== 'string') return { o: { x: to[0], z: to[2], turn: 0, r: 1, hw: 0, hd: 0, hollow: 0 }, near: within };
+    const own = side === undefined ? undefined : (this.sides.get(to) ?? [])[this.accounts(to).findIndex((x) => x.key === side)]; if (own) return { o: outline(own), near: within };
+    const at = this.now(to); return at && { o: this.extent(to, at), near: within };
+  }
+  private touching({ o, near }: { readonly o: Outline; readonly near: number }, can: (c: number) => boolean, from: SimBeing): V3 | null {
+    const g = this.place.ground, r = o.r > 0 ? o.r : Math.max(o.hw, o.hd) * 3 >> 1, k = Math.min(g.n, Math.ceil((r + near) / g.cell)); let best = -1, far = Number.MAX_SAFE_INTEGER;
+    for (let j = -k; j <= k; j++) for (let i = -k; i <= k; i++) { const c = cellAt(g, o.x + i * g.cell, o.z + j * g.cell); if (c === -1 || !can(c)) continue; const [x, z] = middle(g, c), d = dist(x, z, from.x, from.z); if (d < far && away(o, x, z) <= near) { best = c; far = d; } }
+    if (best === -1) return null; const [x, z] = middle(g, best); return [x, g.y[best] ?? 0, z];
+  }
+  /** Whether one can walk to within so far of something over what holds, and if not, what is in the way. What itself lets go is no bar to going up to it, or to setting foot on it. */
+  private passage(b: SimBeing, to: Id | V3, within: number, side?: string): Passage {
+    const a = this.about(to, Math.min(12_000, Math.max(within, 700)), side), g = this.place.ground; if (!a) return { ok: false };
+    const firm = this.seems(b), there = (sea: number, f: Firm): V3 | null => this.touching(a, this.walkable(b, sea, f).can, b), here = there(this.sea, firm); if (here) return { ok: true, at: here };
+    const { can, g: land, firm: holds } = this.walkable(b, this.sea, this.tread), end = this.touching(a, can, b);
+    if (end) {
+      const path = route(land, [b.x, b.y, b.z], end, 0, this.sea, holds, true, this.state.worn);
+      let [px, pz]: readonly [number, number] = [b.x, b.z];
+      for (const [qx, qz] of path ?? []) {
+        const n = Math.max(1, Math.ceil(dist(px, pz, qx, qz) / (g.cell >> 1)));
+        for (let i = 0; i <= n; i++) { const c = cellAt(g, px + Math.round(((qx - px) * i) / n), pz + Math.round(((qz - pz) * i) / n)), own = g.owner[c] ?? -1; if (c !== -1 && this.gives(c) && firm(own) !== true) { const id = this.place.sites[own]?.id; return id === undefined || id === to || (typeof to !== 'string' && g.owner[cellAt(g, to[0], to[2])] === own) ? { ok: true, at: end } : { ok: false, over: id }; } }
+        [px, pz] = [qx, qz];
+      }
+      return { ok: true, at: end };
+    }
+    return this.risen > 0 && there(g.sea, firm) ? { ok: false, wet: true } : { ok: false };
+  }
+  /** Where to be when a name comes off a deck that falls without it: on ground from which what comes next can still be got to. */
+  private offBy(b: SimBeing, id: Id, then: Id | V3 | null): V3 | 'cut' | null {
+    const g = this.place.ground, i = this.place.sites.findIndex((s) => s.id === id && !s.side?.out); if (i === -1 || this.decks[i] !== 1 || this.bears[i] !== 1 || this.names(id) - 1 >= this.dial('firm')) return null;
+    const holds = this.seems(b), without: Firm = (k) => (k === i ? null : holds(k)), at = cellAt(g, b.x, b.z), on = g.owner[at] === i && g.kind[at] === 3, me = this.walkable(b, this.sea, holds), by = (c: number): boolean => me.can(c) && !(g.owner[c] === i && g.kind[c] === 3);
+    const a = then === null || then === id ? null : this.about(then, 2500);
+    const right = (c: number): boolean => { if (!a) return true; const [x, z] = middle(g, c); return this.touching(a, this.walkable({ ...b, x, z }, this.sea, without).can, b) !== null; };
+    if (!on && right(at)) return null;
+    const s = outline(this.place.sites[i] as Site), near = (c: number): boolean => by(c) && away(s, ...middle(g, c)) <= 4500;
+    // One spot on each side will tell for all of that side.
+    const tried = new Map<number, boolean>(), c = nearest(g, b.x, b.z, (k) => { if (!near(k)) return false; const part = this.walkable({ ...b, x: middle(g, k)[0], z: middle(g, k)[1] }, this.sea, without); for (const [had, ok] of tried) if (part.can(had)) return ok; const ok = right(k); tried.set(k, ok); return ok; });
+    if (c === -1) return on || a ? 'cut' : null;
+    const [x, z] = middle(g, c); return [x, g.y[c] ?? 0, z];
   }
   private disputes(): Percept['disputes'] {
     const out: Percept['disputes'][number][] = [];
@@ -1280,6 +1452,8 @@ class Run implements Sim {
   hash(): Hex { return sha256(canonical(this.state)); }
 }
 
+/** What is remembered of a want that was said aloud, told by its words: a list of wants changes, and its places with it. */
+const lineOf = (w: Want): string => `want${tag(w.says ?? '').toString(36)}`;
 /** An account told from what tells its body apart from the others. */
 function inWords(s: Site, all: readonly Site[]): string {
   const other = all.find((x) => x !== s) as Site, out: string[] = [], m = (mm: number): string => String(metres(mm)), more = (a: number, b: number, yes: string, no: string): void => { if (Math.abs(a - b) > 200) out.push(`${a > b ? yes : no} (${m(a)} m)`); };

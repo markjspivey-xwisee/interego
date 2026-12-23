@@ -88,8 +88,8 @@ export type Op =
 
 export interface CastMember {
   readonly who: Id;
-  /** `rule`: only placed here (at, carries); the simulation still decides for it. */
-  readonly driver: Driver;
+  /** `rule`: only placed here (at, carries); the simulation still decides for it. Absent: somebody drives it from outside, and nobody has said whether they are a person or a model. */
+  readonly driver?: Driver;
   /** Where it starts, mm. Absent: where the place puts it. */
   readonly at?: readonly [number, number, number];
   readonly carries?: readonly Id[];
@@ -184,7 +184,7 @@ export interface HeadBody { readonly v: 1; readonly u: UniverseId; readonly head
 export interface Head extends HeadBody { readonly id: Hex; readonly sig: Hex }
 
 /** Everything two strangers need to exchange. Sync is the union of two of these. */
-export interface Bundle { readonly plv: 1; readonly charters: readonly Charter[]; readonly heads: readonly Head[]; readonly commits: readonly Commit[] }
+export interface Bundle { readonly plv: 1; readonly charters: readonly Charter[]; readonly heads: readonly Head[]; readonly commits: readonly Commit[]; /** What it leans on and leaves out: ids that have to be held already, and the names of the worlds they belong to. */ readonly leans?: { readonly on: readonly Hex[]; readonly of: readonly string[] } }
 export interface IngestReport {
   readonly added: { readonly charters: number; readonly heads: number; readonly commits: number };
   readonly known: number;
@@ -338,12 +338,14 @@ export interface Preview {
  */
 export type Settling = 'choose' | 'stand' | 'retcon' | 'braid' | 'bridge';
 export interface SettleArg {
-  /** choose: index into paradox.facts. */
+  /** choose: index into paradox.facts. braid: the account that whatever speaks of the thing goes on meaning; the first when left out. */
   readonly side?: number;
   /** retcon: what is now said. */
   readonly o?: Val;
   /** bridge: one scope per fact. */
   readonly scopes?: readonly Id[];
+  /** braid: what the second is called from now on. Without it, what its own account was called, or the other of the two. */
+  readonly name?: string;
   readonly why?: string;
 }
 
@@ -409,6 +411,8 @@ export interface Site {
   readonly size: V3;
   readonly name: string;
   readonly focus: number;
+  /** How thin it is, thousandths: it can be seen through, and holds nobody, for want of names. Absent: it is as solid as it looks. */
+  readonly thin?: number;
   readonly m: Modal;
   /** Which side of a paradox this body shows, and how many there are. Absent: undisputed. */
   readonly side?: { readonly paradox: string; readonly i: number; readonly of: number;
@@ -416,7 +420,7 @@ export interface Site {
     readonly out?: true;
     /** That account in its own author's words, where the compiler has them. */
     readonly says?: string };
-  /** Who has sworn to this body, in this reading. Where `firm` > 0 drawn focus is capped by it: none 120, short 300; at firm or above at least 600. */
+  /** Who has sworn to this body, in this reading. Where `firm` > 0 it is thin while they are fewer than that, and clear in outline all the same: see standing() in place.ts. */
   readonly names: readonly Id[];
   /** Fact keys this body is drawn from: the answer to "why is this here?". */
   readonly facts: readonly string[];
@@ -450,6 +454,8 @@ export interface Place {
   readonly paths: readonly { readonly id: Id; readonly points: readonly (readonly [number, number])[]; readonly width: number }[];
   readonly exits: readonly Exit[];
   readonly start: V3;
+  /** Which way whoever begins there looks, 1024 to a turn, where somebody has said: the `turn` of a place. */
+  readonly facing?: number;
   /** Over everything the simulation reads. Never focus, names shown, colours or u. seed is tag(place id) mixed with its `salt` (or @world's), nothing else. */
   readonly hash: Hex;
 }
@@ -561,11 +567,24 @@ export interface SimState {
 }
 export interface SimEvent {
   readonly tick: number;
-  readonly kind: 'did' | 'refused' | 'said' | 'arrived' | 'blocked' | 'fell' | 'met' | 'world' | 'changed';
+  /** `bears`: words now stand on `on` that did not. `undone`: something done for a story no longer stands, and it goes back a step. `ended`: a story is over, and `deed` is the story. */
+  readonly kind: 'did' | 'refused' | 'said' | 'arrived' | 'blocked' | 'fell' | 'met' | 'world' | 'changed' | 'bears' | 'undone' | 'ended';
   readonly who: Id;
   readonly on?: Id;
   readonly deed?: Id;
+  /** Of `did`: only where the deed has no words of its own, which come as `said`. Those are not what `who` says but what is seen: `narrated` in deeds.ts tells the two apart. */
   readonly text?: string;
+  /** What was done, as its button has it: "Light the lamp". */
+  readonly what?: string;
+  /**
+   * Ticks these words are kept up, unless they are tapped away: an answer to whoever asked, somebody speaking to whoever has just come to meet them, what a thing
+   * now bears, how a story ends. What is said with no `hold` waits for these, and is lost if it has to wait long.
+   */
+  readonly hold?: number;
+  /** Of an answer: nobody has said yet what this person would tell anybody. */
+  readonly mute?: true;
+  /** Of `ended`: how. */
+  readonly how?: 'done' | 'lost';
   /** For a vouch, `to` is the key of the account sworn to, where there is more than one. */
   readonly world?: { readonly act: 'vouch' | 'branch' | 'cross' | 'settle' | 'converge'; readonly on?: Id; readonly to?: string };
 }
@@ -576,8 +595,41 @@ export interface Offer {
   readonly ready: boolean;
   /** When not ready: what is missing and what to do. */
   readonly need?: string;
+  /** When not ready: what has to come first, the first of it first, down to something that can be done now. Absent where nothing here mends it. */
+  readonly mends?: readonly Mend[];
   /** Metres away, one decimal. */
   readonly far: number;
+}
+/** One of the things that have to come before another: whose name comes off, where, by which way, and what is waited for. */
+export interface Mend {
+  readonly do: 'deed' | 'go' | 'wait';
+  readonly says: string;
+  /** Of a deed. */
+  readonly deed?: Id;
+  /** What it is done to, or whom or what one goes to. */
+  readonly on?: Id;
+  /** Where that is, mm. */
+  readonly at?: V3;
+  /** Of waiting: how long, where that can be told. */
+  readonly ticks?: number;
+}
+/**
+ * The one thing to do next: what the story asks for, or what has to come before it. `do` can be done from here; `go` is the walk to where something can; `wait` is for what comes by itself;
+ * `none` is that nothing brings it about, and `note` says why.
+ */
+export interface Next {
+  readonly how: 'do' | 'go' | 'wait' | 'none';
+  /** Whether the story in front is what asks for it. */
+  readonly asked: boolean;
+  readonly label: string;
+  /** Why, in a line: "The loom has your name." Empty where the story has said it already. */
+  readonly note: string;
+  readonly deed?: Id;
+  readonly on?: Id;
+  readonly at?: V3;
+  readonly ticks?: number;
+  /** All that is still to be done for it, this first. */
+  readonly chain: readonly Mend[];
 }
 /** What one being can sense and do now. The same object for a person, an agent and a rule. */
 export interface Percept {
@@ -591,6 +643,8 @@ export interface Percept {
   readonly offers: readonly Offer[];
   readonly disputes: readonly { readonly paradox: string; readonly on: Id; readonly says: string; readonly sides: readonly string[] }[];
   readonly quests: readonly Quest[];
+  /** What to do next, by the one rule everybody reads: `next` in next.ts. */
+  readonly next?: Next;
   /** Laws that will act by themselves next: which, on what, in how many ticks. */
   readonly soon: readonly { readonly name: string; readonly on: Id; readonly ticks: number }[];
 }
@@ -603,6 +657,8 @@ export interface Quest {
   readonly at?: V3;
   readonly steps: readonly { readonly text: string; readonly done: boolean; readonly at?: V3 }[];
   readonly done: boolean;
+  /** Of a gap: what has not been said, so that a page can ask for it. `s` is absent where it is the whole of something new: a story. */
+  readonly asks?: { readonly s?: Id; readonly p: string };
 }
 
 export interface Seen { readonly x: number; readonly y: number; readonly z: number; readonly turn: number; readonly act: SimBeing['act']; /** Ticks. */ readonly ago: number; readonly facts: Readonly<Record<string, readonly Val[]>> }
@@ -630,6 +686,8 @@ export interface Sim {
    * Null when you have outrun nothing.
    */
   late(who: Id): Seen | null;
+  /** The hour as somebody looking on has it, 0 to 1000 with the part of a tick, so many ticks from now. Something done in a run may have moved it. */
+  hourAt(ahead?: number): number;
   readonly log: LogEntry[];
 }
 
@@ -688,6 +746,8 @@ export interface Opening {
   readonly worth: number;
   /** custom: the deed done, and the form or kind of thing it was done to. */
   readonly custom?: { readonly deed: Id; readonly on: string | null };
+  /** What a few words would answer: this question of that entry; or, of something not begun yet, its account, with the kind it would be and where. */
+  readonly asks?: { readonly s: Id; readonly p: string } | { readonly kind: string; readonly s?: Id; readonly within?: Id };
 }
 export interface Role {
   readonly id: string; readonly name: string;
@@ -725,7 +785,8 @@ export interface Act {
   /** The universe it is done in; of a walk, the one it goes to. */
   readonly u: UniverseId;
   /**
-   * What it is done to, told apart by a first letter no entry can have: an entry by its id; `#` and a claim's key; `?` and the id of an opening; `+` and the
+   * What it is done to, told apart by a first letter no entry can have: an entry by its id; `#` and a claim's key, and `=` and a claim's key for your own
+   * voice on it, given or taken back; `?` and the id of an opening; `+` and the
    * name of an entry not begun yet. settle: the paradox. converge, contact: the other universe. walk: the place. share: `on` or `off`.
    */
   readonly on?: string;

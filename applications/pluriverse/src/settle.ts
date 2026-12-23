@@ -1,7 +1,8 @@
 /** Paradoxes: how each may be settled, and how to read a world while they are open. */
 import { Refusal, by, canonical, short, uniq } from './bytes.js';
 import type { Canon, Dot, Fact, Id, Op, Paradox, Pubkey, Reading, Say, SettleArg, Settling, Span, UniverseId, Val, View, World } from './types.js';
-import { ID_SHAPE, LIMITS, WORLD, isRef } from './vocab.js';
+import { FORM, ID_SHAPE, LIMITS, UNFORMED, WORLD, isRef } from './vocab.js';
+import { toWorld } from './ground.js';
 import { factKey, holdsAt, inside, overlap } from './view.js';
 import type { Inside } from './view.js';
 
@@ -14,7 +15,9 @@ const PER = LIMITS.over;
 /**
  * The ops that settle a paradox. Every strategy only says more: nothing is erased. choose says the winner again OVER every side.
  * braid: the second account becomes an entity of its own and says again, for the new id, everything the accounts did not differ on (kind, form, stuff,
- * size, within, name) and every claim whose `because` rests on that account, names given to it included. After it both are whole bodies.
+ * size, within) and every claim whose `because` rests on that account, names given to it included. After it both are whole bodies. The first keeps its id and its name, so whatever speaks of it
+ * goes on meaning that one; `side` says which account that is. The second is called what `name` says, or what its account was called, or the other of the two, and is also called what the first
+ * is. Where the accounts agreed about where it stands, it stands clear of the first; where somebody who stands behind one account has their own telling of where, that one stands there.
  *
  * Where the claims are not rival answers but three or more things that cannot all be so, choose names with `side` the one that gives way.
  */
@@ -147,24 +150,43 @@ export function settle(view: View, p: Paradox, how: Settling, arg: SettleArg, u?
     // Everyone whose saying agrees is telling of the same one.
     const accounts = new Map<string, Fact[]>();
     for (const f of fs) { const k = v.valueOf(f), l = accounts.get(k); if (l) l.push(f); else accounts.set(k, [f]); }
-    const [stays = [], ...others] = [...accounts.values()], mine = new Set(p.facts), out: Op[] = [], gone = new Set<string>();
-    out.push(...over(again(v, first), dots), ...stays.slice(1).map((f) => again(v, f, { axiom: undefined })));
+    const chosen = arg.side === undefined ? undefined : v.valueOf(fs[pick(fs.length)] as Fact), [stays = [], ...others] = [...accounts].sort((a, b) => Number(b[0] === chosen) - Number(a[0] === chosen)).map((x) => x[1]), mine = new Set(p.facts), out: Op[] = [], gone = new Set<string>();
+    out.push(...over(again(v, stays[0] ?? first), dots), ...stays.slice(1).map((f) => again(v, f, { axiom: undefined })));
     // Whatever else about it is disputed belongs to one account or the other when only one side's authors say it.
     const disputed = view.paradoxes.filter((q) => q.id !== p.id && !q.soft && RIVALS.has(q.kind) && q.about === first.s), elsewhere = new Set(disputed.flatMap((q) => q.facts));
     const authors = (l: readonly Fact[]): ReadonlySet<Pubkey> => new Set(l.flatMap((f) => f.who)), kept = authors(stays);
+    // Whoever stands behind an account may have a telling of their own of where it is. That was the other one all along.
+    const behind = [stays, ...others].map((l) => new Set([...resting(l, mine).flatMap((x) => (x.f.s === first.s && x.f.p === 'vouched' && isRef(x.f.o) ? [x.f.o.ref] : [])), ...l.flatMap((f) => (f.in === undefined ? [] : [f.in]))]));
+    const spots = first.p === 'at' ? [] : view.of(first.s, 'at').filter((f) => f.m === 'Asserted' && !elsewhere.has(f.k)), agreed = spots.filter((f) => f.in === undefined), told1 = behind.map((b, i) => spots.find((f) => f.in !== undefined && b.has(f.in) && !behind.some((o, j) => j !== i && o.has(f.in as Id))));
+    const [here] = told1; if (here) { out.push(...over(again(v, here, { in: undefined, axiom: undefined }), uniq([...here.dots, ...agreed.flatMap((f) => f.dots)]))); gone.add(here.k); }
     others.forEach((side, n) => {
+      const there = told1[n + 1];
       const s = apartFrom(first.s, others.length > 1 ? String(n + 1) : ''), says = authors(side), moved = (x: Val): Val => rename(x, first.s, s);
       const own = resting(side, mine).filter((x) => !gone.has(x.f.k)), carried = new Set(own.map((x) => x.f.k));
       for (const f of side) out.push(...retold(over(again(v, f, { s, axiom: undefined }), f.dots)));
-      for (const x of own) { gone.add(x.f.k); out.push(follow(x, { s: x.f.s === first.s ? s : x.f.s, o: moved(x.f.o) })); }
+      const known = view.of(first.s, 'name').find((f) => f.m === 'Asserted' && f.in === undefined && typeof f.o === 'string'), told = own.find((x) => x.f.s === first.s && x.f.p === 'called' && x.f.m === 'Asserted' && x.f.in === undefined && typeof x.f.o === 'string');
+      const named = first.p === 'name' || !known ? null : arg.name?.trim() || told?.f.o || `the ${ORDER[n] ?? 'other'} ${String(known.o).replace(/^(?:the|an?) /i, '')}`.slice(0, LIMITS.id);
+      for (const x of own) { gone.add(x.f.k); if (named === null || x !== told) out.push(follow(x, { s: x.f.s === first.s ? s : x.f.s, o: moved(x.f.o) })); else out.push({ ...follow(x, { s, o: named }), p: 'name' } as Say); }
+      if (named !== null && !told) out.push({ op: 'say', s, p: 'name', o: named });
       for (const q of disputed) {
         const theirs = q.facts.flatMap((k) => view.fact(k) ?? []).filter((f) => f.p !== first.p && !gone.has(f.k) && !f.axiom && f.who.some((w) => says.has(w)) && !f.who.some((w) => kept.has(w)));
         if (theirs.length === 0 || theirs.length === q.facts.length || new Set(theirs.map((f) => v.valueOf(f))).size !== 1) continue;
         for (const f of theirs) { gone.add(f.k); carried.add(f.k); out.push(...retold(over(again(v, f, { s }), f.dots))); }
       }
-      for (const f of view.of(first.s)) if (!mine.has(f.k) && !elsewhere.has(f.k) && !carried.has(f.k) && !gone.has(f.k) && f.p !== first.p && f.p !== 'vouched') out.push(again(v, f, { s, o: moved(f.o), axiom: undefined, because: undefined }));
+      if (there) { gone.add(there.k); out.push(...over(again(v, there, { s, in: undefined, axiom: undefined }), there.dots)); }
+      for (const f of view.of(first.s)) if (!mine.has(f.k) && !(there && agreed.includes(f))  && !elsewhere.has(f.k) && !carried.has(f.k) && !gone.has(f.k) && f.p !== first.p && f.p !== 'vouched') {
+        const say = again(v, f, { s, o: f.p !== 'at' ? moved(f.o) : here && !told1.slice(1, n + 1).some((x) => x === undefined) ? f.o : clear(f.o, n + 1), axiom: undefined, because: undefined });
+        if (named === null || f.p !== 'name') { if (named === null || f.p !== 'called' || f.m !== 'Asserted' || f.in !== undefined) out.push(say); } else if (f.m === 'Asserted' && f.in === undefined) { if (f === known) out.push({ ...say, p: 'called' } as Say); } else out.push(say);
+      }
     });
     return out;
+  }
+  /** Where the second of two stands that were said to stand in one spot: beside the first, with its own width between them. */
+  function clear(at: Val, n: number): Val {
+    if (!Array.isArray(at) || typeof at[0] !== 'number' || typeof at[1] !== 'number') return at;
+    const id = p.about ?? fs[0]?.s ?? '', wide = Math.max(...[...view.of(id, 'size').map((f) => (Array.isArray(f.o) && typeof f.o[0] === 'number' ? f.o[0] : 0)), ...view.of(id, 'form').map((f) => (FORM.get(String(f.o)) ?? UNFORMED).size[0])].map((w) => Math.round(w * 1000)), 1000);
+    const turn = view.of(id, 'turn').find((f) => typeof f.o === 'number')?.o, [x, z] = toWorld({ x: Math.round(at[0] * 1000), z: Math.round(at[1] * 1000), turn: typeof turn === 'number' ? Math.round((((turn % 360) + 360) % 360) * 1024 / 360) & 1023 : 0 }, (wide + Math.max(1500, Math.min(6000, wide))) * n, 0);
+    return [Math.round(x / 10) / 100, Math.round(z / 10) / 100, ...at.slice(2)];
   }
   /** A name for the second of two that went by one: the same wherever this paradox is settled so. */
   function apartFrom(s: Id, n: string): Id {
@@ -175,6 +197,7 @@ export function settle(view: View, p: Paradox, how: Settling, arg: SettleArg, u?
     throw new Refusal('already-two', 'They have been told apart already.', 'Look at the world again.');
   }
 }
+const ORDER = ['other', 'third', 'fourth', 'fifth', 'sixth'];
 /** What rests on each claim, with the saying that does and the sayings it names. */
 const risers = new WeakMap<View, ReadonlyMap<string, readonly (readonly [Fact, Dot, readonly Dot[]])[]>>();
 
@@ -216,13 +239,25 @@ export function backers(view: View, id: Id): ReadonlyMap<string, readonly Id[]> 
   }
   return out;
 }
+/** What a thing is called in one account of it alone, where whoever gives that account has said. */
+export function calledIn(view: View, f: Fact): string | undefined {
+  const v = inside(view), o = view.of(f.s, 'called').find((x) => x.m === 'Asserted' && typeof x.o === 'string' && x.because.some((b) => b.some((d) => v.keyOf(d) === f.k)))?.o;
+  return typeof o === 'string' ? o : undefined;
+}
 /** What one account of a thing goes by: the name said of that account alone, or the thing as somebody has it. */
 export function accountOf(view: View, f: Fact, names: readonly Id[] = []): string {
-  const v = inside(view), w = v.words, own = view.of(f.s, 'called').find((x) => x.m === 'Asserted' && typeof x.o === 'string' && x.because.some((b) => b.some((d) => v.keyOf(d) === f.k)))?.o;
-  return typeof own === 'string' ? own : names[0] !== undefined ? `${w.name(f.s)}, as ${w.name(names[0])} has it,` : `${w.name(f.s)} (${w.value(f.o, f.p)})`;
+  const w = inside(view).words, own = calledIn(view, f);
+  return own !== undefined ? own : names[0] !== undefined ? `${w.name(f.s)}, as ${w.name(names[0])} has it,` : `${w.name(f.s)} (${w.value(f.o, f.p)})`;
 }
 /** What whoever gives one account of a thing has said of it, in their words: where a bridge stands is two numbers in the claim, and somewhere to go in what they say. */
 const told = (view: View, v: Inside, f: Fact): string | undefined => view.of(f.s, 'says').find((x) => x.k !== f.k && x.m === 'Asserted' && typeof x.o === 'string' && x.because.some((b) => b.some((d) => v.keyOf(d) === f.k)))?.o as string | undefined;
+/** One side of something that is both said and denied, as the words on a button. Each says what it is that is so, so that no two of them read alike. */
+const denied = (w: Inside['words'], f: Fact, all: readonly Fact[]): string => {
+  const said = w.value(f.o, f.p), brief = said.length <= 32 && !/[.!?]$/.test(said), say = (g: Fact): string => (g.p === 'kind' ? (g.m === 'Counterfactual' ? `There is no such ${said}` : `There is such ${/^[aeiou]/.test(said) ? 'an' : 'a'} ${said}`) : g.m === 'Counterfactual' ? 'It is not' : brief ? `It is ${said}` : 'It is so'), one = say(f);
+  if (all.filter((g) => say(g) === one).length < 2) return one;
+  const when = w.years(f.t).trim(), whose = f.in === undefined ? '' : w.scope(f.in);
+  return [one, when.replace(/^,\s*/, ''), whose === '' ? '' : `${whose.slice(0, 1).toLowerCase()}${whose.slice(1)}`].filter((x) => x !== '').join(', ');
+};
 const AGAINST = 'Every account is kept, against the others, on purpose. It no longer counts as open.';
 export interface Way { readonly how: Settling; readonly label: string; readonly means: string; readonly side?: number }
 /** Which settlings make sense for this paradox, in words a player can choose between. */
@@ -246,7 +281,7 @@ export function waysToSettle(view: View, p: Paradox): readonly Way[] {
   if (RIVALS.has(p.kind)) {
     // Who has sworn to each account. Somebody who swore to more than one does not tell them apart.
     const seen = new Set<string>(), swore = p.about === undefined ? new Map<string, readonly Id[]>() : backers(view, p.about), sides = fs.map((f) => swore.get(f.k) ?? []);
-    const both = sides.filter((l) => l.length > 0).length > 1, only = sides.map((l, i) => l.filter((who) => !sides.some((o, j) => j !== i && o.includes(who))).slice(0, 2).map((who) => w.name(who)));
+    const both = sides.filter((l) => l.length > 0).length > 1, loyal = sides.map((l, i) => l.filter((who) => !sides.some((o, j) => j !== i && o.includes(who)))), only = loyal.map((l) => l.slice(0, 2).map((who) => w.name(who)));
     const picks: Way[] = [], keeps: Way[] = [], said = fs.map((f) => `${v.valueOf(f)} ${f.m}`), times = new Map<string, number>();
     for (const k of said) times.set(k, (times.get(k) ?? 0) + 1);
     fs.forEach((f, side) => {
@@ -254,14 +289,14 @@ export function waysToSettle(view: View, p: Paradox): readonly Way[] {
       if (picks.length >= LIMITS.rivals || (always(f.t) && seen.has(k))) return;
       seen.add(k);
       const names = only[side] as readonly string[], words = told(view, v, f);
-      const label = both && names.length > 0 ? `Only as ${names.join(' and ')} ${names.length > 1 ? 'have' : 'has'} it` : p.kind === 'denial' ? (f.m === 'Asserted' ? 'It is so' : 'It is not so') : `${w.capital(w.value(f.o, f.p))}${alone ? '' : w.years(f.t)}`;
+      const label = both && names.length > 0 ? `Only as ${names.join(' and ')} ${names.length > 1 ? 'have' : 'has'} it` : p.kind === 'denial' ? denied(w, f, fs) : `${w.capital(w.value(f.o, f.p))}${alone ? '' : w.years(f.t)}`;
       picks.push({ how: 'choose', side, label, means: `${words === undefined ? full(f) : `\u201c${words}\u201d`} What the others said stays in the history, and can be taken up again.` });
     });
     const retcon: Way = { how: 'retcon', label: 'Give a new account', means: 'You say what was really so, and the accounts before it become how people came to think otherwise.' };
     // Where people have sworn to more than one account, what is there to be found out is how both can be so. The ways that keep them come first.
     if (!both) { out.push(...picks); stand(AGAINST); out.push(retcon); }
-    if (p.kind !== 'denial' && p.about !== WORLD && seen.size <= LIMITS.rivals) keeps.push({ how: 'braid', label: 'There were always two', means: `${w.capital(about)} was ${new Set(fs.map((f) => v.valueOf(f))).size === 2 ? 'two things' : 'several things'} under one name. Each account gets its own, whole, with whoever swore to it.` });
-    if (fs.length <= LIMITS.rivals) keeps.push({ how: 'bridge', label: 'Each is true somewhere', means: 'Name in whose telling, or in which place, each account holds. None of them holds everywhere.' });
+    if (p.kind !== 'denial' && p.about !== WORLD && seen.size <= LIMITS.rivals) keeps.push({ how: 'braid', label: 'There were always two', means: `${w.capital(about)} was ${new Set(fs.map((f) => v.valueOf(f))).size === 2 ? 'two things' : 'several things'} under one name. Each account gets its own, whole, with whoever swore to it. What is told of ${about} elsewhere goes on meaning ${accountOf(view, fs[0] as Fact, [...(loyal[0] ?? []), ...(sides[0] ?? [])].slice(0, 1)).replace(/,$/, '')}.` });
+    if (fs.length <= LIMITS.rivals) keeps.push({ how: 'bridge', label: 'Each is true somewhere', means: 'Each account holds in the telling of one person, or in one place. None of them holds everywhere.' });
     out.push(...keeps);
     if (both) { stand(AGAINST); out.push(...picks, retcon); }
     return out;
@@ -438,17 +473,48 @@ export function lapse(view: View, left: ReadonlySet<string> = new Set()): string
   for (let k = todo.pop(); k !== undefined; k = todo.pop()) for (const x of above.get(k) ?? []) if (!out.has(x) && lost(x)) { out.add(x); todo.push(x); }
   return [...out].sort(by);
 }
+/**
+ * Why nobody could read a world with exactly these claims left out, or null. Whoever reads chooses between accounts that cannot both be so, and nothing else: what is
+ * held must be able to be held together, and what is left out must go against something held, or have lost everything it stood on. Whose saying ranks first is
+ * the reader's own, so a reading is not looked for among those another reader would be offered.
+ */
+export function misread(view: View, left: readonly string[]): string | null {
+  const v = inside(view), out = new Set(left), lost = lostIn(view, out), hard = view.paradoxes.filter((p) => !p.soft && p.facts.length > 0), held = new Set(hard.flatMap((p) => p.facts).filter((k) => !out.has(k))), of = new Map<string, Paradox[]>();
+  for (const p of hard) for (const k of p.facts) { const l = of.get(k); if (l) l.push(p); else of.set(k, [p]); }
+  if (canonical(lapse(view, out)) !== canonical(uniq(left))) return 'It holds claims whose only support it leaves out.';
+  if (hard.some((p) => v.apart(p, held, 1).length > 0) || v.circles(held).length > 0) return 'It holds accounts that cannot all be so.';
+  for (const k of out) {
+    const f = view.fact(k), ps = of.get(k) ?? [];
+    if (!f) return 'It leaves out something nobody says here.';
+    if (lost(k)) continue;
+    if (ps.length === 0) return `It leaves out something nobody disputes: ${v.words.claim(f)}.`;
+    held.add(k);
+    // Of a crowd most are left out whatever is chosen.
+    const right = ps.some((p) => (p.facts.length > room(p) && p.facts.some((x) => x !== k && held.has(x))) || v.apart(p, held, 1).length > 0) || v.circles(held).length > 0;
+    held.delete(k);
+    if (!right) return `It leaves out something that goes against nothing it holds: ${v.words.claim(f)}.`;
+  }
+  return null;
+}
 
 // ── worlds ──────────────────────────────────────────────────────────────────────────────
 
-/** What makes a thing the thing it is: how far these have come into focus is how far it has. */
-const DEFINING: readonly string[] = ['kind', 'name', 'says', 'form', 'stuff', 'at', 'size', 'within', 'state'];
+/** What makes a body of a thing: whoever says one of these, or builds on it, stands behind there being one, and the surest of them is how far it has come into focus. For what has no body, what it is and is called. */
+const BODY: readonly string[] = ['form', 'stuff', 'at'], ENTRY: readonly string[] = ['kind', 'name', 'says'];
+/**
+ * How clear a claim is that nobody could doubt yet, since only one person has said anything here. To be alone in a world is not to be unsure of it: softness is doubt, or disagreement, and
+ * the count begins when a second voice does. What the one voice only supposes is as faint as ever, and so is all of it to a reader who gives that voice little weight.
+ */
+export const ALONE = 600;
+/** What one voice comes to that is given its whole weight: src/lens.ts. */
+const ONE = 333;
 const worlds = new WeakMap<Canon, Map<string, World>>();
 const NONE: readonly never[] = Object.freeze([]);
 /** One reading of a view at one year, in someone's telling, indexed. */
 export function worldOf(view: View, canon: Canon, opts: { readonly year?: number; readonly reading?: Reading; readonly through?: Id } = {}): World {
   const v = inside(view), reading = opts.reading ?? readings(view, canon).best, eyes = opts.through === undefined ? null : v.find(opts.through), out = lapse(view, new Set(reading.out)), gone = new Set(out);
   const focus = (k: string): number => canon.get(k)?.focus ?? 0;
+  const alone = new Set(view.facts.flatMap((f) => f.who)).size < 2, clear = (k: string): number => (alone && view.fact(k)?.m === 'Asserted' ? Math.max(Math.min(ALONE, Math.floor((ALONE * focus(k)) / ONE)), focus(k)) : focus(k));
   // Nearest to the front of the mind first; ties by key.
   const nearer = (a: Fact, b: Fact): number => focus(b.k) - focus(a.k) || by(a.k, b.k);
   const nows = view.of(WORLD, 'now').filter((f) => f.m === 'Asserted' && f.in === undefined && !gone.has(f.k) && typeof f.o === 'number').sort(nearer);
@@ -505,10 +571,10 @@ export function worldOf(view: View, canon: Canon, opts: { readonly year?: number
       return mine && fs.length > 1 ? fs.filter((f) => f.in !== mine.in && v.valueOf(f) !== v.valueOf(mine)) : NONE;
     },
     kind: (k) => kinds.get(k) ?? NONE,
-    focus,
+    focus: clear,
     focusOf: (s) => {
-      const all = [...(said.get(v.find(s))?.values() ?? [])].flat(), own = all.filter((f) => DEFINING.includes(f.p)), of = own.length > 0 ? own : all;
-      return of.length === 0 ? 0 : Math.round(of.reduce((n, f) => n + focus(f.k), 0) / of.length);
+      const all = [...(said.get(v.find(s))?.values() ?? [])].flat(), of = [BODY, ENTRY].map((ps) => all.filter((f) => ps.includes(f.p))).find((fs) => fs.length > 0) ?? all;
+      return of.reduce((n, f) => Math.max(n, clear(f.k)), 0);
     },
     text: (s, p, otherwise = '') => { const o = answer(s, p)?.o; return typeof o === 'string' ? o : typeof o === 'number' ? String(o) : otherwise; },
     num: (s, p, otherwise = 0) => { const o = answer(s, p)?.o; return typeof o === 'number' ? o : otherwise; },

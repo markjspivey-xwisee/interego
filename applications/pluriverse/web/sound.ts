@@ -1,19 +1,19 @@
-/** Wind, water, footsteps and bells, made from noise and a few oscillators. Silent until a first touch. */
-export type SoundName = 'step' | 'deed' | 'bell' | 'vouch' | 'cross' | 'settle' | 'refuse' | 'fire';
+/** Wind, water, footsteps and bells, made from noise and a few oscillators. Silent until somebody asks for it. */
+export type SoundName = 'step' | 'deed' | 'bell' | 'vouch' | 'cross' | 'settle' | 'refuse' | 'fire' | 'write' | 'end';
 export interface Sound {
   /** Call it from a touch or a key: no browser lets a page be heard before one. */
   wake(): void;
   /** wind in thousandths, as a place's dials have it. Moves there over a few seconds. */
   place(o: { readonly wind: number; readonly sea: boolean; readonly weather: string }): void;
-  /** `how` for a vouch: how many voices now stand behind the thing, one note each. For a step: the word for the ground. */
+  /** `how` for a vouch: how many voices now stand behind the thing, one note each. For a step: the word for the ground. For what is written: how many seconds it takes. */
   play(what: SoundName, how?: number | string): void;
   mute(on: boolean): void;
   readonly muted: boolean;
 }
 
 const REMEMBER = 'plv.quiet';
-const recall = (): boolean => { try { return localStorage.getItem(REMEMBER) === '1'; } catch { return false; } };
-const remember = (on: boolean): void => { try { localStorage.setItem(REMEMBER, on ? '1' : '0'); } catch { /* A page that may keep nothing starts the way it was made. */ } };
+const recall = (): boolean => { try { return localStorage.getItem(REMEMBER) !== '0'; } catch { return true; } };
+const remember = (on: boolean): void => { try { localStorage.setItem(REMEMBER, on ? '1' : '0'); } catch { /* A page that may keep nothing starts silent each time. */ } };
 
 /** Ground words to [pitch of the thud, how much thud, pitch of the scuff, how much scuff, seconds]. */
 const TREAD: Readonly<Record<string, readonly [number, number, number, number, number]>> = {
@@ -107,6 +107,13 @@ export function makeSound(): Sound {
     settle(c, t) { note(c, 220, t, { type: 'triangle', loud: 0.13, rise: 0.08, fall: 2.9, bright: 900 }); const o = note(c, 233, t, { type: 'triangle', loud: 0.13, rise: 0.08, fall: 2.9, bright: 900 }); o.frequency.exponentialRampToValueAtTime(220, t + 1.6); note(c, 330, t + 1.5, { loud: 0.07, rise: 0.25, fall: 1.9 }); },
     /** A knock on something shut. */
     refuse(c, t) { for (const d of [0, 0.13]) { note(c, 132, t + d, { type: 'triangle', loud: 0.22, rise: 0.003, fall: 0.11, to: 84, bright: 600 }); puff(c, t + d, { hz: 520, q: 1.4, loud: 0.12, fall: 0.035 }); } },
+    /** Words burnt into something, a stroke at a time, over a low hiss. */
+    write(c, t, how) {
+      const long = Math.max(0.6, Math.min(4, Number(how ?? 1.5) || 1.5)); puff(c, t, { type: 'highpass', hz: 3000, q: 0.3, loud: 0.035, rise: 0.2, fall: long });
+      for (let at = 0.05; at < long; at += 0.09 + Math.random() * 0.15) { const hz = 1500 + Math.random() * 1500; puff(c, t + at, { hz, to: hz * (0.6 + Math.random() * 0.9), q: 2.4, loud: 0.09 + Math.random() * 0.09, rise: 0.02, fall: 0.06 + Math.random() * 0.1 }); }
+    },
+    /** Three notes that come to rest. */
+    end(c, t) { for (const [hz, at, fall] of [[293.66, 0, 2.6], [220, 0.55, 3.2], [146.83, 1.2, 5]] as const) { note(c, hz, t + at, { type: 'triangle', loud: 0.11, rise: 0.06, fall, bright: 1100 }); note(c, hz * 1.5, t + at + 0.03, { loud: 0.035, rise: 0.2, fall }); } },
     fire(c, t) { puff(c, t, { type: 'lowpass', hz: 500, loud: 0.3, rise: 0.15, fall: 0.9 }); for (let i = 0; i < 9; i++) puff(c, t + Math.random() * 0.95, { hz: 1400 + Math.random() * 3600, q: 3, loud: 0.12 + Math.random() * 0.3, rise: 0.001, fall: 0.012 + Math.random() * 0.03 }); },
   };
 

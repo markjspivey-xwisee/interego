@@ -1,6 +1,6 @@
 /** Canonical bytes, hashes, keys and signatures. Everything that decides an id is here. */
 import { getNostrPubkey, schnorrSign, schnorrVerify, sha256Hex } from '@interego/core/crypto';
-import type { Charter, CharterBody, Commit, CommitBody, Head, HeadBody, Hex, Intent, Keys, PlayRecord, Pubkey } from './types.js';
+import type { Charter, CharterBody, Commit, CommitBody, Head, HeadBody, Hex, Id, Intent, Keys, Op, PlayRecord, Pubkey } from './types.js';
 import { GRAMMAR, ID_SHAPE, LIMITS, P_SHAPE, PREDICATES, WORLD } from './vocab.js';
 
 /** Why something was not done, and what to do about it. The only error the engine throws on purpose. */
@@ -57,6 +57,10 @@ export function didKey(pub: Pubkey): string {
   while (n > 0n) { out = (B58[Number(n % 58n)] ?? '') + out; n /= 58n; }
   return `did:key:z${out}`;
 }
+/** How the id of every walker begins, who is nobody in the lore. */
+export const WALKER = 'walker:';
+/** What a walker who is no one in the lore is called, in a run and in the claims it leaves. An id that begins so belongs to a key, and to no other. */
+export function visitorId(pub: string): Id { return `${WALKER}${pub.toLowerCase().replace(/[^0-9a-z]/g, '').slice(0, 12)}`; }
 const keysFrom = (priv: Hex, name: string): Keys => { const pub = getNostrPubkey(priv); return Object.freeze({ pub, priv, did: didKey(pub), name }); };
 const voices = new Map<string, Keys>();
 /** Keys for a named voice, from a public phrase. Anyone can derive them: for packs, tests and demonstrations only. */
@@ -215,7 +219,7 @@ const play = (v: unknown): void => {
   hex(p['from'], 'Where the run began', HASH); hex(p['to'], 'Where the run ended', HASH);
   whole(p['clock'], 'The clock of the run', 0); const ticks = whole(p['ticks'], 'The length of the run', 0, LIMITS.playTicks);
   for (const x of list(p['cast'], 'The cast of the run', LIMITS.bodies)) {
-    const m = obj(x, 'One of the cast'); only(m, 'One of the cast', CAST); id(m['who'], 'One of the cast'); oneOf(m['driver'], 'Who drove one of the cast', DRIVERS);
+    const m = obj(x, 'One of the cast'); only(m, 'One of the cast', CAST); id(m['who'], 'One of the cast'); some(m, 'driver', (x) => { oneOf(x, 'Who drove one of the cast', DRIVERS); });
     some(m, 'at', (y) => { POINT(y, 'Where one of the cast began', 3); }); some(m, 'name', (y) => { text(y, 'The name of one of the cast', LIMITS.id); });
     some(m, 'carries', (y) => { for (const z of list(y, 'What one of the cast carries', LIMITS.bodies)) id(z, 'What one of the cast carries'); });
     some(m, 'wears', (y) => { const w = obj(y, 'What one of the cast wears'); for (const k of Object.keys(w)) value(w[k], 'What one of the cast wears', 1); });
@@ -232,9 +236,11 @@ const play = (v: unknown): void => {
   for (const x of list(p['did'], 'The deeds of the run', LIMITS.logEntries)) { const d = list(x, 'A deed of the run', 3, 3); id(d[0], 'Who did a deed'); id(d[1], 'A deed'); if (d[2] !== null) id(d[2], 'What a deed was done to'); }
 };
 
-const passes = (check: () => void): boolean => { try { check(); return true; } catch (e) { if (e instanceof Wrong) return false; throw e; } };
+const passes = (check: () => void): boolean => { try { check(); return true; } catch (e) { if (e instanceof Wrong || e instanceof Refusal) return false; throw e; } };
 /** Whether what came from outside is one intent and nothing else. */
 export const isIntent = (v: unknown): v is Intent => passes(() => { intent(v); });
+/** Whether a commit could hold it. Anybody may write the rules a run goes by, and a rule can make of its parts what nobody could say. */
+export const sayable = (v: Op): boolean => passes(() => { op(v, 0); canonical(v); });
 /** Whether what came from outside has the shape of a run. It says nothing of whether the run is true. */
 export const isPlay = (v: unknown): v is PlayRecord => passes(() => { play(v); });
 
@@ -284,7 +290,8 @@ const measure = (v: unknown): void => {
     if (bytes > LIMITS.commitBytes) bad(`It is larger than ${LIMITS.commitBytes} bytes.`, 'Say it in more than one commit.');
   }
 };
-const utf8 = (s: string): number => { let n = 0; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); n += c < 0x80 ? 1 : c < 0x800 ? 2 : c >= 0xd800 && c < 0xdc00 ? (i++, 4) : 3; } return n; };
+/** How many bytes a text takes when it is written down. */
+export const utf8 = (s: string): number => { let n = 0; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); n += c < 0x80 ? 1 : c < 0x800 ? 2 : c >= 0xd800 && c < 0xdc00 ? (i++, 4) : 3; } return n; };
 
 /** Things made or checked by this module, whole and frozen since: they need not be checked twice. */
 const sound = new WeakSet<object>();

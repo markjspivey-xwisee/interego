@@ -22,8 +22,8 @@ import type { CastMember, Driver, Hex, Id, Intent, Keys, Percept, Place, Pubkey,
 import type { Channel } from './fed.js';
 import type { Beginning } from './replay.js';
 import type { Landed, Session } from './engine.js';
-import { Refusal, by, canonical, isIntent, isPlay, newKeys, sha256, short, uniq } from './bytes.js';
-import { createSim, standWith, visitorId } from './sim.js';
+import { Refusal, WALKER, by, canonical, isIntent, isPlay, newKeys, sha256, short, uniq, visitorId } from './bytes.js';
+import { createSim, standWith } from './sim.js';
 import { ENGINE, LIMITS } from './vocab.js';
 
 /** How many walk together at most. */
@@ -53,7 +53,8 @@ export type Terms = Beginning & { readonly from: Hex };
 /** What this needs of whoever holds the universes. */
 export interface Hearth {
   readonly me: () => Keys;
-  readonly driver: Driver;
+  /** Left out where nobody has said whether a person or a model decides here. The others are told as much. */
+  readonly driver?: Driver | undefined;
   /** Whether others are given this universe when they lack it. */
   readonly shares: (u: UniverseId) => boolean;
   /** What has to come before a run can begin there, or null when all of it is here. */
@@ -80,7 +81,7 @@ export interface Ask {
 /** Why somebody is not in step any more. `apart`: they came to another world from the same steps. `word`: they said two things for one turn. `forged`: they wrote in somebody else's name. `theirs`: they have lost you. */
 export type Parting = 'silent' | 'left' | 'apart' | 'word' | 'flood' | 'forged' | 'theirs' | 'told' | 'you';
 export interface Walker {
-  readonly who: Id; readonly by: Pubkey; readonly name: string; readonly you: boolean; readonly driver: Driver;
+  readonly who: Id; readonly by: Pubkey; readonly name: string; readonly you: boolean; /** What they say of themselves: a person, or a model. */ readonly driver?: Driver | undefined;
   /** In the same run as you, still. */
   readonly here: boolean; readonly why: Parting | null;
   /** Turns of theirs that have not come yet. */
@@ -138,7 +139,9 @@ export class Together {
   /** The walk you are in, or were in last. */
   walk: Walk | null = null;
   private readonly asked = new Map<string, Asked>();
-  private mine: { readonly a: Asked; readonly from: Session; readonly on: ReturnType<Session['onward']> } | null = null;
+  private mine: { readonly a: Asked; readonly from: Session; readonly on: ReturnType<Session['onward']>; readonly lend: boolean } | null = null;
+  /** The walk that began from an asking which lent its universe out. */
+  private lent: Walk | null = null;
   private coming: { readonly id: string; readonly mark: string; readonly bring: Bring; ready: boolean } | null = null;
   private go: { readonly text: string; at: number } | null = null;
   private readonly tally = new Tally();
@@ -164,18 +167,19 @@ export class Together {
   }
   /**
    * Asks whoever is on the channel to step in where a run of yours stands. They set out by themselves when `want` others have said they will come; begin() sets out
-   * with those who have. What has been done in that run has to have been kept, since the others can only begin from what is written.
+   * with those who have. What has been done in that run has to have been kept, since the others can only begin from what is written. `lend`: the universe is given out
+   * on this channel for as long as you ask or walk, and no longer, whether or not it is shared.
    */
-  ask(from: Session, want = 1): Ask {
+  ask(from: Session, want = 1, lend = false): Ask {
     if (this.walk && !this.walk.over && !this.walk.alone) throw new Refusal('already-there', 'You are walking with somebody.', 'Come to an end together first, or leave them.');
     if (from.changed) throw new Refusal('not-kept', 'What you have done here is not written down, so nobody else could begin from it.', 'Keep it, and ask then.');
-    if (!this.home.shares(from.u)) throw new Refusal('not-shared', 'Nobody could come: this universe is not one you share.', 'Share it, and ask then.');
+    if (!lend && !this.home.shares(from.u)) throw new Refusal('not-shared', 'Nobody could come: this universe is not one you share.', 'Share it, and ask then.');
     if (!Number.isInteger(want) || want < 1 || want >= COMPANY) throw new Refusal('too-many', `Up to ${COMPANY} walk together, and you are one of them.`, `Ask for 1 to ${COMPANY - 1}.`);
     const { sim } = from, me = this.home.me(), w = sim.world;
     const ground: Ground = { u: from.u, heads: uniq(from.heads), place: sim.place.id, year: w.year, ...(w.through === null ? {} : { through: w.through }), out: uniq(w.reading.out), from: sim.place.hash };
     if (this.mine) this.asked.delete(this.mine.a.id);
     const a: Asked = { id: fresh(), by: me.pub, name: me.name, ground, want, coming: new Map(), heard: this.beats, said: -AGAIN };
-    this.asked.set(a.id, a); this.mine = { a, from, on: from.onward() }; this.coming = null;
+    this.asked.set(a.id, a); this.mine = { a, from, on: from.onward(), lend }; this.coming = null;
     this.beat();
     return this.asks().find((x) => x.id === a.id) as Ask;
   }
@@ -189,6 +193,12 @@ export class Together {
   }
   /** Takes back an asking of yours, or a word that you would come. */
   withdraw(): void { if (this.mine) this.asked.delete(this.mine.a.id); this.mine = null; this.coming = null; }
+  /** The universe others are given here because you asked them along in it: until you take that back, or the walk is over or has lost everybody. */
+  lending(): UniverseId | null {
+    if (this.mine?.lend) return this.mine.a.ground.u;
+    const w = this.lent;
+    return w && w === this.walk && !w.over && !w.alone ? w.u : null;
+  }
   /** Sets out with whoever has said they will come. */
   begin(): Walk {
     const m = this.mine;
@@ -197,17 +207,19 @@ export class Together {
     // From where you stand by now, unless something has been done since that nobody else could begin from.
     const me = this.home.me(), place = m.from.sim.place, on = m.from.changed ? m.on : m.from.onward(), self = on.cast.find((x) => x.who === on.as), at = self?.at ?? place.start, comers = [...m.a.coming.values()].sort((a, b) => by(a.by, b.by));
     const taken = new Set<Id>([on.as]), members = comers.map((c, i): CastMember => {
-      const lives = on.cast.find((x) => x.who === c.member.who && x.driver === 'rule'), who = lives && !taken.has(c.member.who) ? c.member.who : visitorId(c.by);
+      const lives = on.cast.find((x) => x.who === c.member.who && x.driver === 'rule'), who = lives && !taken.has(c.member.who) && theirs(c.member.who, c.by) ? c.member.who : visitorId(c.by);
       taken.add(who);
       // Beside whoever asked: at their right hand, their left, and behind them.
       const [dx, dz] = ([[900, 0], [-900, 0], [0, 900]] as const)[i] ?? [0, 0];
-      return who === lives?.who ? { ...lives, driver: c.member.driver, by: c.by, ...(c.member.did === undefined ? {} : { did: c.member.did }) } : { ...c.member, who, name: c.name, by: c.by, at: this.home.ashore(place, [at[0] + dx, at[1], at[2] + dz]) };
+      return lives && who === lives.who ? { ...(({ driver: _, ...rest }) => rest)(lives), ...(c.member.driver === undefined ? {} : { driver: c.member.driver }), by: c.by, ...(c.member.did === undefined ? {} : { did: c.member.did }) } : { ...c.member, who, name: c.name, by: c.by, at: this.home.ashore(place, [at[0] + dx, at[1], at[2] + dz]) };
     });
     const cast = [...on.cast.flatMap((x): CastMember[] => (x.who === on.as ? [{ ...x, by: me.pub, ...(x.name === undefined ? {} : { name: nameIn(me.name) }) }] : taken.has(x.who) || x.driver !== 'rule' ? [] : [x])), ...members].sort((a, b) => by(a.who, b.who));
     const terms: Terms = { ...m.a.ground, clock: on.clock, cast }, marks: readonly (readonly [Pubkey, string, string])[] = [[me.pub, m.a.id, nameIn(me.name)], ...comers.map((c) => [c.by, c.mark, c.name] as const)];
     this.go = { text: sealed(me, { k: 'go', by: me.pub, id: m.a.id, t: terms as unknown as Raw, marks }), at: 0 };
     this.asked.delete(m.a.id); this.mine = null;
-    return this.setOut(terms, marks);
+    const w = this.setOut(terms, marks);
+    if (m.lend) this.lent = w;
+    return w;
   }
   private setOut(terms: Terms, marks: readonly (readonly [Pubkey, string, string])[]): Walk {
     const me = this.home.me(), names = new Map(marks.map(([k, , n]) => [k, n])), mine = terms.cast.find((m) => m.by === me.pub) as CastMember;
@@ -243,7 +255,7 @@ export class Together {
         }
       }
       const { as, wears, did } = c.bring;
-      if (c.ready) this.post(sealed(me, { k: 'come', by: me.pub, name: me.name, id: c.id, m: c.mark, driver: this.home.driver, ...(as === undefined ? {} : { as }), ...(wears === undefined ? {} : { wears: wears as Raw }), ...(did === undefined ? {} : { did }) }));
+      if (c.ready) this.post(sealed(me, { k: 'come', by: me.pub, name: me.name, id: c.id, m: c.mark, ...(this.home.driver === undefined ? {} : { driver: this.home.driver }), ...(as === undefined ? {} : { as }), ...(wears === undefined ? {} : { wears: wears as Raw }), ...(did === undefined ? {} : { did }) }));
     }
   }
   private pulse(): void {
@@ -304,7 +316,7 @@ export class Together {
   }
   private heardAsk(from: Pubkey, b: Raw): void {
     const id = b['id'] as string, had = this.asked.get(id), t = b['t'], name = nameIn(b['name']), want = b['want'];
-    const pairs = Array.isArray(b['with']) ? (b['with'] as readonly unknown[]).slice(0, COMPANY) : [], coming = new Map(pairs.flatMap((x): (readonly [Pubkey, Comer])[] => (Array.isArray(x) && typeof x[0] === 'string' && HEX64.test(x[0]) ? [[x[0], { by: x[0], name: nameIn(x[1]), mark: '', member: { who: visitorId(x[0]), driver: 'person' }, heard: 0 }]] : [])));
+    const pairs = Array.isArray(b['with']) ? (b['with'] as readonly unknown[]).slice(0, COMPANY) : [], coming = new Map(pairs.flatMap((x): (readonly [Pubkey, Comer])[] => (Array.isArray(x) && typeof x[0] === 'string' && HEX64.test(x[0]) ? [[x[0], { by: x[0], name: nameIn(x[1]), mark: '', member: { who: visitorId(x[0]) }, heard: 0 }]] : [])));
     if (had && had.by !== from) return;
     if (!count(want, COMPANY - 1) || want < 1 || !isPlay(playOf(t))) { this.tally.add('malformed', { name, by: from }); return; }
     if (had) { had.heard = this.beats; had.coming.clear(); for (const [k, c] of coming) had.coming.set(k, c); return; }
@@ -318,8 +330,8 @@ export class Together {
     if (!a || a.id !== b['id']) return;
     const had = a.coming.get(from);
     if (had && had.mark === mark) { had.heard = this.beats; return; }
-    const member = { who: who ?? visitorId(from), driver, name, ...(b['wears'] === undefined ? {} : { wears: b['wears'] }), ...(b['did'] === undefined ? {} : { did: b['did'] }) } as CastMember;
-    if (!isMark(mark) || (driver !== 'person' && driver !== 'model') || !isPlay(playOf({ ...a.ground, cast: [member] }))) { this.tally.add('malformed', { name, by: from }); return; }
+    const member = { who: who ?? visitorId(from), ...(driver === undefined ? {} : { driver }), name, ...(b['wears'] === undefined ? {} : { wears: b['wears'] }), ...(b['did'] === undefined ? {} : { did: b['did'] }) } as CastMember;
+    if (!isMark(mark) || (driver !== undefined && driver !== 'person' && driver !== 'model') || !isPlay(playOf({ ...a.ground, cast: [member] }))) { this.tally.add('malformed', { name, by: from }); return; }
     if (a.coming.size >= COMPANY - 1 && !had) return;
     a.coming.set(from, { by: from, name, mark, member, heard: this.beats });
   }
@@ -329,7 +341,7 @@ export class Together {
     const bad = (): void => { this.tally.add('malformed', { name: a.name, by: from }); };
     if (!isPlay(playOf(t)) || !raw(t) || !Array.isArray(marks) || !marks.every((m): m is [Pubkey, string, string] => Array.isArray(m) && m.length === 3 && typeof m[0] === 'string' && isMark(m[1]) && typeof m[2] === 'string')) { bad(); return; }
     const terms: Terms = { ...groundOf(t), clock: t['clock'] as number, cast: t['cast'] as readonly CastMember[] }, driven = terms.cast.filter((m) => m.driver !== 'rule'), keys = driven.map((m) => m.by);
-    if (canonical(groundOf(t)) !== canonical(a.ground) || driven.length < 2 || driven.length > COMPANY || keys.some((k) => k === undefined) || new Set(keys).size !== keys.length || new Set(terms.cast.map((m) => m.who)).size !== terms.cast.length || canonical([...keys].sort()) !== canonical(marks.map((m) => m[0]).sort())) { bad(); return; }
+    if (canonical(groundOf(t)) !== canonical(a.ground) || driven.length < 2 || driven.length > COMPANY || driven.some((m) => m.by === undefined || !theirs(m.who, m.by)) || new Set(keys).size !== keys.length || new Set(terms.cast.map((m) => m.who)).size !== terms.cast.length || canonical([...keys].sort()) !== canonical(marks.map((m) => m[0]).sort())) { bad(); return; }
     this.asked.delete(a.id);
     const mine = driven.find((m) => m.by === me);
     if (!mine) { this.coming = null; this.tell({ kind: 'unready', text: `${cap(a.name)} has set out without you.` }); return; }
@@ -337,13 +349,15 @@ export class Together {
     try { this.setOut(terms, marks.map(([k, m, n]) => [k, m, nameIn(n)] as const)); } catch (e) { if (!(e instanceof Refusal)) throw e; this.coming = null; bad(); this.tell({ kind: 'unready', text: `You cannot walk with ${a.name}. ${e.message}` }); }
   }
 }
+/** Whether a key may drive somebody: anyone who lives there, and of those who come from outside only itself. */
+const theirs = (who: Id, key: Pubkey): boolean => !who.startsWith(WALKER) || who === visitorId(key);
 /** What came from outside, as the run it would begin, so that it is judged by the same measure as one that is kept. */
 const playOf = (t: unknown): unknown => (raw(t) ? { engine: ENGINE, clock: 0, cast: [], ...t, ticks: 0, log: [], did: [], to: t['from'] } : null);
 const groundOf = (t: Raw): Ground => ({ u: t['u'], heads: t['heads'], place: t['place'], year: t['year'], ...(t['through'] === undefined ? {} : { through: t['through'] }), out: t['out'], from: t['from'] }) as Ground;
 const listed = (xs: readonly string[]): string => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1] ?? ''}`);
 
 interface Mate {
-  readonly i: number; readonly by: Pubkey; readonly who: Id; readonly name: string; readonly driver: Driver;
+  readonly i: number; readonly by: Pubkey; readonly who: Id; readonly name: string; readonly driver: Driver | undefined;
   /** They have spoken for every turn before this one, and these are the intents they gave. */
   through: number; readonly said: Map<number, Intent>;
   /** The last letter that brought turns, to be handed on: it reaches back to what everybody had. */

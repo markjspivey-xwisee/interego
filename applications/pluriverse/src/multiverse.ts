@@ -109,7 +109,8 @@ export function preview(store: Store, into: UniverseId, from: UniverseId, me?: I
   return {
     heads, gained,
     lost: less(a.facts, b).map((fact) => ({ fact, by: uniq(fact.dots.flatMap((d) => after.endedBy(d)))[0] ?? null })),
-    opened: b.open.filter((p) => !had.has(p.id)),
+    // What the two say differently comes before what one of them only no longer says.
+    opened: b.open.filter((p) => !had.has(p.id)).sort((x, y) => Number(x.kind === 'ghost') - Number(y.kind === 'ghost')),
     healed: a.open.filter((p) => !has.has(p.id) && !grown(p)),
     held: [...has.values()].filter((p) => had.has(p.id)),
     turns: gained.filter((f) => f.s === WORLD && f.m === 'Asserted' && f.in === undefined && !a.of(WORLD, f.p).some((g) => g.m === 'Asserted' && g.in === undefined)),
@@ -207,18 +208,30 @@ export function carry(store: Store, keys: Keys, from: UniverseId, to: UniverseId
   });
 }
 
-/** A new universe holding only what still stands, said once under your key, with no past: nothing taken back travels with it. */
+const STANDS = 'What still stands.', KEEPS = 'The laws it keeps, and what it lets stand.';
+/**
+ * A new universe holding only what still stands, said once under your key, with no past: nothing taken back travels with it. Asked again of the same moment, it is the one
+ * that was made then, for as long as nothing has been said in that.
+ */
 export function clean(store: Store, keys: Keys, u: UniverseId, name: string): Charter {
-  const old = known(store, u), view = (standing(store, u), viewOf(store, u)), v = inside(view), lapsed = new Set(lapse(view)), facts = view.facts.filter((f) => !lapsed.has(f.k));
-  const charter = found(store, keys, { name, why: `What still stood of ${old.name}, and nothing that was taken back.`.slice(0, LIMITS.text) });
+  const old = known(store, u), at = standing(store, u), view = viewOf(store, u), v = inside(view), lapsed = new Set(lapse(view)), facts = view.facts.filter((f) => !lapsed.has(f.k));
+  const why = `What still stood of ${old.name}, and nothing that was taken back.`.slice(0, LIMITS.text);
+  let charter: Charter;
+  for (let n = 0; ; n++) {
+    // Made of the private key as well: whoever is given it could otherwise find out which past was left behind.
+    const salt = short(['stands', keys.priv, u, uniq(at), n]);
+    charter = makeCharter({ name, why, keepers: [keys.pub], quorum: 1, how: 'root', salt }, keys);
+    if (!store.charters.has(charter.id) || store.heads(charter.id).length === 0) { charter = found(store, keys, { name, why, salt }); break; }
+    if ([...store.closure(store.heads(charter.id))].every((id) => { const c = store.commits.get(id); return c?.parents.length === 0 || c?.note === STANDS || c?.note === KEEPS; })) return charter;
+  }
   const dot = new Map<string, Dot>();
   for (const now of inTurn(view, facts)) for (const batch of fitted(now.map(({ f, on }): readonly [string, Op] => {
     const why = on.flatMap((k) => dot.get(k) ?? []).slice(0, LIMITS.over);
     return [f.k, { ...again(v, f, { over: undefined, because: undefined }), ...(why.length > 0 ? { because: why } : {}) }];
-  }))) { const c = say(store, keys, charter.id, batch.map((x) => x[1]), { note: 'What still stands.' }); batch.forEach((x, i) => dot.set(x[0], `${c.id}/${i}`)); }
+  }))) { const c = say(store, keys, charter.id, batch.map((x) => x[1]), { note: STANDS }); batch.forEach((x, i) => dot.set(x[0], `${c.id}/${i}`)); }
   const last: Op[] = ownLaws(view).map((law) => ({ op: 'law', law }));
   for (const p of view.paradoxes) if (p.held && p.facts.length > 0 && p.facts.length <= LIMITS.over && p.facts.every((k) => dot.has(k))) last.push({ op: 'hold', dots: p.facts.map((k) => dot.get(k) as Dot) });
-  for (const batch of fitted(last.map((o) => ['', o] as const))) say(store, keys, charter.id, batch.map((x) => x[1]), { note: 'The laws it keeps, and what it lets stand.' });
+  for (const batch of fitted(last.map((o) => ['', o] as const))) say(store, keys, charter.id, batch.map((x) => x[1]), { note: KEEPS });
   return charter;
 }
 /** The laws a world has beside those every world has. */
@@ -264,24 +277,46 @@ export function compare(store: Store, a: UniverseId, b: UniverseId): { readonly 
 
 /** Whether a saying is part of what can be done, or must be, rather than of what is. */
 const lawful = (o: Op | undefined): boolean => o?.op === 'law' || (o?.op === 'say' && (PREDICATES.get(o.p)?.chapter === 'laws' || (o.p === 'kind' && (o.o === 'deed' || o.o === 'law'))));
+/** Whose work a deed or a law is said to be, by what lies in a commit's past: law, unless somebody has said. That past never changes, so it is looked up once. */
+const works = new WeakMap<Commit, ReadonlyMap<string, Cause>>();
+function workOf(store: Store, c: Commit, id: string): Cause {
+  let said = works.get(c);
+  if (!said) {
+    const m = new Map<string, Cause>(), stands = new Map<Dot, readonly [string, Cause]>();
+    for (const h of store.inOrder(store.past(c.id))) (store.commits.get(h)?.ops ?? []).forEach((o, i) => {
+      if (o.op === 'say' || o.op === 'unsay') for (const d of o.over ?? []) stands.delete(d);
+      if (o.op === 'say' && o.p === 'by' && (o.o === 'chance' || o.o === 'law' || o.o === 'love')) stands.set(`${h}/${i}`, [o.s, o.o]);
+    });
+    for (const [s, o] of stands.values()) m.set(s, o);
+    works.set(c, said = m);
+  }
+  return said.get(id) ?? 'law';
+}
 /**
  * Which of the three made this commit, read from its shape and not from its label: love if any op rests on, or a second parent unites, somebody else's
- * work; law if a run with no one driving made it, or every op rests on a deed or law; otherwise chance. A declared cause that disagrees is shown beside it.
+ * work; law if a run with no one driving made it, or every op rests on a deed or law; otherwise chance. A deed or law that is said to be the work of one of the
+ * three gives that to what follows from it. `whose`: the others whose work it takes up. A declared cause that disagrees is shown beside it.
  *
  * A deed somebody else wrote is there to be used: to rest on nothing but that is to follow a law, and not to take up their work.
  */
-export function causeOf(store: Store, c: Commit): { readonly cause: Cause; readonly because: string; readonly declared?: Cause } {
+export function causeOf(store: Store, c: Commit): { readonly cause: Cause; readonly because: string; readonly whose?: readonly Pubkey[]; readonly declared?: Cause } {
   const grammar = grammarCommit().id, by1 = (id: Hex): Pubkey | undefined => (id === grammar ? undefined : store.commits.get(id)?.author), others = (id: Hex): boolean => { const a = by1(id); return a !== undefined && a !== c.author; };
-  const found = ((): readonly [Cause, string] => {
+  const found = ((): readonly [Cause, string, (readonly (Pubkey | undefined)[])?] => {
     if (c.play && !c.play.cast.some((m) => m.driver !== 'rule')) return ['law', 'Nobody drove this. The world did it by its own rules.'];
     const at = (d: Dot): Op | undefined => store.commits.get(d.slice(0, 64))?.ops[Number(d.slice(65))], why = c.ops.map((o) => (o.op === 'say' ? o.because ?? [] : []));
-    if (why.some((ds) => ds.some((d) => others(d.slice(0, 64)) && !lawful(at(d))))) return ['love', 'It rests on something somebody else said.'];
-    if ((c.links ?? []).some((l) => l.rel !== 'extends' && l.rel !== 'forks' && l.rel !== 'merges' && others(l.to))) return ['love', 'It takes up something somebody else made.'];
+    const on = why.flatMap((ds) => ds.filter((d) => others(d.slice(0, 64)) && !lawful(at(d))));
+    if (on.length > 0) return ['love', 'It rests on something somebody else said.', on.map((d) => by1(d.slice(0, 64)))];
+    const up = (c.links ?? []).filter((l) => l.rel !== 'extends' && l.rel !== 'forks' && l.rel !== 'merges' && others(l.to));
+    if (up.length > 0) return ['love', 'It takes up something somebody else made.', up.map((l) => by1(l.to))];
     if (c.parents.some((p) => others(p) && (c.parents.length > 1 || (c.links ?? []).some((l) => l.rel === 'merges' && l.to === p)))) return ['love', 'It brings together what different people said.'];
-    if (why.length > 0 && why.every((ds) => ds.some((d) => lawful(at(d))))) return ['law', 'All of it follows from a deed or a law of this world.'];
+    if (why.length > 0 && why.every((ds) => ds.some((d) => lawful(at(d))))) {
+      const of = new Set(why.flatMap((ds) => ds.flatMap((d) => { const o = at(d); return lawful(o) && o?.op === 'say' ? [workOf(store, c, o.s)] : []; }))), [one] = of;
+      return of.size === 1 && one !== undefined && one !== 'law' ? [one, `All of it follows from something that is said to be the work of ${one}.`] : ['law', 'All of it follows from a deed or a law of this world.'];
+    }
     return ['chance', 'It rests on nothing anybody said before.'];
   })();
-  return { cause: found[0], because: found[1], ...(c.cause !== undefined && c.cause !== found[0] ? { declared: c.cause } : {}) };
+  const whose = uniq((found[2] ?? []).filter((x) => x !== undefined));
+  return { cause: found[0], because: found[1], ...(whose.length > 0 ? { whose } : {}), ...(c.cause !== undefined && c.cause !== found[0] ? { declared: c.cause } : {}) };
 }
 
 /** The graph the Loom draws. */

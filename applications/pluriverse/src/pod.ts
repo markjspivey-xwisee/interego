@@ -95,11 +95,16 @@ export function universeTurtle(store: Store, u: UniverseId): string {
  * readable in the graph's address, so the name, the why and any summary go inside the graph only.
  *
  * `me` is the keeper whose graph this is. Someone who keeps nothing of it, or did not say, gets a copy under its founder's address, or under that of whichever keeper has spoken.
+ *
+ * A keeper writes at one address from every device, and what is written last stands there alone. So whoever publishes asks for the head there first (get_current_head), takes in
+ * what it holds, and gives its cid as `if_match`: see findPod in web/host.ts.
+ *
+ * It says of itself that it is hypothetical. A relay that is told nothing writes down that all of it is held to be so, and this is a world somebody made up.
  */
 export function publishArgs(store: Store, u: UniverseId, me?: Pubkey): Record<string, unknown> {
   const graph_content = universeTurtle(store, u), heads = store.headsBy(u), whose = [me, store.charters.get(u)?.by, ...[...heads.keys()].sort(by)].find((k) => k !== undefined && heads.has(k)), head = whose === undefined ? undefined : heads.get(whose)?.[0];
   if (!head) throw new Refusal('nothing-here', 'Nobody who keeps that universe has said where it stands.', 'Ask whoever sent it for the rest.');
-  const args = { graph_iri: headIri(head), graph_content, visibility: 'private' };
+  const args = { graph_iri: headIri(head), graph_content, visibility: 'private', modal_status: 'Hypothetical' };
   if (new TextEncoder().encode(JSON.stringify(args)).length > ROOM) throw new Refusal('too-large', 'This universe is larger than a relay takes in one piece.', 'Copy it as text and keep that, or begin a clean copy that holds only what still stands.');
   return args;
 }

@@ -1,16 +1,16 @@
 /** A compiled place as splats: which painter draws what, which object is which entity, and how a body is posed. */
-import type { Being, Hex, Id, Place, Site, Val } from '../src/types.js';
+import type { Being, Hex, Id, Place, RGB, Site, Val } from '../src/types.js';
 import { Refusal } from '../src/bytes.js';
 import { tag } from '../src/fixed.js';
-import { FORM, UNFORMED, scanOf } from '../src/vocab.js';
+import { FORM, UNFORMED, filed, scanOf } from '../src/vocab.js';
 import { KIND, Cloud, fitted, flip, litCopy, mix3, mulQ, plainCopy, quatM, thinned, unit, writePly, writeSplat, writeSpz } from './cloud.js';
 import type { Kind, Layout, Mat3, Quat, Vec3 } from './cloud.js';
 import type { Scan } from '../src/vocab.js';
 import type { Light, ObjectState, SplatRenderer } from './renderer.js';
 import { makeBrush } from './brush.js';
 import type { Painter } from './brush.js';
-import { BUILT } from './built.js';
-import { GROWN, Underfoot, paintFar, paintGround, paintSky, paintWater, paintWeather, seaPose, skyPose, tread, weatherPose } from './grown.js';
+import { BUILT, lampGlass, lanternOf } from './built.js';
+import { GROWN, Underfoot, flameOf, paintFar, paintGround, paintSky, paintWater, paintWeather, seaPose, skyPose, tread, unlike, weatherPose } from './grown.js';
 import { BODIES, about, moverOf, standing, times, unformed } from './bodies.js';
 import type { Affine, Mover } from './bodies.js';
 export { mouthOf } from './bodies.js';
@@ -33,7 +33,7 @@ export interface Painting {
 // ── what is kept about each body ────────────────────────────────────────────────────────
 
 /** What pose() needs to know and nobody else does. */
-interface Rig { /** The scan it is claimed to be drawn from, and how many of its splats are drawn: 0 while it is not here. */ readonly scan: Hex | null; readonly shown: number; readonly place: Place; readonly density: number; readonly turned: number; form: string; state: string; mover: Mover | null; /** How see-through it is when nobody says: a guess, or a denial. */ ghost: number; readonly pale: number }
+interface Rig { /** The scan it is claimed to be drawn from, and how many of its splats are drawn: 0 while it is not here. */ readonly scan: Hex | null; readonly shown: number; readonly place: Place; readonly density: number; readonly turned: number; form: string; state: string; mover: Mover | null; /** How see-through it is when nobody says: a guess, or a denial. */ ghost: number; readonly pale: number; /** When a bell was last struck, seconds: set going by the next pose after what is claimed of it changes. */ struck?: number }
 interface Made { key: string; id: Id; parts: readonly Part[]; kind: Body['kind']; side?: number; uni: number; height: number }
 const rigs = new WeakMap<Body, Rig>();
 class Canvas implements Painting {
@@ -184,6 +184,38 @@ export function underfoot(p: Painting, place: Place, o: { readonly density: numb
   c.version++;
   return new Underfoot({ cloud: c.cloud, place, density: o.density, sun: shadowSun(place), uni: o.uni ?? 0, next: () => c.number(ground), parts: ground.parts });
 }
+/** The patches of ground where `b` does not lie as `a` does, and whether the sea comes there, so that the water would have to be painted again too. Null where no ground of the one would do for the other. */
+export const landApart = (a: Place, b: Place): { readonly patches: ReadonlySet<string>; readonly wet: boolean } | null => unlike(a, b, shadowSun(a));
+/** Some patches of the ground of another universe, over the ground that is painted: a body of its own, under a key of its own, until it is grafted. In world metres, and never posed. Null where nothing of it was drawn. */
+export function addGround(p: Painting, place: Place, only: ReadonlySet<string>, o: { readonly key: string; readonly density: number }): Body | null {
+  const c = canvas(p), half = (place.ground.n * place.ground.cell) / 1000, body: Made = { key: o.key, id: place.id, parts: [], kind: 'ground', uni: 0, height: 0 };
+  const n = lay(c, body, (b) => paintGround(b, place, only), { size: [half, 0, half], seed: place.seed & 0x7fffffff, density: o.density, sun: shadowSun(place), stuff: place.look.ground, place, params: {}, state: '', pale: 0, fresh: true });
+  if (n === 0) { c.forget(body); return null; } c.bodies.set(o.key, body); return body;
+}
+/**
+ * One universe becomes another in the painting they are both in. The bodies in `drop` go, and with them these patches of the ground. Every body whose key ends in `end`
+ * loses that ending and stands where the one it replaces stood; patches among them become the ground's own, and their new numbers are given back for the fine paint underfoot.
+ */
+export function graft(p: Painting, o: { readonly drop: Iterable<string>; readonly end: string; readonly patches: ReadonlySet<string> }): ReadonlyMap<string, number> {
+  const c = canvas(p), ground = c.bodies.get('ground'), late = [...c.bodies.values()].filter((b) => b.key.endsWith(o.end)), named = (b: Made): string => b.key.slice(0, -o.end.length), laid = new Map<string, number>();
+  // Each that goes leaves a room of its own, which one of its size can have when the world turns back.
+  const rooms: number[][] = [];
+  for (const key of new Set([...o.drop, ...late.filter((b) => b.kind !== 'ground').map(named)])) { const b = c.bodies.get(key); if (!b) continue; rooms.push(b.parts.map((x) => x.obj)); c.forget(b); c.bodies.delete(key); }
+  if (ground && o.patches.size > 0) { rooms.push(ground.parts.filter((x) => o.patches.has(x.name)).map((x) => x.obj)); ground.parts = ground.parts.filter((x) => !o.patches.has(x.name)); }
+  for (const b of late) {
+    c.bodies.delete(b.key); b.key = named(b);
+    if (b.kind !== 'ground' || !ground) { c.bodies.set(b.key, b); continue; }
+    // A painter begins with a part of its own that ground puts nothing in, and one of those is enough.
+    const had = new Set(ground.parts.map((x) => x.name)), more = b.parts.filter((x) => !had.has(x.name));
+    for (const x of more) { c.give(x.obj, ground); if (x.name !== '') laid.set(x.name, x.obj); } ground.parts = [...ground.parts, ...more];
+  }
+  const room = new Map<number, number>(), n = rooms.map(() => 0); rooms.forEach((objs, i) => { for (const x of objs) room.set(x, i); });
+  if (room.size > 0) {
+    for (let i = 0; i < c.cloud.n; i++) { const k = room.get(c.cloud.obj[i]!); if (k !== undefined) n[k]!++; }
+    c.cloud.replace(new Set(room.keys()), new Cloud(1)); rooms.forEach((objs, i) => { if (n[i]! > 0) c.spare.push({ objs, n: n[i]! }); });
+  }
+  c.version++; return laid;
+}
 /** Trails that feet have made since the place was laid out: cell index and footfalls. Without a painting, before paintPlace, it is painted worn from the start. True when the cloud changed. */
 export function wear(place: Place, cells: Iterable<readonly [cell: number, falls: number]>, p?: Painting): boolean {
   const c = p && canvas(p), ground = c?.bodies.get('ground');
@@ -208,8 +240,8 @@ export function removeBody(p: Painting, key: string): void {
 export function repaint(p: Painting, place: Place, key: string, what: Site | Being, state: string, params?: Readonly<Record<string, Val>>): void {
   const c = canvas(p), body = c.bodies.get(key), rig = body && rigs.get(body); if (!body || !rig) return;
   const was = rig.mover; paintBody(c, place, what, key, { density: rig.density, uni: body.uni, state, params, pale: rig.pale });
-  // Whoever was walking goes on from the same step.
-  const now = rigs.get(body); if (was && now && now.form === rig.form && rig.form !== 'bird' && rig.form !== 'waystone' && params === undefined) now.mover = was;
+  // Whoever was walking goes on from the same step, and a bell that something was done to is set swinging.
+  const now = rigs.get(body); if (now && now.form === 'bell' && rig.form === 'bell') now.struck = Infinity; if (was && now && now.form === rig.form && rig.form !== 'bird' && rig.form !== 'waystone' && params === undefined) now.mover = was;
 }
 
 // ── moving it ───────────────────────────────────────────────────────────────────────────
@@ -220,15 +252,18 @@ export interface Pose {
   readonly turn: number;
   readonly act: 'still' | 'walk' | 'deed' | 'fallen'; /** Seconds, for the gait. */ readonly t: number; readonly speed: number;
   /** 0..1, or thousandths as a Site gives it. */
-  readonly focus: number; /** 0 solid .. 1 barely there. */ readonly ghost?: number; readonly glow?: number; readonly dissolve?: number; readonly highlight?: number;
+  readonly focus: number; /** 0 solid .. 1 barely there. */ readonly ghost?: number; /** 0 solid .. 1 an outline that can be seen through: it is not doubted, only not firm yet. */ readonly thin?: number; readonly glow?: number; readonly dissolve?: number; readonly highlight?: number;
   /** It has something in its left hand, which is held up. handOf says where. */
   readonly holds?: boolean;
 }
-const COLD = /^(still|out|broken|stopped|dead|cold|off|ruined|abandoned)$/, RUNG = /^(ringing|rung|tolling)$/;
+const COLD = /^(still|out|broken|stopped|dead|cold|off|ruined|abandoned)$/, RUNG = /^(ringing|rung|tolling|swinging)$/;
 /** What turns by itself on a thing that stands. */
 function spin(rig: Rig, part: Part, t: number): Affine | null {
   const z = (a: number): Affine => about(part.pivot, [Math.cos(a), -Math.sin(a), 0, Math.sin(a), Math.cos(a), 0, 0, 0, 1]), x = (a: number): Affine => about(part.pivot, [1, 0, 0, 0, Math.cos(a), -Math.sin(a), 0, Math.sin(a), Math.cos(a)]), y = (a: number): Affine => about(part.pivot, [Math.cos(a), 0, Math.sin(a), 0, 1, 0, -Math.sin(a), 0, Math.cos(a)]), wind = rig.place.dials.wind / 1000;
-  if (part.name === 'bell') return z(RUNG.test(rig.state) ? 0.5 * Math.sin(t * 2.6) : 0.012 * Math.sin(t * 1.1));
+  if (part.name === 'bell') {
+    if (rig.struck === Infinity) rig.struck = t;
+    return z(RUNG.test(rig.state) ? 0.5 * Math.sin(t * 2.6) : 0.012 * Math.sin(t * 1.1) + (rig.struck === undefined || t < rig.struck ? 0 : 0.45 * Math.exp((rig.struck - t) / 4.5) * Math.sin((t - rig.struck) * 2.6)));
+  }
   if (COLD.test(rig.state)) return null;
   if (part.name === 'sails') return z(t * (0.25 + 1.5 * wind));
   if (part.name === 'wheel') return x(t * 1.1);
@@ -237,10 +272,12 @@ function spin(rig: Rig, part: Part, t: number): Affine | null {
 const FLOATS: ReadonlySet<string> = new Set(['boat', 'ship']);
 /** As much in focus as a thing can be that is waiting for its scan: a wash with a few sure marks in it. */
 const WAITING = 0.21;
+/** What is only guessed at, or denied, has nobody behind it to bring it into focus. It is pale, and thin, and still has the shape it is said to have. */
+const GUESSED = 0.42;
 /** Moves a body's parts: planted feet, swinging arms, breath when still. Metres and radians. */
 export function pose(r: Pick<SplatRenderer, 'setObject'>, b: Body, p: Pose): void {
-  const rig = rigs.get(b), ghost = Math.min(1, Math.max(p.ghost ?? 0, rig?.ghost ?? 0)), given = p.focus > 1 ? p.focus / 1000 : p.focus, sure = rig?.scan && rig.shown === 0 ? Math.min(WAITING, given) : given;
-  const state: ObjectState = { focus: sure * (1 - 0.35 * ghost), alpha: 1 - 0.72 * ghost, dissolve: Math.max(p.dissolve ?? 0, 0.22 * ghost), glow: p.glow ?? 0, highlight: p.highlight ?? 0 };
+  const rig = rigs.get(b), ghost = Math.min(1, Math.max(p.ghost ?? 0, rig?.ghost ?? 0)), given = p.focus > 1 ? p.focus / 1000 : p.focus, sure = rig?.scan && rig.shown === 0 ? Math.min(WAITING, given) : rig && rig.ghost > 0 ? Math.max(GUESSED, given) : given;
+  const state: ObjectState = { focus: sure * (1 - 0.35 * ghost), alpha: 1 - 0.72 * ghost, dissolve: Math.max(p.dissolve ?? 0, 0.22 * ghost), glow: p.glow ?? 0, highlight: p.highlight ?? 0, thin: p.thin ?? 0 };
   if (rig?.mover) {
     const at = new Map<string, Affine>(); rig.mover.move(p, (name, m) => { at.set(name, m); });
     const root = at.get('body') ?? standing(p.x, p.y, p.z, p.turn);
@@ -273,7 +310,7 @@ export function poseAll(r: Pick<SplatRenderer, 'setObject'>, p: Painting, place:
   for (const w of place.sites) {
     const b = p.bodies.get(keyOf(w) + end), h = w.params['carried-by'], by = typeof h === 'string' ? p.bodies.get(h + end) : undefined, hand = by ? handOf(by) : null; if (!b) continue;
     const at: Vec3 = hand ? [hand[0], hand[1] - b.height * 0.92, hand[2]] : metres(w.at);
-    pose(r, b, { x: at[0], y: at[1], z: at[2], turn: w.turn * TURN, act: 'still', t: o.t, speed: 0, focus: w.focus, ...(w.side?.out ? { ghost: 0.35 } : {}) });
+    pose(r, b, { x: at[0], y: at[1], z: at[2], turn: w.turn * TURN, act: 'still', t: o.t, speed: 0, focus: w.focus, ...(w.side?.out ? { ghost: 0.35 } : w.thin === undefined ? {} : { thin: w.thin / 1000 }) });
   }
 }
 
@@ -287,8 +324,16 @@ const SHINES: Readonly<Record<string, readonly [reach: number, up: number, stren
 export function lampsOf(place: Place, states: Readonly<Record<Id, string>> = {}): Light['lamps'] {
   const of = (c: readonly [number, number, number], k: number): Vec3 => [(c[0] / 255) * k, (c[1] / 255) * k, (c[2] / 255) * k];
   return place.sites.flatMap((s) => {
-    const shine = SHINES[s.form], state = stateOf(s, states[s.id]); if (!shine || s.m !== 'Asserted' || s.side?.out || COLD.test(state) || (s.form === 'waystone' && !/^(held|lit|full|kept)$/.test(state))) return [];
-    const [reach, up, k] = shine; return [{ at: [s.at[0] / 1000, (s.at[1] + s.size[1] * up) / 1000, s.at[2] / 1000] as Vec3, radius: reach, colour: of(s.form === 'rift' ? place.look.stuff['rift'] ?? place.look.glow : s.form === 'crystal' ? place.look.stuff['crystal'] ?? place.look.glow : place.look.glow, k) }];
+    const shine = filed(SHINES, s.form), state = stateOf(s, states[s.id]); if (!shine || s.m !== 'Asserted' || s.side?.out || COLD.test(state) || (s.form === 'waystone' && !/^(held|lit|full|kept)$/.test(state))) return [];
+    const [reach, up, k] = shine, at: Vec3 = [s.at[0] / 1000, (s.at[1] + s.size[1] * up) / 1000, s.at[2] / 1000];
+    // A fire of a stuff of its own throws light of its own colour, and one too dark to be seen throws none.
+    const said = s.params['colour'], stuff = place.look.stuff[s.stuff], own = Array.isArray(said) && said.length >= 3 && said.every((v) => typeof v === 'number') ? (said as unknown as RGB) : s.stuff === FORM.get('fire')?.stuff ? undefined : stuff;
+    if (s.form === 'fire' && own) { const { body, seen } = flameOf([own[0] / 255, own[1] / 255, own[2] / 255]), top = Math.max(...body); return seen ? [{ at, radius: reach, colour: mix3([1, 1, 1], [body[0] / top, body[1] / top, body[2] / top], 0.85).map((v) => v * k) as unknown as Vec3 }] : []; }
+    if (s.form === 'lamp') {
+      const q = lanternOf(s.size[0] / 1000, s.size[1] / 1000), a = s.turn * TURN, c = own ? lampGlass([own[0] / 255, own[1] / 255, own[2] / 255]) : null, plain = of(place.look.glow, k);
+      return [{ at: [at[0] + q.x * Math.cos(a), s.at[1] / 1000 + q.y + q.th * 0.85, at[2] + q.x * Math.sin(a)], radius: reach, colour: c ? mix3(plain, [c[0] * k, c[1] * k, c[2] * k], 0.75) : plain }];
+    }
+    return [{ at, radius: reach, colour: of(s.form === 'rift' ? place.look.stuff['rift'] ?? place.look.glow : s.form === 'crystal' ? place.look.stuff['crystal'] ?? place.look.glow : place.look.glow, k) }];
   });
 }
 /** The light of a place at an hour: its own colours at noon, warmer and lower at either end of the day, and a moon at night. */
@@ -319,7 +364,7 @@ function settled(p: Painting, states: ReadonlyMap<number, ObjectState>, light: L
     // A part put away for now has no size, and water goes on for a mile where only the place was asked for.
     if ((m && m[0] === 0 && m[4] === 0 && m[8] === 0) || Math.abs(c.pos[i * 3]!) > reach || Math.abs(c.pos[i * 3 + 2]!) > reach) { c.rgba[i * 4 + 3] = 0; continue; }
     const focus = s?.focus ?? 1, loose = 1 - Math.min(1, Math.max(0, focus * 2.2 - 0.6)), lost = 1 - Math.min(1, Math.max(0, (focus - 0.03) / 0.24)), here = 1 - (s?.dissolve ?? 0);
-    c.rgba[i * 4 + 3] = c.rand[i]! / 256 > here ? 0 : c.rgba[i * 4 + 3]! * (s?.alpha ?? 1) * (1 - 0.26 * loose) * (1 - 0.76 * lost);
+    c.rgba[i * 4 + 3] = c.rand[i]! / 256 > here ? 0 : c.rgba[i * 4 + 3]! * (s?.alpha ?? 1) * (1 - 0.26 * loose) * (1 - 0.76 * lost) * (1 - (s?.thin ?? 0) * (Math.min(c.scale[i * 3]!, c.scale[i * 3 + 1]!) < 0.08 ? 0.42 : 0.6));
     if (loose > 0) for (let k = 0; k < 3; k++) c.scale[i * 3 + k]! *= 1 + 0.4 * loose + 0.8 * lost;
   }
   return plainCopy(litCopy(c, light));

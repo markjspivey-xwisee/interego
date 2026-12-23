@@ -111,6 +111,9 @@ export const SHAPES: Readonly<Record<string, Shape>> = {
   said: need('s p o', (v) => { const t = three(v); return t ? { at: { s: t[0], p: t[1], o: t[2] } } : null; }, (a) => [[a['s']!, a['p']!, a['o']!]]),
 
   become: does3('set', 'state'),
+  // The hour is something the place has.
+  later: ends('n', (v) => { const t = three(only(v, 'add')); return t && t[0] === '?place' && t[1] === 'hour' && typeof t[2] === 'number' ? { at: { n: t[2] } } : null; }, (a) => [{ add: ['?place', 'hour', a['n']!] }]),
+  strikes: ends('h', (v) => { const t = three(only(v, 'set')); return t && t[0] === '?place' && t[1] === 'hour' && typeof t[2] === 'number' ? { at: { h: t[2] } } : null; }, (a) => [{ set: ['?place', 'hour', a['h']!] }]),
   set: ends('s p o', (v) => { const t = three(only(v, 'set')); return t ? { at: { s: t[0], p: t[1], o: t[2] } } : null; }, (a) => [{ set: [a['s']!, a['p']!, a['o']!] }]),
   swear: { ...does3('also', 'vouched'), asks: ['o', 's'] },
   owes: ends('s o as', (v) => { const t = three(only(v, 'also')), m = mapOf(t?.[2]); return t && t[1] === 'owes' && (typeof t[2] === 'string' || (isRef(m ?? undefined) && !without(m!, ['ref', 'as']))) ? { at: { s: t[0], o: typeof t[2] === 'string' ? t[2] : { ref: m!['ref'] as string }, as: m?.['as'] } } : null; }, (a) => [{ also: [a['s']!, 'owes', a['as'] !== undefined && isRef(a['o']) ? { ...a['o'], as: a['as'] } : a['o']!] }], 'as'),
@@ -325,6 +328,8 @@ export function phrase(l: Line, t: Talk, at: 'on' | '' = ''): readonly Bit[] {
       if (isVerb) return [S, no ? ` ${does} not ` : ' ', hole('p', no ? `${root(first)}${tail}` : verb), joining(tail), O()];
       if (isDone) return [S, ' ', hole('not', no ? `${have} not` : have), ' ', hole('p', words), ' ', O()];
       return [whose(), ' ', hole('p', words), ' ', hole('not', no ? 'is not' : 'is'), ' ', O()];
+    case 'later': return ['the hour moves ', hole('way', n !== undefined && n < 0 ? 'back' : 'on'), ' by ', hole('n', n === undefined ? undefined : `${num(Math.abs(n))} ${Math.abs(n) === 1 ? 'hour' : 'hours'}`, 'how much?')];
+    case 'strikes': return ['it is now ', hole('h', typeof a['h'] === 'number' ? clock(a['h'] / 24) : undefined, 'what time?')];
     case 'become': return [S, ` ${am} now `, hole('o', thing(a['o']), 'how?')];
     case 'set': case 'also': {
       const more = l.shape === 'also';
@@ -749,6 +754,8 @@ export function makeDesk(app: App, want: Wanted, lent: Lent): Desk {
     if (k === 'what' && sh === 'sort') { pickSort('What sort of thing is it?', (by1, what) => give(path, i, { by: by1, what })); return; }
     if (k === 'what' && sh === 'hand') { pickSort('What must be in hand?', (by1, what) => give(path, i, { by: by1, what }), { one: () => pickOne('What must be in hand?', (x) => put(path, i, (y) => ({ shape: 'carry', at: { s: y.at['s'], o: isVar(x) ? x : { ref: x } } })), { loose: false }) }); return; }
     if (k === 'n' && sh === 'chance') { number('How often does it happen?', typeof v === 'number' ? v / 10 : 50, { least: 1, most: 100, step: 5, unit: 'times in a hundred', often: [10, 25, 33, 50, 75, 90] }, (n) => give(path, i, { n: Math.round(n * 10) })); return; }
+    if (sh === 'later') { number1('By how much?', 'hours', { least: 0.25, most: 23, step: 1, often: [1, 2, 3, 6, 12] }, (n) => (typeof v === 'number' && v < 0 ? -n : n)); return; }
+    if (sh === 'strikes') { pickHour('What time is it then?', typeof v === 'number' ? Math.round((v * 1000) / 24) : 500, (n) => give(path, i, { h: Math.round((n * 24) / 10) / 100 })); return; }
     if (k === 'n') { const sign = sh === 'add' && typeof v === 'number' && v < 0 ? -1 : 1; number1('How many?', '', {}, (n) => n * sign); return; }
     if (k === 'm') { number1('How near?', 'metres', { least: 0.1, most: 400, step: 1, often: [1, 2, 3, 5, 10, 20] }); return; }
     if (k === 'strength') { number1('How badly do they want it?', 'in ten', { least: 1, most: 10, often: [1, 3, 5, 8, 10] }); return; }
@@ -795,7 +802,7 @@ export function makeDesk(app: App, want: Wanted, lent: Lent): Desk {
     const spend: Choice = held.length > 0 || kind !== 'deed' ? c('Something is used up', kind === 'deed' ? 'It has to be in your hand' : 'It is not there any more', 'gone', { o: held.length === 1 && kind === 'deed' ? held[0] : undefined }) : { label: 'Something in your hand is used up', small: 'You will need to have it first', run: () => pickSort('What is used up?', (by1, what) => { const v = free(); r = reshape(r, ['needs-that'], (l) => ({ lines: [...l.lines, { shape: 'hand', at: { s: '?me', v, by: by1, what } }] })); add(path, { shape: 'gone', at: { o: v } }); }) };
     const less = c(cost ? 'There is less of something' : 'There is more of something, or less', 'Oil, courage, turns left', 'add', { s, n: cost ? -1 : 1 }), state = c('Something changes', 'It is lit, shut, broken', 'become', { s }), pass = c('Something changes hands', 'From you to somebody', 'give', { o: held.length === 1 ? held[0] : undefined }), owe = c('Somebody owes somebody', 'A debt that is written down', 'owes', { s: me }), other = c('Something else is so from then on', 'Anything a thing can be asked', 'set', { s }), no = c('Something stops being so', 'It is not so any more', 'lose', { s });
     choose(app, title, undefined, [{ all: cost ? [spend, less, owe, pass, state, no] : [state, c('Something is heard', 'What anybody standing there would hear or see', 'heard'), ...(kind === 'thread' ? [] : [less, spend]), c('There is something new', 'It lies where you stand', 'make', { id: '?made', kind: 'thing' }), pass] },
-      { title: 'And', closed: true, all: [...(cost ? [other] : [other, no, owe, c('You pick something up', 'It is in your hand', 'take')]), c('Somebody comes to want something', 'And goes about getting it', 'wants', { s: kind === 'thread' ? undefined : s }), c('Somebody has something new to say', 'To whoever talks to them', 'tells', { s: kind === 'thread' ? undefined : s }), c('Somebody stands behind something', 'With their name', 'swear', { s, o: me }), c('One more answer is added', 'Where there may be several', 'also', { s }),
+      { title: 'And', closed: true, all: [...(cost ? [other] : [other, no, owe, c('You pick something up', 'It is in your hand', 'take'), c('The hour moves on', 'Or back, and the sun with it', 'later', { n: 1 }), c('It is another hour from then on', 'Dawn, noon, the middle of the night', 'strikes')]), c('Somebody comes to want something', 'And goes about getting it', 'wants', { s: kind === 'thread' ? undefined : s }), c('Somebody has something new to say', 'To whoever talks to them', 'tells', { s: kind === 'thread' ? undefined : s }), c('Somebody stands behind something', 'With their name', 'swear', { s, o: me }), c('One more answer is added', 'Where there may be several', 'also', { s }),
         ...(path.some((k) => k === 'then' && path[0] !== 'lost') || path.includes('else') ? [] : [{ label: 'Something happens only sometimes', small: 'One time in two, or in ten', run: () => { add(path, { shape: 'chance', at: { n: 500 }, in: { then: { lines: [] } } }); addEffect([...path, (listAt(r, path)?.lines.length ?? 1) - 1, 'then'], 'What happens then?'); } }])] }]);
   };
 
@@ -876,7 +883,7 @@ export function makeDesk(app: App, want: Wanted, lent: Lent): Desk {
     return [
       ...(came ? [h('section', { class: 'came', 'aria-live': 'polite' }, h('h3', { class: 'sc' }, TRIED), ...came.says.map((s) => h('p', {}, s)), came.how ? h('p', { class: 'meta' }, came.how) : null)] : []),
       ...(no && !untouched() ? [h('p', { class: `wait ${shown ? 'no' : 'slate'}` }, `${no.message} ${no.next}`)] : []),
-      h('div', { class: 'row', style: 'margin-top:20px' }, same1 ? null : ui.button('Let it stand', () => { const i = stand(); lent.leave(i, kind); }, { kind: 'main' }), ui.button('Try it', attempt1, { kind: same1 ? 'main' : 'plain' }), here === undefined ? null : ui.button(same1 ? 'Walk there and try it' : 'Walk and try it', async () => { const i = stand(); lent.leave(i, kind); await app.enter(app.u, here); }, { kind: 'plain' }), ui.button('Put it away', () => lent.leave(r.id, kind), { kind: 'quiet' })),
+      h('div', { class: 'row', style: 'margin-top:20px' }, same1 ? null : ui.button('Let it stand', () => { const i = stand(); lent.leave(i, kind); }, { kind: 'main' }), ui.button('Try it', attempt1, { kind: same1 ? 'main' : 'plain' }), here === undefined ? null : ui.button(same1 ? 'Walk there and try it' : 'Walk and try it', async () => { const i = stand(); lent.leave(i, kind); await app.enter(app.u, here, { fresh: true, trying: true }); }, { kind: 'plain' }), ui.button('Put it away', () => lent.leave(r.id, kind), { kind: 'quiet' })),
       h('p', { class: 'meta', style: 'margin-top:8px' }, same1 ? 'Nothing here is changed yet.' : 'Nothing is so until you let it stand. Trying it changes nothing.'),
     ];
   };
@@ -897,7 +904,7 @@ export function makeDesk(app: App, want: Wanted, lent: Lent): Desk {
       list('It costs', 'costs', t, costs ? 'Add a cost' : 'Say what it costs', () => addEffect(['costs'], 'What does it cost?'), !costs || r.at['costless-because'] !== undefined ? free1() : null),
       part('How', h('p', { class: 'run' }, 'It takes ', hole(seconds < 0.1 ? 'no time' : duration(seconds), '', () => number('How long does it take?', seconds < 0.1 ? 1 : seconds, { least: 0, most: 600, step: 1, unit: 'seconds', often: [0, 1, 2, 4, 10, 30], note: 'Whoever does it stands there until it is done.' }, (n) => setAt('takes', n))), ', from no more than ', hole(metres(typeof r.at['reach'] === 'number' ? r.at['reach'] : 2), '', () => number('From how far?', typeof r.at['reach'] === 'number' ? r.at['reach'] : 2, { least: 1, most: 100, step: 1, unit: 'metres', often: [1, 2, 3, 5, 10] }, (n) => setAt('reach', n))), ' away.')),
       list('Then', 'does', t, 'Add what comes of it', () => addEffect(['does'], 'What comes of it?')),
-      part('If it cannot be done', line('refuses', 'Say', 'why not, and what to do instead', 'What somebody is told when a need is not met. Leave it empty, and they are told which need it is.'), ways()),
+      part('If it cannot be done', line('refuses', 'Say', 'why not, and what to do instead', 'What somebody is told when something it needs is not so. If it needs nothing, it is what they are told when they cannot pay what it costs, and what is missing is said after it.'), ways()),
     ] : kind === 'law' ? [
       part('When', h('p', { class: 'run' }, 'It happens ', hole(r.at['each'] !== undefined ? `at each ${EACH[String(r.at['each'])] ?? String(r.at['each'])}` : typeof r.at['every'] === 'number' ? `every ${duration(r.at['every'])}` : r.lists['does'] || was ? 'only when somebody does it' : undefined, 'when?', pickWhen))),
       list(on ? 'To everything, when' : 'To the place itself', 'on', t, on ? 'And when this is so of it' : 'Say what it happens to', () => addNeed(['on'], 'What does it happen to?')), needs,
@@ -913,7 +920,7 @@ export function makeDesk(app: App, want: Wanted, lent: Lent): Desk {
     ];
     return [h('div', { class: 'desk' }, ...top, likes(), ...body, raw(), ...foot())];
   };
-  /** Whose work it is: the engine colours what happens by it. */
+  /** Whose work it is. What follows from it is said to be brought by that, wherever the page tells why something happened. */
   function ways(): HTMLElement { const now = r.at['by'], said = h('p', { class: 'run' }, 'It is the work of ', hole(typeof now === 'string' ? now : 'law', '', () => choose(app, 'Whose work is it?', undefined, [{ all: ([['law', 'It could not have gone otherwise'], ['chance', 'It might have gone otherwise'], ['love', 'Somebody did it for somebody']] as const).map(([k, small]) => ({ label: upper(k), small, run: () => { ui.closeSheet(); setAt('by', k); } })) }])), '.'); return now === undefined ? h('details', { class: 'part' }, h('summary', {}, 'Whose work it is'), said) : said; }
 
   return { page, kind, u, unsaid: () => (was === null ? !untouched() : !sameNow()) };

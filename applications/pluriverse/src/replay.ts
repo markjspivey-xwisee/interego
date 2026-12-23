@@ -1,13 +1,13 @@
 /** Playthroughs as evidence: record, replay, check, and turn what happened into claims. */
-import type { Commit, Dot, Fact, Hex, Id, Intent, Offered, Op, Place, PlayRecord, Pubkey, Say, Sim, Trial, UniverseId, Val, View, World } from './types.js';
+import type { CastMember, Commit, Dot, Fact, Hex, Id, Intent, Offered, Op, Place, PlayRecord, Pubkey, Say, Sim, Trial, UniverseId, Val, View, World } from './types.js';
 import { Store } from './store.js';
-import { Refusal, by, canonical, makeCommit, short, uniq, voice } from './bytes.js';
-import { ENGINE, LIMITS, isRef } from './vocab.js';
+import { Refusal, WALKER, by, canonical, makeCommit, sayable, short, uniq, utf8, visitorId, voice } from './bytes.js';
+import { ENGINE, LIMITS, WORLD, isRef } from './vocab.js';
 import { holdsAt, refsIn, viewOf } from './view.js';
 import { EVEN, canon } from './lens.js';
-import { readings, worldOf } from './settle.js';
+import { misread, readings, worldOf } from './settle.js';
 import { compile } from './place.js';
-import { TRACK, createSim, ledgerOf, visitorId } from './sim.js';
+import { TRACK, createSim, ledgerOf } from './sim.js';
 import type { Entry } from './sim.js';
 import { GONE, SWORE, idOf, parseDeed, sameVal } from './deeds.js';
 
@@ -24,6 +24,22 @@ export function record(sim: Sim, u: UniverseId, heads: readonly Hex[], part?: Id
     clock: sim.clock, cast: sim.cast, ticks: sim.state.tick - sim.clock, log: [...sim.log], did: deedsOf(sim), to: sim.hash(), ...(part === undefined ? {} : { part }),
   };
 }
+/** As many as this may be moved from outside in one run, and be brought into a place that does not hold them. What a step costs grows with the square of who is there, and whoever checks a run pays for it. */
+const DRIVEN = 16, BROUGHT = 32;
+/** Refuses a cast that nobody could have walked with: somebody in it twice, a wall or the world itself, more than can walk together, one thing in two hands. */
+export function castable(place: Place, world: World, cast: readonly CastMember[]): void {
+  const seen = new Set<Id>(), held = new Set<Id>(), lives = new Set(place.beings.map((b) => b.id)), next = 'Say of each once who they are: a walker, or somebody who lives in this world.', name = (id: Id): string => world.text(id, 'name', id.slice(0, 60));
+  for (const m of cast) {
+    if (seen.has(m.who)) throw new Refusal('twice', `${name(m.who)} would be there twice.`, next);
+    seen.add(m.who);
+    if (m.who === WORLD || !(lives.has(m.who) || m.who.startsWith(WALKER) || ['person', 'creature'].includes(world.text(m.who, 'kind')))) throw new Refusal('nobody', `Nobody here goes by ${m.who === WORLD ? 'the name of the world' : name(m.who)}.`, next);
+    for (const x of m.carries ?? []) {
+      if (held.has(x) || x === m.who || lives.has(x) || x.startsWith(WALKER)) throw new Refusal('not-in-hand', `${name(m.who)} cannot have ${name(x)} in hand${held.has(x) ? ' as well' : ''}.`, 'Give a thing to one of them, and people to nobody.');
+      held.add(x);
+    }
+  }
+  if (cast.filter((m) => m.driver !== 'rule').length > DRIVEN || cast.filter((m) => !lives.has(m.who)).length > BROUGHT) throw new Refusal('too-many', `At most ${DRIVEN} can be moved from outside in one run, and ${BROUGHT} brought there.`, 'Walk with fewer.');
+}
 /** What a run begins from: all of its record that is known before anybody has taken a step. */
 export type Beginning = Pick<PlayRecord, 'u' | 'heads' | 'place' | 'year' | 'through' | 'out' | 'clock' | 'cast'>;
 /** The place and world a run was played in, rebuilt from the heads it names, read as its universe reads them. */
@@ -31,7 +47,9 @@ export function stage(store: Store, play: Beginning, ear?: Id): { readonly sim: 
   const view = viewOf(store, play.u, play.heads);
   // Read evenly: whom somebody listens to is theirs, and would give each of them a different ending.
   const world = worldOf(view, canon(store, view, EVEN), { year: play.year, reading: { id: short(uniq(play.out)), out: play.out, name: 'as it was played' }, ...(play.through === undefined ? {} : { through: play.through }) });
-  return { sim: createSim(compile(world, play.place, view), world, { cast: play.cast, clock: play.clock, ear }), view };
+  const place = compile(world, play.place, view);
+  castable(place, world, play.cast);
+  return { sim: createSim(place, world, { cast: play.cast, clock: play.clock, ear }), view };
 }
 /** What a log says at each tick. */
 function script(log: PlayRecord['log']): ReadonlyMap<number, (readonly [Id, Intent])[]> {
@@ -41,24 +59,47 @@ function script(log: PlayRecord['log']): ReadonlyMap<number, (readonly [Id, Inte
 }
 
 const many = (n: number, one: string, more = `${one}s`): string => `${String(n).replace(/\B(?=(\d{3})+$)/g, ',')} ${n === 1 ? one : more}`;
-/** What a replay takes on trust. */
-function trusted(sim: Sim, play: PlayRecord, author: Pubkey): string[] {
-  const { place } = sim, out: string[] = [], first = ledgerOf(sim).first, name = (id: Id): string => sim.world.text(id, 'name', place.sites.find((s) => s.id === id)?.name ?? id);
-  for (const m of play.cast) {
-    const who = m.name ?? name(m.who), home = place.beings.find((b) => b.id === m.who)?.at ?? place.start;
-    if (m.driver !== 'rule') out.push(`Who chose what ${who} did. The author says: ${m.driver === 'person' ? 'a person' : 'a model'}${m.by === undefined || m.by === author ? '' : `, with the key ${m.by.slice(0, 4)}…${m.by.slice(-4)}, which has not signed this`}.`);
-    if (m.at && (m.at[0] !== home[0] || m.at[2] !== home[2])) out.push(`That ${who} began somewhere other than ${place.beings.some((b) => b.id === m.who) ? 'their own place' : 'the arrival'}.`);
-    for (const x of m.carries ?? []) if (!sim.world.all(m.who, 'carrying').some((v) => idOf(v) === x) && first(m.who, 'carrying').some((v) => idOf(v) === x)) out.push(`That ${who} already had ${name(x)} in hand.`);
-    if (m.did && m.did.length > 0) out.push(`What ${who} had done before this run began.`);
-  }
+const mark = (key: Pubkey): string => `${key.slice(0, 4)}…${key.slice(-4)}`;
+/** The first few by name, and how many more. */
+const few = (names: readonly string[]): string => { const some = names.length > 4 ? [...names.slice(0, 3), `${names.length - 3} others`] : names; return some.length < 2 ? some.join('') : `${some.slice(0, -1).join(', ')} and ${some[some.length - 1]}`; };
+/**
+ * Those who were moved in a run with another key than its author's, where that key has not signed the same run. Anybody can write anybody into a cast: that somebody
+ * was there is their own word to give, and each who walked keeps their own part.
+ */
+export function unsigned(store: Store, commit: Commit): readonly CastMember[] {
+  const { play, author } = commit, others = play?.cast.filter((m) => m.driver !== 'rule' && m.by !== undefined && m.by !== author) ?? [];
+  if (!play || others.length === 0) return [];
+  const all = (p: PlayRecord): string => { const { part: _, ...rest } = p; return canonical(rest); }, key = all(play), signed = new Set<string>();
+  for (const c of store.commits.values()) if (c.play?.part !== undefined && c.play.to === play.to && c.author !== author && others.some((m) => m.by === c.author && m.who === c.play?.part) && all(c.play) === key) signed.add(c.author);
+  return others.filter((m) => !signed.has(m.by as Pubkey));
+}
+/** What a replay takes on trust, what matters most first. `settled`: those who began as the run before this one left them. */
+function trusted(sim: Sim, now: number, play: PlayRecord, author: Pubkey, absent: readonly CastMember[], settled: ReadonlySet<Id> | null): string[] {
+  const { place, world } = sim, out: string[] = [], first = ledgerOf(sim).first, name = (id: Id): string => world.text(id, 'name', place.sites.find((s) => s.id === id)?.name ?? id), called = (m: CastMember): string => m.name ?? name(m.who), lives = new Map(place.beings.map((b) => [b.id, b])), driven = play.cast.filter((m) => m.driver !== 'rule');
+  for (const m of absent) out.push(`That ${called(m)} was there. They were driven with the key ${mark(m.by as Pubkey)}, which has not signed this.`);
+  for (const m of driven) out.push(`Who chose what ${called(m)} did. The author ${m.driver === undefined ? 'does not say' : `says: a ${m.driver}`}${m.by === undefined || m.by === author ? '' : `, with the key ${mark(m.by)}`}.`);
+  if (settled) out.push('What the run before it took on trust. It goes on from there.');
+  if (play.year !== now) out.push(`The year. It was walked in ${play.year}, and there it is ${now} now.`);
+  if (play.through !== undefined) out.push(`Whose telling to go by. It was walked as ${name(play.through)} has it.`);
+  if (!settled && play.clock !== 0) { const h = Math.floor(sim.hourAt() * 24 / 1000); out.push(`The hour it began, which was ${h === 0 ? 'midnight' : h === 12 ? 'noon' : `${h % 12} in the ${h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening'}`}.`); }
+  const rest = play.cast.filter((m) => !settled?.has(m.who));
+  for (const m of rest) for (const x of m.carries ?? []) if (!world.all(m.who, 'carrying').some((v) => idOf(v) === x) && first(m.who, 'carrying').some((v) => idOf(v) === x)) out.push(`That ${called(m)} already had ${name(x)} in hand.`);
+  for (const m of rest) if (m.did && m.did.length > 0) out.push(`What ${called(m)} had done before this run began.`);
+  const come = rest.filter((m) => m.driver === 'rule' && !lives.has(m.who)), dressed = rest.filter((m) => m.wears !== undefined && !m.who.startsWith(WALKER)), moved = rest.filter((m) => { const home = lives.get(m.who)?.at ?? place.start; return m.at !== undefined && (m.at[0] !== home[0] || m.at[2] !== home[2]); });
+  if (come.length > 0) out.push(`That ${few(come.map(called))} had come there from elsewhere.`);
+  if (dressed.length > 0) out.push(`What ${few(dressed.map(called))} wore.`);
+  const away = moved.filter((m) => lives.has(m.who)), begun = moved.filter((m) => !lives.has(m.who) && m.driver !== 'rule');
+  if (begun.length > 0) out.push(`That ${few(begun.map(called))} began somewhere other than the arrival.`);
+  if (away.length > 0) out.push(`That ${few(away.map(called))} began somewhere other than their own place${away.length === 1 ? '' : 's'}.`);
   return out;
 }
-/** Whose part of a run somebody may answer for: what was driven with their own key. Null when that is what this one does. */
+/** Whose part of a run somebody may answer for: what was driven with their own key. And a walker is the walker of one key, whoever is named beside them. Null when nothing is amiss. */
 function notTheirs(play: PlayRecord, author: Pubkey): string | null {
-  const { part } = play, driven = play.cast.filter((m) => m.driver !== 'rule');
+  const { part } = play, driven = play.cast.filter((m) => m.driver !== 'rule'), other = driven.find((m) => m.who.startsWith(WALKER) && m.who !== visitorId(m.by ?? author));
+  if (other) return `${other.name ?? other.who} is somebody else, and was not driven with their key.`;
   if (part === undefined) return driven.some((m) => m.by !== undefined && m.by !== author) ? 'Others walked in this run with keys of their own, and it answers for what they did as well.' : null;
   const m = driven.find((x) => x.who === part);
-  return !m ? `It answers for ${part}, whom nobody drove.` : (m.by === undefined ? part === visitorId(author) : m.by === author) ? null : `It answers for ${m.name ?? part}, who was driven with another key.`;
+  return !m ? `It answers for ${part}, whom nobody drove.` : (m.by ?? author) === author ? null : `It answers for ${m.name ?? part}, who was driven with another key.`;
 }
 /** What must be here before a run can be rebuilt, or null when all of it is. */
 export function lacking(store: Store, play: Pick<PlayRecord, 'u' | 'heads'>): string | null {
@@ -72,15 +113,39 @@ export function lacking(store: Store, play: Pick<PlayRecord, 'u' | 'heads'>): st
   }
   return play.heads.every((h) => store.commits.has(h)) ? null : 'Some of the history it was played in is not on this device.';
 }
+export interface Verdict { readonly result: 'same' | 'different' | 'cannot-check'; readonly why: string; readonly unproved: readonly string[]; readonly got?: Hex; readonly claimed: Hex; readonly ms: number }
+/** Steps a run to its end, stopping now and then for whoever has something else to do. */
+function* stepped(sim: Sim, play: PlayRecord): Generator<number, void> {
+  const at = script(play.log);
+  for (let t = 0; t < play.ticks; t++) { sim.step(at.get(t)); if (t % 8 === 7) yield t + 1; }
+}
+/**
+ * Those who begin a run just as the run before it left them, or null where it does not go on from one: the same author's last run in that place, which ended at the
+ * tick this one begins. That run is replayed too, since what it left is nowhere written down.
+ */
+function* goesOn(store: Store, play: PlayRecord, author: Pubkey): Generator<number, ReadonlySet<Id> | null> {
+  if (play.clock === 0) return null;
+  const last = store.inOrder(store.closure(play.heads)).reverse().map((id) => store.commits.get(id) as Commit).find((c) => c.play?.place === play.place && c.author === author && c.play.engine === ENGINE && c.play.clock + c.play.ticks === play.clock)?.play;
+  if (!last || lacking(store, last) !== null) return null;
+  let sim: Sim;
+  try { sim = stage(store, last).sim; for (const t of stepped(sim, last)) yield t; } catch (e) { if (e instanceof Refusal) return null; throw e; }
+  if (sim.hash() !== last.to) return null;
+  const { state } = sim, left = new Map(state.beings.map((b) => [b.id, b])), alike1 = (a: readonly string[], b: readonly string[]): boolean => canonical(uniq(a)) === canonical(uniq(b));
+  const as = play.cast.filter((m) => { const b = left.get(m.who); return b && (m.at === undefined || (m.at[0] === b.x && m.at[2] === b.z)) && alike1(m.carries ?? [], b.carries) && (m.did === undefined || alike1(m.did, state.did[m.who] ?? [])); });
+  return as.length === 0 ? null : new Set(as.map((m) => m.who));
+}
 /**
  * Rebuilds the place from the run's own heads, replays the log and compares the end, the deeds done and the ops claimed. `unproved` lists what a replay
- * cannot show: who chose the inputs; a start away from the arrival or the being's own place; things in hand the lore does not give. Log entries by a
- * being labelled rule are refused. cannot-check: something it needs is not here.
+ * cannot show: that somebody was there whose key has not signed it; who chose the inputs; the year, the telling and the hour; things in hand the lore does not
+ * give; a start away from the arrival or the being's own place. Log entries by a being labelled rule are refused, and so are a walker moved by another's key, a
+ * cast nobody could walk with, and a reading that leaves out what nobody disputes. cannot-check: something it needs is not here.
+ *
+ * It yields the ticks done so far, so that whoever has a page to draw can stop between two, or for good.
  */
-export function verifyPlay(store: Store, commit: Commit): { readonly result: 'same' | 'different' | 'cannot-check'; readonly why: string; readonly unproved: readonly string[]; readonly got?: Hex; readonly claimed: Hex; readonly ms: number } {
-  const began = performance.now(), { play } = commit;
-  const say = (result: 'same' | 'different' | 'cannot-check', why: string, unproved: readonly string[] = [], got?: Hex): ReturnType<typeof verifyPlay> =>
-    ({ result, why, unproved, ...(got === undefined ? {} : { got }), claimed: play?.to ?? '', ms: Math.round(performance.now() - began) });
+export function* checking(store: Store, commit: Commit): Generator<number, Verdict> {
+  let ms = 0, since = performance.now();
+  const { play } = commit;
+  const say = (result: Verdict['result'], why: string, unproved: readonly string[] = [], got?: Hex): Verdict => ({ result, why, unproved, ...(got === undefined ? {} : { got }), claimed: play?.to ?? '', ms: Math.round(ms + performance.now() - since) });
   if (!play) return say('cannot-check', 'Nobody walked anywhere in this commit, so there is nothing to replay.');
   if (play.engine !== ENGINE) return say('cannot-check', `It was played in ${play.engine}, and this is ${ENGINE}. Look for a copy of that engine.`);
   const lacks = lacking(store, play);
@@ -91,12 +156,16 @@ export function verifyPlay(store: Store, commit: Commit): { readonly result: 'sa
   const theirs = notTheirs(play, commit.author);
   if (theirs !== null) return say('different', theirs);
   let sim: Sim, view: View, unproved: string[] = [];
+  /** Whoever is stepping this may leave it for a while, and that is not time it took. */
+  function* timed<T>(of: Generator<number, T>): Generator<number, T> { for (;;) { const r = of.next(); if (r.done) return r.value; ms += performance.now() - since; yield r.value; since = performance.now(); } }
   try {
     ({ sim, view } = stage(store, play));
-    unproved = trusted(sim, play, commit.author);
+    const wrong = misread(view, play.out), absent = unsigned(store, commit), present = worldOf(view, canon(store, view, EVEN), { reading: sim.world.reading }).year;
+    unproved = trusted(sim, present, play, commit.author, absent, null);
+    if (wrong !== null) return say('different', wrong, unproved);
     if (sim.place.hash !== play.from) return say('different', 'The place it says it began in is not the place its history makes.', unproved);
-    const at = script(play.log);
-    for (let t = 0; t < play.ticks; t++) sim.step(at.get(t));
+    yield* timed(stepped(sim, play));
+    if (sim.hash() === play.to && play.cast.some((m) => m.at !== undefined || m.did !== undefined || m.carries !== undefined)) { const settled = yield* timed(goesOn(store, play, commit.author)); if (settled) unproved = trusted(sim, present, play, commit.author, absent, settled); }
   } catch (e) {
     if (e instanceof Refusal) return say('different', `It cannot have happened. ${e.message}`, unproved);
     throw e;
@@ -108,7 +177,14 @@ export function verifyPlay(store: Store, commit: Commit): { readonly result: 'sa
   if (canonical(project(sim, view, play.part)) !== canonical(commit.ops)) return say('different', 'The run is as it says, and what it claims came of it is not what came of it.', unproved, got);
   return say('same', `Replayed ${ticks}: same ending.`, unproved, got);
 }
+/** All of a check at once. */
+export function verifyPlay(store: Store, commit: Commit): Verdict {
+  const c = checking(store, commit);
+  for (;;) { const r = c.next(); if (r.done) return r.value; }
+}
 
+/** Bytes of a commit kept free for its note, for what it is said after, and for whose it is. */
+const BESIDE = 28_000;
 /** Feet leave a mark where they have gone this often in one run, and the squares one claim holds at most. */
 const TROD = 3, SQUARES = 256;
 /**
@@ -120,9 +196,12 @@ const TROD = 3, SQUARES = 256;
  * `part`: only what that being did, of all who were driven, and what came about by itself. Whoever changed a thing last says how it is now, value by value. What the
  * world did, those who live in it, and the ground under everybody's feet are said alike by each who keeps the run, so that their parts together are what one keeper
  * of all of it would have said, claim for claim.
+ *
+ * One commit has to hold it, together with the run. Where it is too much, what somebody did goes in first, and then what came about by itself, thing by thing, for as
+ * long as there is room: rules can go on for ever, and what a person did must not be lost with them.
  */
 export function project(sim: Sim, view: View, part?: Id): Op[] {
-  const { state, world, place } = sim, ledger = ledgerOf(sim), out: Op[] = [], said = new Map<string, Fact[]>(), slotOf = (s: Id, p: string): string => `${s}\n${p}`;
+  const { state, world, place } = sim, ledger = ledgerOf(sim), out: Op[] = [], alone = new Map<Op, Id>(), said = new Map<string, Fact[]>(), slotOf = (s: Id, p: string): string => `${s}\n${p}`;
   for (const f of world.facts) { const k = slotOf(f.s, f.p), l = said.get(k); if (l) l.push(f); else said.set(k, [f]); }
   const at = (s: Id, p: string): readonly Fact[] => said.get(slotOf(s, p)) ?? [], dots = (fs: readonly Fact[]): Dot[] => uniq(fs.flatMap((f) => view.fact(f.k)?.dots ?? f.dots)).slice(0, LIMITS.over);
   const body = new Set(state.beings.map((b) => b.id)), end = (s: Id, p: string): readonly Val[] => state.facts[s]?.[p] ?? ledger.first(s, p);
@@ -138,11 +217,16 @@ export function project(sim: Sim, view: View, part?: Id): Op[] {
   /** What a change rested on: whatever its deeds read that is still as it was, and the deeds themselves. */
   const why = (...ks: readonly (readonly [Id, string])[]): Dot[] =>
     uniq(ks.flatMap(([s, p]) => doers.get(slotOf(s, p)) ?? []).flatMap((e) => e.uses).filter(([s, p]) => !slots.has(slotOf(s, p))).flatMap(([s, p]) => dots(at(s, p)))).slice(0, LIMITS.over);
+  /** What came about with nobody's hand in it, while that is being told, and of which thing. */
+  let wild: Id | null = null;
+  const tell = (o: Op): void => { out.push(o); if (wild !== null) alone.set(o, wild); };
   const say = (s: Id, p: string, o: Val, more: { readonly like?: Fact | undefined; readonly over?: readonly Dot[]; readonly because?: readonly Dot[] } = {}): void => {
     const { like, over = [], because = [] } = more;
-    out.push({ op: 'say', s, p, o, ...(like?.t === undefined ? {} : { t: like.t }), ...(like?.in === undefined ? {} : { in: like.in }), ...(over.length === 0 ? {} : { over }), ...(because.length === 0 ? {} : { because }) } satisfies Say);
+    const claim: Say = { op: 'say', s, p, o, ...(like?.t === undefined ? {} : { t: like.t }), ...(like?.in === undefined ? {} : { in: like.in }), ...(over.length === 0 ? {} : { over }), ...(because.length === 0 ? {} : { because }) };
+    // One thing that cannot be written down is no reason to lose the rest of the walk.
+    if (sayable(claim)) tell(claim);
   };
-  const unsay = (over: readonly Dot[]): void => { if (over.length > 0) out.push({ op: 'unsay', over }); };
+  const unsay = (over: readonly Dot[]): void => { if (over.length > 0) tell({ op: 'unsay', over }); };
 
   // Whom a driven being swore for, and to which account of it.
   const oaths = new Map<string, { readonly who: Id; readonly on: Id; readonly side: string | null; readonly now: boolean }>();
@@ -158,6 +242,7 @@ export function project(sim: Sim, view: View, part?: Id): Op[] {
   for (const k of [...slots.keys()].sort(by)) {
     const [s, p] = slots.get(k) as readonly [Id, string];
     if (p.startsWith(':') || p === 'carrying' || p === 'at') continue;
+    wild = doers.get(k)?.some((e) => e.driven) === true ? null : s;
     const was = ledger.first(s, p), now = end(s, p), had = at(s, p), gone = was.filter((v) => !now.some((x) => sameVal(x, v))), came = now.filter((v) => !was.some((x) => sameVal(x, v)));
     if (state.facts[s]?.[GONE]) continue;
     if (world.functional.has(p) && came.length > 0) {
@@ -180,6 +265,7 @@ export function project(sim: Sim, view: View, part?: Id): Op[] {
   for (const [s, p] of slots.values()) if ((p === 'at' && !body.has(s)) || p === GONE) things.add(s);
   for (const x of [...things].sort(by)) {
     if (!ours(mover.get(x))) continue;
+    wild = [slotOf(x, 'at'), slotOf(x, GONE)].some((k) => doers.get(k)?.some((e) => e.driven)) ? null : x;
     const now = held(x), was = before.get(x) ?? null, there = state.things[x], began = place.sites.find((s) => s.id === x && !s.side?.out);
     const hands = dots(world.facts.filter((f) => f.p === 'carrying' && idOf(f.o) === x)), stood = dots(at(x, 'at')), made = world.get(x, 'kind') === undefined && !began, moved = [...(doers.get(slotOf(x, 'at')) ?? []), ...(doers.get(slotOf(x, GONE)) ?? [])];
     const because = uniq(moved.flatMap((e) => e.uses).filter(([s, p]) => !slots.has(slotOf(s, p))).flatMap(([s, p]) => dots(at(s, p)))).slice(0, LIMITS.over);
@@ -190,6 +276,8 @@ export function project(sim: Sim, view: View, part?: Id): Op[] {
       if (!made && (was !== null || !began) && idOf(world.get(x, 'within')) !== place.id) say(x, 'within', { ref: place.id }, { over: dots(at(x, 'within')), because });
     }
   }
+
+  wild = null;
 
   // Only what was sworn to is said again, and only as the account sworn to has it.
   for (const k of [...oaths.keys()].sort(by)) {
@@ -209,7 +297,18 @@ export function project(sim: Sim, view: View, part?: Id): Op[] {
 
   const named = new Set(out.flatMap((o) => (o.op === 'say' ? [o.s, ...refsIn(o.o)] : [])));
   const strangers = sim.cast.filter((m) => named.has(m.who) && world.get(m.who, 'kind') === undefined).sort((a, b) => by(a.who, b.who));
-  return [...strangers.flatMap((m): Op[] => [{ op: 'say', s: m.who, p: 'kind', o: 'person' }, { op: 'say', s: m.who, p: 'name', o: m.name ?? 'a walker' }]), ...out].slice(0, LIMITS.ops);
+  const all = [...strangers.flatMap((m): Op[] => [{ op: 'say', s: m.who, p: 'kind', o: 'person' }, { op: 'say', s: m.who, p: 'name', o: m.name ?? 'a walker' }]), ...out];
+  return fitting(all, alone, () => record(sim, '', [], part));
+}
+/** As much of it as one commit holds beside the run itself, in the order it was told. */
+function fitting(all: readonly Op[], alone: ReadonlyMap<Op, Id>, run: () => PlayRecord): Op[] {
+  const heavy = new Map(all.map((o) => [o, utf8(canonical(o)) + 1])), sum = (l: readonly Op[]): number => l.reduce((n, o) => n + (heavy.get(o) ?? 0), 0);
+  if (all.length <= LIMITS.ops && sum(all) <= LIMITS.commitBytes / 4) return [...all];
+  const things = new Map<Id, Op[]>(), kept = new Set<Op>();
+  for (const [o, s] of alone) { const l = things.get(s); if (l) l.push(o); else things.set(s, [o]); }
+  let room = LIMITS.commitBytes - utf8(canonical(run())) - BESIDE;
+  for (const l of [...all.filter((o) => !alone.has(o)).map((o) => [o]), ...things.values()]) { const n = sum(l); if (n <= room && kept.size + l.length <= LIMITS.ops) { room -= n; for (const o of l) kept.add(o); } }
+  return all.filter((o) => kept.has(o));
 }
 
 // ── one run beside another ──────────────────────────────────────────────────────────────

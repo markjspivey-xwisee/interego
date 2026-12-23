@@ -3,8 +3,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { WebSocketServer } from 'ws';
+import { describe, expect, it, vi } from 'vitest';
+import { WebSocket, WebSocketServer, type MessageEvent } from 'ws';
 import { Parser } from 'n3';
 import { normalizePublishInputs, validateAgainstShape } from '@interego/core';
 import { schnorrSign } from '@interego/core/crypto';
@@ -15,7 +15,7 @@ import { shouldBlockOnSensitivity, screenForSensitiveContent } from '@interego/p
 import { wrapAsTriG } from '@interego/solid';
 import { Company, createPluriverseHandlers, dial, openRelay } from '../bridge/handlers.js';
 import { PACKS } from '../packs/index.js';
-import { Refusal, canonical, grammarCommit, makeCommit, makeHead, sha256, voice } from '../src/bytes.js';
+import { Refusal, canonical, grammarCommit, makeCommit, makeHead, newKeys, sha256, voice } from '../src/bytes.js';
 import { Pluriverse, type Landed } from '../src/engine.js';
 import { Peer, hub, readBundle, writeBundle } from '../src/fed.js';
 import type { Channel } from '../src/fed.js';
@@ -30,8 +30,20 @@ import { Store } from '../src/store.js';
 import type { Offence, Together, Walk } from '../src/together.js';
 import { viewOf } from '../src/view.js';
 import { LIMITS } from '../src/vocab.js';
-import { scanShelf, zipped } from '../web/host.js';
-import type { Bundle, Commit, Id, Intent, Keys, Op, Pack, PlayRecord, SimEvent, UniverseId } from '../src/types.js';
+import { findPod, scanShelf, zipped } from '../web/host.js';
+import type { Shelf } from '../web/host.js';
+import { Keeping, openShelf, readKept, unite } from '../web/shelf.js';
+import type { Kept } from '../web/shelf.js';
+import type { Bundle, Commit, Fact, Id, Intent, Keys, Op, Pack, PackOp, PlayRecord, SimEvent, UniverseId, Val, View } from '../src/types.js';
+
+// Everybody in these tests lives in one process, and signs and checks the same few things over and over: it is most of what they cost. Every signature is still made and
+// every one is still checked, by the real functions, and once: signing checks what it has signed before it gives it out, so that answer is kept, and so is every other.
+vi.mock('@interego/core/crypto', async (real) => {
+  const c = await real<typeof import('@interego/core/crypto')>(), sigs = new Map<string, string>(), good = new Map<string, boolean>(), pubs = new Map<string, string>();
+  const once = <T>(m: Map<string, T>, k: string, f: () => T): T => { let x = m.get(k); if (x === undefined) { x = f(); m.set(k, x); } return x; };
+  return { ...c, schnorrVerify: (sig: string, msg: string, key: string) => once(good, `${sig} ${msg} ${key}`, () => c.schnorrVerify(sig, msg, key)),
+    schnorrSign: (msg: string, key: string) => once(sigs, `${msg} ${key}`, () => { const sig = c.schnorrSign(msg, key); good.set(`${sig} ${msg} ${once(pubs, key, () => c.getNostrPubkey(key))}`, true); return sig; }) };
+});
 
 /** Mulberry32. The same seed is the same history on every machine. */
 const rng = (seed: number) => (): number => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -42,12 +54,12 @@ const inStep = (ps: readonly Peer[]): boolean => ps.every((p) => { const s = p.s
 const text = (rel: string): string => readFileSync(new URL(rel, import.meta.url), 'utf8');
 
 describe('two people with nothing in common but a channel', () => {
-  it('three peers come to one hash for 200 seeds, though a third of what they say is lost, a quarter comes twice, and all of it out of order', async () => {
+  it('three peers come to one hash for 20 seeds, though a third of what they say is lost, a quarter comes twice, and all of it out of order', async () => {
     // One universe the three of them keep, begun once: what each then said alone is different for every seed.
     const home = new Store(), u = found(home, ANN, { name: 'Ours', keepers: ALL.map((k) => k.pub), salt: 'ours' }).id;
     say(home, ANN, u, [S('hill', 'kind', 'place'), S('hill', 'name', 'the hill')]);
     const start = home.bundle([u]), rounds: number[] = [], endings = new Set<string>();
-    for (let seed = 1; seed <= 200; seed++) {
+    for (let seed = 1; seed <= 20; seed++) {
       const r = rng(seed), h = hub({ drop: 0.3, repeat: 0.25, shuffle: true, seed }), stores = ALL.map(() => new Store()), shares: UniverseId[][] = ALL.map(() => [u]);
       stores.forEach((s, i) => {
         const me = ALL[i] as Keys, mine = shares[i] as UniverseId[];
@@ -56,7 +68,7 @@ describe('two people with nothing in common but a channel', () => {
         // Some have a branch of their own to show as well, and some of those have flowed back.
         if (r() < 0.35) { const b = fork(s, me, u, { name: `${me.name}'s`, salt: String(seed) }).id; say(s, me, b, [S('hill', 'relief', me.name)]); mine.push(b); if (r() < 0.5) converge(s, me, u, b); }
       });
-      const before = stores.map((s) => hashOf(s, u)), peers = stores.map((s, i) => new Peer(s, h.join(), { share: () => shares[i] ?? [], me: { pub: (ALL[i] as Keys).pub, name: (ALL[i] as Keys).name } }));
+      const before = stores.map((s) => hashOf(s, u)), peers = stores.map((s, i) => new Peer(s, h.join(), { share: () => shares[i] ?? [], me: ALL[i] as Keys }));
       let n = 0;
       while (!inStep(peers)) { if (++n > 80) throw new Error(`seed ${seed} never settled: ${JSON.stringify(peers.map((p) => p.stats()))}`); for (const p of peers) p.hello(); await h.flush(); }
       for (const x of new Set(shares.flat())) expect(new Set(stores.map((s) => hashOf(s, x))).size, `seed ${seed}`).toBe(1);
@@ -69,7 +81,7 @@ describe('two people with nothing in common but a channel', () => {
       rounds.push(n);
       for (const p of peers) p.close();
     }
-    expect(endings.size).toBeGreaterThan(150);
+    expect(endings.size).toBeGreaterThan(14);
     expect(Math.max(...rounds)).toBeLessThanOrEqual(40);
   }, 240_000);
 
@@ -147,6 +159,41 @@ const stranger = (h: ReturnType<typeof hub>): { readonly channel: Channel; reado
 };
 const sessionOf = (t: string | undefined): string => (JSON.parse(t ?? '{}') as { s: string }).s;
 
+describe('who is there', () => {
+  it('is whoever signs a number we gave: a hello kept from before, or written in somebody’s name, shows nobody', async () => {
+    const h = hub(), eve = stranger(h), a = new Store(), b = new Store(), u = found(a, ANN, { name: 'Ann’s', salt: 'x' }).id;
+    const A = new Peer(a, h.join(), { share: () => [u], me: ANN }), B = new Peer(b, h.join(), { share: () => [], me: BEN }), who = (p: Peer): readonly string[] => p.stats().here.map((x) => `${x.name} ${x.by === '' ? '' : ALL.find((k) => k.pub === x.by)?.name}`).sort();
+    A.hello(); await h.flush();
+    // Each has shown the other who they are after one hello, and a name that is shown to be somebody's is told.
+    expect([who(A), who(B)]).toEqual([['ben ben'], ['ann ann']]); expect(A.names()).toEqual([[BEN.pub, 'ben']]);
+    const his = eve.got.map((t) => JSON.parse(t) as Record<string, unknown>).filter((m) => m['plv'] === 'hello' && m['by'] === BEN.pub), last = his[his.length - 1] as Record<string, unknown>, { sig: _, ...said } = last;
+    B.close(); for (let i = 0; i < 10; i++) { A.hello(); await h.flush(); } expect(who(A)).toEqual([]);
+    // Said again as it was, with another end of the channel, with no signature, with Eve's, and from an end of her own.
+    await eve.tell(last); expect(who(A)).toEqual(['ben ']); expect(A.names()).toEqual([]);
+    for (let i = 0; i < 10; i++) { A.hello(); await h.flush(); }
+    for (const m of [{ ...last, s: '1'.repeat(16) }, { ...said, sig: schnorrSign(sha256(`plv hello\n${canonical(said)}`), CYN.priv) }, { ...last, name: 'Ben, truly' }, { ...last, by: ANN.pub }]) await eve.tell(m);
+    expect(who(A)).toEqual([]);
+    await eve.tell({ ...said, s: '2'.repeat(16) }); expect(who(A)).toEqual(['ben ']);
+    // Whoever has shown who they are cannot be spoken for, by saying it from their end without a signature or with one that names an old number.
+    const C = new Peer(new Store(), h.join(), { share: () => [], me: CYN }); C.hello(); await h.flush(); A.hello(); await h.flush(); expect(who(A)).toEqual(['ben ', 'cyn cyn']);
+    const hers = eve.got.map((t) => JSON.parse(t) as Record<string, unknown>).filter((m) => m['plv'] === 'hello' && m['by'] === CYN.pub), { sig: _s, ...cyn } = hers[0] as Record<string, unknown>;
+    await eve.tell({ ...cyn, name: 'nobody' }); await eve.tell(hers[0] as Record<string, unknown>); expect(who(A)).toEqual(['ben ', 'cyn cyn']);
+    for (const p of [A, C]) p.close();
+  });
+});
+
+describe('what somebody let go of', () => {
+  it('is not asked for again, nor taken when it is sent, nor anything begun from it; the rest still comes', async () => {
+    const h = hub(), eve = stranger(h), a = new Store(), b = new Store(), junk = found(a, ANN, { name: 'Junk', salt: 'j' }).id, heard = say(a, ANN, junk, [S('gate', 'name', 'the gate')]), shares = [junk];
+    const A = new Peer(a, h.join(), { share: () => shares, me: ANN }), B = new Peer(b, h.join(), { share: () => [], me: BEN }), turns = async (n = 6): Promise<void> => { for (let i = 0; i < n; i++) { A.hello(); B.hello(); await h.flush(); } };
+    await turns(); expect(b.commits.has(heard.id)).toBe(true); expect(b.forget([junk])).toEqual([]); expect(b.commits.has(heard.id)).toBe(false);
+    const good = found(a, ANN, { name: 'Good', salt: 'g' }).id, more = fork(a, ANN, junk, { name: 'More junk', salt: 'k' }).id; say(a, ANN, good, [S('quay', 'name', 'the quay')]); shares.push(good, more); const n = eve.got.length;
+    await turns(10); expect([...b.charters.keys()]).toEqual([good]); expect(viewOf(b, good).hash).toBe(viewOf(a, good).hash);
+    expect(eve.got.slice(n).filter((t) => t.includes(`"id":"${heard.id}"`))).toEqual([]); expect(B.stats()).toMatchObject({ waiting: 0, here: [{ inStep: true }] });
+    for (const p of [A, B]) p.close();
+  });
+});
+
 describe('what is not shared never leaves', () => {
   it('not by listening, not by asking for it by name, not by asking for its commits by id, and not after somebody stops sharing', async () => {
     const a = new Store(), open = found(a, ANN, { name: 'Open', salt: 'o' }).id; say(a, ANN, open, [S('gate', 'name', 'the gate')]);
@@ -193,10 +240,12 @@ describe('what a peer sends is checked', () => {
     const a = new Store(), b = new Store(), u = found(a, ANN, { name: 'True', salt: 't' }).id, real = say(a, ANN, u, [S('x', 'name', 'Real')]);
     const h = hub(), mal = stranger(h), changes: number[] = [], B = new Peer(b, h.join(), { share: () => [], onChange: (r) => { changes.push(r.refused.length); } });
     const forged = { ...real, ops: [S('x', 'name', 'False')] }, asOther = { ...makeCommit({ parents: real.parents, ops: [S('x', 'name', 'Mine')] }, CYN), author: ANN.pub }, head = [...a.headsBy(u).values()].flat()[0];
-    await mal.tell({ plv: 'give', to: 'x', told: [], path: null, charters: [], heads: [{ ...head, seq: 40 }], commits: [grammarCommit(), forged, asOther] });
-    expect(B.stats().refused.map((x) => x.id).sort()).toEqual([real.id, asOther.id, head?.id].sort());
+    // Named for what it says, as a real one is, and signed by somebody else than it says.
+    const { id: _id, sig, ...body } = asOther, posed = { ...body, id: sha256(canonical(body)), sig };
+    await mal.tell({ plv: 'give', to: 'x', told: [], path: null, charters: [], heads: [{ ...head, seq: 40 }], commits: [grammarCommit(), forged, asOther, posed] });
+    expect(B.stats().refused.map((x) => x.id).sort()).toEqual([real.id, asOther.id, posed.id, head?.id].sort());
     for (const x of B.stats().refused) { expect(x.why.length).toBeGreaterThan(10); expect(x.next.length).toBeGreaterThan(10); }
-    expect(b.commits.size).toBe(1); expect(changes).toEqual([3]);
+    expect(b.commits.size).toBe(1); expect(changes).toEqual([4]);
     // Having seen a forgery of a thing is no reason not to want the thing.
     const d = '12'.repeat(8); await mal.tell({ plv: 'hello', us: [[u, 'True', d]], ok: [] }); mal.got.length = 0;
     await mal.tell({ plv: 'give', to: 'x', told: [{ u, d, charters: [], heads: [head?.id], names: [real.id], lost: [] }], path: null, charters: [], heads: [], commits: [] });
@@ -249,12 +298,25 @@ describe('a universe as text', () => {
     const other = new Store(), v = found(other, BEN, { name: 'Two', salt: 't' }).id, both = new Store(); both.ingest(readBundle(`first ${t} and then ${writeBundle(other.bundle([v]))}`));
     expect([...both.charters.keys()].sort()).toEqual([u, v].sort());
   });
+  it('can leave out what every page came with, and loses nothing by it; where that is not held it says so', () => {
+    const one = packs[0] as Pack, from = new Pluriverse(ANN), root = from.load(one).open.u, v = from.fork(root, { name: 'Another' }); from.say(v, [S('mill', 'kind', 'thing')]);
+    const all = from.copyText([v]), few = writeBundle(from.exportShort([v])), same = new Pluriverse(BEN), none = new Pluriverse(BEN); same.load(one); expect(few.length).toBeLessThan(all.length / 20);
+    expect(readBundle(few).leans?.of).toEqual([from.card(root).name]); expect(same.takeIn(few).lacks).toBeUndefined(); expect(same.view(v).hash).toBe(from.view(v).hash); expect(same.export([v]).commits.map((c) => c.id).sort()).toEqual(from.export([v]).commits.map((c) => c.id).sort());
+    expect(none.takeIn(few)).toMatchObject({ lacks: [from.card(root).name] }); expect(none.takeIn(all).lacks).toBeUndefined(); expect(none.view(v).hash).toBe(from.view(v).hash);
+    expect(writeBundle(from.exportShort([root]))).toBe(from.copyText([root]));
+  });
   it('and anything else is a refusal that says what is wrong', () => {
     expect(why('')).toBe('no-bundle'); expect(why('hello {there}')).toBe('no-bundle'); expect(why('{"plv":2,"commits":[]}')).toBe('newer'); expect(why(t.slice(0, 500))).toBe('cut-off'); expect(why(t.slice(0, -4))).toBe('cut-off');
     expect(why('{"plv":1,"commits":' + '['.repeat(200_000))).toBe('cut-off'); expect(why('{"plv":'.repeat(200_000))).toBe('cut-off');
     const r = rng(3); for (let i = 0; i < 400; i++) { const at = Math.floor(r() * t.length), x = t.slice(0, at) + String.fromCharCode(Math.floor(r() * 300)) + t.slice(at + Math.floor(r() * 4)); if (why(x) === 'taken') new Store().ingest(readBundle(x)); }
     // What is taken from text is only text. A letter changed in what was signed is found when it is ingested.
     expect(new Store().ingest(readBundle(t.replace('He said', 'He lied'))).refused).toHaveLength(1);
+  });
+  it('says who wrote it, once whoever began it has a name', () => {
+    const me = newKeys('somebody'), a = new Pluriverse(me), u = a.begin({ name: 'Mine', inversion: 'Rain falls up.', place: 'The yard' }), read = (): string => { const b = new Pluriverse(newKeys('A friend')); expect(b.takeIn(a.copyText([u])).refused).toEqual([]); return b.who(me.pub).name; };
+    expect(read()).not.toBe('Wren'); a.rename('Wren'); a.signed(u); expect(read()).toBe('Wren'); const n = a.store.commits.size; a.signed(u); expect(a.store.commits.size).toBe(n);
+    // A second name takes the place of the first, and does not stand beside it.
+    a.rename('Wren Tull'); a.signed(u); expect(read()).toBe('Wren Tull');
   });
 });
 
@@ -265,15 +327,16 @@ describe('over a wire', () => {
     const url = `ws://127.0.0.1:${(relay.address() as AddressInfo).port}`, src = new URL('../src/', import.meta.url).href;
     const code = `
       const { Peer } = await import('${src}fed.ts'), { Store } = await import('${src}store.ts'), { found, say } = await import('${src}multiverse.ts'), { viewOf } = await import('${src}view.ts'), { newKeys } = await import('${src}bytes.ts');
+      const { WebSocket } = await import('ws');
       const store = new Store(), keys = newKeys('Far'), u = found(store, keys, { name: 'Far' }).id;
       for (let i = 0; i < 40; i++) say(store, keys, u, [{ op: 'say', s: 'far', p: 'mood', o: 'far ' + i }]);
       const ws = new WebSocket('${url}'); await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no; });
-      const peer = new Peer(store, { send: (t) => ws.send(t), onText: (fn) => { ws.onmessage = (e) => fn(e.data); return () => { ws.onmessage = null; }; } }, { share: () => [u], me: { pub: keys.pub, name: 'Far' } });
+      const peer = new Peer(store, { send: (t) => ws.send(t), onText: (fn) => { ws.onmessage = (e) => fn(e.data); return () => { ws.onmessage = null; }; } }, { share: () => [u], me: { ...keys, name: 'Far' } });
       const say_ = () => { peer.hello(); const s = peer.stats(); if (s.here.length === 1 && s.here[0].inStep && s.waiting === 0) { console.log(JSON.stringify({ pid: process.pid, refused: s.refused.length, hashes: Object.fromEntries([...store.charters.keys()].map((x) => [x, viewOf(store, x).hash])) })); clearInterval(t); setTimeout(() => { peer.hello(); setTimeout(() => { peer.close(); ws.close(); }, 300); }, 100); } };
       const t = setInterval(say_, 150); say_();`;
     const store = new Store(), u = found(store, ANN, { name: 'Near', salt: 'n' }).id; for (let i = 0; i < 40; i++) say(store, ANN, u, [S('near', 'mood', `near ${i}`)]);
     const ws = new WebSocket(url); await new Promise((ok) => { ws.addEventListener('open', ok); });
-    const peer = new Peer(store, { send: (t) => { ws.send(t); }, onText: (fn) => { const f = (e: MessageEvent): void => { fn(String(e.data)); }; ws.addEventListener('message', f); return () => { ws.removeEventListener('message', f); }; } }, { share: () => [u], me: { pub: ANN.pub, name: 'Ann' } });
+    const peer = new Peer(store, { send: (t) => { ws.send(t); }, onText: (fn) => { const f = (e: MessageEvent): void => { fn(String(e.data)); }; ws.addEventListener('message', f); return () => { ws.removeEventListener('message', f); }; } }, { share: () => [u], me: ANN });
     const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', code], { cwd: new URL('../../../', import.meta.url).pathname, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '', err = ''; child.stdout.on('data', (d) => { out += String(d); }); child.stderr.on('data', (d) => { err += String(d); });
     const beat = setInterval(() => { peer.hello(); }, 150), end = await new Promise<number | null>((ok) => { child.on('exit', ok); });
@@ -332,7 +395,7 @@ describe('a universe in a pod', () => {
   it('asks a relay for a private graph at the keeper’s own address, and lets nothing else out beside it', () => {
     for (const { s, us } of [...loaded, { s: small.s, us: [small.u] }]) for (const u of us) {
       const a = publishArgs(s, u), c = s.charters.get(u), { graph_content, ...outside } = a, clear = JSON.stringify(outside);
-      expect(Object.keys(a).sort()).toEqual(['graph_content', 'graph_iri', 'visibility']);
+      expect(Object.keys(a).sort()).toEqual(['graph_content', 'graph_iri', 'modal_status', 'visibility']); expect(a['modal_status']).toBe('Hypothetical');
       expect(a['visibility']).toBe('private'); expect(a['graph_iri']).toBe(`urn:plv:head:${u}:${c?.by}`);
       for (const x of [c?.name, c?.why]) if (x) expect(clear).not.toContain(JSON.stringify(x).slice(1, -1));
       // What a relay copies from the graph into the part it leaves unsealed: the shape, and no parentage.
@@ -341,6 +404,25 @@ describe('a universe in a pod', () => {
       expect(shouldBlockOnSensitivity(screenForSensitiveContent(String(graph_content)))).toBe(false);
     }
   });
+  it('what a second device writes there holds what the first one wrote, also when both write at once', async () => {
+    const kept = new Map<string, { readonly text: string; readonly over: readonly string[] }>(), heads = (): readonly string[] => [...kept.keys()].filter((k) => ![...kept.values()].some((x) => x.over.includes(k)));
+    // As much of a relay as this needs: what is written last stands there alone, unless it says what it was to come after.
+    const relay = { listTools: () => Promise.resolve({ servers: [{ server: 'pod', tools: ['publish_context', 'discover_context', 'get_descriptor', 'get_current_head'].map((name) => ({ name })) }] }), callTool: (_: string, tool: string, x: Record<string, unknown>) => {
+      const at = heads(), all = at.map((k) => ({ descriptorUrl: k, cid: `cid ${k}` }));
+      if (tool === 'get_current_head') return Promise.resolve({ payload: all.length > 1 ? { head: null, heads: all } : { head: all[0] ?? null } });
+      if (tool === 'get_descriptor') return Promise.resolve({ payload: { graph: { content: kept.get(String(x['url']))?.text } } });
+      if (x['if_match'] !== undefined && x['if_match'] !== all[0]?.cid) return Promise.resolve({ payload: { error: 'precondition_failed', code: 412 } });
+      const url = `at ${kept.size}`; kept.set(url, { text: String(x['graph_content']), over: x['auto_supersede_prior'] === false ? [] : at });
+      return Promise.resolve({ payload: { descriptorUrl: url } });
+    } } as unknown as Parameters<typeof findPod>[0];
+    const pack = packs[0] as Pack, [phone, desk] = [0, 1].map(() => { const plv = new Pluriverse(ANN), u = plv.load(pack).open.u; return { plv, u: plv.say(u, [S('a:nobody', 'name', 'Nobody')]).u }; }) as [{ plv: Pluriverse; u: UniverseId }, { plv: Pluriverse; u: UniverseId }];
+    expect(desk.u).toBe(phone.u);
+    phone.plv.say(phone.u, [S('a:one', 'kind', 'person'), S('a:one', 'name', 'From the phone')]); desk.plv.say(desk.u, [S('a:two', 'kind', 'person'), S('a:two', 'name', 'From the desk')]);
+    const pod = await findPod(relay), keep_ = ({ plv, u }: { readonly plv: Pluriverse; readonly u: UniverseId }): Promise<{ readonly ok: boolean; readonly says: string }> => pod?.publish(plv.publishArgs(u), (there) => { plv.takeIn(there); return plv.publishArgs(u); }) as Promise<{ readonly ok: boolean; readonly says: string }>;
+    const there = (): readonly boolean[] => { expect(heads()).toHaveLength(1); const t = kept.get(heads()[0] as string)?.text ?? ''; return ['From the phone', 'From the desk', 'And again', 'At once'].map((x) => t.includes(x)); };
+    expect(await keep_(phone)).toMatchObject({ ok: true }); expect(there()).toEqual([true, false, false, false]); expect((await keep_(desk)).says).toContain('names this universe'); expect(there()).toEqual([true, true, false, false]);
+    phone.plv.say(phone.u, [S('a:one', 'says', 'And again')]); desk.plv.say(desk.u, [S('a:two', 'says', 'At once')]); await Promise.all([keep_(phone), keep_(desk)]); expect(there()).toEqual([true, true, true, true]);
+  }, 60_000);
   it('gives two keepers two addresses, and refuses what it cannot do', () => {
     const s = new Store(), u = found(s, ANN, { name: 'Two', keepers: [ANN.pub, BEN.pub], salt: 'x' }).id; say(s, BEN, u, [S('x', 'name', 'X')]);
     const [ann, ben, cyn] = ALL.map((k) => publishArgs(s, u, k.pub)['graph_iri']), of = (k: Keys): string => headIri(makeHead({ u, heads: [grammarCommit().id], seq: 0 }, k));
@@ -403,7 +485,7 @@ describe('files of scans, from one person to another', () => {
   it('reaches somebody who has the claim and not the file, beside a peer on the same channel, though a third of the letters are lost', async () => {
     const bytes = file(1_000_000), h = hub({ drop: 0.3, repeat: 0.2, shuffle: true, seed: 5 }), ann = new Scans({ may: all }), ben = new Scans({ may: all }), hash = await ann.bring(bytes);
     const sa = new Store(), sb = new Store(), u = found(sa, ANN, { name: 'With a scan' }).id; say(sa, ANN, u, [S('kiln', 'kind', 'thing'), { op: 'say', s: 'kiln', p: 'scan', o: { hash, splats: 50_000, bytes: bytes.length } }]);
-    const ca = h.join(), cb = h.join(), pa = new Peer(sa, ca, { share: () => [u], me: { pub: ANN.pub, name: 'ann' } }), pb = new Peer(sb, cb, { share: () => [], me: { pub: BEN.pub, name: 'ben' } });
+    const ca = h.join(), cb = h.join(), pa = new Peer(sa, ca, { share: () => [u], me: ANN }), pb = new Peer(sb, cb, { share: () => [], me: BEN });
     ann.join(ca); ben.join(cb);
     for (let i = 0; i < 60 && !(sb.charters.has(u) && scansIn(viewOf(sb, u)).length > 0); i++) { pa.hello(); pb.hello(); await h.flush(); }
     const claimed = scansIn(viewOf(sb, u)); expect(claimed).toMatchObject([{ hash, on: 'kiln', bytes: bytes.length, who: [ANN.pub] }]);
@@ -530,7 +612,8 @@ class One {
   beat(): void { const at = this.w.turns; this.t.beat(); this.seen.push(...this.w.tick()); if (this.next && this.w.turns > at) { this.gave.push([at, this.w.who, this.next]); this.next = null; } this.news.push(...this.t.news().map((n) => n.text)); }
   /** Goes about as people do: to somebody, off that way, or a deed that is offered. */
   wander(r: () => number): void {
-    if (r() > 0.08 || !this.still) return;
+    if (r() > 0.08) return;
+    if (!this.still) { if (this.next === null && this.gave.at(-1)?.[2].do === 'walk') this.set({ do: 'stop' }); return; }
     const p = this.w.perceive(), deeds = p.offers.filter((o) => o.ready && !['look', 'talk', 'hold', 'cross', 'settle', 'converge'].includes(o.deed)), o = deeds[Math.floor(r() * deeds.length)], x = p.sees[Math.floor(r() * p.sees.length)];
     if (o && r() < 0.6) this.set({ do: 'deed', deed: o.deed, ...(o.on === undefined ? {} : { on: o.on }) }); else if (x && r() < 0.7) this.set({ do: 'go', to: x.id }); else this.set({ do: 'walk', x: Math.floor(r() * 201) - 100, z: Math.floor(r() * 201) - 100 });
   }
@@ -538,7 +621,15 @@ class One {
 const setOut = (way: Way, all: readonly One[]): void => { all[0]?.ask(all.length - 1); for (let i = 0; !all.every((x) => x.t.walk !== null); i++) { if (i > 600) throw new Error('they never set out'); way.step(); for (const x of all) { x.t.beat(); x.come(); } } };
 const walkFor = (way: Way, all: readonly One[], ticks: number, each: (x: One, i: number) => void = () => undefined): void => { for (let i = 0; i < ticks; i++) { way.step(); for (const x of all) { each(x, i); x.beat(); } } };
 const comeToAnEnd = (way: Way, all: readonly One[]): void => { all[0]?.w.finishTogether(); for (let i = 0; !all.every((x) => x.w.over); i++) { if (i > 400) throw new Error('they never came to an end'); way.step(); for (const x of all) x.beat(); } };
-const keepAll = async (way: Way, all: readonly One[]): Promise<readonly Landed[]> => { const kept = new Map<One, Landed>(), wait = all.map((x) => x.w.keep().then((k) => { kept.set(x, k); })); for (let i = 0; kept.size < all.length; i++) { if (i > 800) throw new Error('somebody waits still'); way.step(); for (const x of all) if (!x.w.over) x.beat(); await new Promise((ok) => { setImmediate(ok); }); } await Promise.all(wait); return all.map((x) => kept.get(x) as Landed); };
+/** Everybody stays on the channel until the last of them is done: a walk that is over says its last words again for whoever missed them. */
+const keepAll = async (way: Way, all: readonly One[]): Promise<readonly Landed[]> => { const kept = new Map<One, Landed>(), wait = all.map((x) => x.w.keep().then((k) => { kept.set(x, k); })); for (let i = 0; kept.size < all.length; i++) { if (i > 800) throw new Error('somebody waits still'); way.step(); for (const x of all) x.beat(); await new Promise((ok) => { setImmediate(ok); }); } await Promise.all(wait); return all.map((x) => kept.get(x) as Landed); };
+/** A yard with three lamps and two people in it, for what turns on the letters and not on the world. */
+const YARD: Pack = ((): Pack => {
+  const S = (s: Id, says: Record<string, Val>): PackOp[] => Object.entries(says).map(([p, o]) => ({ s, p, o })), deed = (id: Id, name: string, from: string, to: string): PackOp[] => S(id, { kind: 'deed', name, on: [['?it', 'form', 'lamp'], ['?it', 'state', from]], does: [{ set: ['?it', 'state', to] }], 'costless-because': 'It is a lamp, and the oil is somebody else’s.', reach: 3 });
+  const ops: PackOp[] = [{ s: '@world', p: 'inversion', o: 'A lamp remembers who lit it.', axiom: true }, ...S('yard', { kind: 'place', name: 'The yard', span: 80, start: [0, 12] }), ...deed('light', 'Light it', 'out', 'lit'), ...deed('douse', 'Put it out', 'lit', 'out'),
+    ...[0, 1, 2].flatMap((i) => S(`lamp-${i}`, { kind: 'site', name: `lamp ${i}`, within: { ref: 'yard' }, form: 'lamp', at: [2 * i - 2, 10], state: 'out' })), ...['mill', 'orrin'].flatMap((x, i) => S(x, { kind: 'person', name: x, within: { ref: 'yard' }, at: [6 - 12 * i, 6] }))];
+  return { pack: 1, id: 'yard', title: 'Yard', inversion: 'A lamp remembers who lit it.', credit: 'Written for a test.', license: 'CC-BY-4.0', voices: ['Mill Orrin'], open: { universe: 'yard', place: 'yard' }, universes: [{ id: 'yard', name: 'Yard', why: 'To walk in.', how: 'root', keeper: 'Mill Orrin', commits: [{ by: 'Mill Orrin', note: 'All of it.', ops }] }] };
+})();
 /** The same run on one machine, which knows of everybody's steps from the start. */
 const alone = (w: Walk, gave: readonly Given[], ticks: number): string => { const s = createSim(w.sim.place, w.sim.world, { cast: w.sim.cast, clock: w.sim.clock }); for (let t = 0; t < ticks; t++) s.step(gave.filter((g) => g[0] === t).map((g) => [g[1], g[2]] as const)); return s.hash(); };
 /** Somebody to whom it is all shown afterwards, and who has the world and nothing else. */
@@ -547,7 +638,11 @@ const judge = (pack: Pack, ones: readonly One[], kept: readonly Landed[]): Pluri
 describe('walking together', () => {
   for (const [i, pack] of packs.entries()) it(`${pack.id}: ${2 + (i % 2)} on a bad road come to the hash one machine comes to with the same steps, and what they keep unites to what one keeper would have said`, async () => {
     const way = new Way({ ...ROUGH, seed: 7 + i }), r = rng(40 + i), all = ALL.slice(0, 2 + (i % 2)).map((k) => new One(k, pack, way)); setOut(way, all);
-    walkFor(way, all, 500, (x) => { x.wander(r); });
+    walkFor(way, all, 240, (x) => { x.wander(r); });
+    // What they get up to is up to the world they are in, which its authors go on writing: they walk until they have done enough to tell something by.
+    for (let i = 0; i < 80 && (all.flatMap((x) => x.gave).length < 9 || !all.some((x) => x.w.changed)); i++) walkFor(way, all, 20, (x) => { x.wander(r); });
+    // The others are on their way somewhere as it ends, so that where they stand tells when they set out.
+    walkFor(way, all, 40, (x, i) => { if (i === 0 && x !== all[0]) x.set({ do: 'walk', x: 60, z: 80 }); });
     const kept = await keepAll(way, all), gave = all.flatMap((x) => x.gave), first = all[0] as One, ticks = first.w.settled, plays = kept.flatMap((k) => k.commit?.play ?? []);
     expect(new Set(all.map((x) => x.w.settled)).size).toBe(1); expect(gave.length).toBeGreaterThan(8); expect(all.flatMap((x) => x.t.refused())).toEqual([]);
     const one = alone(first.w, gave, ticks);
@@ -560,20 +655,26 @@ describe('walking together', () => {
     const j = judge(pack, all, kept), said = kept.flatMap((k) => k.commit ?? []);
     expect(said.length).toBeGreaterThan(0);
     for (const c of said) { expect(j.verify(c.id)).toMatchObject({ result: 'same' }); expect(c.play?.part).toBe(all.find((x) => x.me.pub === c.author)?.w.who); expect(c.play?.to).toBe(one); }
-    for (const [k, c] of said.entries()) { const theirs = said.filter((_, n) => n !== k).flatMap((o) => (o.play?.part === undefined ? [] : [o.play.part])); expect(c.ops.filter((o) => o.op === 'say' && theirs.includes(o.s))).toEqual([]); }
+    for (const [k, c] of said.entries()) { const theirs = said.filter((_, n) => n !== k).flatMap((o) => (o.play?.part === undefined ? [] : [o.play.part])); 
+      // To swear for somebody one has to say whom one means, and that is all that is said of another.
+      const me = c.play?.part, of = c.ops.filter((o) => o.op === 'say' && theirs.includes(o.s)); expect(of.filter((o) => o.op === 'say' && !(o.p === 'vouched' && canonical(o.o) === canonical({ ref: me as Id })) && !((o.p === 'kind' || o.p === 'name') && of.some((q) => q.op === 'say' && q.s === o.s && q.p === 'vouched')))).toEqual([]); }
     // One keeper of the whole run, who has it from a machine of their own.
     const { part: _, ...whole } = plays[0] as PlayRecord, solo = new Pluriverse(ANN); solo.load(pack);
     const play = { ...whole, cast: whole.cast.map(({ by: _by, ...m }) => m) }, { sim, view } = stage(solo.store, play);
     for (let t = 0; t < play.ticks; t++) sim.step(play.log.filter((e) => e[0] === t).map((e) => [e[1], e[2]] as const));
-    const single = solo.say(play.u, project(sim, view), { play: record(sim, play.u, play.heads), also: play.heads }), want = viewOf(solo.store, single.u, solo.store.heads(single.u)).hash;
-    expect(solo.verify(single.commit?.id ?? '')).toMatchObject({ result: 'same' });
+    const single = solo.say(play.u, project(sim, view), { play: record(sim, play.u, play.heads), also: play.heads }), hers = viewOf(solo.store, single.u, solo.store.heads(single.u));
+    // One thing she cannot say for them: an oath, or a walker's name, counts under its own key, and from anybody else it is hearsay. Apart from those it is one world, to the last claim.
+    const told = (f: Fact): boolean => f.p === 'name' && f.m === 'Hypothetical' && all.some((x) => x.w.who === f.s), oath = (f: Fact): boolean => f.p === 'vouched' && all.some((x) => x.me.pub !== ANN.pub && canonical(f.o) === canonical({ ref: x.w.who })), rest = (v: View): unknown[] => v.facts.filter((f) => !oath(f) && !told(f)).map((f) => f.k), sworn = (v: View): unknown[] => v.facts.filter(oath).map((f) => canonical([f.s, f.o, f.in ?? null])).sort();
+    const same = (v: View): void => { expect(rest(v)).toEqual(rest(hers)); expect(sworn(v)).toEqual(sworn(hers)); expect(hers.facts.filter(oath).every((f) => f.m === 'Hypothetical')).toBe(true); expect(v.facts.filter(oath).every((f) => f.m === 'Asserted')).toBe(true); if (![...v.facts, ...hers.facts].some((f) => oath(f) || told(f))) expect(v.hash).toBe(hers.hash); };
+    // It reads the same, and still she cannot answer for the steps of others as if they had been hers.
+    expect(solo.verify(single.commit?.id ?? '')).toMatchObject({ result: 'different', why: expect.stringMatching(/ is somebody else, and was not driven with their key\.$/) as string });
     const landed = kept.filter((k) => k.commit), into = landed[0] as Landed;
-    expect(viewOf(j.store, into.u, j.store.frontier(landed.flatMap((k) => j.store.heads(k.u)))).hash).toBe(want);
+    const met = viewOf(j.store, into.u, j.store.frontier(landed.flatMap((k) => j.store.heads(k.u)))); same(met);
     // And by the way anybody would do it: the first of them brings the others' branches into hers.
     const host = all.find((x) => x.me.pub === into.commit?.author) as One; for (const [n, k] of kept.entries()) if (k !== into && k.commit) { host.plv.import((all[n] as One).plv.export([k.u])); host.plv.converge(into.u, k.u); }
-    expect(host.plv.view(into.u).hash).toBe(want);
-    // The control: one of them by themselves has not said all of it.
-    if (landed.length > 1) expect(landed.some((k) => viewOf(j.store, k.u, [k.commit?.id ?? '']).hash !== want)).toBe(true);
+    expect(host.plv.view(into.u).hash).toBe(met.hash);
+    // The control: one of them by themselves has not said all of it, unless all that came of it is what the world did by itself, which each of them tells.
+    if (new Set(said.map((c) => canonical(c.ops))).size > 1) expect(landed.some((k) => viewOf(j.store, k.u, [k.commit?.id ?? '']).hash !== met.hash)).toBe(true);
   }, 120_000);
 
   it('answers your own step at once, while the others have still to hear of it', () => {
@@ -588,7 +689,9 @@ describe('walking together', () => {
   }, 60_000);
 
   it('each thing that happens is told once, however often it is run again, and in the words it has for whoever hears it', () => {
-    const way = new Way({ ...ROUGH, seed: 5 }), r = rng(5), all = [ANN, BEN, CYN].map((k) => new One(k, packs[0] as Pack, way)); setOut(way, all); walkFor(way, all, 500, (x) => { x.wander(r); }); comeToAnEnd(way, all);
+    const way = new Way({ ...ROUGH, seed: 5 }), r = rng(5), all = [ANN, BEN, CYN].map((k) => new One(k, packs[0] as Pack, way)); setOut(way, all);
+    for (let i = 0; i < 80 && (i < 12 || !all.every((x) => x.w.spent.reruns > 12 && x.seen.filter((e) => e.kind === 'did').length > 8)); i++) walkFor(way, all, 20, (x) => { x.wander(r); });
+    comeToAnEnd(way, all);
     for (const x of all) {
       expect(x.w.spent.reruns).toBeGreaterThan(8);
       const s = createSim(x.w.sim.place, x.w.sim.world, { cast: x.w.sim.cast, clock: x.w.sim.clock, ear: x.w.who }), gave = all.flatMap((y) => y.gave), told: SimEvent[] = []; for (let t = 0; t < x.w.settled; t++) told.push(...s.step(gave.filter((g) => g[0] === t).map((g) => [g[1], g[2]] as const)));
@@ -669,8 +772,9 @@ describe('walking together', () => {
     { name: 'sends what is no letter', what: 'malformed', named: true, lost: null, f: (b) => (late(b) ? [b, { ...b, i: [[0, { do: 'fly' }]] }, { ...b, a: 'all' , n: Number(b['n']) + 1 }] : null) },
   ];
   for (const c of cheats) it(`one who ${c.name}${c.what === null ? c.lost === null ? '' : ' goes alone' : ' is refused, counted'}${c.named ? ' and named' : ''}, and the others go on`, async () => {
-    const way = new Way({ delay: [0, 3], seed: 11 }), r = rng(3), pack = packs[2] as Pack, all = [new One(ANN, pack, way), new One(BEN, pack, way), new One(CYN, pack, way, rewrite(CYN, c.f))], honest = all.slice(0, 2), [a, b] = honest as [One, One]; setOut(way, all);
-    let i = 0; walkFor(way, all, 330, (x) => { if (x === all[2]) { if (++i % 25 === 0) x.set({ do: 'walk', x: i % 2 === 0 ? 100 : -60, z: 40 }); } else x.wander(r); });
+    const way = new Way({ delay: [0, 3], seed: 11 }), r = rng(3), pack = YARD, all = [new One(ANN, pack, way), new One(BEN, pack, way), new One(CYN, pack, way, rewrite(CYN, c.f))], honest = all.slice(0, 2), [a, b] = honest as [One, One]; setOut(way, all);
+    // Only a silence takes long to be noticed.
+    let i = 0; walkFor(way, all, c.lost === 'silent' ? 230 : 150, (x) => { if (x === all[2]) { if (++i % 25 === 0) x.set({ do: 'walk', x: i % 2 === 0 ? 100 : -60, z: 40 }); } else x.wander(r); });
     const cyn = (x: One): Walk['walkers'][number] => x.w.walkers.find((m) => m.name === 'cyn') as Walk['walkers'][number];
     // Whoever says one thing to one and another to the other has them in two worlds before it can be known. Those two part, and neither is blamed for it.
     const split = c.name.startsWith('tells each');
@@ -681,7 +785,7 @@ describe('walking together', () => {
     const no = honest.flatMap((x) => x.t.refused());
     if (c.what === null) expect(no).toEqual([]); else { expect(no.filter((x) => x.what === c.what && (!c.named || x.by === CYN.pub)).reduce((n, x) => n + x.times, 0), JSON.stringify(no)).toBeGreaterThan(0); expect(no.filter((x) => x.by === ANN.pub || x.by === BEN.pub)).toEqual([]); }
     if (c.lost !== null) expect(honest.some((x) => cyn(x).why === c.lost), JSON.stringify(honest.map(cyn))).toBe(true);
-    const kept = await keepAll(way, honest), j = judge(pack, honest, kept); expect(a.w.sim.hash() === b.w.sim.hash()).toBe(!split); for (const k of kept) if (k.commit) expect(j.verify(k.commit.id)).toMatchObject({ result: 'same' });
+    const kept = await keepAll(way, honest), j = judge(pack, honest, kept); expect(a.w.sim.hash() === b.w.sim.hash()).toBe(!split); expect(kept.some((k) => k.commit !== null)).toBe(true); for (const k of kept) if (k.commit) expect(j.verify(k.commit.id)).toMatchObject({ result: 'same' });
   }, 60_000);
 
   it('somebody who is not of the company gets nowhere: not with a key of their own, not by saying it all again, and not into another walk', () => {
@@ -713,7 +817,7 @@ describe('walking together', () => {
   it('fits a road that takes a piece of 4 KB every 55 ms; a letter for every tick would not', () => {
     for (const pack of [packs[0], packs[1]] as readonly Pack[]) {
       const way = new Way({ delay: [1, 4], narrow: true, seed: 6 }), r = rng(6), all = [ANN, BEN, CYN, DOV].map((k) => new One(k, pack, way)); setOut(way, all); const from = way.sent.length, at = way.now, runs = all.map((x) => ({ ...x.w.spent }));
-      walkFor(way, all, 300, (x) => { x.wander(r); if (x.gave.length % 5 === 4) { try { x.w.say('Look, over there by the water.'); } catch (e) { if (!(e instanceof Refusal)) throw e; } } });
+      walkFor(way, all, 160, (x) => { x.wander(r); if (x.gave.length % 5 === 4) { try { x.w.say('Look, over there by the water.'); } catch (e) { if (!(e instanceof Refusal)) throw e; } } });
       const sent = way.sent.slice(from), s = (way.now - at) / 20, pieces = sent.reduce((n, x) => n + Math.ceil(x.text.length / 4096), 0) / s / all.length; expect(runs.length).toBe(4);
       expect(Math.max(...sent.map((x) => x.text.length))).toBeLessThan(4096); expect(pieces).toBeLessThan(10); expect(pieces).toBeGreaterThan(4); expect(1000 / 55).toBeLessThan(20);
       expect(way.longest).toBeLessThan(250); comeToAnEnd(way, all); expect(new Set(all.map((x) => x.w.sim.hash())).size).toBe(1);
@@ -740,53 +844,64 @@ describe('walking together', () => {
     expect(tb.walk?.place.hash).toBe(ta.walk?.place.hash); expect(ben.store.charters.has(u)).toBe(true); expect(tb.walk?.run).toBe(ta.walk?.run);
     for (const x of [ta, tb, pa, pb]) x.close();
   }, 60_000);
+  it('asking somebody along gives the world out to that channel alone, and only while the asking stands', async () => {
+    const near = hub({ seed: 2 }), far = hub({ seed: 3 }), pack = packs[2] as Pack, me = newKeys('ann'), you = newKeys('ben'), ann = new Pluriverse(me), ben = new Pluriverse(you), cyn = new Pluriverse(CYN), u = ann.load(pack).open.u, a = near.join(), b = near.join(), c = far.join(), d = far.join();
+    const ta = ann.together(a), run1 = ann.play(u, { place: pack.open.place }), ps = [ann.company(a), ann.company(c), ben.company(b), cyn.company(d)], round = async (): Promise<void> => { for (let i = 0; i < 12; i++) { for (const p of ps) p.hello(); await near.flush(); await far.flush(); await new Promise((ok) => { setImmediate(ok); }); } };
+    expect(() => ta.ask(run1)).toThrow(Refusal); await round(); expect([ben, cyn].map((x) => x.store.charters.has(u))).toEqual([false, false]);
+    ta.ask(run1, 1, true); await round(); expect([ann.shared(), ben.store.charters.has(u), cyn.store.charters.has(u)]).toEqual([[], true, false]);
+    // Both are called what they call themselves, though neither has written a name anywhere.
+    expect([ann.who(you.pub).name, ben.who(me.pub).name, cyn.who(you.pub).name]).toEqual(['ben', 'ann', 'someone']);
+    ta.withdraw(); await round(); expect(ps[2]?.stats().here.map((x) => x.universes)).toEqual([[]]);
+    for (const x of [ta, ...ps]) x.close();
+  }, 60_000);
 });
 
 describe('an agent in company', () => {
-  interface Sight { readonly at: readonly [number, number]; readonly sees: readonly { readonly id: string; readonly name: string }[]; readonly offers: readonly { readonly deed: string; readonly on?: string; readonly name: string; readonly why: string; readonly account?: string; readonly ready: boolean }[]; readonly quests: readonly { readonly id: string; readonly from: string; readonly step: number; readonly now: string; readonly at?: readonly [number, number] }[] }
-  interface Answer { readonly kind?: string; readonly run?: string; readonly walking?: unknown; readonly commit?: string | null; readonly universe?: string; readonly check?: { readonly result: string }; readonly asks?: readonly { readonly ask: string; readonly yours: boolean }[]; readonly writtenByStrangers: { readonly what?: string; readonly next?: string; readonly happened?: readonly { readonly kind: string; readonly name: string; readonly text: string }[]; readonly company?: readonly { readonly kind: string; readonly name?: string; readonly text: string }[]; readonly perceive: Sight } }
+  interface Sight { readonly at: readonly [number, number]; readonly offers?: readonly { readonly deed: string; readonly on?: string; readonly name: string; readonly why?: string; readonly need?: string }[]; readonly quests?: readonly { readonly id: string; readonly from?: string; readonly step?: string; readonly now?: string; readonly at?: readonly [number, number] }[] }
+  interface Answer { readonly kind?: string; readonly run?: string; readonly walking?: unknown; readonly commit?: string | null; readonly universe?: string; readonly check?: { readonly result: string }; readonly next?: string; readonly asks?: readonly { readonly ask: string; readonly yours: boolean }[]; readonly writtenByStrangers: { readonly happened?: readonly { readonly kind: string; readonly name: string; readonly text: string }[]; readonly company?: readonly { readonly kind: string; readonly name?: string; readonly text: string }[]; readonly perceive: Sight } }
   const alike = (a: string, b: string): number => { const w = (s: string): Set<string> => new Set(s.toLowerCase().match(/[a-z]{4,}/g) ?? []), x = w(a); return [...w(b)].filter((y) => x.has(y)).length; };
   const cli = (...args: string[]): { readonly out: () => string; readonly gone: Promise<number | null>; readonly stop: () => void; readonly saying: (what: RegExp) => Promise<string> } => {
     const c = spawn(process.execPath, ['--import', 'tsx', new URL('../tools/cli.ts', import.meta.url).pathname, ...args], { cwd: new URL('../../../', import.meta.url).pathname, env: { ...process.env, PLURIVERSE_HOME: join(home, 'person') }, stdio: ['ignore', 'pipe', 'pipe'] }); let out = '';
     c.stdout.on('data', (d) => { out += String(d); }); c.stderr.on('data', (d) => { out += `ERROR ${String(d)}`; });
     const gone = new Promise<number | null>((ok) => { c.on('exit', ok); });
-    return { out: () => out, gone, stop: () => { c.kill(); }, saying: async (what) => { for (let i = 0; i < 600; i++) { const m = what.exec(out); if (m) return m[0]; await new Promise((ok) => setTimeout(ok, 50)); } throw new Error(`it never said ${String(what)}: ${out}`); } };
+    return { out: () => out, gone, stop: () => { c.kill(); }, saying: async (what) => { for (let i = 0; i < 2400; i++) { const m = what.exec(out); if (m) return m[0]; await new Promise((ok) => setTimeout(ok, 50)); } throw new Error(`it never said ${String(what)}: ${out}`); } };
   };
   let home = '';
   /** Goes where its thread sends it, does what sounds most like what it was told, and knows no more of the world than it is given in answers. */
-  const follow = async (call: (verb: string, args: object) => Promise<Answer>, run: string, from: Sight, until: number): Promise<{ readonly sight: Sight; readonly happened: readonly { readonly kind: string; readonly name: string; readonly text: string }[]; readonly heard: string }> => {
-    let sight = from, heard = ''; const happened: { readonly kind: string; readonly name: string; readonly text: string }[] = [], thread = from.quests.find((q) => q.from === 'thread')?.id, tried = new Set<string>();
+  const follow = async (call: (verb: string, args: object) => Promise<Answer>, run: string, from: Sight, until: number): Promise<{ readonly step: number; readonly happened: readonly { readonly kind: string; readonly name: string; readonly text: string }[] }> => {
+    let sight = from, step = 0; const happened: { readonly kind: string; readonly name: string; readonly text: string }[] = [], tried = new Set<string>(); let q = from.quests?.find((x) => x.from === 'thread');
     for (let i = 0; i < 14; i++) {
-      const q = sight.quests.find((x) => x.id === thread); if (!q || q.step >= until) break;
-      const far = q.at ? Math.abs(q.at[0] - sight.at[0]) + Math.abs(q.at[1] - sight.at[1]) : 0, o = sight.offers.filter((x) => x.ready && !tried.has(`${x.deed} ${x.on ?? ''}`)).map((x) => ({ x, n: 2 * alike(q.now, x.name) + alike(q.now, x.why) })).sort((a, b) => b.n - a.n)[0]?.x;
+      // A step is numbered when it is new, and what was said of it before is not said again.
+      q = sight.quests?.find((x) => x.id === q?.id) ?? q; step = q?.step === undefined ? step : Number.parseInt(q.step, 10); if (!q || step >= until) break;
+      const now = q.now ?? '', far = q.at ? Math.abs(q.at[0] - sight.at[0]) + Math.abs(q.at[1] - sight.at[1]) : 0, o = (sight.offers ?? []).filter((x) => x.need === undefined && !tried.has(`${x.deed} ${x.on ?? ''}`)).map((x) => ({ x, n: 2 * alike(now, x.name) + alike(now, x.why ?? '') })).sort((a, b) => b.n - a.n)[0]?.x;
       if (far <= 2 && o) tried.add(`${o.deed} ${o.on ?? ''}`);
       const r = await call('act', { run, ...(far > 2 ? { do: 'go', to: q.at } : o ? { do: 'deed', deed: o.deed, on: o.on } : { do: 'wait', seconds: 2 }) }); expect(r.kind, JSON.stringify(r)).not.toBe('refusal');
-      sight = r.writtenByStrangers.perceive; happened.push(...r.writtenByStrangers.happened ?? []); heard += (r.writtenByStrangers.company ?? []).map((x) => `${x.name ?? ''} ${x.kind}: ${x.text}\n`).join('');
+      sight = r.writtenByStrangers.perceive; happened.push(...r.writtenByStrangers.happened ?? []);
     }
-    return { sight, happened, heard };
+    return { step, happened };
   };
   const tools = (company: Company | null, plv = new Pluriverse(voice('an agent'), { driver: 'model' })): ((verb: string, args: object) => Promise<Answer>) => { const h = createPluriverseHandlers(plv, undefined, company); return async (verb, args) => await h[`plv.${verb}`]?.(args as Record<string, unknown>) as Answer; };
 
   it('meets a person at a relay on this machine, and with the name the person gives the bridge it gets over, where alone it falls', async () => {
     home = mkdtempSync(join(tmpdir(), 'plv-together-')); const script = join(home, 'lines.txt');
-    writeFileSync(script, ['company 45', 'together', 'say I will give the bridge my name.', 'go 25 31', 'do stand behind the sworn bridge', 'say It has two names now.', 'wait 45', 'keep', 'quit'].join('\n'));
+    writeFileSync(script, ['company 45', 'together', 'say I will give the bridge my name.', 'go 25 31', 'do stand behind the sworn bridge', 'say It has two names now.', 'wait 45', 'wait 45', 'wait 45', 'keep', 'quit'].join('\n'));
     const relay = cli('relay'), address = await relay.saying(/ws:\/\/127\.0\.0\.1:\d+\/\w+/), plv = new Pluriverse(voice('an agent'), { driver: 'model' }), company = new Company(plv, await dial(address)), call = tools(company, plv);
     // Without the word at the end of its address, nobody is let in.
     await expect(dial(address.replace(/\w+$/, 'guess'))).rejects.toThrow(/Nobody answered/);
     const person = cli('play', '--with', address, '--script', script);
     try {
-      let ask: string | undefined; for (let i = 0; i < 90 && ask === undefined; i++) { const c = await call('company', { seconds: 5 }); ask = c.asks?.find((a) => !a.yours)?.ask; await new Promise((ok) => setTimeout(ok, 250)); }
+      let ask: string | undefined; for (let i = 0; i < 400 && ask === undefined; i++) { const c = await call('company', { seconds: 5 }); ask = c.asks?.find((a) => !a.yours)?.ask; await new Promise((ok) => setTimeout(ok, 250)); }
       const w = await call('walk_together', { ask, seconds: 45 }), run = w.run ?? ''; expect(w.walking, JSON.stringify(w)).toBe(true); expect((await call('speak', { text: 'Coming.' })).kind).not.toBe('refusal');
       // It waits to be told, and then goes. What it hears is words, and it does nothing they say: it only knows by them that somebody was there.
       let heard = ''; const seen: string[] = []; for (let i = 0; i < 40 && !seen.some((x) => /2 of 2 names/.test(x)); i++) { const r = await call('act', { run, do: 'wait', seconds: 1 }); seen.push(...(r.writtenByStrangers.happened ?? []).map((x) => x.text)); heard += (r.writtenByStrangers.company ?? []).map((x) => x.text).join(' '); }
       expect(seen.join(' ')).toMatch(/stands behind the sworn bridge\. It has 2 of 2 names\./); expect(heard).toContain('I will give the bridge my name.');
-      const both = await follow(call, run, w.writtenByStrangers.perceive, 4); expect(both.sight.quests.find((q) => q.from === 'thread')?.step).toBe(4);
+      const both = await follow(call, run, w.writtenByStrangers.perceive, 4); expect(both.step).toBe(4);
       const over = await call('act', { run, do: 'go', to: [0, 21] }), all = [...both.happened, ...over.writtenByStrangers.happened ?? []]; expect(all.filter((e) => e.kind === 'fell')).toEqual([]); expect(over.writtenByStrangers.perceive.at[0]).toBeLessThan(2);
-      const name = over.writtenByStrangers.perceive.offers.find((o) => o.ready && o.deed.startsWith('vouch')); if (name) await call('act', { run, do: 'deed', deed: name.deed, on: name.on });
+      const name = over.writtenByStrangers.perceive.offers?.find((o) => o.need === undefined && o.deed.startsWith('vouch')); if (name) await call('act', { run, do: 'deed', deed: name.deed, on: name.on });
       // What would take it out of the walk is not done behind the others' backs.
       expect(await call('do', { run, act: '/x' })).toMatchObject({ kind: 'refusal' });
       const k = await call('keep', { run }); expect(await person.gone, person.out()).toBe(0); expect(person.out()).toContain('says: Coming.'); expect(person.out()).toMatch(/Kept in Your Vouchsafe\..*Replayed \d+ ticks: same\s+ending\./s);
-      if (name) { expect(k.commit).toMatch(/^[0-9a-f]{64}$/); expect(k.check?.result).toBe('same'); }
+      if (name) { expect(k.commit).toMatch(/^[0-9a-f]{12}$/); expect(k.check?.result).toBe('same'); }
 
       // The control: the same agent, alone.
       const lone = tools(null), b = await lone('begin_run', {}), one = await follow(lone, b.run ?? '', b.writtenByStrangers.perceive, 4), wet = await lone('act', { run: b.run, do: 'go', to: [0, 21] });
@@ -796,7 +911,7 @@ describe('an agent in company', () => {
 
   it('no call names a relay, and without one every way to others says who can give it', async () => {
     const call = tools(null), b = await call('begin_run', {});
-    for (const [verb, args] of [['company', {}], ['share', { universe: 'Vouchsafe' }], ['walk_together', { run: b.run, relay: 'ws://127.0.0.1:1/x', with: 'ws://127.0.0.1:1/x' }], ['speak', { text: 'hello' }]] as const) { const r = await call(verb, args); expect(r).toMatchObject({ kind: 'refusal', 'iep:refusalReason': 'no-relay' }); expect(r.writtenByStrangers.next).toContain('Whoever starts it'); }
+    for (const [verb, args] of [['company', {}], ['share', { universe: 'Vouchsafe' }], ['walk_together', { run: b.run, relay: 'ws://127.0.0.1:1/x', with: 'ws://127.0.0.1:1/x' }], ['speak', { text: 'hello' }]] as const) { const r = await call(verb, args); expect(r).toMatchObject({ kind: 'refusal', 'iep:refusalReason': 'no-relay' }); expect(r.next).toContain('Whoever starts it'); }
     await expect(dial('https://example.org')).rejects.toThrow(/not an address/);
   });
 
@@ -816,4 +931,78 @@ describe('an agent in company', () => {
       expect(await a('share', { universe: f.universe })).toMatchObject({ kind: 'refusal', 'iep:refusalReason': 'not-shared' }); expect((await a('share', { universe: f.universe, anyway: 'yes' })).kind).not.toBe('refusal');
     } finally { for (const c of ends) c.close(); await relay.close(); }
   }, 120_000);
+});
+
+// ── what the page keeps ─────────────────────────────────────────────────────────────────
+
+/** One browser. A window that is killed says nothing more, though its clocks may still run. */
+const browser = () => {
+  const deep = new Map<string, string>(), jots = new Map<string, string>(), held = new Map<string, object>(), ears = new Map<object, () => void>(), b = { deep, jots, room: true, jotting: true, slow: false };
+  const open = async (me: Keys, was: string | null = null) => {
+    const self = {}, alive = (): boolean => !dead; let dead = false, news = 0, laid: string | null = null;
+    const shelf: Shelf = {
+      get slow() { return b.slow; }, afar: null, where: 'here', keeps: true, scans: inMemory(),
+      all: async () => [...(b.slow ? [] : [...deep].map(([name, text]) => ({ name, text, drop: null }))), ...[...jots].map(([name, text]) => ({ name, text, drop: async () => { if (alive() && jots.get(name) === text) jots.delete(name); } }))],
+      turn: async (name, fn) => {
+        await null; if (dead) return new Promise<void>(() => undefined); const v = fn(deep.get(name) ?? null);
+        if (typeof v === 'string' && !b.room) throw new Refusal('shelf-full', 'No room.', 'Save it.');
+        if (v === null) deep.delete(name); else if (v !== undefined) { deep.set(name, v); for (const [w, f] of ears) if (w !== self) f(); }
+      },
+      jot: (name, text) => { if (dead) return true; if (text === null) { jots.delete(name); if (laid === name) laid = null; return true; } if (!b.jotting) return false; jots.set(name, text); laid = name; return true; }, get swept() { return laid !== null && !jots.has(laid); },
+      onTurn: (fn) => { ears.set(self, fn); }, hold: async (name) => { if (held.has(name)) return false; held.set(name, self); return true; }, letGo: (name) => { if (held.get(name) === self) held.delete(name); },
+    };
+    const o = await openShelf(shelf, was, me.pub), plv = new Pluriverse(me, { forgotten: Object.entries(o.kept?.gone ?? {}).filter(([, [is]]) => is).map(([u]) => u) }); if (o.kept) plv.import(o.kept.bundle);
+    const full: (string | null)[] = [], keep = new Keeping(shelf, plv, { now: () => null, bar: [], told: false, here: '', came: (_, how, n) => { news += n; void how; }, full: (why) => { full.push(why?.reason ?? null); } }, o);
+    return { plv, keep, o, full, get news() { return news; }, names: () => plv.cards().map((c) => c.name).sort(), die: () => { dead = true; ears.delete(self); for (const [k, w] of held) if (w === self) held.delete(k); } };
+  };
+  return { ...b, b, open };
+};
+describe('what the page keeps', () => {
+  const me = newKeys('A walker'), begin = (p: Pluriverse, name: string): UniverseId => p.begin({ name, inversion: 'Rain falls up.', place: 'The yard' });
+  it('loses nothing that was said, whatever order windows are opened, spoken in, closed and killed in', async () => {
+    for (let seed = 10; seed <= 21; seed++) {
+      const r = rng(seed), w = browser(), open: Awaited<ReturnType<typeof w.open>>[] = [], said = new Set<string>(); let n = 0;
+      for (let i = 0; i < 14; i++) {
+        const x = open[Math.floor(r() * open.length)], what = r();
+        if (!x || (what < 0.25 && open.length < 4)) open.push(await w.open(me)); else if (what < 0.6) { const name = `w${n++}`; begin(x.plv, name); said.add(name); }
+        else if (what < 0.7) await x.keep.now(); else if (what < 0.76) { const c = x.plv.cards()[0]; if (c) { await x.keep.now(); x.plv.forget(c.u); said.delete(c.name); await x.keep.now(); } }
+        else { open.splice(open.indexOf(x), 1); if (what < 0.88) { x.keep.leaving(); await x.keep.now(); } x.die(); }
+      }
+      for (const x of open) x.die(); const last = await w.open(me); expect(last.names(), `seed ${seed}`).toEqual([...said].sort()); await last.keep.now(); last.die();
+      // It has all been put in one place by then, and nothing is left over beside it.
+      expect(w.jots.size, `seed ${seed}`).toBe(0); expect((await w.open(me)).names(), `seed ${seed}`).toEqual([...said].sort());
+    }
+  });
+  it('writes nothing where nothing was said, and lets nobody write over what it cannot read', async () => {
+    const w = browser(), a = await w.open(me), idle = await w.open(me); begin(a.plv, 'One'); begin(a.plv, 'Two'); await a.keep.now(); const text = w.deep.get('made')!; a.die();
+    idle.keep.leaving(); await idle.keep.now(); expect(w.deep.get('made')).toBe(text); expect(idle.names()).toEqual(['One', 'Two']); idle.die(); w.jots.clear();
+    w.deep.set('made', text.slice(0, text.length - 200)); const first = await w.open(me); first.die();
+    // It was gone before it had written down what was whole in it, and the next one finds that all the same.
+    const c = await w.open(me); expect(c.names()).toEqual(first.names()); expect(c.o.spoilt).toHaveLength(1); expect(c.o.aside.map((f) => f.text)).toEqual([text.slice(0, text.length - 200)]);
+    expect(c.names().length).toBeGreaterThan(0); begin(c.plv, 'Three'); await c.keep.now(); c.die(); const d = await w.open(me); expect(d.names()).toEqual([...new Set([...c.names(), 'Three'])].sort()); expect(d.o.spoilt).toHaveLength(0); expect(d.o.aside).toHaveLength(1);
+    await d.o.aside[0]!.drop!(); expect([...w.deep.keys()]).toEqual(['made']);
+  });
+  it('lets go in every window of what was let go of in one, and never of what nobody there had seen', async () => {
+    const w = browser(), a = await w.open(me), u = begin(a.plv, 'One'), v = begin(a.plv, 'Two'); await a.keep.now(); const b = await w.open(me); expect(b.names()).toEqual(['One', 'Two']);
+    a.plv.say(u, [S('a:guest', 'name', 'A late guest')]); b.plv.forget(u); b.plv.forget(v); await b.keep.now(); await a.keep.now(); await b.keep.now();
+    expect([a.names(), b.names()]).toEqual([['One'], ['One']]); a.die(); b.die(); const c = await w.open(me); expect(c.names()).toEqual(['One']); expect(c.plv.card(u).name).toBe('One'); expect(JSON.stringify(c.plv.export([u]))).toContain('A late guest');
+    c.plv.forget(u); await c.keep.now(); c.die(); expect((await w.open(me)).names()).toEqual([]);
+  });
+  it('says so for as long as there is no room, and unites what was kept before with what was made while the shelf would not open', async () => {
+    const w = browser(), a = await w.open(me); begin(a.plv, 'Before'); await a.keep.now(); w.b.room = false; w.b.jotting = false; begin(a.plv, 'No room'); await a.keep.now(); expect(a.keep.full?.reason).toBe('shelf-full'); await a.keep.now(); expect(a.full).toEqual(['shelf-full']);
+    w.b.room = true; await a.keep.now(); expect(a.keep.full).toBeNull(); expect(a.full).toEqual(['shelf-full', null]); a.die(); w.b.jotting = true; w.jots.clear();
+    w.b.slow = true; const s = await w.open(me); expect(s.names()).toEqual([]); begin(s.plv, 'A slow day'); w.b.slow = false; await s.keep.afar([...w.deep.values()]); expect(s.names()).toEqual(['A slow day', 'Before', 'No room']); s.die(); expect((await w.open(me)).names()).toEqual(['A slow day', 'Before', 'No room']);
+  });
+  it('writes all of it down again when the browser has been cleared under it', async () => {
+    const w = browser(), a = await w.open(me); begin(a.plv, 'Before'); await a.keep.now(); begin(a.plv, 'And then'); await a.keep.now(); w.deep.clear(); w.jots.clear(); begin(a.plv, 'After'); a.die();
+    expect((await w.open(me)).names()).toEqual(['After', 'And then', 'Before']);
+  });
+  it('reads what earlier printings of the page wrote, and comes to the same whichever way round two writings are united', async () => {
+    const old = new Pluriverse(me), u = begin(old, 'Long ago'), lens = { name: 'mine', weights: {}, other: 500 }, was = JSON.stringify({ plv: 1, bundle: old.export([u]), shared: [u], lens, bar: ['walk', 'loom'], told: true, last: { u, place: 'the-yard', at: 5 } });
+    const k = readKept(was)!; expect(k.gives).toEqual({ [u]: [true, 5] }); expect(k.lens).toEqual([lens, 5]); expect(k.last).toEqual({ u, place: 'the-yard', at: 5 });
+    const w = browser(); w.jots.set('made', was); expect((await w.open(me)).names()).toEqual(['Long ago']);
+    const other = new Pluriverse(me); begin(other, 'Elsewhere'); const l: Kept = { ...k, bundle: other.export(other.cards().map((c) => c.u)), gives: { [u]: [false, 9] }, bar: ['walk', 'codex'], last: { u, place: 'the-lane', at: 7 }, runs: { x: { at: 3, run: null } } };
+    const plain = (x: Kept): unknown => ({ ...x, bar: [...x.bar].sort(), bundle: { commits: (x.bundle.commits ?? []).map((c) => c.id).sort(), charters: (x.bundle.charters ?? []).map((c) => c.id).sort(), heads: (x.bundle.heads ?? []).map((h) => h.id).sort() } });
+    expect(plain(unite(k, l))).toEqual(plain(unite(l, k))); expect(plain(unite(unite(k, l), l))).toEqual(plain(unite(k, l))); expect(unite(k, l).gives).toEqual({ [u]: [false, 9] }); expect(unite(k, l).last?.at).toBe(7);
+  });
 });

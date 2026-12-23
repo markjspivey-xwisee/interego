@@ -1,9 +1,9 @@
 /** What the page can reach beyond itself, wherever it is running. Everything here may be absent; the page works without any of it. */
-import { Refusal } from '../src/bytes.js';
+import { Refusal, sha256 } from '../src/bytes.js';
 import type { Channel } from '../src/fed.js';
 import { inMemory } from '../src/scans.js';
 import type { Cupboard } from '../src/scans.js';
-import type { Bundle, Id, Lens, PlayRecord, UniverseId } from '../src/types.js';
+import type { UniverseId } from '../src/types.js';
 
 export interface Host {
   /** Asks a model, on the viewer's account, or null when there is none here. */
@@ -13,11 +13,11 @@ export interface Host {
   /** Joins a relay the reader names: a WebSocket that repeats to everyone else what each one sends. Null where the page may not reach other hosts. */
   readonly relay: ((address: string) => Promise<{ readonly name: string; readonly channel: Channel }>) | null;
   /** A shelf that outlives the page. It proves nothing: whatever is taken from it is checked like anything else. */
-  readonly shelf: { read(): Promise<string | null>; write(text: string): Promise<void>; readonly where: string; /** Files of scans. On this device and nowhere else: no copy goes to an account. Where nothing can be kept, they last as long as the page. */ readonly scans: Cupboard };
-  /** Your key: on this device only, never on a shelf another viewer can read. Null where there is no such place: then the key lives as long as the page, and the page says so. */
-  readonly key: { read(): Promise<string | null>; write(text: string): Promise<void> } | null;
+  readonly shelf: Shelf;
+  /** Your key. Null where there is nothing to keep it on: then the key lives as long as the page, and the page says so. */
+  readonly key: Ring | null;
   /** The viewer's own Interego connector, or null. */
-  readonly pod: { publish(args: Record<string, unknown>): Promise<{ readonly ok: boolean; readonly says: string }>; find(): Promise<readonly string[]> } | null;
+  readonly pod: { /** `within` is given what is at that address already, and gives back arguments that hold it as well. */ publish(args: Record<string, unknown>, within?: (there: string) => Record<string, unknown>): Promise<{ readonly ok: boolean; readonly says: string }>; /** Universes the viewer has kept there, the newest of each. `shut` counts those that are there and could not be opened. */ find(): Promise<{ readonly kept: readonly { readonly u: UniverseId; readonly text: string; readonly when: string | null }[]; readonly shut: number }> } | null;
   /** False when it was not saved: declined, or not possible here. */
   save(name: string, what: string | Uint8Array): Promise<boolean>;
   /** Splats can only be saved inside a .zip here, of the same name. Say so, since a viewer opens the file and not the .zip. */
@@ -26,19 +26,61 @@ export interface Host {
   /** Some of this turns up late: a model, a connector, other people. Called when it does; read the fields again. */
   onChange(fn: () => void): () => void;
 }
-/** What the shelf holds. main.ts alone reads and writes it, a second after a change. Never a private key; never copied, sent or shown. */
+/** Something found on the shelf. */
+export interface Found {
+  readonly name: string; readonly text: string;
+  /** Takes it away, unless something else has been put there since. Null: it is where it belongs. */
+  readonly drop: (() => Promise<void>) | null;
+}
+/**
+ * Texts by name. Every window of this page has the same shelf, and none of them may undo what another has done: whoever changes a text that is shared is given
+ * what is there now, and nobody else can read or write it until they have answered.
+ */
 export interface Shelf {
-  readonly plv: 1;
-  readonly bundle: Bundle;
-  readonly shared: readonly UniverseId[];
-  readonly lens?: Lens;
-  readonly bar?: readonly string[];
-  /** A run that was not kept yet, to go on with: its record, replayed on return. */
-  readonly run?: PlayRecord;
-  /** `at` is when, in milliseconds. */
-  readonly last?: { readonly u: UniverseId; readonly place: Id; readonly at: number };
-  /** The reader has been told about their key. Once is enough. */
-  readonly told?: true;
+  /** All of it, from every place where this page, an earlier copy of it or a slow day may have put something. Two of one name are two halves of one thing. */
+  all(): Promise<readonly Found[]>;
+  /** What is there goes in, and what comes out is put back. undefined: it stays as it is. null: it goes. Refuses when there is no room, and then nothing has changed. */
+  turn(name: string, fn: (there: string | null) => string | null | undefined): Promise<void>;
+  /** Done before this returns, for a page that may be gone in a moment, and for little: false when it could not be. null takes it away. */
+  jot(name: string, text: string | null): boolean;
+  /** Called when another window has put something here, and when a shelf that was slow to open has opened. */
+  onTurn(fn: () => void): void;
+  /** Takes a name that no other window has, for as long as this page is open or until it is let go of. Waits so many milliseconds for whoever has it. */
+  hold(name: string, wait?: number): Promise<boolean>;
+  letGo(name: string): void;
+  /** Copies that other devices of yours have left on your account. Null until it is known that there is an account, or where there is none. What is on this device is copied there only once these have been read. */
+  readonly afar: (() => Promise<readonly string[]>) | null;
+  /** What was put here before has not all been read yet: the browser is taking its time. onTurn says when it has. */
+  readonly slow: boolean;
+  readonly where: string;
+  /** Somebody has cleared the browser under this page: what it wrote down last is gone, and so is everything else. */
+  readonly swept: boolean;
+  /** Whether anything of it outlasts the page. */
+  readonly keeps: boolean;
+  /** Files of scans. On this device and nowhere else: no copy goes to an account. Where nothing can be kept, they last as long as the page. */
+  readonly scans: Cupboard;
+}
+/** The name of what all windows share. What is made is written under it, and it is this that is copied to an account. */
+export const MADE = 'made';
+/**
+ * Keys on this device. They are never copied to an account, and never sent. That is all that can be said for them: any other page served from the same address
+ * can read whatever this one keeps, wherever it is kept.
+ */
+export interface Ring {
+  /** The key in use here, as text. `make` is asked for one when there is none, and `made` says that it was. Two windows that open at once are given the same. `kept`: it will still be here tomorrow. */
+  claim(make: () => string): Promise<{ readonly text: string; readonly made: boolean; readonly kept: boolean }>;
+  /** Puts a key in use. The one that was goes behind it, and is not thrown away. */
+  use(text: string): Promise<void>;
+  /** Puts a key behind the one in use. */
+  lay(text: string): Promise<void>;
+  /** Writes one of them down another way: under another name, or locked. */
+  again(was: string, now: string): Promise<void>;
+  /** Sees that this key is still here, for somebody may have cleared everything while the page was open. */
+  hold(text: string): void;
+  /** Keys that were in use here before, the last of them first. */
+  before(): readonly string[];
+  /** Whose other pages can read what is kept here, where there may be such pages. */
+  readonly seenBy: string | null;
 }
 
 // ── what an artifact's frame gives, as far as it is used here ───────────────────────────
@@ -47,7 +89,7 @@ type Json = Record<string, unknown>;
 interface Sample { (input: string, o: { readonly cache: false }): Promise<{ readonly text: string }> }
 interface Room { emit(topic: string, data: unknown): Promise<void>; on(topic: string, fn: (m: { readonly sameTab: boolean; readonly peer: string; readonly data?: unknown }) => void, gone?: () => void): () => void }
 interface Mcp { listTools(): Promise<{ readonly servers: readonly { readonly server: string; readonly tools: readonly { readonly name: string }[] }[] }>; callTool(server: string, tool: string, input: Json, o?: { readonly cache: false }): Promise<{ readonly payload?: unknown }> }
-interface Doc { get(): Promise<{ readonly exists: boolean; data(): Json | undefined }>; set(d: Json): Promise<void> }
+interface Doc { get(): Promise<{ readonly exists: boolean; data(): Json | undefined }>; set(d: Json): Promise<void>; delete?(): Promise<void> }
 interface Db { doc(path: string): Doc; collection(path: string): { get(): Promise<{ readonly docs: readonly { readonly id: string; data(): Json | undefined }[] }> } }
 interface User { id(): Promise<string | null> }
 interface Downloads { save(f: { readonly filename: string; readonly data: string | Uint8Array }): Promise<unknown> }
@@ -77,6 +119,28 @@ export async function fold(text: string): Promise<string> {
   return btoa(s);
 }
 export async function unfold(s: string): Promise<string> { return new TextDecoder().decode(await pour(Uint8Array.from(atob(s), (c) => c.charCodeAt(0)), new DecompressionStream('deflate-raw'), MOST)); }
+
+// ── a key under a phrase ────────────────────────────────────────────────────────────────
+
+const SHUT = 'This is the key to a world, locked with a phrase. It is of no use to anybody without the phrase.', TURNS = 600_000;
+const hexed = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join(''), unhexed = (s: string): Uint8Array<ArrayBuffer> => Uint8Array.from(s.match(/../g) ?? [], (x) => parseInt(x, 16));
+/** Slow on purpose: whoever has the text and not the phrase has to do this for every guess. */
+const stretched = async (phrase: string, salt: Uint8Array<ArrayBuffer>, turns: number): Promise<CryptoKey> =>
+  crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: turns }, await crypto.subtle.importKey('raw', new TextEncoder().encode(phrase.normalize('NFKC').trim().replace(/\s+/g, ' ')), 'PBKDF2', false, ['deriveKey']), { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+/** Whether this browser can lock anything here. It cannot where the page came over a road that others can read. */
+export const canLock = (): boolean => typeof crypto !== 'undefined' && (crypto.subtle as SubtleCrypto | undefined) !== undefined;
+export const isLocked = (text: string): boolean => text.startsWith(SHUT.slice(0, 48));
+export async function lock(text: string, phrase: string): Promise<string> {
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12)), c = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await stretched(phrase, salt, TURNS), new TextEncoder().encode(text));
+  return `${SHUT}\nsalt: ${hexed(salt)}\nturns: ${TURNS}\nstart: ${hexed(iv)}\nlocked: ${hexed(new Uint8Array(c))}\n`;
+}
+/** Null: that is not the phrase. */
+export async function unlock(text: string, phrase: string): Promise<string | null> {
+  const of = (k: string): string => new RegExp(`^${k}: ([0-9a-f]+)$`, 'm').exec(text)?.[1] ?? '', turns = Number(of('turns'));
+  if (!of('salt') || !of('start') || !of('locked') || !(turns >= 1000 && turns <= 10_000_000)) throw new Refusal('damaged-key', 'That locked key was copied with a mistake in it.', 'Copy it again from where it was saved.');
+  const k = await stretched(phrase, unhexed(of('salt')), turns);
+  try { return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unhexed(of('start')) }, k, unhexed(of('locked')))); } catch { return null; }
+}
 
 /**
  * A channel over a room that carries four kilobytes at a time and may drop any of them. Long text is folded and cut; a letter that arrives with
@@ -123,7 +187,7 @@ function overSocket(address: string): Promise<{ readonly name: string; readonly 
   try { url = new URL(/^wss?:\/\//.test(address.trim()) ? address.trim() : `wss://${address.trim()}`); } catch { return Promise.reject(new Refusal('no-address', 'That is not an address a relay could have.', 'It looks like wss://relay.example.org/worlds.')); }
   return new Promise((done, fail) => {
     const hears = new Set<(t: string) => void>(); let s: WebSocket, met = false, shut = false, wait = 1000;
-    const channel: Channel = { send: (t) => { if (s.readyState === WebSocket.OPEN) s.send(t); }, onText: (fn) => { hears.add(fn); return () => { hears.delete(fn); }; }, close: () => { shut = true; hears.clear(); s.close(); } };
+    const channel: Channel = { send: (t) => { if (s.readyState === WebSocket.OPEN) s.send(t); }, onText: (fn) => { hears.add(fn); return () => { hears.delete(fn); }; }, close: () => { shut = true; hears.clear(); s.close(); }, up: () => s.readyState === WebSocket.OPEN };
     const dial = (): void => {
       try { s = new WebSocket(url); } catch { fail(new Refusal('no-relay', `This page may not reach ${url.host}.`, 'A page served over https can only reach a relay whose address begins with wss.')); return; }
       s.addEventListener('open', () => { wait = 1000; if (!met) { met = true; done({ name: url.host, channel }); } });
@@ -140,26 +204,63 @@ function overSocket(address: string): Promise<{ readonly name: string; readonly 
 
 // ── shelves ─────────────────────────────────────────────────────────────────────────────
 
-const small = (): Storage | null => { try { const s = globalThis.localStorage; s.setItem('plv.try', '1'); s.removeItem('plv.try'); return s; } catch { return null; } };
+/** What a browser keeps by the word, or null where it keeps nothing. A full one is still there to be read. */
+const small = (): Storage | null => { try { const s = globalThis.localStorage; s.getItem('plv.key'); return s; } catch { return null; } };
 const settled = <T>(r: IDBRequest<T>): Promise<T> => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error ?? new Error('storage')); });
-const change = (db: IDBDatabase, how: (s: IDBObjectStore) => void): Promise<void> => new Promise((ok, no) => { const t = db.transaction('shelf', 'readwrite'); how(t.objectStore('shelf')); t.oncomplete = () => ok(); t.onabort = t.onerror = () => no(t.error ?? new Error('storage')); });
-interface Deep { get(k: string): Promise<unknown>; put(k: string, v: unknown): Promise<void>; keys(from: string): Promise<readonly string[]>; drop(ks: readonly string[]): Promise<void> }
-async function deep(): Promise<Deep | null> {
-  try {
-    const ask = indexedDB.open('pluriverse', 1); ask.onupgradeneeded = () => { ask.result.createObjectStore('shelf'); };
-    const db = await Promise.race([settled(ask), new Promise<never>((_, no) => { ask.onblocked = () => no(new Error('blocked')); setTimeout(() => no(new Error('slow')), 1500); })]);
-    return {
-      get: (k) => settled<unknown>(db.transaction('shelf').objectStore('shelf').get(k)),
-      put: (k, v) => change(db, (s) => { s.put(v, k); }), drop: (ks) => change(db, (s) => { for (const k of ks) s.delete(k); }),
-      keys: async (from) => (await settled(db.transaction('shelf').objectStore('shelf').getAllKeys(IDBKeyRange.bound(from, `${from}\uffff`)))).filter((k) => typeof k === 'string'),
-    };
-  } catch { return null; }
+interface Deep {
+  get(k: string): Promise<unknown>; put(k: string, v: unknown): Promise<void>; keys(from: string): Promise<readonly string[]>; drop(ks: readonly string[]): Promise<void>;
+  /** Reads and writes in one transaction, which no other window can come between. */
+  turn(k: string, fn: (there: unknown) => unknown): Promise<void>;
+  /** Settles when it is known whether it opens at all. */
+  readonly opens: Promise<boolean>;
+}
+/** The browser's database, or null where there is none. It is opened again when it has been closed or cleared under the page. */
+function deep(): Deep | null {
+  let link: Promise<IDBDatabase> | null = null, store: IDBFactory; try { store = globalThis.indexedDB; if (!store) return null; } catch { return null; }
+  const open = (version?: number): Promise<IDBDatabase> => {
+    const mine: Promise<IDBDatabase> = new Promise<IDBDatabase>((ok, no) => {
+      const ask = version === undefined ? store.open('pluriverse') : store.open('pluriverse', version), gone = (): void => { if (link === mine) link = null; };
+      ask.onupgradeneeded = () => { if (!ask.result.objectStoreNames.contains('shelf')) ask.result.createObjectStore('shelf'); };
+      ask.onsuccess = () => {
+        const d = ask.result;
+        // Another page here may have opened one of this name with nothing in it.
+        if (!d.objectStoreNames.contains('shelf')) { const v = d.version + 1; d.close(); open(v).then(ok, no); return; }
+        d.onversionchange = () => { d.close(); gone(); }; d.onclose = gone; ok(d);
+      };
+      ask.onerror = () => { gone(); no(ask.error ?? new Error('storage')); };
+    });
+    return mine;
+  };
+  const work = async <T>(how: IDBTransactionMode, fn: (s: IDBObjectStore) => (() => T) | Promise<T>): Promise<T> => {
+    for (let n = 0; ; n++) {
+      const d = await (link ??= open()); let t: IDBTransaction;
+      try { t = d.transaction('shelf', how); } catch (e) { link = null; d.close(); if (n > 0) throw e; continue; }
+      const got = fn(t.objectStore('shelf')); if (typeof got !== 'function') return got;
+      // Only an abort says why: a request that fails is followed by one.
+      await new Promise<void>((ok, no) => { t.oncomplete = () => ok(); t.onabort = () => no(t.error ?? new Error('storage')); });
+      return got();
+    }
+  };
+  const change = (how: (s: IDBObjectStore) => void): Promise<void> => work('readwrite', (s) => { how(s); return () => undefined; });
+  const turn = async (k: string, fn: (there: unknown) => unknown): Promise<void> => {
+    let wrong: { readonly e: unknown } | null = null;
+    try {
+      await change((s) => { const r = s.get(k); r.onsuccess = () => { try { const v = fn(r.result); if (v === null) s.delete(k); else if (v !== undefined) s.put(v, k); } catch (e) { wrong = { e }; s.transaction.abort(); } }; });
+    } catch (e) { throw wrong ? (wrong as { readonly e: unknown }).e : e; }
+  };
+  try { link = open(); } catch { return null; }
+  return {
+    opens: link.then(() => true, () => false), turn,
+    get: (k) => work('readonly', (s) => settled<unknown>(s.get(k))),
+    put: (k, v) => change((s) => { s.put(v, k); }), drop: (ks) => (ks.length === 0 ? Promise.resolve() : change((s) => { for (const k of ks) s.delete(k); })),
+    keys: async (from) => (await work('readonly', (s) => settled(s.getAllKeys(IDBKeyRange.bound(from, `${from}\uffff`))))).filter((k) => typeof k === 'string'),
+  };
 }
 /**
  * Files of scans, next to the shelf. What a record is called says whose it is, how long, and when it came, so that looking through them opens none, and two tabs
  * never disagree about a list. Somebody else's go first when room is short, the oldest of them before the rest.
  */
-export function scanShelf(db: Deep, most = 96_000_000): Cupboard {
+export function scanShelf(db: Pick<Deep, 'get' | 'put' | 'keys' | 'drop'>, most = 96_000_000): Cupboard {
   const all = async (from = ''): Promise<{ readonly key: string; readonly hash: string; readonly bytes: number; readonly mine: boolean; readonly at: number }[]> => (await db.keys(`scan/${from}`)).flatMap((key) => { const [, hash, bytes, mine, at] = key.split('/'); return hash && bytes ? [{ key, hash, bytes: Number(bytes), mine: mine === 'mine', at: Number(at) }] : []; });
   return {
     async get(hash) { const x = (await all(`${hash}/`))[0], b = x ? await db.get(x.key) : null; return b instanceof Uint8Array ? b : null; },
@@ -189,35 +290,120 @@ export function zipped(name: string, data: Uint8Array): Uint8Array {
   const end = at + 46 + n.length; v.setUint32(end, 0x06054b50, true); v.setUint16(end + 8, 1, true); v.setUint16(end + 10, 1, true); v.setUint32(end + 12, 46 + n.length, true); v.setUint32(end + 16, at, true);
   return out;
 }
+/** One window at a time, in the order they asked, where the browser can see to that. */
+const inTurn = async <T>(name: string, fn: () => Promise<T> | T): Promise<T> => {
+  const locks = (globalThis.navigator as { readonly locks?: LockManager } | undefined)?.locks; let begun = false;
+  if (locks) try { return await locks.request(`plv.${name}`, () => { begun = true; return fn(); }) as T; } catch (e) { if (begun) throw e; /* Not in this frame. */ }
+  return fn();
+};
 /**
- * The viewer's private corner of the page's own database, for when a browser clears what it kept. Each device writes its own copy, so that two never
- * overwrite each other; a device with nothing of its own takes the newest.
+ * The viewer's private corner of the page's own database, for when a browser clears what it kept. Each device writes a copy of its own, so that two never
+ * overwrite each other, and reads those of all the others.
  */
-const SLICE = 180_000;
-interface Corner { read(): Promise<string | null>; write(text: string): Promise<void> }
+const SLICE = 180_000, PARTS = 64;
+interface Corner { read(): Promise<readonly string[]>; /** Writes down what is on this device by then. */ write(now: () => Promise<string | null>): Promise<void> }
 export function corner(db: Db, viewer: string, device: string): Corner {
-  const root = `data/users/${viewer}`; let turn = 0, busy: Promise<void> = Promise.resolve(), next: string | null = null;
+  const root = `data/users/${viewer}`, taken: { readonly id: string; readonly at: unknown }[] = []; let busy: Promise<void> = Promise.resolve(), waits = false;
   const put = async (text: string): Promise<void> => {
-    const s = await fold(text), of = Math.ceil(s.length / SLICE), side = (turn ^= 1);
+    const own = db.doc(`${root}/copy-${device}`), had = (await own.get()).data(), mark = sha256(text); if (had?.['mark'] === mark) return;
+    const s = await fold(text), of = Math.ceil(s.length / SLICE), side = had?.['side'] === 1 ? 0 : 1;
+    if (of > PARTS) throw new Refusal('too-large', 'There is more here than your account will keep a copy of.', 'It is still on this device.');
     // The old copy stays whole until the new one is.
     for (let i = 0; i < of; i++) await db.doc(`${root}/part-${device}-${side}-${i}`).set({ s: s.slice(i * SLICE, (i + 1) * SLICE) });
-    await db.doc(`${root}/copy-${device}`).set({ side, of, n: s.length, at: Date.now() });
+    await own.set({ side, of, n: s.length, at: Date.now(), mark });
+    // A visit that could keep nothing left a copy of its own each time. What they held is in this one now.
+    if (device.startsWith(VISIT)) for (const x of taken.splice(0)) { const d = db.doc(`${root}/copy-${x.id}`); if (x.id !== device && x.id.startsWith(VISIT) && (await d.get()).data()?.['at'] === x.at) await d.delete?.(); }
   };
   return {
     async read() {
-      const copies = (await db.collection(root).get()).docs.filter((d) => d.id.startsWith('copy-')).map((d) => ({ id: d.id.slice(5), d: d.data() ?? {} })).sort((a, b) => Number(b.d['at']) - Number(a.d['at']));
-      for (const { id, d } of copies) {
-        const parts = await Promise.all(Array.from({ length: Math.min(64, Number(d['of']) || 0) }, (_, i) => db.doc(`${root}/part-${id}-${String(d['side'])}-${i}`).get()));
-        const s = parts.map((p) => String(p.data()?.['s'] ?? '')).join('');
-        if (s.length > 0 && s.length === d['n']) return unfold(s);
+      const copies = (await db.collection(root).get()).docs.filter((d) => d.id.startsWith('copy-')).map((d) => ({ id: d.id.slice(5), d: d.data() ?? {} })).sort((a, b) => Number(b.d['at']) - Number(a.d['at'])), out: string[] = [];
+      for (const { id, d } of copies) try {
+        const parts = await Promise.all(Array.from({ length: Math.min(PARTS, Number(d['of']) || 0) }, (_, i) => db.doc(`${root}/part-${id}-${String(d['side'])}-${i}`).get())), s = parts.map((p) => String(p.data()?.['s'] ?? '')).join('');
+        if (s.length > 0 && s.length === d['n']) { out.push(await unfold(s)); taken.push({ id, at: d['at'] }); }
+      } catch { /* One that cannot be read costs only itself. */ }
+      return out;
+    },
+    write(now) {
+      // However often it is asked in the meantime, once more is enough.
+      if (waits) return busy; waits = true;
+      return busy = busy.catch(() => undefined).then(() => inTurn('afar', async () => { waits = false; const text = await now(); if (text !== null) await put(text); }));
+    },
+  };
+}
+/** What a copy is called that was made where this page can remember nothing, not even which device it is on. */
+const VISIT = 'visit-';
+
+const FULL = (): Refusal => new Refusal('shelf-full', 'This browser will not keep any more for this page.', 'What is new goes when the page closes. Save it to a file now.');
+/** The shelf of this browser: its database, and beside that what it keeps by the word, which is small and can be written in no time at all. */
+function shelves(box: Storage | null, db: Deep | null): Omit<Shelf, 'afar' | 'keeps' | 'where' | 'scans'> & { read(name: string): Promise<string | null> } {
+  const KEEP = 'keep/', BOX = 'plv.keep/', JOT = 'plv.jot/', ears = new Set<() => void>(), memory = new Map<string, string>(), held = new Map<string, () => void>(), asked = new Map<string, () => void>();
+  const told = (): void => { for (const f of ears) f(); }, look = (k: string): string | null => { try { return box?.getItem(k) ?? null; } catch { return null; } };
+  const others = ((): BroadcastChannel | null => { try { return new BroadcastChannel('plv.shelf'); } catch { return null; } })();
+  others?.addEventListener('message', (e: MessageEvent<unknown>) => {
+    if (!isJson(e.data)) return; const { turned, who, has } = e.data;
+    if (turned === true) told(); else if (typeof who === 'string' && held.has(who)) others.postMessage({ has: who }); else if (typeof has === 'string') asked.get(has)?.();
+  });
+  const found = (name: string, k: string, home = false): Found[] => { const text = look(k); return text === null ? [] : [{ name, text, drop: home ? null : async () => { if (look(k) === text) box?.removeItem(k); } }]; };
+  /** Where this page put things before it had a shelf that windows could share, and where it puts them when it has no more than a moment. */
+  const near = (home: boolean): Found[] => { let ks: string[] = []; try { ks = box ? Object.keys(box) : []; } catch { /* Then nothing is there. */ } return [...found(MADE, 'plv.shelf'), ...found(MADE, 'plv.parting'), ...ks.flatMap((k) => (k.startsWith(BOX) ? found(k.slice(BOX.length), k, home) : k.startsWith(JOT) ? found(k.slice(JOT.length), k) : [])), ...[...memory].map(([name, text]) => ({ name, text, drop: null }))]; };
+  const far = async (d: Deep): Promise<Found[]> => {
+    const out: Found[] = [];
+    for (const k of ['shelf', ...await d.keys(KEEP)]) { const text = await d.get(k); if (typeof text === 'string') out.push(k === 'shelf' ? { name: MADE, text, drop: () => d.turn(k, (there) => (there === text ? null : undefined)) } : { name: k.slice(KEEP.length), text, drop: null }); }
+    return out;
+  };
+  /** A browser that is busy, or has just been woken, may refuse at first what it gives a moment later. */
+  const patient = async (): Promise<Found[] | null> => { if (!db || !await db.opens) return null; for (let n = 0; ; n++) try { return await far(db); } catch (e) { if (n > 4) throw e; await new Promise((ok) => setTimeout(ok, 300 * 2 ** n)); } };
+  let slow = false, laid: string | null = null;
+  return {
+    get slow() { return slow; },
+    async all() {
+      const reading = patient().then((x) => ({ x })), got = await Promise.race([reading.catch(() => null), new Promise<null>((ok) => setTimeout(() => ok(null), 1500))]); if (got) { slow = false; return [...got.x ?? [], ...near(got.x === null)]; }
+      if (!slow) { slow = true; void reading.then(() => { slow = false; told(); }, () => undefined); } return near(false);
+    },
+    async read(name) { if (memory.has(name)) return memory.get(name)!; if (db && await db.opens) { const v = await db.get(KEEP + name); return typeof v === 'string' ? v : null; } return look(BOX + name); },
+    async turn(name, fn) {
+      let out: string | null | undefined, wrong: { readonly e: unknown } | null = null; const ask = (there: unknown): string | null | undefined => { try { return out = fn(typeof there === 'string' ? there : null); } catch (e) { wrong = { e }; throw e; } };
+      try {
+        if (db && await db.opens) await db.turn(KEEP + name, ask);
+        else if (box) await inTurn(name, () => { const v = ask(look(BOX + name)); if (v === null) box.removeItem(BOX + name); else if (v !== undefined) box.setItem(BOX + name, v); });
+        else { const v = ask(memory.get(name)); if (v === null) memory.delete(name); else if (v !== undefined) memory.set(name, v); }
+      } catch (e) { if (wrong) throw (wrong as { readonly e: unknown }).e; throw (e as { readonly name?: string } | null)?.name === 'QuotaExceededError' ? FULL() : new Refusal('shelf-shut', 'This browser would not write down what you have made.', 'It may go when the page closes. Save it to a file now.'); }
+      if (typeof out !== 'string') return;
+      others?.postMessage({ turned: true });
+    },
+    jot(name, text) { if (!box) return text === null; try { if (text === null) { box.removeItem(JOT + name); if (laid === name) laid = null; } else { box.setItem(JOT + name, text); laid = name; } return true; } catch { return false; } },
+    get swept() { return laid !== null && look(JOT + laid) === null; },
+    onTurn(fn) { ears.add(fn); },
+    async hold(name, wait = 0) {
+      if (held.has(name)) return false;
+      const locks = (globalThis.navigator as { readonly locks?: LockManager } | undefined)?.locks;
+      if (locks) try {
+        return await new Promise<boolean>((ok, no) => {
+          const stop = new AbortController(), late = setTimeout(() => stop.abort(), wait);
+          locks.request(`plv.${name}`, wait > 0 ? { signal: stop.signal } : { ifAvailable: true }, (l) => { clearTimeout(late); if (!l) { ok(false); return; } ok(true); return new Promise<void>((go) => { held.set(name, go); }); }).catch((e: unknown) => { if ((e as { readonly name?: string } | null)?.name === 'AbortError') ok(false); else no(e); });
+        });
+      } catch { /* Not in this frame. Then the other windows are asked. */ }
+      if (others) for (const until = performance.now() + wait; ;) {
+        const taken = await new Promise<boolean>((ok) => { asked.set(name, () => ok(true)); others.postMessage({ who: name }); setTimeout(() => ok(false), 150); }); asked.delete(name);
+        if (!taken) break; if (performance.now() >= until) return false;
       }
-      return null;
+      held.set(name, () => undefined); return true;
     },
-    write(text) {
-      const first = next === null; next = text;
-      if (first) busy = busy.then(async () => { const t = next; next = null; if (t !== null) await put(t); }).catch(() => { /* The device's own copy stands; the next change tries again. */ });
-      return busy;
-    },
+    letGo(name) { held.get(name)?.(); held.delete(name); },
+  };
+}
+/** Keys, by the word: a key has to be there before anything else is, and before a page can close. */
+function ringOf(box: Storage, seenBy: string | null): Ring {
+  const KEY = 'plv.key', OLD = 'plv.keys', get = (): string | null => { try { return box.getItem(KEY); } catch { return null; } };
+  const before = (): readonly string[] => { try { const v: unknown = JSON.parse(box.getItem(OLD) ?? '[]'); return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []; } catch { return []; } };
+  const put = (k: string, t: string): void => { try { box.setItem(k, t); } catch { throw new Refusal('no-shelf', 'This browser would not keep the key.', 'Save the key to a file now, or it goes with the page.'); } };
+  return {
+    seenBy, before,
+    claim: (make) => inTurn('key', () => { const there = get(); if (there) return { text: there, made: false, kept: true }; const text = make(); try { put(KEY, text); return { text, made: true, kept: true }; } catch { return { text, made: true, kept: false }; } }),
+    use: (text) => inTurn('key', () => { const was = get(); if (was === text) return; if (was) put(OLD, JSON.stringify([was, ...before().filter((x) => x !== was && x !== text)])); put(KEY, text); }),
+    lay: (text) => inTurn('key', () => { if (!before().includes(text)) put(OLD, JSON.stringify([text, ...before()])); }),
+    again: (was, now) => inTurn('key', () => { if (get() === was || get() === null) put(KEY, now); const all = before(); if (all.includes(was)) put(OLD, JSON.stringify(all.map((x) => (x === was ? now : x)))); }),
+    hold(text) { if (get() === null) try { put(KEY, text); } catch { /* Whoever is told that nothing is kept here is told of the key as well. */ } },
   };
 }
 
@@ -236,26 +422,40 @@ export async function findPod(mcp: Mcp): Promise<Host['pod']> {
       if (c === 'not_granted' || c === 'cancelled') throw new Refusal('pod', `This page was not allowed to use ${at}.`, 'Load the page again to be asked again, or copy the universe instead.');
       throw new Refusal('pod', `${at} did not do it${said ? `: ${said}` : '.'}`, 'Try once more in a minute. Nothing here depends on it.');
     }
-    if (isJson(p) && p['error'] !== undefined) throw new Refusal('pod', `${at} refused: ${String(p['message'] ?? p['error'])}`, 'Nothing was written.');
+    if (isJson(p) && p['error'] !== undefined) throw new Refusal(p['error'] === 'precondition_failed' ? 'moved' : 'pod', `${at} refused: ${String(p['message'] ?? p['error'])}`, 'Nothing was written.');
     return isJson(p) ? p : {};
   };
+  const textAt = async (url: unknown): Promise<string | null> => { const g = typeof url === 'string' ? (await call('get_descriptor', { url }).catch((): Json => ({})))['graph'] : undefined; return isJson(g) && typeof g['content'] === 'string' ? g['content'] : null; };
   return {
-    async publish(args) {
-      const r = await call('publish_context', args), url = r['descriptorUrl'];
+    async publish(given, within) {
+      let args = given, url: unknown, beside = false;
+      // Another device with this key writes at the same address, and what is written last stands there alone. So what is there goes into it first, and it is written only if that is still what is there.
+      for (let tries = 1; ; tries++) {
+        const now = await call('get_current_head', { urn: given['graph_iri'] }).catch((): null => null), heads = (now === null ? [] : Array.isArray(now['heads']) ? now['heads'] : [now['head']]).filter(isJson).slice(0, 8);
+        const there = await Promise.all(heads.map((h) => textAt(h['descriptorUrl']))), cid = heads.length === 1 ? heads[0]?.['cid'] : undefined;
+        // What cannot be opened here is not put out of sight either. The two stand beside each other.
+        beside = now === null || !within || there.includes(null);
+        for (const t of there) if (t !== null && within) args = within(t);
+        try { url = (await call('publish_context', { ...args, ...(beside ? { auto_supersede_prior: false } : typeof cid === 'string' ? { if_match: cid } : {}) }))['descriptorUrl']; beside &&= heads.length > 0; break; } catch (e) { if (!(e instanceof Refusal) || e.reason !== 'moved' || tries >= 4) throw e; }
+      }
       if (typeof url !== 'string') return { ok: false, says: `${at} took it and named no address for it, so whether it is there is not known.` };
       // Taken is not the same as there. Ask for it back before saying so.
       for (const wait of [700, 1600, 3500]) {
         await new Promise((ok) => setTimeout(ok, wait));
-        const head = await call('get_current_head', { urn: args['graph_iri'] }).catch((): Json => ({})), h = head['head'];
-        if (isJson(h) && h['descriptorUrl'] === url) return { ok: true, says: 'In your pod, and read back from it. It is sealed to you, but the relay did the sealing, so the relay could read it as it passed.' };
+        const head = await call('get_current_head', { urn: args['graph_iri'] }).catch((): Json => ({}));
+        if ([head['head'], ...(Array.isArray(head['heads']) ? (head['heads'] as readonly unknown[]) : [])].some((h) => isJson(h) && h['descriptorUrl'] === url)) return { ok: true, says: `In your pod, and read back from it.${beside ? ' Something that is there already could not be opened here, so the two stand beside each other.' : ''} It is sealed to you, but the relay did the sealing, so the relay could read it as it passed. Its address, which anyone who can list your pod may see, names this universe and its keeper’s key.` };
       }
       return { ok: true, says: 'Your pod has taken it. It cannot be read back yet; look again in a minute.' };
     },
     async find() {
-      const r = await call('discover_context', { sort: 'newest-first', limit: 200 }), entries = Array.isArray(r['entries']) ? (r['entries'] as readonly unknown[]) : [], out: string[] = [];
-      const ours = entries.filter(isJson).filter((e) => Array.isArray(e['describes']) && (e['describes'] as readonly unknown[]).some((d) => typeof d === 'string' && d.startsWith('urn:plv:'))).slice(0, 24);
-      for (const e of ours) { const url = e['descriptorUrl']; if (typeof url !== 'string') continue; const g = (await call('get_descriptor', { url }).catch((): Json => ({})))['graph']; if (isJson(g) && typeof g['content'] === 'string') out.push(g['content']); }
-      return out;
+      const r = await call('discover_context', { sort: 'newest-first', limit: 200 }), entries = Array.isArray(r['entries']) ? (r['entries'] as readonly unknown[]) : [], newest = new Map<string, { readonly u: UniverseId; readonly url: string; readonly when: string | null }>();
+      // Each time one is kept it is written at the same address, and the newest comes first.
+      for (const e of entries.filter(isJson)) {
+        const at = Array.isArray(e['describes']) ? (e['describes'] as readonly unknown[]).map((d) => /^urn:plv:head:([0-9a-f]{64}):[0-9a-f]+$/.exec(String(d))).find((m) => m !== null) : undefined, url = e['descriptorUrl'], when = e['validFrom'];
+        if (at?.[1] !== undefined && typeof url === 'string' && !newest.has(at[0])) newest.set(at[0], { u: at[1], url, when: typeof when === 'string' ? when : null });
+      }
+      const all = [...newest.values()], got = await Promise.all(all.slice(0, 24).map(async ({ u, url, when }) => { const text = await textAt(url); return text === null ? null : { u, text, when }; })), kept = got.filter((x) => x !== null);
+      return { kept, shut: all.length - kept.length };
     },
   };
 }
@@ -271,16 +471,17 @@ const WHY: Readonly<Record<string, readonly [string, string]>> = {
   prompt_too_large: ['There is too much here to ask about at once.', 'Choose one thing that is open and ask about that.'],
 };
 
-/** Quick: only what is on this device is waited for. The rest arrives through onChange, or never. */
-export async function findHost(): Promise<Host> {
-  const heard = new Set<() => void>(), use = frame(), box = small(), db = await deep(), tabs = overTabs();
+/** Waits for nothing: what is not on this device arrives through onChange, or never. */
+export function findHost(): Host {
+  const heard = new Set<() => void>(), use = frame(), box = small(), db = deep(), tabs = overTabs(), near = shelves(box, db);
   const late: { ask: Host['ask']; pod: Host['pod']; saver: Downloads | null; corner: Corner | null } = { ask: null, pod: null, saver: null, corner: null };
   const channels: { readonly name: string; readonly channel: Channel }[] = tabs ? [{ name: 'Your other tabs', channel: tabs }] : [];
   const changed = (): void => { for (const fn of heard) fn(); };
-  // A page that is closing may be gone before its database has written anything, so what is written then is also put where writing is immediate.
-  let closing = false; window.addEventListener('pagehide', () => { closing = true; }, { capture: true }); window.addEventListener('pageshow', () => { closing = false; });
-  const parting = { get: () => { try { return box?.getItem('plv.parting') ?? null; } catch { return null; } }, put: (t: string) => { try { box?.setItem('plv.parting', t); } catch { parting.drop(); /* Too much for it: an old one must not be taken for the last. */ } }, drop: () => { try { box?.removeItem('plv.parting'); } catch { /* Nothing was there. */ } } };
-  let memory: string | null = null, cornered: Promise<void> = Promise.resolve();
+  /** Nothing is copied to the account before what is there has been read: this device may have forgotten something that the account still has. */
+  let read = false, copied = false, keeps = db !== null || box !== null;
+  // A frame may be shown a database and still not be let into it.
+  if (db && !box) void db.opens.then((ok) => { if (!ok) { keeps = false; changed(); } });
+  const mirror = (): void => { if (read) void late.corner?.write(() => near.read(MADE)).then(() => { copied = true; }, () => { copied = false; /* The device's own copy stands, and the next change tries again. */ }); };
 
   if (use) {
     void use('sample').then((s) => {
@@ -293,34 +494,24 @@ export async function findHost(): Promise<Host> {
     void use('downloads').then((d) => { late.saver = d; changed(); });
     void use('room').then((r) => { if (r) { channels.push({ name: 'Others with this page open', channel: overRoom(r) }); changed(); } });
     void use('mcp').then(async (m) => { const p = m ? await findPod(m).catch(() => null) : null; if (p) { late.pod = p; changed(); } });
-    cornered = Promise.all([use('db'), use('user')]).then(async ([d, u]) => {
+    void Promise.all([use('db'), use('user')]).then(async ([d, u]) => {
       const id = d && u ? await u.id().catch(() => null) : null; if (!d || !id) return;
-      let device = box?.getItem('plv.device') ?? ''; if (!/^[0-9a-f]{12}$/.test(device)) { device = [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, '0')).join(''); try { box?.setItem('plv.device', device); } catch { /* Then this visit has a copy to itself. */ } }
+      let device = ''; try { device = box?.getItem('plv.device') ?? ''; } catch { /* Not here. */ } if (!/^[0-9a-f]{12}$/.test(device)) { device = hexed(crypto.getRandomValues(new Uint8Array(6))); try { if (!box) throw new Error('storage'); box.setItem('plv.device', device); } catch { device = VISIT + device; } }
       late.corner = corner(d, id, device); changed();
     });
   }
-  const local = { read: async (): Promise<string | null> => { const last = parting.get(); if (last !== null) return last; const v = db ? await db.get('shelf').catch(() => null) : box?.getItem('plv.shelf') ?? null; return typeof v === 'string' ? v : null; } };
-
   return {
     get ask() { return late.ask; }, get pod() { return late.pod; }, channels,
     relay: use ? null : overSocket,
     shelf: {
-      async read() {
-        const here = await local.read(); if (here !== null) return here;
-        // Nothing on this device: worth a moment to see whether another one left a copy, and no more than a moment.
-        await Promise.race([cornered, new Promise((ok) => setTimeout(ok, use ? 1500 : 0))]);
-        return (await Promise.race([late.corner?.read().catch(() => null) ?? null, new Promise<null>((ok) => setTimeout(() => ok(null), 2500))])) ?? memory;
-      },
-      async write(text) {
-        memory = text; void late.corner?.write(text);
-        if (db) { if (closing) parting.put(text); await db.put('shelf', text); parting.drop(); }
-        else if (box) { try { box.setItem('plv.shelf', text); } catch { throw new Refusal('shelf-full', 'This browser will not keep any more for this page.', 'Save the book, or copy your universe somewhere safe, before you close it.'); } }
-        else if (!late.corner) throw new Refusal('no-shelf', 'This browser keeps nothing for this page.', 'Copy your universe before you close it, or it goes with the page.');
-      },
-      get where() { return db ?? box ? (late.corner ? 'on this device, with a private copy on your account' : 'on this device') : late.corner ? 'privately on your account' : 'only in this page, until it closes'; },
+      get slow() { return near.slow; }, get swept() { return near.swept; }, all: () => near.all(), jot: (n, t) => near.jot(n, t), onTurn: (fn) => near.onTurn(fn), hold: (n, w) => near.hold(n, w), letGo: (n) => near.letGo(n),
+      async turn(name, fn) { await near.turn(name, fn); if (name === MADE) mirror(); },
+      get afar() { const c = late.corner; return c && (async () => { const all = await c.read(); read = true; return all; }); },
+      get keeps() { return keeps || late.corner !== null; },
+      get where() { return keeps ? (copied ? 'on this device, with a private copy on your account' : 'on this device') : late.corner ? 'privately on your account' : 'only in this page, until it closes'; },
       scans: db ? scanShelf(db) : inMemory(),
     },
-    key: box ? { read: async () => box.getItem('plv.key'), write: async (t) => { try { box.setItem('plv.key', t); } catch { throw new Refusal('no-shelf', 'This browser would not keep the key.', 'Save the key to a file now, or it goes with the page.'); } } } : null,
+    key: box && ringOf(box, use ? null : location.protocol === 'file:' ? 'opened from a file on this device' : `at ${location.host}`),
     zips: use !== null,
     async save(name, what) {
       if (use) { if (!late.saver) return false; try { await late.saver.save(typeof what === 'string' ? { filename: name, data: what } : { filename: `${name.replace(/\.[a-z0-9]+$/i, '')}.zip`, data: zipped(name, what) }); return true; } catch { return false; } }

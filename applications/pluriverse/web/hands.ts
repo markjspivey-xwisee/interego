@@ -59,6 +59,8 @@ export interface Hands {
   land(): void;
   slot(s: Slot): void;
   readonly busy: boolean;
+  /** Puts back whatever is held, as it was. */
+  drop(): void;
 }
 
 // ── measures and words ──────────────────────────────────────────────────────────────────
@@ -118,11 +120,16 @@ const STYLE = `
 
 const PAINTERS = { ...GROWN, ...BUILT, ...BODIES }, PICTURE = 160;
 const LOOK: Vec3 = unit([-0.62, 0.5, -1]), SIDE: Vec3 = unit([LOOK[2], 0, -LOOK[0]]), UP: Vec3 = [LOOK[1] * SIDE[2] - LOOK[2] * SIDE[1], LOOK[2] * SIDE[0] - LOOK[0] * SIDE[2], LOOK[0] * SIDE[1] - LOOK[1] * SIDE[0]];
+/** What stands in for a picture until it is painted: how big a thing it is, in what it is made of. */
+function blocked(to: CanvasRenderingContext2D, f: Form, c: RGB | undefined): void {
+  const wide = Math.max(f.size[0], f.size[2]), k = (PICTURE * 0.62) / Math.max(wide, f.size[1]), w = Math.max(18, wide * k), t = Math.max(18, f.size[1] * k), [r, g, b] = c ?? [120, 116, 108];
+  for (let i = 0; i < 5; i++) { to.fillStyle = `rgba(${r},${g},${b},0.16)`; to.beginPath(); to.ellipse(PICTURE / 2 + (i - 2) * w * 0.07, PICTURE * 0.95 - t / 2, w * (0.34 + 0.05 * i), t * (0.56 - 0.03 * i), 0, 0, ROUND); to.fill(); }
+}
 /** Draws a form as it is painted in the world, splat by splat from the farthest, seen from a little above and to one side. The page has one drawing surface for splats and it is in use, so this is done by hand. */
 export function picture(to: CanvasRenderingContext2D, f: Form, stuff: Readonly<Record<string, RGB>>): void {
   const paint = PAINTERS[f.name]; if (!paint) return;
   const cloud = new Cloud(4096), wide = Math.max(f.size[0], f.size[2], f.size[1]); let n = 0;
-  const b = makeBrush({ cloud, size: f.size, seed: tag(f.name) & 0x7fffffff, density: clamp(9 / wide, 0.12, 1), sun: [-0.5, 0.8, -0.55], stuff: f.stuff, colours: stuff, params: f.name === 'person' ? { herd: 7 } : {}, state: '', next: () => n++ });
+  const b = makeBrush({ cloud, size: f.size, seed: tag(f.name) & 0x7fffffff, density: (wide > 1.5 ? 0.45 : 1) * clamp(9 / wide, 0.12, 1), sun: [-0.5, 0.8, -0.55], stuff: f.stuff, colours: stuff, params: f.name === 'person' ? { herd: 7 } : {}, state: '', next: () => n++ });
   paint(b); b.done();
   const c = litCopy(thinned(cloud, 1500), { sun: [-0.5, 0.8, -0.55], sunColour: [0.86, 0.8, 0.68], sky: [0.56, 0.6, 0.66], ground: [0.36, 0.33, 0.3] });
   // What somebody carries is painted where the hand is not yet, and is left out.
@@ -145,8 +152,12 @@ function drawn(to: CanvasRenderingContext2D, c: Cloud, wide: number, dark = fals
   if (dark) { const g = to.createRadialGradient(wide / 2, wide / 2, 10, wide / 2, wide / 2, wide / 2); g.addColorStop(0, '#141d2b'); g.addColorStop(0.75, '#141d2be6'); g.addColorStop(1, '#141d2b00'); to.fillStyle = g; to.fillRect(0, 0, wide, wide); }
   for (const s of at) {
     const j = s.i * 4, kind = c.kind[s.i], grow = kind === KIND.GLOW ? 0.9 : kind === KIND.GAUSS ? 1.25 : 1.45, alpha = ((c.rgba[j + 3] ?? 0) / 255) * (kind === KIND.GLOW ? (dark && s.a < 0.06 ? 0.9 : 0.16) : kind === KIND.GAUSS ? 0.6 : 0.95); if (alpha < 0.01) continue;
-    to.fillStyle = `rgba(${c.rgba[j] ?? 0},${c.rgba[j + 1] ?? 0},${c.rgba[j + 2] ?? 0},${alpha})`; to.beginPath(); const least = dark && kind === KIND.GLOW && s.a < 0.06 ? 1.8 : 0.5;
-    to.ellipse(wide / 2 + (s.x - mx) * k, wide * 0.95 - (s.y - foot) * k, Math.max(least, s.a * grow * k), Math.max(least, s.b * grow * k), -s.t, 0, ROUND); to.fill();
+    const px = wide / 2 + (s.x - mx) * k, py = wide * 0.95 - (s.y - foot) * k, ink = `${c.rgba[j] ?? 0},${c.rgba[j + 1] ?? 0},${c.rgba[j + 2] ?? 0}`, r = Math.min(s.a * 2 * k, px, py, wide - px, wide - py);
+    // Light fades to nothing before the picture ends, or it would show where that is.
+    if (kind === KIND.GLOW && r > 7) { const g = to.createRadialGradient(px, py, 0, px, py, r); g.addColorStop(0, `rgba(${ink},${alpha * 1.6})`); g.addColorStop(0.45, `rgba(${ink},${alpha * 0.6})`); g.addColorStop(1, `rgba(${ink},0)`); to.fillStyle = g; to.fillRect(px - r, py - r, 2 * r, 2 * r); continue; }
+    if (kind === KIND.GLOW && r <= 0) continue;
+    to.fillStyle = `rgba(${ink},${alpha})`; to.beginPath(); const least = dark && kind === KIND.GLOW && s.a < 0.06 ? 1.8 : 0.5;
+    to.ellipse(px, py, Math.max(least, s.a * (s.a > 2 * s.b ? 1.3 : 1) * grow * k), Math.max(least, s.b * grow * k), -s.t, 0, ROUND); to.fill();
   }
 }
 
@@ -175,13 +186,14 @@ export function makeHands(app: App, walk: WalkPane): Hands {
   const it = (l: Load): string => (l.name !== '' ? low(l.name) : l.what ?? one(l.form.name));
 
   // ── the palette ──
-  const pictures = new Map<string, HTMLCanvasElement>(), waiting: (() => void)[] = []; let drawing = false;
-  /** One picture at a time, between frames, so that the sheet is there at once and fills. */
-  const paintSome = (): void => { if (drawing) return; drawing = true; const next = (): void => { const until = performance.now() + 9; do { const f = waiting.shift(); if (!f) { drawing = false; return; } f(); } while (performance.now() < until); requestAnimationFrame(next); }; requestAnimationFrame(next); };
+  const pictures = new Map<string, HTMLCanvasElement>(), waiting: { readonly el: HTMLElement; readonly paint: () => void }[] = []; let drawing = false;
+  /** One picture at a time, so that the sheet is there at once and fills: what is on the screen first. It does not wait for frames, which are slow where drawing is. */
+  const paintSome = (): void => { if (drawing) return; drawing = true; const seen = (el: HTMLElement): boolean => { const r = el.getBoundingClientRect(); return r.width > 0 && r.bottom > 0 && r.top < innerHeight; };
+    let left = performance.now(); const next = (): void => { const until = performance.now() + clamp((performance.now() - left) * 0.5, 16, 120); do { const f = waiting.splice(Math.max(0, waiting.findIndex((x) => seen(x.el))), 1)[0]; if (!f) { drawing = false; return; } f.paint(); } while (performance.now() < until); left = performance.now(); setTimeout(next, 4); }; setTimeout(next, 0); };
   function pictured(f: Form): HTMLCanvasElement {
     const { look } = here(), key = `${f.name}|${(look.stuff[f.stuff] ?? []).join()}`, had = pictures.get(key); if (had) return had;
     const c = h('canvas', { width: PICTURE, height: PICTURE, 'aria-hidden': 'true' }), to = c.getContext('2d'); pictures.set(key, c);
-    if (to) { waiting.push(() => { picture(to, f, look.stuff); }); paintSome(); } return c;
+    if (to) { blocked(to, f, look.stuff[f.stuff]); waiting.push({ el: c, paint: () => { picture(to, f, look.stuff); } }); paintSome(); } return c;
   }
   function build(at: V3 | null = null, on: Id | null = null): void {
     here(); if (load) return;
@@ -245,7 +257,7 @@ export function makeHands(app: App, walk: WalkPane): Hands {
     if (w.size[0] < l.size[0] - 5 || w.size[2] < l.size[2] - 5) return { stands: 'no', says: 'There is no room here for anything so large. It would be built smaller.' };
     // Nobody could walk on it, in it or through it if it were any narrower, so it is no narrower.
     if (w.size.some((v, i) => v > (l.size[i] ?? 0) + 5)) { l.size = [...w.size]; settledAt = { key: keyOf(l), y: w.at[1] }; }
-    const pushed = p.sites.filter((s) => isHere(s) && s.id !== l.id).filter((s) => { const x = then.sites.find((y) => y.id === s.id && !y.side?.out); return x && Math.hypot(x.at[0] - s.at[0], x.at[2] - s.at[2]) > 20; }).map((s) => low(s.name)); if (pushed.length > 0) return { stands: 'no', says: `It would push ${listed(pushed.slice(0, 3))} aside.` };
+    const pushed = p.sites.filter((s) => isHere(s) && s.id !== l.id && s.params['mark-of'] === undefined).filter((s) => { const x = then.sites.find((y) => y.id === s.id && !y.side?.out); return x && Math.hypot(x.at[0] - s.at[0], x.at[2] - s.at[2]) > 20; }).map((s) => low(s.name)); if (pushed.length > 0) return { stands: 'no', says: `It would push ${listed(pushed.slice(0, 3))} aside.` };
     const had = new Set(clashes(p.ground, p.sites, p)), worse = clashes(then.ground, then.sites, then).filter((x) => !had.has(x) && (x.includes(l.id) || x.startsWith('There is no way') || x.startsWith('Nobody'))).map((x) => x.replace(/(\S+) \(\w+\)/g, (_, id: string) => (id === l.id ? 'it' : low(then.sites.find((s) => s.id === id)?.name ?? id))).replace(/(\d+) mm/g, (_, n: string) => metres(Number(n)))).map(cap);
     const now = atOnce(l); return now.stands !== 'yes' ? now : worse[0] !== undefined ? { stands: 'but', says: worse[0] } : then.ground.n > p.ground.n ? { stands: 'but', says: 'The land would have to grow to reach so far.' } : now;
   }
@@ -332,8 +344,10 @@ export function makeHands(app: App, walk: WalkPane): Hands {
     // Its front is toward them.
     const front = (): void => { l.turn = (Math.round(Math.atan2(s.at[0] - l.x, l.z - s.at[2]) / TURN / NOTCH) * NOTCH + 1024) & 1023; };
     front();
-    // Where nobody pointed out a spot, the first one ahead where it would stand.
-    if (!at && atOnce(l).stands !== 'yes') search: for (let r = 0; r < 14; r++) for (const a of [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2]) { put(l, s.at[0] + Math.sin(dir + a) * (far + r * 1000), s.at[2] - Math.cos(dir + a) * (far + r * 1000)); front(); if (atOnce(l).stands === 'yes') break search; }
+    // Where nobody pointed out a spot, the first one ahead where it would stand and can be seen to. One that can be seen comes before one that is right.
+    const spots = Array.from({ length: 14 }, (_, r) => [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2].map((a) => [a, r] as const)).flat(), first = (ok: () => boolean): boolean => spots.some(([a, r]) => { put(l, s.at[0] + Math.sin(dir + a) * (far + r * 1000), s.at[2] - Math.cos(dir + a) * (far + r * 1000)); front(); return ok(); });
+    const seen = (): boolean => walk.sees([l.x / 1000, (footOf(l) + l.size[1] * 0.6) / 1000, l.z / 1000]), stands = (): Verdict['stands'] => atOnce(l).stands;
+    if (!at && !(stands() === 'yes' && seen())) void (first(() => stands() === 'yes' && seen()) || first(() => stands() !== 'no' && seen()) || first(() => stands() === 'yes'));
     take(l);
   }
 
@@ -375,7 +389,8 @@ export function makeHands(app: App, walk: WalkPane): Hands {
     if (!got || load !== l) return;
     if (l.before) { await l.before(); if (load !== l) return; }
     const name = got['name'] || plain, all = [...claims(l, name), ...(got['light'] === 'yes' ? [['carried', true] as const] : [])]; drop();
-    landed(app, plv.say(app.u, all.map(([q, o]): Op => ({ op: 'say', s: l.id, p: q, o })), { note: `Put down in ${p.name}: ${low(name)}.` }), `${name} is here now.`);
+    landed(app, plv.say(app.u, all.map(([q, o]): Op => ({ op: 'say', s: l.id, p: q, o })), { note: `Put down in ${p.name}: ${low(name)}.` }), l.kind === 'person' || p.dials.firm === 0 ? `${name} is here now.` : `${name} is here, and only just. It needs ${p.dials.firm === 1 ? 'a name' : `${p.dials.firm} names`}. Stand behind it, or ask somebody to.`);
+    if (l.kind !== 'person') walk.made(l.id);
   }
 
   // ── what stands here already ──
@@ -441,7 +456,7 @@ export function makeHands(app: App, walk: WalkPane): Hands {
     } catch (e) { ui.wrong(e); } });
     noSea.className = 'btn quiet'; sync.push(() => { const on = wet(); noSea.replaceChildren(h('span', {}, on ? 'Take the sea away' : 'Let there be a sea')); noSea.hidden = on && !seaSaid(); for (const e of [seaRow, tideRow, tideTime]) e.hidden = !on; });
     /** The hour the place opens at is what is said. What is turned is the hour it is now, so that the sky goes where the hand puts it. */
-    const hourNow = (): number => { const s = app.session, { day, hour } = here().dials; return day === 0 || !s ? (hour * 24) / 1000 : ((((s.sim.state.tick + (hour * day) / 1000) % day) + day) % day) * 24 / day; };
+    const hourNow = (): number => { const s = app.session; return ((s ? s.sim.hourAt() : here().dials.hour) * 24) / 1000; };
     const clock = (v: number): string => { const k = Math.round(v * 60) % 1440; return `${String(Math.floor(k / 60)).padStart(2, '0')}:${String(k % 60).padStart(2, '0')}`; };
     const sheet = ui.sheet('The land and the light', [h('div', { class: 'dials' },
       h('p', { class: 'note' }, 'Turn one, and walk through the difference. Each is said of this place alone, and can be undone.'),
@@ -487,7 +502,7 @@ export function makeHands(app: App, walk: WalkPane): Hands {
   walk.offerAlso(() => h('section', { class: 'part' }, h('h3', {}, 'Build'), h('div', { class: 'acts' }, ui.button('Put something down', () => { ui.closeSheet(); build(); }), h('p', { class: 'need' }, 'Or press and hold on the ground, or press B.'),
     ui.button('Take this place as splats', () => takeAway(app, app.u, walk.now())), h('p', { class: 'need' }, 'A file that splat viewers and other tools open.'))));
   walk.cardAlso((id) => (movable(id) ? h('div', { class: 'row' }, ui.button(plv.world(app.u).text(id, 'kind') === 'person' ? 'Move them' : 'Move it', () => move(id)), ui.button(plv.world(app.u).text(id, 'kind') === 'person' ? 'Take them out' : 'Take it out', () => takeOut(id), { kind: 'quiet' })) : null));
-  return { build: (at) => build(at ?? null), hold, move, takeOut, land, slot(s) { slot = s; }, get busy() { return load !== null; } };
+  return { build: (at) => build(at ?? null), hold, move, takeOut, land, slot(s) { slot = s; }, get busy() { return load !== null; }, drop };
 }
 
 // ── scans ───────────────────────────────────────────────────────────────────────────────
@@ -505,8 +520,7 @@ export function scanSlot(app: App, hands: Hands): Slot {
   async function bring(file: File, at: V3 | null): Promise<void> {
     if (!app.session) throw new Refusal('nowhere', 'You are not in a place yet.', 'Walk into one first.');
     if (file.size > MOST_FILE) throw new Refusal('too-large', `${file.name} is ${weight(file.size)}, more than can be opened here.`, 'Thin it first with the tool it was made in.');
-    ui.tell(`Reading ${file.name}, ${weight(file.size)}.`);
-    const bytes = new Uint8Array(await file.arrayBuffer()); let c = await capture(bytes), over = c.from.layout !== 'spz';
+    const been = ui.tell(`Reading ${file.name}, ${weight(file.size)}.`), bytes = new Uint8Array(await file.arrayBuffer()); let c = await capture(bytes).finally(been), over = c.from.layout !== 'spz';
     const size = c.size, tall = size[1], metric = tall >= 0.1 && tall <= 30 && Math.max(...size) <= 60;
     ui.closeSheet(); if (app.surface !== 'walk') app.go('walk'); ask();
 

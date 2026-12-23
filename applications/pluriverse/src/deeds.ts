@@ -4,11 +4,13 @@
  * A variable holds a Val: ?me, ?it and ?place are {ref: id}. In subject, near, take, give, gone, make and has slots a ref is read as its id. Variables are
  * filled at any depth inside an effect's value. Carried things are always visible as (being, carrying, {ref}), first match in id order.
  * A deed is not ready unless every cost can be paid: `add` may not take a number below 0, `drop` needs the value there, `gone` and `give` need the thing
- * in hand; the refusal names the cost.
+ * in hand; the refusal names the cost, after whatever the deed itself says when it `refuses`.
+ *
+ * `{add: ["?place", "hour", 1]}` moves the hour on by one, and `{set: ["?place", "hour", 6]}` makes it six: where the day runs it runs on from there.
  */
 import type { Cause, Cond, Deed, Effect, Exit, Id, SimEvent, SimState, Val, World } from './types.js';
 import type { Want } from './minds.js';
-import { FORM, LIMITS, PREDICATES, TICKS, isRef } from './vocab.js';
+import { FORM, ID_SHAPE, LIMITS, PREDICATES, TICKS, filed, isRef } from './vocab.js';
 import { die, mix, tag } from './fixed.js';
 import { by, canonical } from './bytes.js';
 
@@ -49,6 +51,8 @@ export interface Scene extends Field, House {
   changing?(s: Id, p: string, before: readonly Val[]): void;
   /** Told after a thing has been put somewhere, picked up or used up. */
   moved?(id: Id): void;
+  /** What has to be written down so that it is this hour now, 0 to 24: the hour that is kept is the one at the first tick, and the day has gone on since. */
+  hourAs?(hour: number): number;
 }
 export type Bind = Readonly<Record<string, Val>>;
 
@@ -56,6 +60,8 @@ export type Bind = Readonly<Record<string, Val>>;
 
 /** The entity a slot names. */
 export const idOf = (v: Val | undefined): Id | null => (typeof v === 'string' ? v : isRef(v) ? v.ref : null);
+/** The same, where something is to be done to it: a sentence is no entity, and what is done to one could not be told afterwards. */
+export const entryOf = (v: Val | undefined): Id | null => { const id = idOf(v); return id !== null && ID_SHAPE.test(id) ? id : null; };
 const isVar = (v: unknown): v is string => typeof v === 'string' && v.charCodeAt(0) === 63;
 type Fields = Readonly<Record<string, Val>>;
 const mapOf = (v: Val | undefined): Fields | null => (typeof v === 'object' && v !== null && !Array.isArray(v) ? v as Fields : null);
@@ -296,7 +302,7 @@ export const OWN: readonly Deed[] = [
   own('vouch', 'Stand behind it', 'You swear that it is so, under your own name.', 6, 20, 'law', [KIND], [{ also: ['?it', 'vouched', '?me'] }, { world: 'vouch', on: '?it', to: '?side' }]),
 ];
 /** The stone that stands where two accounts meet and neither has a body here. It is no one's to swear to: only the accounts are. */
-export const MARKER = 'the marker stone';
+export const MARKER = 'the standing argument';
 const OWNED: ReadonlySet<string> = new Set(OWN.map((d) => d.id));
 /** A deed as it is asked for: `vouch:<key of an account>` and `give:<thing>` say which. */
 export function parseDeed(id: Id): { readonly base: Id; readonly arg: string | null } {
@@ -371,29 +377,41 @@ export const SWORE = ':swore';
 export const GONE = ':gone';
 
 /** A deed that can be done, with everything it needs bound; one that cannot yet, and why; or null when it is not a thing one does to this. `quiet`: true, but not worth a button. */
-export type Try = { readonly bind: Bind; readonly quiet?: true } | { readonly need: string; readonly quiet?: true } | null;
+export type Try = { readonly bind: Bind; readonly quiet?: true } | { readonly need: string; readonly quiet?: true; /** What cannot be paid, where that is what is wrong. */ readonly cost?: Effect } | null;
 const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 const listed = (xs: readonly string[]): string => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1] ?? ''}`);
+/** How many stand behind a thing, against how many it takes: "1 of 2 names". More than enough is said as such. */
+export const tallied = (n: number, need: number): string => (n > need ? `${n} names, and ${need} ${need === 1 ? 'is' : 'are'} enough` : need === 1 ? (n === 0 ? 'no name yet, and needs one' : 'the one name it needs') : `${n} of ${need} names`);
+/** Whoever is asleep hears nothing, says nothing, and has no hand to put a thing into. */
+export const asleep = (who: Id, f: Pick<Field, 'values'>): boolean => f.values(who, 'state').includes('asleep');
 
+/** What says only what a thing is, which nobody is refused for. */
+const WHAT: ReadonlySet<string> = new Set(['kind', 'form', 'stuff']);
 /** Whether this being can do this deed to this thing, as the field has it. */
 export function attempt(d: Deed, arg: string | null, me: Id, it: Id | null, place: Id, f: Field & House): Try {
   const base: Bind = { '?me': { ref: me }, '?place': { ref: place }, ...(it === null ? {} : { '?it': { ref: it } }) };
-  if (OWNED.has(d.id)) return it === null ? null : ownDeed(d, arg, me, it, base, f);
+  if (OWNED.has(d.id)) return it === null ? null : ownDeed(d, arg, me, it, place, base, f);
   if ((d.on.length === 0) !== (it === null)) return null;
   const all = [...d.on, ...d.when], got = satisfy(all, base, f);
   // What it is done to is told by its first pattern. Where that much fits, somebody who asks for it anyway is told what is wrong.
   if ('failed' in got) { const k = all.indexOf(got.failed), need = d.else ?? explain(got.failed, base, f, all); return k >= d.on.length ? { need } : k > 0 ? { need, quiet: true } : null; }
-  const cost = unpaid(d.pays, got.bind, f);
-  return cost ? { need: explain(cost, got.bind, f, all) } : { bind: got.bind };
+  // The world's own words first, and then which cost it is, which they do not say. Where the deed needs other things as well, the words were written for those.
+  const cost = unpaid(d.pays, got.bind, f), said = d.else !== undefined && all.every((c) => isTriple(c) && WHAT.has(c[1])) ? `${d.else.trim()} ` : '';
+  return cost ? { need: `${said}${explain(cost, got.bind, f, all)}`, cost } : { bind: got.bind };
 }
-function ownDeed(d: Deed, arg: string | null, me: Id, it: Id, base: Bind, f: Field & House): Try {
+function ownDeed(d: Deed, arg: string | null, me: Id, it: Id, place: Id, base: Bind, f: Field & House): Try {
   const is = (p: string, o: Val): boolean => includes(f.values(it, p), o), person = is('kind', 'person'), name = f.name;
   const holder = (): Id | undefined => f.subjects('carrying').find((x) => inHand(f, x, it));
+  if (person && it !== me && (d.id === 'talk' || d.id === 'ask' || d.id === 'give') && asleep(it, f)) return { need: `${cap(name(it))} is asleep.`, ...(d.id === 'talk' ? {} : { quiet: true as const }) };
   switch (d.id) {
     case 'take': {
       if (!is('carried', true) || inHand(f, me, it)) return null;
       const who = holder();
-      return who === undefined ? { bind: base } : { need: `${cap(name(who))} has it in hand. Wait until it is put down.`, quiet: true };
+      if (who === undefined) return { bind: base };
+      // What one gave away oneself can be asked for again, unless they have a use for it.
+      if (!f.values(me, 'did').includes(gave(it, who))) return { need: `${cap(name(who))} has it in hand. It can be taken when it is put down.`, quiet: true };
+      const keeps = f.values(who, 'wants').map(readWant).some((w) => w?.that !== undefined && ('has' in w.that || (isTriple(w.that) && w.that[1] === 'carrying')) && 'bind' in satisfy([w.that], { '?me': { ref: who }, '?place': { ref: place } }, f));
+      return keeps ? { need: `${cap(name(who))} wants to keep it.` } : { bind: base };
     }
     case 'put': return inHand(f, me, it) ? { bind: base } : null;
     case 'give': {
@@ -430,7 +448,11 @@ function ownDeed(d: Deed, arg: string | null, me: Id, it: Id, base: Bind, f: Fie
       const near = f.subjects('vouched').filter((x) => x !== it && f.values(x, 'vouched').some((v) => idOf(v) === me)).map((x) => ({ x, far: f.distance(me, x) }))
         .filter((o): o is { x: Id; far: number } => o.far !== null && o.far <= ASK_REACH).sort((a, b) => a.far - b.far || by(a.x, b.x)).map((o) => o.x);
       const quiet = f.firm > 0 ? {} : { quiet: true as const };
-      if (near.length === 0) return { need: 'You stand behind nothing near here. Give something your own name first, then ask.', ...quiet };
+      if (near.length === 0) {
+        const far = f.subjects('vouched').find((x) => x !== it && f.values(x, 'vouched').some((v) => idOf(v) === me));
+        return { need: f.values(it, 'vouched').some((v) => idOf(v) === me) ? `You stand behind ${name(it)}, and nobody can swear to themselves. Give something else your name first, then ask.`
+          : far !== undefined ? `You stand behind ${name(far)}, and that is too far from here to ask about. Ask somebody who is near it.` : 'You stand behind nothing near here. Give something your own name first, then ask.', ...quiet };
+      }
       const what = near.find((x) => !f.values(x, 'vouched').some((v) => idOf(v) === it));
       if (what === undefined) return { need: `${cap(name(it))} already stands behind ${name(near[0] as Id)}.`, quiet: true };
       const wants = f.values(it, 'wants').map(readWant).filter((w): w is Want => w !== null), them: Bind = { ...base, '?me': { ref: it }, '?what': { ref: what } };
@@ -445,6 +467,8 @@ function ownDeed(d: Deed, arg: string | null, me: Id, it: Id, base: Bind, f: Fie
     default: return null;
   }
 }
+/** The mark of having given a thing to somebody. */
+export const gave = (what: Id, to: Id): string => `gave:${what}|${to}`;
 /** How near a thing must be before one can be asked to stand behind it, mm. */
 const ASK_REACH = 40_000;
 
@@ -452,7 +476,7 @@ const ASK_REACH = 40_000;
 export function phrase(d: Deed, arg: string | null, bind: Bind, h: Scene): string {
   const it = idOf(bind['?it']), what = idOf(bind['?what']) ?? arg, name = it === null ? '' : h.name(it);
   switch (OWNED.has(d.id) ? d.id : '') {
-    case 'take': return `Take ${name}`;
+    case 'take': return it !== null && h.subjects('carrying').some((x) => inHand(h, x, it)) ? `Ask for ${name} back` : `Take ${name}`;
     case 'put': return `Put down ${name}`;
     case 'give': return `Give ${name} ${what === null ? 'something' : h.name(what)}`;
     case 'talk': return `Talk to ${name}`;
@@ -471,6 +495,22 @@ export function phrase(d: Deed, arg: string | null, bind: Bind, h: Scene): strin
       return it === null || h.values(it, 'kind').includes('person') ? said : said.replace(/^(\S+(?: (?:on|in|into|at|to|over|up|down|off|out|under|behind|by))?) it\b/, (_, verb: string) => `${verb} ${name}`);
     }
   }
+}
+
+/** Words a button does not begin with when it says what to do. */
+const NOT_VERBS: ReadonlySet<string> = new Set('a an the one two three some any no my your his her its our their this that these those in on at to of off out up down over under into behind beside before after and or but if when what who how why where there here nothing something somebody everybody'.split(' '));
+const ODD: Readonly<Record<string, string>> = { be: 'is', have: 'has' };
+const third = (v: string): string => filed(ODD, v) ?? (/(?:s|x|z|ch|sh|o)$/.test(v) ? `${v}es` : /[^aeiou]y$/.test(v) ? `${v.slice(0, -1)}ies` : `${v}s`);
+/**
+ * What a deed is called, said of somebody who does it: "light the lamp" is "lights the lamp". A world can say it in its own words with `told-as` on the deed: "burns
+ * {it} and reads the wall". Null where it cannot be told that this would be good English: what does not begin with a verb, or says two things to do at once.
+ */
+export function theyDo(d: Deed, called: string, bind: Bind, h: Scene): string | null {
+  const own = h.world.text(d.id, 'told-as', '');
+  if (own !== '') return plain(own, h, bind);
+  const at = /^([A-Za-z]+)(?=\s|$)/.exec(called)?.[1]?.toLowerCase();
+  if (at === undefined || NOT_VERBS.has(at) || /[,;:]|\b(?:and|or|then)\b/.test(called)) return null;
+  return `${third(at)}${called.slice(at.length)}`.replace(/\byourself\b/g, 'themself').replace(/\byour\b/g, 'their').replace(/\byou\b/g, 'them');
 }
 
 // ── doing it ────────────────────────────────────────────────────────────────────────────
@@ -508,11 +548,11 @@ export function enact(effects: readonly Effect[], bind: Bind, scene: Scene, deed
   const { state } = scene, out: SimEvent[] = [], me = ME(bind) ?? '', tick = state.tick, on = idOf(bind['?it']);
   const event = (e: Pick<SimEvent, 'kind'> & Partial<SimEvent>): void => { out.push({ tick, who: me, deed, ...(on === null || on === me ? {} : { on }), ...e }); };
   let b = bind, dice = 0;
-  const id = (s: string): Id | null => slot(s, b);
+  const id = (s: string): Id | null => entryOf(slot(s, b) ?? undefined);
   const run = (list: readonly Effect[]): void => {
     for (const e of list) {
       if ('set' in e) {
-        const s = id(e.set[0]), o = fill(e.set[2], b);
+        const s = id(e.set[0]), said = fill(e.set[2], b), o = e.set[1] === 'hour' && typeof said === 'number' ? scene.hourAs?.(said) ?? said : said;
         if (s === null) continue;
         become(scene, s, e.set[1], [o]);
         const at = e.set[1] === 'at' && isList(o) ? o : null, x = at?.[0], z = at?.[at.length > 2 ? 2 : 1], had = state.things[s];
@@ -525,7 +565,9 @@ export function enact(effects: readonly Effect[], bind: Bind, scene: Scene, deed
         if (s !== null) become(scene, s, e.drop[1], o === undefined ? [] : scene.values(s, e.drop[1]).filter((v) => !sameVal(v, o)));
       } else if ('add' in e) {
         const s = id(e.add[0]), had = s === null ? 0 : scene.values(s, e.add[1])[0];
-        if (s !== null) become(scene, s, e.add[1], [Math.round(((typeof had === 'number' ? had : 0) + e.add[2]) * 1000) / 1000]);
+        const sum = Math.round(((typeof had === 'number' ? had : 0) + e.add[2]) * 1000);
+        // An hour comes round again.
+        if (s !== null) become(scene, s, e.add[1], [(e.add[1] === 'hour' ? ((sum % 24000) + 24000) % 24000 : sum) / 1000]);
       } else if ('take' in e) {
         const what = id(e.take), who = state.beings.find((x) => x.id === me);
         if (what === null || !who || who.carries.includes(what)) continue;
@@ -552,6 +594,8 @@ export function enact(effects: readonly Effect[], bind: Bind, scene: Scene, deed
         const roll = die(state.seed, mix(tag(deed), dice++), tick, tag(me), 1000);
         if (roll < e.chance.in1000) run(e.chance.then); else if (e.chance.else) run(e.chance.else);
       } else if ('make' in e) {
+        // A rule that goes on making things would fill the place, and one that is too full cannot be gone into again. The last quarter is left to whoever sets things down there.
+        if (Object.keys(state.things).length + state.beings.reduce((n, x) => n + 1 + x.carries.length, 0) >= (LIMITS.bodies * 3) / 4) continue;
         const m = e.make, wish = id(m.id), taken = (x: Id): boolean => scene.values(x, 'kind').length > 0 || state.facts[x] !== undefined;
         // Two people may each make one at the same hour in different universes, so a name already given is told apart by who, where and when.
         const mark = (): string => tag(`${deed} ${me} ${tick} ${dice++} ${state.seed}`).toString(36);
@@ -601,6 +645,16 @@ export function imagine(effects: readonly Effect[], bind: Bind, f: Field): Field
     hour: f.hour, tideHigh: f.tideHigh, values, distance: (a, b) => f.distance(a, b), sheltered: (id) => f.sheltered(id),
     subjects: (p) => { const more = subjects.get(p); return more ? [...new Set([...f.subjects(p), ...more])].sort(by) : f.subjects(p); },
   };
+}
+/** Effects with what chance may bring laid out beside the rest: all that could come of it. */
+export const flatEffects = (es: readonly Effect[]): readonly Effect[] => es.flatMap((e) => ('chance' in e ? [...flatEffects(e.chance.then), ...flatEffects(e.chance.else ?? [])] : [e]));
+/** Whether words are what can be seen of a deed, a law or a story, and not what somebody says. */
+export const narrated = (e: SimEvent): boolean => e.kind === 'said' && e.deed !== undefined && e.deed !== 'talk';
+/** Whether a pattern speaks of a slot. */
+export function mentions(c: Cond, v: string): boolean {
+  if (isTriple(c)) return c[0] === v || idOf(c[2]) === v;
+  return 'not' in c ? mentions(c.not, v) : 'any' in c ? c.any.some((x) => mentions(x, v)) : 'atLeast' in c ? c.atLeast[0] === v : 'atMost' in c ? c.atMost[0] === v : 'near' in c ? c.near[0] === v || c.near[1] === v
+    : 'has' in c ? c.has === v : 'same' in c ? c.same.includes(v) : 'sheltered' in c && c.sheltered === v;
 }
 /** Predicates these effects may change. */
 export function changes(effects: readonly Effect[]): string[] {

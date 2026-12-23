@@ -5,25 +5,36 @@
  * only when a keeper of u said them, or a keeper in u's lineage before the parting, or `quorum` keepers ratified their dot. Otherwise the op is
  * inert, an axiom counts as a plain claim, and the dot is listed in View.asks. The grammar's laws always hold and count as axioms.
  *
+ * Three more are guarded alike, since each of them undoes a rule of the world without naming it. `same`, which reads what is said of one thing as said of another.
+ * A dial of @world that is an axiom, answered otherwise for one place, person or telling. And an entry that a keeper made a law: what the law does and needs
+ * is not said again otherwise, nor any of it taken back, by a guest. Such a claim is not among the facts until it is allowed; whoever keeps the universe reads it in asks.
+ * A world published whole, whose keys are public, has no guests: whatever stood in it when a branch was begun, whoever wrote it, was settled by its being published.
+ *
+ * What a walker is called is theirs to say, or a keeper's: from anybody else it is only something that is told. An oath is not a claim like another either. That a walker vouches for something counts when that walker's own key has said so, or when a keeper, settling a dispute, says
+ * it again of the account the walker swore to. From anybody else it is read as Hypothetical: it is shown, and it holds nothing up. What the people written into a
+ * world swear to is part of the writing, and anybody may write it.
+ *
  * Three things follow from that. An axiom falls only in the universe its overturning names (`ratify`), and only once `quorum` of its keepers stand behind
  * it: whoever said it, if they keep u, and whoever ratified it. An `over` naming a `hold` in force is guarded as one naming a law is. And what was said before
  * a parting is judged by the universe it was said in: whoever begins a branch gains no say over what they had already said as a guest.
  */
-import { Refusal, by, canonical, grammarCommit, sha256, short, uniq } from './bytes.js';
-import type { Dot, Fact, Hex, Id, Law, Op, Paradox, ParadoxKind, Pubkey, Say, Span, UniverseId, Val, View } from './types.js';
+import { Refusal, WALKER, by, canonical, grammarCommit, sha256, short, uniq, visitorId } from './bytes.js';
+import type { Dot, Fact, Hex, Id, Law, Modal, Op, Paradox, ParadoxKind, Pubkey, Say, Span, UniverseId, Val, View } from './types.js';
 import type { Store } from './store.js';
-import { GRAMMAR, PREDICATES, WORLD, asOf, isRef, scanOf } from './vocab.js';
+import { GRAMMAR, PREDICATES, WORLD, asOf, filed, isRef, scanOf } from './vocab.js';
 
 export interface ViewOptions {
   /** '*': everyone may do everything. For tests, and for reading a history that belongs to nobody. */
   readonly u?: UniverseId | '*';
   readonly keepers?: readonly Pubkey[];
   readonly quorum?: number;
+  /** Its keys are public: it was published whole, and nobody is a guest in it. */
+  readonly public?: boolean;
   /**
    * Universes this one came from, with the heads it left them at. What was settled there, by those who could, before the parting, is settled here.
    * `since`: where that universe itself began, if it was a branch of another.
    */
-  readonly lineage?: readonly { readonly u: UniverseId; readonly heads: readonly Hex[]; readonly keepers: readonly Pubkey[]; readonly quorum: number; readonly since?: readonly Hex[] }[];
+  readonly lineage?: readonly { readonly u: UniverseId; readonly heads: readonly Hex[]; readonly keepers: readonly Pubkey[]; readonly quorum: number; readonly since?: readonly Hex[]; readonly public?: boolean }[];
 }
 
 // ── values ──────────────────────────────────────────────────────────────────────────────
@@ -77,8 +88,8 @@ export function factKey(f: Claim): string { return short({ s: f.s, p: f.p, o: f.
 export function dotsOf(facts: readonly Fact[]): string[] { return uniq(facts.flatMap((f) => f.dots)); }
 
 /** A claim read once: its key, what it is compared by, and whom it names. */
-interface Read { readonly k: string; readonly v: string; readonly s: Id; readonly o: Val; readonly in?: Id; readonly names: readonly Id[] }
-const readOf = (o: Say): Read => ({ k: factKey(o), v: canonical(plain(o.o)), s: o.s, o: o.o, ...(o.in !== undefined ? { in: o.in } : {}), names: refsIn(o.o) });
+interface Read { readonly k: string; readonly v: string; readonly s: Id; readonly o: Val; readonly m: Modal; readonly in?: Id; readonly names: readonly Id[] }
+const readOf = (o: Say): Read => ({ k: factKey(o), v: canonical(plain(o.o)), s: o.s, o: o.o, m: o.m ?? 'Asserted', ...(o.in !== undefined ? { in: o.in } : {}), names: refsIn(o.o) });
 
 // ── the reading of a history ────────────────────────────────────────────────────────────
 
@@ -89,7 +100,7 @@ const isSaid = (x: Saying): x is Said => x.read !== null;
 /** What each commit says. A commit never changes and a store never lets one go, so each is taken apart once, and an edit costs little more than what it says. */
 const taken = new WeakMap<Store, Map<Hex, readonly Saying[]>>();
 /** Who may do what, in one universe of a lineage. `within` null: everything. */
-interface Realm { readonly u: UniverseId; readonly keepers: ReadonlySet<Pubkey>; readonly quorum: number; readonly within: ReadonlySet<Hex> | null; readonly since: ReadonlySet<Hex> }
+interface Realm { readonly u: UniverseId; readonly keepers: ReadonlySet<Pubkey>; readonly quorum: number; readonly within: ReadonlySet<Hex> | null; readonly since: ReadonlySet<Hex>; readonly whole: boolean }
 
 /**
  * What a reader of paradoxes needs beyond the paradoxes themselves. Kept beside a view and never part of it.
@@ -134,6 +145,11 @@ export function inside(v: View): Inside {
 
 const push = <K, X>(m: Map<K, X[]>, k: K, x: X): void => { const l = m.get(k); if (l) l.push(x); else m.set(k, [x]); };
 const EVERYONE: ReadonlySet<Hex> = new Set();
+/** What makes an entry a law of a world, and what that law then does. How it is named and told is not part of it. */
+const RULE: ReadonlySet<string> = new Set(['kind', ...[...PREDICATES.values()].flatMap((p) => (p.chapter === 'laws' ? [p.p] : []))]);
+const isDial = (p: string): boolean => PREDICATES.get(p)?.chapter === 'physics';
+/** Whom a claim says has sworn. */
+const swears = (o: Op): Id | undefined => (o.op !== 'say' || o.p !== 'vouched' ? undefined : typeof o.o === 'string' ? o.o : isRef(o.o) ? o.o.ref : undefined);
 const LAWFUL: readonly string[] = uniq(GRAMMAR.map((l) => canonical(l)));
 
 const views = new WeakMap<Store, Map<string, View>>();
@@ -141,13 +157,13 @@ const views = new WeakMap<Store, Map<string, View>>();
 const KEPT = 32, CLAIMS = 60_000;
 export function view(store: Store, heads: readonly Hex[], opts: ViewOptions = {}): View {
   const u = opts.u ?? '*', charter = u === '*' ? undefined : store.charters.get(u);
-  const keepers = uniq(opts.keepers ?? charter?.keepers ?? []), quorum = opts.quorum ?? charter?.quorum ?? 1, at = store.frontier(heads), lineage = opts.lineage ?? [];
+  const keepers = uniq(opts.keepers ?? charter?.keepers ?? []), quorum = opts.quorum ?? charter?.quorum ?? 1, at = store.frontier(heads), lineage = opts.lineage ?? [], whole = opts.public ?? charter?.public === true;
   // A moment it was left at may be named before anybody has sent it, and what was said up to then is read otherwise once it is here.
-  const unmet = lineage.flatMap((l) => [...l.heads, ...(l.since ?? [])]).filter((h) => !store.commits.has(h)), key = canonical([u, at, u === '*' ? null : [keepers, quorum, lineage, unmet]]);
+  const unmet = lineage.flatMap((l) => [...l.heads, ...(l.since ?? [])]).filter((h) => !store.commits.has(h)), key = canonical([u, at, u === '*' ? null : [keepers, quorum, lineage, unmet, whole]]);
   let had = views.get(store);
   if (!had) views.set(store, had = new Map());
   let v = had.get(key);
-  if (v) had.delete(key); else v = read(store, at, u, keepers, quorum, lineage);
+  if (v) had.delete(key); else v = read(store, at, u, keepers, quorum, lineage, whole);
   had.set(key, v);
   let claims = 0;
   for (const x of had.values()) claims += x.facts.length;
@@ -155,7 +171,7 @@ export function view(store: Store, heads: readonly Hex[], opts: ViewOptions = {}
   return v;
 }
 
-function read(store: Store, heads: readonly Hex[], u: UniverseId | '*', keepers: readonly Pubkey[], quorum: number, lineage: NonNullable<ViewOptions['lineage']>): View {
+function read(store: Store, heads: readonly Hex[], u: UniverseId | '*', keepers: readonly Pubkey[], quorum: number, lineage: NonNullable<ViewOptions['lineage']>, whole: boolean): View {
   const free = u === '*', here = store.closure(heads), ids = [...here].sort(by), grammar = grammarCommit().id;
 
   // Who may do what.
@@ -166,14 +182,14 @@ function read(store: Store, heads: readonly Hex[], u: UniverseId | '*', keepers:
     for (const l of lineage) {
       const within = pastOf(l.heads);
       for (const x of within) before.add(x);
-      realms.push({ u: l.u, keepers: new Set(l.keepers), quorum: l.quorum, within, since: l.since ? pastOf(l.since) : EVERYONE });
+      realms.push({ u: l.u, keepers: new Set(l.keepers), quorum: l.quorum, within, since: l.since ? pastOf(l.since) : EVERYONE, whole: l.public === true });
     }
-    realms.push({ u, keepers: new Set(keepers), quorum, within: null, since: before });
+    realms.push({ u, keepers: new Set(keepers), quorum, within: null, since: before, whole });
   }
 
   let apartBy = taken.get(store);
   if (!apartBy) taken.set(store, apartBy = new Map());
-  const sayings = apartBy, says: Said[] = [], overs: Saying[] = [], sames: Saying[] = [], rules: Saying[] = [], votes = realms.map(() => new Map<Dot, Set<Pubkey>>()), voted = new Map<Dot, Hex[]>();
+  const sayings = apartBy, says: Said[] = [], overs: Saying[] = [], sames: Saying[] = [], decrees: Saying[] = [], votes = realms.map(() => new Map<Dot, Set<Pubkey>>()), voted = new Map<Dot, Hex[]>();
   for (const id of ids) {
     let xs = sayings.get(id);
     if (!xs) { const c = store.commits.get(id); sayings.set(id, xs = (c?.ops ?? []).map((op, i): Saying => ({ dot: `${id}/${i}`, by: c?.author ?? '', at: id, op, read: op.op === 'say' ? readOf(op) : null }))); }
@@ -181,7 +197,7 @@ function read(store: Store, heads: readonly Hex[], u: UniverseId | '*', keepers:
       const op = x.op;
       if (isSaid(x)) says.push(x);
       else if (op.op === 'same') sames.push(x);
-      else if (op.op === 'law' || op.op === 'hold') { if (id !== grammar) rules.push(x); }
+      else if (op.op === 'law' || op.op === 'hold') { if (id !== grammar) decrees.push(x); }
       else if (op.op === 'ratify') {
         realms.forEach((r, n) => {
           if (r.u !== op.u || !r.keepers.has(x.by) || (r.within && !r.within.has(id))) return;
@@ -203,19 +219,45 @@ function read(store: Store, heads: readonly Hex[], u: UniverseId | '*', keepers:
   };
   /** Whether whoever said it keeps the universe it is said for. */
   const behind = (x: Saying, r: Realm): boolean => (x.op.op === 'say' || x.op.op === 'unsay') && x.op.ratify === r.u && (!r.within || r.within.has(x.at)) && r.keepers.has(x.by);
+  /** Whether the world is settled as x has it: by one who may, or because x stood in a world that was published whole. */
+  const settled = (x: Saying): boolean => may(x) || realms.some((r) => r.whole && (!r.within || r.within.has(x.at)) && !r.since.has(x.at));
   /** Whether enough keepers stand behind overturning an axiom, in the universe it is overturned for. */
   const overturns = (x: Saying): boolean => free || realms.some((r, n) => { const said = votes[n]?.get(x.dot); return (said?.size ?? 0) + (behind(x, r) && !said?.has(x.by) ? 1 : 0) >= r.quorum; });
   const isAxiom = (x: Saying): boolean => x.op.op === 'say' && x.op.axiom === true && may(x);
 
-  // What replaced or took back what.
-  const kills = new Map<Dot, Saying[]>(), inert: [by: Saying, on: Saying][] = [];
-  for (const x of overs) for (const d of (x.op as { readonly over: readonly Dot[] }).over) {
-    const t = at(d);
-    if (!t || t.at === grammar) continue;
-    const guarded = t.op.op === 'law' || t.op.op === 'hold' ? may(t) : isAxiom(t);
-    if (!guarded || (t.op.op === 'say' ? overturns(x) : may(x))) push(kills, d, x); else inert.push([x, t]);
-  }
+  // What replaced or took back what. The rules first: who may undo one hangs on nothing but who they are, and what may be done to a plain claim hangs on the rules.
+  const kills = new Map<Dot, Saying[]>(), inert: [by: Saying, on: Saying][] = [], ruling = (t: Saying): boolean => (t.op.op === 'say' ? isAxiom(t) : t.op.op !== 'unsay' && may(t));
+  const each = (fn: (x: Saying, d: Dot, t: Saying) => void): void => { for (const x of overs) for (const d of (x.op as { readonly over: readonly Dot[] }).over) { const t = at(d); if (t && t.at !== grammar) fn(x, d, t); } };
+  each((x, d, t) => { if (ruling(t)) { if (t.op.op === 'say' ? overturns(x) : may(x)) push(kills, d, x); else inert.push([x, t]); } });
   const live = (d: Dot): boolean => !kills.has(d);
+
+  // Two names for one thing: the first in order stands for both.
+  const up = new Map<Id, Id>();
+  const find = (id: Id): Id => { let x = id; for (let y = up.get(x); y !== undefined; y = up.get(x)) x = y; if (x !== id && up.get(id) !== x) up.set(id, x); return x; };
+  for (const x of sames) if (live(x.dot) && x.op.op === 'same' && settled(x)) { const a = find(x.op.a), b = find(x.op.b); if (a !== b) up.set(a < b ? b : a, a < b ? a : b); }
+
+  // What this world was founded on, and what a guest has said that would bend it. To say again what a keeper says bends nothing, nor does what is only true in somebody's telling.
+  const founded = new Map<string, Said[]>(), rules = new Map<Id, Said>(), bent = new Map<Dot, Said>();
+  for (const x of free ? [] : says) {
+    const { s, p, o, in: scope, m } = x.op;
+    if (s === WORLD ? scope === undefined && isDial(p) && isAxiom(x) && live(x.dot) : p === 'kind' && o === 'law' && (m ?? 'Asserted') === 'Asserted' && !rules.has(find(s)) && settled(x)) { if (s === WORLD) push(founded, p, x); else rules.set(find(s), x); }
+  }
+  if (founded.size + rules.size > 0) {
+    const bends = ({ s, p, o, in: scope, m }: Say): Said | undefined => {
+      const on = s === WORLD || scope !== undefined || (m ?? 'Asserted') !== 'Asserted' ? undefined : founded.get(p);
+      if (on) return on.some((x) => sameVal(x.op.o, o)) ? undefined : on[0];
+      return RULE.has(p) && m !== 'Hypothetical' ? rules.get(find(s)) : undefined;
+    };
+    const on = says.flatMap((x) => { const of = bends(x.op); return of ? [{ x, of, ours: settled(x) }] : []; }), ended = new Set(overs.flatMap((x) => (settled(x) ? (x.op as { readonly over: readonly Dot[] }).over : [])));
+    const theirs = new Set(on.flatMap(({ x, ours }) => (ours && !ended.has(x.dot) ? [x.read.k] : [])));
+    for (const { x, of, ours } of on) if (!ours && !theirs.has(x.read.k)) bent.set(x.dot, of);
+  }
+  /** Whether a guest would undo part of a law. How it is named and told anybody may say better. */
+  const undoes = (x: Saying, t: Saying): boolean => isSaid(t) && rules.has(find(t.op.s)) && settled(t) && !settled(x) && !(isSaid(x) && !RULE.has(t.op.p) && x.op.p === t.op.p && find(x.op.s) === find(t.op.s));
+  each((x, d, t) => {
+    if (ruling(t) || bent.has(x.dot)) return;
+    if (!undoes(x, t)) push(kills, d, x); else if (!isSaid(x) || x.read.k !== t.read?.k) inert.push([x, t]);
+  });
   /** The commits whose word put an end to a claim. An overturning that waited for its keepers is their act, and happens where they were when they agreed. */
   const hands = (x: Saying, d: Dot): readonly Hex[] => {
     const t = at(d);
@@ -224,23 +266,41 @@ function read(store: Store, heads: readonly Hex[], u: UniverseId | '*', keepers:
     return theirs.length === 0 || realms.some((r) => behind(x, r)) ? [x.at, ...theirs] : theirs;
   };
 
-  // Two names for one thing: the first in order stands for both.
-  const up = new Map<Id, Id>();
-  const find = (id: Id): Id => { let x = id; for (let y = up.get(x); y !== undefined; y = up.get(x)) x = y; if (x !== id && up.get(id) !== x) up.set(id, x); return x; };
   const laws: string[] = [...LAWFUL], holds: { readonly keys: Set<string>; readonly dots: ReadonlySet<Dot> }[] = [], asks: { readonly x: Saying; readonly on: Saying | null }[] = [], held: Saying[] = [];
-  for (const x of sames) if (live(x.dot) && x.op.op === 'same') { const a = find(x.op.a), b = find(x.op.b); if (a !== b) up.set(a < b ? b : a, a < b ? a : b); }
-  for (const x of rules) if (live(x.dot)) { if (!may(x)) asks.push({ x, on: null }); else if (x.op.op === 'law') laws.push(canonical(x.op.law)); else held.push(x); }
+  for (const x of sames) if (live(x.dot) && !settled(x)) asks.push({ x, on: null });
+  for (const x of decrees) if (live(x.dot)) { if (!may(x)) asks.push({ x, on: null }); else if (x.op.op === 'law') laws.push(canonical(x.op.law)); else held.push(x); }
   for (const [x, on] of inert) if (live(x.dot) && live(on.dot)) asks.push({ x, on });
+
+  // Whose word an oath is. Of somebody known here by several names, one of them a walker's, the walker's key.
+  const keyed = new Map<Id, Id[]>(), judged = new Map<Dot, boolean>();
+  for (const id of uniq([...up.keys(), ...up.values()])) if (id.startsWith(WALKER)) push(keyed, find(id), id);
+  const walkers = (o: Op): readonly Id[] | undefined => { const w = swears(o); return w === undefined ? undefined : keyed.get(find(w)) ?? (w.startsWith(WALKER) ? [w] : undefined); };
+  /** The oaths a claim says again for whoever swore them: of the same thing, or of the one of two that their account went to, and on no other grounds than theirs. */
+  const follows = (x: Said): readonly Said[] => {
+    const who = find(swears(x.op) as Id), why = x.op.because ?? [], split = (): boolean => (sayings.get(x.at) ?? []).some((y) => isSaid(y) && y.op.s === x.op.s && y.op.p !== 'vouched' && (y.op.over ?? []).some((d) => why.includes(d)));
+    const on = (x.op.over ?? []).flatMap((d) => { const y = at(d), w = y && swears(y.op); return y && isSaid(y) && w !== undefined && find(w) === who && y.read.m === 'Asserted' && (find(y.op.s) === find(x.op.s) || split()) ? [y] : []; });
+    return on.some((y) => (y.op.because ?? []).length > 0) === why.length > 0 && why.every((d) => on.some((y) => y.op.because?.includes(d))) ? on : [];
+  };
+  /** Whether an oath is the word of whoever is said to have sworn it. One can stand on another a long way back, so this keeps its own list of what is left to look at. */
+  const sworn = (x: Said): boolean => {
+    const todo: Said[] = [x];
+    for (let y = todo.pop(); y; y = todo.pop()) {
+      if (judged.has(y.dot)) continue;
+      const ws = walkers(y.op), on = !ws || ws.includes(visitorId(y.by)) ? null : may(y) ? follows(y) : [], next = on?.filter((z) => !judged.has(z.dot)) ?? [];
+      if (on === null) judged.set(y.dot, true); else if (next.length > 0) todo.push(y, ...next); else judged.set(y.dot, on.some((z) => judged.get(z.dot)));
+    }
+    return judged.get(x.dot) === true;
+  };
 
   const mine = new Map<Dot, Read>(), other = (id: Id): boolean => up.has(id);
   /** A claim as it reads here, with every name replaced by the one that stands for it. */
   const readHere = (x: Said): Read => {
-    const r = x.read;
-    if (up.size === 0 || !(other(r.s) || (r.in !== undefined && other(r.in)) || r.names.some(other))) return r;
+    const r = x.read, hearsay = r.m === 'Asserted' && (x.op.p === 'vouched' ? !sworn(x) : x.op.p === 'name' && r.in === undefined && r.s.startsWith(WALKER) && r.s !== visitorId(x.by) && !settled(x));
+    if (!hearsay && (up.size === 0 || !(other(r.s) || (r.in !== undefined && other(r.in)) || r.names.some(other)))) return r;
     let m = mine.get(x.dot);
     if (!m) {
       const s = find(r.s), v = renamed(r.o, find), scope = r.in === undefined ? undefined : find(r.in);
-      mine.set(x.dot, m = readOf({ op: 'say', p: x.op.p, s, o: v, ...(x.op.t ? { t: x.op.t } : {}), ...(scope !== undefined ? { in: scope } : {}), ...(x.op.m ? { m: x.op.m } : {}) }));
+      mine.set(x.dot, m = readOf({ op: 'say', p: x.op.p, s, o: v, ...(x.op.t ? { t: x.op.t } : {}), ...(scope !== undefined ? { in: scope } : {}), m: hearsay ? 'Hypothetical' : r.m }));
     }
     return m;
   };
@@ -251,16 +311,20 @@ function read(store: Store, heads: readonly Hex[], u: UniverseId | '*', keepers:
   interface Entry { readonly f: Draft; readonly v: string; readonly now: Said[]; then: Said[] | null; rests: (readonly string[] | null)[] | null }
   const erased = new Map<string, readonly Say[]>(), made = new Map<string, Entry>(), dead: Said[] = [];
   for (const x of says) {
+    const waits = bent.get(x.dot);
+    if (waits) { if (live(x.dot)) asks.push({ x, on: waits }); continue; }
     if (!live(x.dot)) { dead.push(x); continue; }
     const r = readHere(x), o = x.op;
     let e = made.get(r.k);
     if (e) { e.f.dots.push(x.dot); e.now.push(x); } else {
-      const f: Draft = { k: r.k, s: r.s, p: o.p, o: r.o, m: o.m ?? 'Asserted', axiom: false, dots: [x.dot], because: [], who: [x.by] };
+      const f: Draft = { k: r.k, s: r.s, p: o.p, o: r.o, m: r.m, axiom: false, dots: [x.dot], because: [], who: [x.by] };
       if (!always(o.t)) f.t = o.t as Span;
       if (r.in !== undefined) f.in = r.in;
       made.set(r.k, e = { f, v: r.v, now: [x], then: null, rests: null });
     }
     if (o.axiom) { if (may(x)) e.f.axiom = true; else asks.push({ x, on: null }); }
+    // A guest settled what somebody had sworn to. The oath goes along once a keeper agrees that it was settled.
+    else if (r.m !== x.read.m && o.p === 'vouched' && !may(x) && follows(x).some(sworn)) asks.push({ x, on: null });
   }
   // Said again by somebody else, or settled over: the first who said it has not unsaid it.
   for (const x of dead) {
@@ -280,8 +344,8 @@ function read(store: Store, heads: readonly Hex[], u: UniverseId | '*', keepers:
       for (const d of on) {
         if (over?.includes(d)) continue;
         const y = at(d);
-        // It rests on something outside this history, or on a law: that is not taken from under it here.
-        if (!y || (!isSaid(y) && live(d))) { alone = true; gone = false; keys.clear(); break; }
+        // It rests on something outside this history, or on a law, or on what waits to be allowed: that is not taken from under it here.
+        if (!y || ((!isSaid(y) || bent.has(d)) && live(d))) { alone = true; gone = false; keys.clear(); break; }
         alone = false;
         const n = isSaid(y) ? readHere(y).k : '';
         if (made.has(n)) keys.add(n); else gone = true;
@@ -318,7 +382,7 @@ function read(store: Store, heads: readonly Hex[], u: UniverseId | '*', keepers:
     }
     if (quarrels.length === 0) return;
     const before = store.among(quarrels.flatMap((q) => [...q.kept, ...[...q.gone.values()].flat()])), known = (as: readonly Hex[], bs: readonly Hex[]): boolean => as.some((a) => bs.some((b) => before(a, b) || before(b, a)));
-    for (const { f, kept, gone } of quarrels) if ([...gone.values()].some((h) => !known(h, kept))) found.raise('ghost', [f], { about: f.s, says: `${words.claim(f)}: one hand took this back while another was rewriting it.` });
+    for (const { f, kept, gone } of quarrels) if ([...gone.values()].some((h) => !known(h, kept))) found.raise('ghost', [f], { about: f.s, says: `By one account, ${words.said(f).replace(/^(?:An?|The) (?=\S)/, (a) => a.toLowerCase()).replace(/(?<![.!?]")$/, '.')} By another, nobody says so any more.` });
   }
   /** A question with one answer, and none left: each of several hands left something in it, and between them they took out everything. */
   function hollows(): void {
@@ -356,7 +420,7 @@ function read(store: Store, heads: readonly Hex[], u: UniverseId | '*', keepers:
     }
   }
   /** What was said, under the names used here. */
-  function claimOf(x: Said): Say { const r = readHere(x), { in: _, ...rest } = x.op; return { ...rest, s: r.s, o: r.o, ...(r.in !== undefined ? { in: r.in } : {}) }; }
+  function claimOf(x: Said): Say { const r = readHere(x), { in: _, m: __, ...rest } = x.op; return { ...rest, s: r.s, o: r.o, ...(r.m === 'Asserted' ? {} : { m: r.m }), ...(r.in !== undefined ? { in: r.in } : {}) }; }
 
   let to: Map<Id, Fact[]> | undefined;
   const v: View = {
@@ -370,10 +434,15 @@ function read(store: Store, heads: readonly Hex[], u: UniverseId | '*', keepers:
     },
   };
   function asking(x: Saying, on: Saying | null): string {
+    if (on && bent.has(x.dot) && isSaid(x)) return `${on.op.op === 'say' && on.op.p === 'kind' ? 'Asks to change a law of this world' : 'Asks for a rule of its own beside one this world was founded on'}: ${words.claim(claimOf(x))}.`;
+    if (on && isSaid(on) && !isAxiom(on)) return `Asks to take back a law of this world, or some of it: ${words.capital(words.name(on.op.s))}.`;
     if (on && isSaid(on)) return `Asks to overturn a founding claim: ${words.claim(claimOf(on))}.`;
     if (on?.op.op === 'law') return `Asks to do away with a law: ${words.law(on.op.law)}`;
+    if (on?.op.op === 'same') return `Asks that ${words.name(on.op.a)} and ${words.name(on.op.b)} be two things again.`;
     if (on) return 'Asks to reopen a paradox that was left standing.';
+    if (x.op.op === 'same') return `Asks that ${words.name(x.op.a)} and ${words.name(x.op.b)} be one thing under two names.`;
     if (x.op.op === 'law') return `Asks for a law: ${words.law(x.op.law)}`;
+    if (isSaid(x) && !x.op.axiom) return `Asks that an oath go with the account it was given to: ${words.claim({ ...claimOf(x), m: 'Asserted' })}.`;
     if (isSaid(x)) return `Asks that this be a founding claim: ${words.claim(claimOf(x))}.`;
     const kept = x.op.op === 'hold' ? uniq(x.op.dots.flatMap((d) => keyOf(d) ?? [])).flatMap((k) => made.get(k)?.f ?? []) : [];
     return `Asks that a paradox be left standing${kept.length > 0 ? `: ${kept.slice(0, 3).map((f) => words.claim(f)).join('; ')}` : ''}.`;
@@ -391,29 +460,44 @@ function read(store: Store, heads: readonly Hex[], u: UniverseId | '*', keepers:
   return v;
 }
 
+type Line = NonNullable<ViewOptions['lineage']>[number];
+/**
+ * What a universe came from. `all`: every moment its past was somebody else's, to the root. `line`: each universe on the way, as it was left. `whole`: that
+ * everything on the way is here, so there is nothing more to learn of it.
+ */
+interface Descent { readonly all: readonly Hex[]; readonly line: ReadonlyMap<string, Line>; readonly whole: boolean }
+const descents = new WeakMap<Store, Map<UniverseId, Descent>>();
+/** A charter names what it came from by its hash, so a line of them never comes round to itself. It can be any length: whoever is sent one has not chosen it. */
+function descentOf(store: Store, u: UniverseId): Descent {
+  let known = descents.get(store);
+  if (!known) descents.set(store, known = new Map());
+  const now = new Map<UniverseId, Descent>(), had = known, of = (x: UniverseId): Descent | undefined => had.get(x) ?? now.get(x), here = (h: Hex): boolean => store.commits.has(h), todo = [u];
+  for (let x = todo[todo.length - 1]; x !== undefined; x = todo[todo.length - 1]) {
+    if (of(x)) { todo.pop(); continue; }
+    const c = store.charters.get(x), from = c?.from ?? [], next = from.filter((f) => !of(f.u)).map((f) => f.u);
+    if (next.length > 0) { todo.push(...next); continue; }
+    todo.pop();
+    const ups = from.map((f) => of(f.u) as Descent), named = uniq([...from.flatMap((f) => f.heads), ...ups.flatMap((y) => y.all)]), met = named.every(here), line = new Map(ups.length === 1 ? ups[0]?.line : ups.flatMap((y) => [...y.line]));
+    from.forEach((f, i) => {
+      const p = store.charters.get(f.u), since = ups[i]?.all ?? [], k = `${f.u} ${f.heads.join(' ')}`;
+      if (!p || line.has(k)) return;
+      // One that was left as it was begun settled nothing: no word in its own past can name it, since its name is made of that past.
+      const before = since.every(here) && f.heads.every(here) ? store.closure(since) : null;
+      if (!before || !f.heads.every((h) => before.has(h))) line.set(k, { u: f.u, heads: f.heads, keepers: p.keepers, quorum: p.quorum, since, ...(p.public ? { public: true } : {}) });
+    });
+    // A charter on the way that is not here yet may still come, or a commit, and then there is more to say. Of what is all here the latest are enough.
+    const whole = c !== undefined && met && ups.every((y) => y.whole);
+    (whole ? had : now).set(x, { all: met ? store.frontier(named) : named, line, whole });
+  }
+  return of(u) as Descent;
+}
+
 /** The view of a universe at its heads (or at some earlier ones), with its keepers, quorum and lineage to the root. view(fork(u)).hash === view(u).hash at the moment of forking. */
 export function viewOf(store: Store, u: UniverseId, at?: readonly Hex[]): View {
   const charter = store.charters.get(u);
   if (!charter) throw new Refusal('unknown-universe', 'This device has not met that universe.', 'Take it in first, or choose one from the Loom.');
-  const lineage = new Map<string, NonNullable<ViewOptions['lineage']>[number]>(), before = new Map<UniverseId, readonly Hex[]>();
-  /** Every moment a universe's past was somebody else's, to the root. */
-  const roots = (x: UniverseId): readonly Hex[] => {
-    const had = before.get(x);
-    if (had) return had;
-    // A charter names its parents by their hash, so it cannot come round to itself; setting this first costs nothing.
-    before.set(x, []);
-    const all = uniq((store.charters.get(x)?.from ?? []).flatMap((f) => [...f.heads, ...roots(f.u)]));
-    before.set(x, all);
-    return all;
-  };
-  const todo = [...(charter.from ?? [])];
-  for (let f = todo.pop(); f; f = todo.pop()) {
-    const c = store.charters.get(f.u), k = `${f.u} ${f.heads.join(' ')}`;
-    if (!c || lineage.has(k)) continue;
-    lineage.set(k, { u: f.u, heads: f.heads, keepers: c.keepers, quorum: c.quorum, since: roots(f.u) });
-    todo.push(...(c.from ?? []));
-  }
-  return view(store, at ?? store.heads(u), { u, keepers: charter.keepers, quorum: charter.quorum, lineage: [...lineage].sort((a, b) => by(a[0], b[0])).map((x) => x[1]) });
+  const lineage = [...descentOf(store, u).line].sort((a, b) => by(a[0], b[0])).map((x) => x[1]);
+  return view(store, at ?? store.heads(u), { u, keepers: charter.keepers, quorum: charter.quorum, ...(charter.public ? { public: true } : {}), lineage });
 }
 
 // ── words ───────────────────────────────────────────────────────────────────────────────
@@ -443,6 +527,7 @@ const TURNS: Readonly<Record<string, readonly [is: string, said: string]>> = {
   'at': ['stands at', 'to stand at'], 'turn': ['faces', 'to face'], 'size': ['measures', 'to measure'], 'state': ['is', 'to be'], 'owner': ['belongs to', 'to belong to'],
   'maker': ['was made by', 'to have been made by'], 'bears': ['reads', 'to read'], 'vouched': ['is vouched for by', 'to be vouched for by'], 'scan': ['is drawn from', 'to be drawn from'], 'leads-to': ['opens on', 'to open on'],
   'species': ['is one of', 'to be one of'], 'eats': ['eats', 'to eat'], 'lives': ['lives in', 'to live in'], 'needs': ['needs', 'to need'], 'speaks': ['speaks', 'to speak'],
+  'wants': ['wants', 'to want'], 'tells': ['says', 'to say'], 'custom': ['keeps a custom:', 'to keep a custom:'], 'mood': ['feels', 'to feel'], 'burden': ['is weighed down by', 'to be weighed down by'], 'asks-of': ['asks for', 'to ask for'],
   'believes': ['believes', 'to believe'], 'fears': ['fears', 'to fear'], 'follows': ['follows', 'to follow'], 'denies': ['denies', 'to deny'], 'teller': ['is told by', 'to be told by'],
   'parent': ['comes from', 'to come from'], 'of-tongue': ['is a word in', 'to be a word in'], 'sense': ['means', 'to mean'], 'root': ['comes from', 'to come from'], 'spelt': ['is said', 'to be said'],
   'when': ['happened in', 'to have happened in'], 'ended': ['ended in', 'to have ended in'], 'who': ['had a part in it for', 'to have had a part in it for'], 'led-to': ['led to', 'to have led to'],
@@ -483,12 +568,12 @@ function wordsFor(find: (id: Id) => Id, about: (s: Id) => readonly Fact[]): Word
       let n = names.get(s);
       if (n === undefined) {
         const known = only(s, 'name'), id = readable(s), kind = only(s, 'kind');
-        names.set(s, n = known !== undefined ? cutTo(known.replace(/^The /, 'the '), 80) : kind === 'person' || kind === 'god' ? id.split(' ').map(w.capital).join(' ') : id.includes(' ') && !id.startsWith('the ') ? `the ${id}` : id.startsWith('the ') ? id : w.capital(id));
+        names.set(s, n = known !== undefined ? cutTo(known.replace(/^The /, 'the '), 80) : s.startsWith(WALKER) ? `a walker (${s.slice(WALKER.length, WALKER.length + 4)})` : kind === 'person' || kind === 'god' ? id.split(' ').map(w.capital).join(' ') : id.includes(' ') && !id.startsWith('the ') ? `the ${id}` : id.startsWith('the ') ? id : w.capital(id));
       }
       return n;
     },
     turn: (id, p) => { const t = Object.hasOwn(TURNS, p) ? TURNS[p]?.[0] : undefined; return t !== undefined && crowd(find(id)) ? ofMany(t) : t; },
-    label: (p) => ASKED[p] ?? PREDICATES.get(p)?.label ?? p.replace(/-/g, ' '),
+    label: (p) => filed(ASKED, p) ?? PREDICATES.get(p)?.label ?? p.replace(/-/g, ' '),
     value: (v, p) => {
       if (v === null) return 'nothing';
       if (typeof v === 'boolean') return v ? 'yes' : 'no';
@@ -498,7 +583,12 @@ function wordsFor(find: (id: Id) => Id, about: (s: Id) => readonly Fact[]): Word
         return p === 'name' || p === 'called' || row?.type === 'word' || (/^[a-z][a-z -]*$/.test(t) && t.length < 24) ? cutTo(t, 60) : `"${cutTo(t, 70)}"`;
       }
       if (isRef(v)) { const as = asOf(v); return as === undefined ? w.name(v.ref) : `${w.name(v.ref)} (${as})`; }
-      if (Array.isArray(v)) return cutTo((v as readonly Val[]).map((x) => w.value(x)).join(', '), 60) || 'nothing';
+      if (Array.isArray(v)) {
+        // A list of steps or of what comes to pass is told by the words in it, and not by how it is written down.
+        const told = (v as readonly Val[]).flatMap((x) => { const o = x !== null && typeof x === 'object' && !Array.isArray(x) ? (x as Readonly<Record<string, Val>>) : {}, t = o['text'] ?? o['say']; return typeof t === 'string' && t.trim() !== '' ? [t] : []; }), one = told[0];
+        if (one !== undefined) return `${w.value(one)}${told.length > 1 ? `, and ${told.length - 1} more` : ''}`;
+        return cutTo((v as readonly Val[]).map((x) => w.value(x)).join(', '), 60) || 'nothing';
+      }
       const scan = p === 'scan' ? scanOf(v) : null;
       if (scan) return `a scan of ${scan.splats} splats (${scan.hash.slice(0, 8)})`;
       const o = v as Readonly<Record<string, Val>>, field = p === undefined ? undefined : PREDICATES.get(p)?.plain, text = field === undefined ? undefined : o[field];
@@ -514,7 +604,7 @@ function wordsFor(find: (id: Id) => Id, about: (s: Id) => readonly Fact[]): Word
     claim: (f) => w.capital(w.said(f)),
     said: (f) => {
       const turn = w.turn(f.s, f.p), who = w.name(f.s), v = w.value(f.o, f.p);
-      const said = f.p === 'says' ? `${who}: ${v}` : f.p === 'who' ? `${v} had a part in ${who}` : turn !== undefined ? `${who} ${turn}${turn.endsWith(' a') && /^[aeiou]/.test(v) ? 'n' : ''} ${v}` : `${own(who)} ${w.label(f.p)} is ${v}`;
+      const said = f.p === 'says' ? `${who}: ${v}` : f.p === 'who' ? `${v} had a part in ${who}` : turn !== undefined ? `${who} ${turn}${turn.endsWith(' a') && /^[aeiou]/.test(v) ? 'n' : ''} ${v}` : `${own(who)} ${w.label(f.p)} ${Array.isArray(f.o) && f.o.length > 1 && w.label(f.p).endsWith('s') ? 'are' : 'is'} ${v}`;
       const sure = f.m === 'Hypothetical' ? `it may be that ${said}` : f.m === 'Counterfactual' ? `it is not so that ${said}` : said;
       return `${f.in === undefined ? '' : `${w.scope(f.in)}, `}${sure}${w.years(f.t)}`;
     },
@@ -608,7 +698,9 @@ class Paradoxes {
     for (const x of fs) if (!seen.has(this.v(x))) { seen.add(this.v(x)); answers.push(answers.length < 5 ? w.value(x.o, x.p) : ''); }
     // Two answers can read alike and still differ: then the difference is what has to be said.
     const alike = new Set(answers.slice(0, 5)).size < Math.min(5, answers.length), who = w.name(f.s), turn = Object.hasOwn(TURNS, f.p) ? TURNS[f.p] : undefined;
-    const said = alike ? `${own(who)} ${w.label(f.p)} is given in ${answers.length} ways that begin alike` : turn ? `${who} ${(w.turn(f.s, 'state') as string)} said ${turn[1]} ${together(answers)}` : `${own(who)} ${w.label(f.p)} is said to be ${together(answers)}`;
+    // Whole tables of colours or cloths are no sentence. That there are two of them is.
+    const table = fs.every((x) => typeof x.o === 'object' && x.o !== null && !Array.isArray(x.o) && !isRef(x.o) && Object.keys(x.o).length > 3);
+    const said = table ? `there are ${answers.length === 2 ? 'two' : answers.length} accounts of ${own(who)} ${w.label(f.p)}` : alike ? `${own(who)} ${w.label(f.p)} is given in ${answers.length} ways that begin alike` : turn ? `${who} ${(w.turn(f.s, 'state') as string)} said ${turn[1]} ${together(answers)}` : `${own(who)} ${w.label(f.p)} is said to be ${together(answers)}`;
     const start = Math.max(...fs.map((x) => from(x.t))), end = Math.min(...fs.map((x) => until(x.t)));
     this.raise(fs.some((x) => x.axiom) ? 'axiom' : 'clash', fs, {
       about: f.s, says: this.within(f.in, `${said}${w.years([Number.isFinite(start) ? start : null, Number.isFinite(end) ? end : null])}.`),

@@ -1,6 +1,6 @@
 /** Lore into a place: the compiler. Same world, same place, same bytes. */
 import type { Being, Dials, Exit, Fact, Id, Look, Modal, Paradox, Place, RGB, Site, V3, Val, View, World } from './types.js';
-import { BODY_KINDS, FORM, LIMITS, STROLL, STUFF, TICKS, UNFORMED, WORLD, isRef, scanOf } from './vocab.js';
+import { BODY_KINDS, FORM, LIMITS, STROLL, STUFF, TICKS, UNFORMED, WORLD, filed, isRef, scanOf } from './vocab.js';
 import { bearing, die, dist, mix, tag } from './fixed.js';
 import { Refusal, by, canonical, sha256 } from './bytes.js';
 import { CELL, DRY, JOINT, afloat, amount, cellAt, crowds, dial, fields, floats, heightAt, isHere, landAt, landOf, lay, meets, middle, nearest, open, outline, pathsOf, pointOf, reach, spanOf, toWorld, weightOf } from './ground.js';
@@ -154,7 +154,8 @@ const FOG: Readonly<Record<string, RGB>> = { clear: [186, 196, 198], mist: [204,
 function lookOf(world: World, place: Id, weather: string, used: readonly string[]): Look {
   const wide = fields(world.get(WORLD, 'light-of')), near = fields(world.get(place, 'light-of'));
   const tone = (k: string, otherwise: RGB): RGB => rgb(near[k]) ?? rgb(wide[k]) ?? otherwise;
-  const stuff: Record<string, RGB> = { ...STUFF };
+  // Without a prototype: a stuff can be called anything, and must not find something of the language's own.
+  const stuff = Object.assign(Object.create(null) as Record<string, RGB>, STUFF);
   for (const said of [fields(world.get(WORLD, 'stuff-of')), fields(world.get(place, 'stuff-of'))]) {
     for (const k of Object.keys(said).sort(by)) { const c = rgb(said[k]); if (c) stuff[k] = c; }
   }
@@ -164,8 +165,8 @@ function lookOf(world: World, place: Id, weather: string, used: readonly string[
   return {
     stuff, ground,
     sun: tone('sun', [255, 236, 204]), skyHigh: tone('high', [84, 120, 158]), skyLow: tone('low', [214, 210, 190]), shade: tone('shade', [66, 80, 108]),
-    fog: tone('fog', FOG[weather] ?? [186, 196, 198]), water: tone('water', stuff['water'] ?? [58, 104, 122]), glow: tone('glow', [255, 206, 130]),
-    far: amount(near['far'] ?? wide['far'], 1, 10, 2000, FAR[weather] ?? 160),
+    fog: tone('fog', filed(FOG, weather) ?? [186, 196, 198]), water: tone('water', stuff['water'] ?? [58, 104, 122]), glow: tone('glow', [255, 206, 130]),
+    far: amount(near['far'] ?? wide['far'], 1, 10, 2000, filed(FAR, weather) ?? 160),
   };
 }
 
@@ -457,7 +458,7 @@ export function compile(world: World, placeId: Id, view: View): Place {
   const reachable = (c: number): boolean => near[c] === 1;
   /** The middle of a cell, or the very point wished for when it is in that cell. */
   const spot = (c: number, wish: Point): V3 => { const [x, z] = cellAt(ground, wish[0], wish[1]) === c ? wish : middle(ground, c); return [x, heightAt(ground, x, z), z]; };
-  const begin = spot(first, [start.x, start.z]);
+  const begin = spot(first, [start.x, start.z]), facing = degrees(world.get(placeId, 'turn'));
   /** The nearest cell that will do, clear of everyone and everything already given one, or less clear where it is crowded. */
   const taken: { readonly x: number; readonly z: number; readonly r: number }[] = [{ x: begin[0], z: begin[2], r: 3000 }];
   const settle = (at: Point, among: (c: number) => boolean): V3 => {
@@ -489,7 +490,7 @@ export function compile(world: World, placeId: Id, view: View): Place {
     const p = settle(at, among);
     taken.push({ x: p[0], z: p[2], r: 900 });
     stands.set(d.id, p);
-    beings.push({ id: d.id, form: d.form, at: p, turn: d.turn === UNTURNED ? bearing(begin[0] - p[0], begin[2] - p[2]) : d.turn, name: d.name, focus: d.focus, look: d.params, facts: d.facts, pace: PACE[d.form] ?? STROLL });
+    beings.push({ id: d.id, form: d.form, at: p, turn: d.turn === UNTURNED ? bearing(begin[0] - p[0], begin[2] - p[2]) : d.turn, name: d.name, focus: d.focus, look: d.params, facts: d.facts, pace: filed(PACE, d.form) ?? STROLL });
   };
   for (const d of living.sort((a, b) => Number(b.told) - Number(a.told) || by(a.id, b.id))) {
     if (d.told) { arrive(d, [d.at[0], d.at[2]], canStand); continue; }
@@ -509,7 +510,7 @@ export function compile(world: World, placeId: Id, view: View): Place {
     const hand = d.params['carried-by'];
     return {
       id: d.id, form: d.form, stuff: d.stuff, at: (typeof hand === 'string' ? stands.get(hand) : undefined) ?? [d.at[0], foot[i] ?? 0, d.at[2]], turn: d.turn, size: d.size, name: d.name,
-      focus: sworn(d, dials.firm), m: d.m, ...(d.side ? { side: d.side } : {}), names: d.names, facts: d.facts,
+      ...drawnAs(d, dials.firm), m: d.m, ...(d.side ? { side: d.side } : {}), names: d.names, facts: d.facts,
       params: weightOf(d) === 'soft' && d.size[0] >= 3000 ? { ...d.params, clear: clearing(d, order, begin) } : d.params,
     };
   });
@@ -517,7 +518,7 @@ export function compile(world: World, placeId: Id, view: View): Place {
     id: placeId, name: world.text(placeId, 'name', placeId), u: world.u, year: world.year, seed, dials,
     look: lookOf(world, placeId, dials.weather, order.map((d) => d.stuff)), ground, sites, beings,
     paths: paths.map((p, i) => ({ id: `${placeId}~path${i + 1}`, points: p.points.map(([x, z]) => [column(x), column(z)] as const), width: p.width })),
-    exits, start: begin,
+    exits, start: begin, ...(facing === null ? {} : { facing }),
   };
   return { ...place, hash: hashOf(place) };
 }
@@ -565,11 +566,15 @@ function disputes(world: World, view: View, place: Id, drawing: Drawing, drafts:
   return stones;
 }
 
-/** Where matter is testimony, a body is only as clear as the names behind it. A marker is the engine's own and answers to nobody. */
-function sworn(d: Draft, need: number): number {
-  if (need === 0 || d.params['mark-of'] !== undefined) return d.focus;
-  return d.names.length === 0 ? Math.min(120, d.focus) : d.names.length < need ? Math.min(300, d.focus) : Math.max(600, d.focus);
+/**
+ * How a body looks where matter is testimony, by the names behind it. One that is short of them keeps its outline and has a thin body that can be seen through: it is not yet firm, which is
+ * something else than doubted, and it is never harder to make out than it was in the hand. `own`: how far it has come into focus by who says it is there.
+ */
+export function standing(own: number, names: number, need: number): { readonly focus: number; readonly thin?: number } {
+  return need === 0 ? { focus: own } : names >= need ? { focus: Math.max(750, own) } : { focus: Math.max(620, own), thin: names === 0 ? 600 : 460 };
 }
+/** A marker is the engine's own and answers to nobody. */
+const drawnAs = (d: Draft, need: number): ReturnType<typeof standing> => standing(d.focus, d.names.length, d.params['mark-of'] === undefined ? need : 0);
 
 /** Circles, in a soft body's own frame, mm, where something else stands: [x, z, r]. A grove keeps its trees out of them. */
 function clearing(d: Draft, all: readonly Draft[], begin: V3): Val {
@@ -598,7 +603,7 @@ function hashOf(p: Omit<Place, 'hash'>): string {
   };
   const g = p.ground;
   return sha256(canonical({
-    id: p.id, year: p.year, seed: p.seed, dials: p.dials, start: p.start, exits: p.exits.map((e) => [e.to, e.at]), paths: p.paths,
+    id: p.id, year: p.year, seed: p.seed, dials: p.dials, start: p.start, ...(p.facing === undefined ? {} : { facing: p.facing }), exits: p.exits.map((e) => [e.to, e.at]), paths: p.paths,
     ground: { n: g.n, cell: g.cell, sea: g.sea, y: roll(g.y), base: roll(g.base), kind: roll(g.kind), owner: roll(g.owner) },
     sites: p.sites.map((s) => [s.id, s.form, s.stuff, s.at, s.turn, s.size, s.m, s.names, s.side ? [s.side.paradox, s.side.i, s.side.of, s.side.out === true] : null, PLAYED.map((k) => s.params[k] ?? null)]),
     beings: p.beings.map((b) => [b.id, b.form, b.at, b.turn, b.pace]),

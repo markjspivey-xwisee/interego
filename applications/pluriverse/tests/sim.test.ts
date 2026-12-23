@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { grammarCommit, makeCharter, makeCommit, makeHead, voice } from '../src/bytes.js';
+import { Refusal, grammarCommit, makeCharter, makeCommit, makeHead, voice } from '../src/bytes.js';
 import { Store } from '../src/store.js';
 import { viewOf } from '../src/view.js';
 import { EVEN, canon } from '../src/lens.js';
@@ -7,9 +7,10 @@ import { readings, worldOf } from '../src/settle.js';
 import { compile } from '../src/place.js';
 import { cellAt, open, seaAt } from '../src/ground.js';
 import { die, tag } from '../src/fixed.js';
+import { narrated } from '../src/deeds.js';
 import { createSim, visitorId } from '../src/sim.js';
-import { project, record, transplant, trial, verifyPlay } from '../src/replay.js';
-import type { CastMember, Commit, Hex, Id, Intent, Op, Place, PlayRecord, Say, Sim, SimBeing, SimEvent, UniverseId, Val, View, World } from '../src/types.js';
+import { castable, project, record, transplant, trial, unsigned, verifyPlay } from '../src/replay.js';
+import type { CastMember, Commit, Hex, Id, Intent, Keys, Op, Place, PlayRecord, Say, Sim, SimBeing, SimEvent, UniverseId, Val, View, World } from '../src/types.js';
 
 // ── a small world, by the long way round: said, taken in, read, built, run ──────────────
 
@@ -86,6 +87,10 @@ describe('the same inputs come to the same end', () => {
     for (let i = 0; i < 6000; i++) a.step(i === 40 ? [[WHO, { do: 'go', to: 'lamp' }]] : undefined);
     for (let k = 0; k < 60; k++) { for (let i = 0; i < 100; i++) b.step(k === 0 && i === 40 ? [[WHO, { do: 'go', to: 'lamp' }]] : undefined); const h = b.hash(); b.perceive(WHO); b.perceive('oss'); b.seen('bel', 0, 0); b.late(WHO); expect(b.hash()).toBe(h); }
     expect(b.hash()).toBe(a.hash());
+    // Looking weighs a bridge anew, and a law that lays something on it must not be able to tell.
+    const moss: Said[] = [['drip', 'kind', 'law'], ['drip', 'name', 'Moss falls'], ['drip', 'every', 1], ['drip', 'on', [['?it', 'form', 'bridge']]], ['drip', 'does', [{ make: { id: 'moss', kind: 'thing', form: 'flask', name: 'a clump of moss' } }]]];
+    const drips = (wait: number, look: boolean): string => { const { sim } = stand([...town(), ...moss], { cast: [{ ...you, at: [-9000, 0, 0] }] }); for (let t = 0; t < 120; t++) { sim.step(t === wait ? [[WHO, { do: 'deed', deed: 'vouch', on: 'bridge' }]] : undefined); if (look) sim.perceive(WHO); } return sim.hash(); };
+    for (let wait = 17; wait < 22; wait++) expect(drips(wait, true), `sworn to at ${wait}`).toBe(drips(wait, false));
     // To somewhere else, it is another run.
     for (let i = 0; i < 6000; i++) c.step(i === 40 ? [[WHO, { do: 'go', to: 'shed' }]] : undefined);
     expect(c.hash()).not.toBe(a.hash());
@@ -148,6 +153,35 @@ describe('a run is evidence', () => {
       expect([seed, verifyPlay(w.store, c).why]).toEqual([seed, 'Replayed 900 ticks: same ending.']);
     }
     expect(deeds).toBeGreaterThan(20);
+  });
+  it('speaks for whoever signed it, and says of anybody else in it that they did not', () => {
+    const pal = voice('a pal'), two: CastMember = { who: visitorId(pal.pub), by: pal.pub, driver: 'person', name: 'Pal', at: [-16_000, 0, 6000] }, w = stand(town(), { cast: [{ ...you, by: player.pub }, two] });
+    for (let i = 0; i < 300; i++) w.sim.step([WHO, two.who].flatMap((who) => { const x = wander(w.sim, 9, who); return x ? [[who, x] as const] : []; }));
+    const part = (who: Id, keys: Keys, change: (p: PlayRecord) => PlayRecord = (p) => p): Commit => makeCommit({ parents: w.heads, ops: project(w.sim, w.view, who), play: change({ ...record(w.sim, w.u, w.heads), part: who }) }, keys);
+    const a = part(WHO, player), alone = verifyPlay(w.store, a);
+    expect([alone.result, unsigned(w.store, a).map((m) => m.who)]).toEqual(['same', [two.who]]); expect(alone.unproved[0]).toMatch(/^That Pal was there\. .*, which has not signed this\.$/);
+    w.store.ingest({ commits: [part(two.who, pal)] }); expect(unsigned(w.store, a)).toEqual([]); expect(verifyPlay(w.store, a).unproved.join()).not.toContain('has not signed');
+    // All of it at once, or their part, or their walker as if it were one's own: none of that is hers to give.
+    for (const c of [keep(w), part(two.who, player), keep(w, (p) => ({ ...p, cast: p.cast.map(({ by: _, ...m }) => m) }))]) expect(verifyPlay(w.store, c).result).toBe('different');
+  });
+  it('and can be kept whatever the rules of a world make of it, less what nobody could write down', () => {
+    // A sentence in somebody's hands, one that a rule does something to, and a question that is none.
+    const w = stand([...town(), [WHO, 'carrying', 'A lamp, she said'], ['odd', 'kind', 'law'], ['odd', 'every', 1], ['odd', 'on', [['?it', 'form', 'lamp'], ['?it', 'name', '?t']]], ['odd', 'does', [{ set: ['?t', 'state', 'x'] }, { take: '?t' }, { set: ['?it', 'Not A Question', 1] }, { set: ['?it', 'mood', 'odd'] }, { set: ['constructor', 'mood', 'odd'] }]]] as Said[], { cast: [you] });
+    for (let i = 0; i < 40; i++) w.sim.step(i === 20 ? [[WHO, { do: 'look', on: 'lamp' }]] : []);
+    expect(w.sim.state.beings.find((b) => b.id === WHO)?.carries).toEqual([]);
+    const c = keep(w); expect(c.ops.flatMap((o) => (o.op === 'say' && o.p === 'mood' ? [o.s] : [])).sort()).toEqual(['constructor', 'lamp', 'lantern']); expect(verifyPlay(w.store, c).result).toBe('same');
+  });
+  it('and when rules go on making things, what somebody did is told first, then each thing whole or not at all, and there is room left for more', () => {
+    const grown = (says: string, n: number): Stood & { readonly c: Commit } => { const w = stand([...town(), ['grow', 'kind', 'law'], ['grow', 'every', 0.05], ['grow', 'on', [['?it', 'form', 'tower']]], ['grow', 'does', [{ make: { id: '?new', kind: 'thing', form: 'stone', name: 'a stone' } }, { set: ['?made', 'says', says] }]]] as Said[], { cast: [you] }), lamp = w.sim.perceive(WHO).offers.find((o) => o.on === 'lamp' && o.need === undefined && o.deed === 'snuff'); for (let i = 0; i < n; i++) w.sim.step(i === 3 && lamp ? [[WHO, { do: 'deed', deed: lamp.deed, on: 'lamp' }]] : []); return { ...w, c: keep(w) }; };
+    const w = grown('z'.repeat(6000), 70), made = new Map<Id, string[]>(); for (const o of w.c.ops) if (o.op === 'say' && o.s.startsWith('grow~')) made.set(o.s, [...made.get(o.s) ?? [], o.p].sort());
+    expect(made.size).toBeGreaterThan(10); expect(made.size).toBeLessThan(70); expect([...made.values()].every((l) => l.join() === 'at,form,kind,name,says,within')).toBe(true);
+    expect(w.c.ops.some((o) => o.op === 'say' && o.s === 'lamp' && o.p === 'state' && o.o === 'out')).toBe(true); expect(verifyPlay(w.store, w.c).result).toBe('same');
+    const { things, beings } = grown('a stone', 470).sim.state; expect(Object.keys(things).length + beings.length).toBeLessThanOrEqual(450);
+  }, 60_000);
+  it('and nobody can be cast who could not have been there', () => {
+    const w = stand(town()), no = (cast: readonly CastMember[]): string => { try { castable(w.place, w.world, cast); return ''; } catch (e) { return e instanceof Refusal ? e.reason : String(e); } }, some = (n: number): CastMember[] => Array.from({ length: n }, (_, i) => ({ who: `walker:${i}`, driver: 'person' }));
+    expect([no([you]), no(some(16)), no([you, you]), no([{ who: '@world', driver: 'person' }]), no([{ who: 'shed', driver: 'person' }]), no([{ ...you, carries: ['lamp'] }, { who: 'oss', driver: 'rule', carries: ['lamp'] }]), no([{ ...you, carries: ['oss'] }]), no(some(17))])
+      .toEqual(['', '', 'twice', 'nobody', 'nobody', 'not-in-hand', 'not-in-hand', 'too-many']);
   });
   it('says so when it cannot be checked here', () => {
     const w = stand(town(), { cast: [you] });
@@ -230,6 +264,8 @@ describe('a word is worth something', () => {
     expect(fell).toHaveLength(1);
     expect(fell[0]?.text).toContain('has 1 name of 2');
     expect(fell[0]?.text).toContain('Stand behind it yourself, or ask somebody to');
+    // Whoever has been let go of has that behind them, so a story can ask it of them.
+    expect(one.state.did[WHO]).toContain('fell:bridge');
     const two = near().sim;
     act(two, { do: 'deed', deed: 'vouch', on: 'bridge' });
     expect(mine(act(two, { do: 'go', to: 'tower' }), 'fell')).toEqual([]);
@@ -493,6 +529,13 @@ describe('walking', () => {
   });
 });
 
+describe('what is told', () => {
+  it('tells what somebody says from what can be seen of what they did', () => {
+    const { sim } = stand([...town().filter(([s, p]) => !(p === 'wants' || (s === 'snuff' && p === 'does'))), ['snuff', 'does', [{ set: ['?it', 'state', 'out'] }, { say: 'It is dark.' }]], ['bel', 'tells', 'I heard that.']], { cast: [you] });
+    act(sim, { do: 'go', to: 'lamp' }); const all = [...act(sim, { do: 'deed', deed: 'snuff', on: 'lamp' }), ...act(sim, { do: 'deed', deed: 'talk', on: 'bel' })];
+    expect(all.filter((e) => ['It is dark.', 'I heard that.'].includes(e.text ?? '')).map((e) => [e.text, e.who, narrated(e)])).toEqual([['It is dark.', WHO, true], ['I heard that.', 'bel', false]]);
+  });
+});
 describe('what is offered', () => {
   it('keeps its order while nothing changes, with what can be done before what cannot', () => {
     const { sim } = stand(town().filter(([s, p]) => p !== 'lives' && !(s === 'rain')), { cast: [you] });
@@ -558,6 +601,55 @@ describe('a thread', () => {
   });
 });
 
+describe('what to do next', () => {
+  const next = (sim: Sim): string => { const n = sim.perceive(WHO).next; return n === undefined ? '' : `${n.how} ${n.deed ?? ''} ${n.on ?? ''}`.trim().replace(/ +/g, ' '); };
+  const tale = (done: Val, more: readonly Said[] = [], from?: readonly [number, number, number]): Sim => stand([...field(...lamp('lamp', 'the lamp', [0, 0]), ['lamp', 'carried', true], ...person('bel', 'Bel', [3, 0]), ...person('oss', 'Oss', [0, 6]), ...LAMPS, ...more), ['tale', 'kind', 'thread'], ['tale', 'name', 'A tale'], ['tale', 'first', true], ['tale', 'step', [{ text: 'Do it.', done, at: [0, 0] }]]], { cast: [from ? { ...you, at: from } : you] }).sim;
+  it('is what mends a refusal, and what was given away can be asked for again', () => {
+    const sim = tale(['oss', 'carrying', ref('lamp')]);
+    expect(next(sim)).toBe('go lamp'); act(sim, { do: 'go', to: 'lamp' }); expect(next(sim)).toBe('do take lamp'); act(sim, { do: 'deed', deed: 'take', on: 'lamp' });
+    act(sim, { do: 'deed', deed: 'give:lamp', on: 'bel' }); expect(being(sim, 'bel').carries).toEqual(['lamp']);
+    expect(next(sim)).toBe('do take lamp'); expect(sim.perceive(WHO).next?.label).toBe('Ask for the lamp back');
+    act(sim, { do: 'deed', deed: 'take', on: 'lamp' }); expect([being(sim, 'bel').carries, being(sim).carries]).toEqual([[], ['lamp']]);
+    act(sim, { do: 'go', to: 'oss' }); expect(next(sim)).toBe('do give:lamp oss');
+    // Not from somebody who has a use for it.
+    const kept = tale(['?me', 'carrying', ref('lamp')], [['bel', 'wants', { that: ['bel', 'carrying', ref('lamp')], says: 'I like to have it by me.', strength: 3 }]], [0, 0, 900]);
+    for (const [deed, on] of [['take', 'lamp'], ['give:lamp', 'bel']] as const) act(kept, { do: 'deed', deed, on });
+    expect(mine(act(kept, { do: 'deed', deed: 'take', on: 'lamp' }), 'refused').map((e) => e.text)).toEqual(['Bel wants to keep it.']);
+  });
+  it('is to wait for a law only when it will do what is asked for', () => {
+    // At every turn of the tide the post takes on whatever the lamp is then.
+    const sim = tale(['post', 'minds', 'out'], [['post', 'kind', 'thing'], ['post', 'name', 'the post'], ['post', 'form', 'post'], ['post', 'at', [1, 1]], ['post', 'within', ref('ford')],
+      ['mind', 'kind', 'law'], ['mind', 'name', 'It is minded'], ['mind', 'every', 20], ['mind', 'on', [['?it', 'form', 'post']]], ['mind', 'needs-that', [['lamp', 'state', '?s']]], ['mind', 'does', [{ set: ['?it', 'minds', '?s'] }]]]);
+    act(sim, { do: 'go', to: 'lamp' }); expect(next(sim)).toBe('do snuff lamp'); act(sim, { do: 'deed', deed: 'snuff', on: 'lamp' }); expect(next(sim)).toBe('wait');
+    const n = sim.perceive(WHO).next?.ticks ?? 0; expect(n).toBeGreaterThan(0); run(sim, n + 1); expect(now(sim, 'post', 'minds')).toEqual(['out']);
+  });
+  it('and to make a law take away one thing, that thing is seen to, and not another like it', () => {
+    const sim = tale({ not: ['oss', 'knows-of', ref('lamp')] }, [...lamp('dark', 'the dark lamp', [4, 4], 'out'), ['oss', 'knows-of', ref('lamp')],
+      ['stale', 'kind', 'law'], ['stale', 'name', 'It is no longer news'], ['stale', 'every', 20], ['stale', 'on', [['?it', 'kind', 'person'], ['?it', 'knows-of', '?x']]], ['stale', 'needs-that', [['?x', 'form', 'lamp'], ['?x', 'state', 'out']]], ['stale', 'does', [{ drop: ['?it', 'knows-of', '?x'] }]]]);
+    act(sim, { do: 'go', to: 'lamp' }); expect(next(sim)).toBe('do snuff lamp'); act(sim, { do: 'deed', deed: 'snuff', on: 'lamp' }); run(sim, (sim.perceive(WHO).next?.ticks ?? 0) + 1); expect(now(sim, 'oss', 'knows-of')).toEqual([]);
+  });
+  it('never goes round between two who want opposite things, or stays with somebody nobody can help', () => {
+    const wants = (who: Id, state: string, strength: number): Said => [who, 'wants', { that: ['lamp', 'state', state], says: `I would like it ${state}.`, strength }];
+    const { sim } = stand(field(...lamp('lamp', 'the lamp', [0, 0]), ...person('bel', 'Bel', [3, 0]), ...person('oss', 'Oss', [0, 6]), ...LAMPS, wants('bel', 'glad', 9), wants('bel', 'out', 5), wants('oss', 'lit', 5)), { cast: [{ ...you, at: [0, 0, 3000] }] }), asked: string[] = [], pressed: string[] = [];
+    for (let i = 0; i < 60; i++) {
+      const p = sim.perceive(WHO), n = p.next, q = p.quests.find((x) => !x.done); if (q?.from !== 'want' || !n) break; if (asked.at(-1) !== q.steps[0]?.text) asked.push(q.steps[0]?.text ?? '');
+      if (n.how === 'do' && n.deed !== undefined) { pressed.push(`${n.deed} ${n.on ?? ''}`); act(sim, { do: 'deed', deed: n.deed, ...(n.on === undefined ? {} : { on: n.on }) }); } else if (n.how === 'go') act(sim, { do: 'go', to: n.on ?? [n.at?.[0] ?? 0, n.at?.[2] ?? 0] }); else run(sim, 40);
+    }
+    expect(sim.perceive(WHO).quests.filter((q) => q.from === 'want')).toEqual([]); 
+    expect([asked, pressed]).toEqual([['See that the lamp is out', 'Talk to Bel', 'See that the lamp is lit'], ['snuff lamp', 'talk bel', 'light lamp']]);
+  });
+  it('says what is in the way, where nothing brings it about', () => { const sim = tale(['lamp', 'state', 'glad']); act(sim, { do: 'go', to: 'lamp' }); const n = sim.perceive(WHO).next; expect(n?.how).toBe('none'); expect(n?.note.length).toBeGreaterThan(5); });
+});
+
+describe('the hour', () => {
+  it('can be moved on by a deed, or set, and whoever sleeps by it is not to be talked to', () => {
+    const deed = (id: Id, e: Val): Said[] => [[id, 'kind', 'deed'], [id, 'name', id], [id, 'costless-because', 'It is only a clock.'], [id, 'does', [e]]];
+    const { sim } = stand([...field(...person('bel', 'Bel', [2, 10])), ['@world', 'day', 240], ['ford', 'hour', 8], ...deed('later', { add: ['?place', 'hour', 5] }), ...deed('strike', { set: ['?place', 'hour', 23] }), ['bel', 'state', 'asleep']], { cast: [you] });
+    const at = (): number => Math.round(sim.hourAt() * 24 / 100) / 10; expect(at()).toBe(8); act(sim, { do: 'deed', deed: 'later' }); expect(at()).toBeCloseTo(13, 0); act(sim, { do: 'deed', deed: 'strike' }); expect(at()).toBeCloseTo(23, 0); act(sim, { do: 'deed', deed: 'later' }); expect(at()).toBeCloseTo(4, 0);
+    expect(mine(act(sim, { do: 'deed', deed: 'talk', on: 'bel' }), 'refused').map((e) => e.text)).toEqual(['Bel is asleep.']);
+  });
+});
+
 describe('a thread that goes further than here', () => {
   const FAR: Said[] = [
     ['up', 'kind', 'place'], ['up', 'name', 'The Upland'], ['up', 'span', 60], ['up', 'start', [0, 0]], ['up', 'leads', { to: ref('ford'), at: [0, 25], name: 'Down to the field' }],
@@ -608,7 +700,7 @@ describe('a name', () => {
       const { sim, place } = stand([...town(), ['bridge', 'vouched', ref('nan')], ...person('nan', 'Nan', [-12, 12]), ...(state === undefined ? [] : [['nan', 'state', state] as Said])], { cast: [you] }), s = place.sites.find((x) => x.id === 'bridge');
       act(sim, { do: 'go', to: [-9_000, 0] }); const said = act(sim, { do: 'deed', deed: 'vouch', on: 'bridge' }).filter((e) => e.kind === 'did').map((e) => e.text ?? '').join(' '); return [said, s?.names.length ?? 0];
     };
-    expect(count()[0]).toContain('It has 3 of 2 names.'); expect(count('unmet')[0]).toContain('It has 2 of 2 names.');
+    expect(count()[0]).toContain('It has 3 names, and 2 are enough.'); expect(count('unmet')[0]).toContain('It has 2 of 2 names.');
     // The place as it is built says the same.
     expect([count()[1], count('unmet')[1]]).toEqual([2, 1]);
   });
@@ -641,10 +733,11 @@ describe('people want things', () => {
     const { sim } = stand([...town(), ...crowd], { cast: [you] });
     expect(sim.state.beings).toHaveLength(40);
     run(sim, 200);
-    const t = performance.now(); run(sim, 2000); const each = (performance.now() - t) / 2000;
-    const p = performance.now(); for (let i = 0; i < 200; i++) sim.perceive(WHO); const look = (performance.now() - p) / 200;
-    // Well under a millisecond on a quiet machine; the bound leaves room for a busy one. A tick lasts fifty.
-    expect(each).toBeLessThan(5);
-    expect(look).toBeLessThan(10);
+    // Counted in processor time beside a fixed piece of other work, so that a slow or a busy machine is slow at both. It costs what some twenty-five of these ticks do, and ten looks round.
+    const cpu = (f: () => void): number => { const was = process.cpuUsage(); f(); const { user, system } = process.cpuUsage(was); return user + system; };
+    const yard = (): number => cpu(() => { const m = new Map<string, number>(); for (let i = 0; i < 60_000; i++) m.set(`k${(i * 7919) % 60_000}`, i); [...m.keys()].sort(); });
+    yard(); const rule = Math.min(yard(), yard(), yard()), tick = cpu(() => { run(sim, 1000); }) / 1000 / rule, look = cpu(() => { for (let i = 0; i < 200; i++) sim.perceive(WHO); }) / 200 / rule;
+    expect(tick, 'of a yard').toBeLessThan(0.25);
+    expect(look, 'of a yard').toBeLessThan(0.6);
   });
 });

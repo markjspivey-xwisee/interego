@@ -7,6 +7,7 @@ import { canon } from './lens.js';
 import { lapse, worldOf } from './settle.js';
 import { frontOf, inTurn, ownLaws } from './multiverse.js';
 import { CHAPTER_OF_KIND, FORM, LIMITS, PREDICATES, WORLD, isRef } from './vocab.js';
+import { readConds, readEffects } from './deeds.js';
 
 export interface LoadedPack { readonly pack: Pack; readonly universes: ReadonlyMap<string, UniverseId>; readonly open: { readonly u: UniverseId; readonly place: Id; readonly as: Id | null } }
 
@@ -272,7 +273,18 @@ export function checkPack(pack: Pack): readonly { readonly where: string; readon
       const o = world.get(d, p);
       if (o !== undefined && anywhere(o, (x) => typeof x === 'object' && x !== null && !Array.isArray(x) && Object.hasOwn(x, 'world'))) note(at(d), `What it ${p === 'does' ? 'does' : 'costs'} reaches outside the simulation, and only the engine's own deeds may. It will be left out.`, true);
     }
+    // A pattern that cannot be read is not waited for, or holds for everything, and nobody who plays it can tell why.
+    const list = (v: Val | undefined): readonly Val[] => (Array.isArray(v) ? v as readonly Val[] : v === undefined ? [] : [v]), broken = (s: Id, what: string, v: Val | undefined, reads: (v: Val | undefined) => unknown, does: string): void => {
+      if (v === undefined || reads(v) !== null) return; const bad = list(v).find((x) => reads([x]) === null) ?? v;
+      note(at(s), `${what} is not ${does} this engine can read: ${canonical(bad).slice(0, 120)}. ${does === 'a pattern' ? 'A list of patterns must all hold; for one of several write any.' : 'Write what it sets, adds, gives or says.'}`, true);
+    };
+    const pattern = (s: Id, what: string, v: Val | undefined): void => { broken(s, what, v, readConds, 'a pattern'); }, effect = (s: Id, what: string, v: Val | undefined): void => { broken(s, what, v, readEffects, 'an effect'); };
+    for (const d of [...world.kind('deed'), ...world.kind('law')]) { pattern(d, 'What it is done to', world.get(d, 'on')); pattern(d, 'What it needs', world.get(d, 'needs-that')); effect(d, 'What it costs', world.get(d, 'costs')); effect(d, 'What it does', world.get(d, 'does')); }
+    for (const f of view.facts) if (f.p === 'wants') pattern(f.s, 'What they want', fields(f.o)['that']); else if (f.p === 'tells') pattern(f.s, 'When they say what they tell', fields(f.o)['when']);
     for (const t of world.kind('thread')) {
+      const lost = fields(world.get(t, 'lost')), steps = world.get(t, 'step');
+      list(steps).forEach((x, i) => { const s = fields(x), n = `What step ${i + 1}`; pattern(t, `${n} waits for`, s['done']); pattern(t, `${n} is undone by`, s['undone']); pattern(t, `${n} points at by`, fields(s['at'])['that']); if (typeof x !== 'string' && typeof s['text'] !== 'string') note(at(t), `Step ${i + 1} says nothing. Give it a text.`, true); });
+      effect(t, 'What comes after it', world.get(t, 'after')); pattern(t, 'What loses it', lost['when']); effect(t, 'What losing it does', lost['then']);
       if (world.get(t, 'step') === undefined) note(at(t), 'It is a thread with no steps, so nobody can follow it.', true);
       if (world.get(t, 'stakes') !== undefined && world.get(t, 'after') === undefined && world.get(t, 'lost') === undefined) note(at(t), 'It has stakes, and nothing changes whether it is done or lost. Give it an after, or a lost.', true);
     }
@@ -321,8 +333,11 @@ export function packOf(store: Store, u: UniverseId): Pack {
     universes: [{ id, name: charter.name, why: charter.why ?? '', how: 'root', keeper, commits }],
   };
 }
-/** The universe a `leads-to` claim means here: the newest charter of that name with that keeper, or null when this device has not met it. */
+/**
+ * The universe a `leads-to` claim means here: the newest charter of that name with that keeper, or null when this device has not met it. One that came with the page
+ * goes before any other, since its keeper's key is public, and one that only names that keeper is not theirs.
+ */
 export function through(store: Store, to: { readonly universe: string; readonly keeper: string }): UniverseId | null {
   const far = (c: Charter): number => store.heads(c.id).reduce((n, h) => Math.max(n, store.depth(h)), -1);
-  return [...store.charters.values()].filter((c) => c.name === to.universe && c.keepers.includes(to.keeper)).map((c) => ({ id: c.id, far: far(c) })).sort((a, b) => b.far - a.far || by(a.id, b.id))[0]?.id ?? null;
+  return [...store.charters.values()].filter((c) => c.name === to.universe && store.took(c.id, to.keeper)).map((c) => ({ id: c.id, held: store.sealed(c.id) ? 1 : 0, far: far(c) })).sort((a, b) => b.held - a.held || b.far - a.far || by(a.id, b.id))[0]?.id ?? null;
 }

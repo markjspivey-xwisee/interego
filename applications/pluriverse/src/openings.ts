@@ -13,7 +13,7 @@ const KINDS: readonly (readonly [kind: Kind, most: number, worth: number])[] = [
   ['paradox', 4, 900], ['promise', 3, 800], ['loose-end', 4, 700], ['consequence', 4, 600], ['custom', 2, 500], ['crossover', 2, 400], ['orphan', 2, 300], ['one-voice', 1, 200], ['silent-chapter', 2, 100],
 ];
 const MOST = 12;
-interface Found { readonly kind: Kind; readonly about: Id; readonly says: string; /** How much it presses, within its kind. */ readonly press: number; /** What sort of question of its kind it is: one of each is asked before a second of any. */ readonly way?: string; readonly chapter?: string; readonly custom?: NonNullable<Opening['custom']> }
+interface Found { readonly kind: Kind; readonly about: Id; readonly says: string; /** How much it presses, within its kind. */ readonly press: number; /** What sort of question of its kind it is: one of each is asked before a second of any. */ readonly way?: string; readonly chapter?: string; readonly custom?: NonNullable<Opening['custom']>; readonly asks?: NonNullable<Opening['asks']> }
 
 const NUMBERS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'], TENS = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
 const num = (n: number): string => (!Number.isInteger(n) || n < 0 || n > 99 ? String(n) : NUMBERS[n] ?? `${TENS[Math.floor(n / 10)] as string}${n % 10 === 0 ? '' : `-${NUMBERS[n % 10] as string}`}`);
@@ -50,7 +50,9 @@ class Reader {
   where(scope: Id): string { return ['place', 'region', 'site'].includes(this.kind(scope)) ? `in ${this.name(scope)}` : `to ${this.name(scope)}`; }
 
   /** Everything that will not hold together and that nobody has let stand. */
-  paradoxes(): Found[] { return this.view.open.map((p) => ({ kind: 'paradox' as const, about: p.about ?? this.view.fact(p.facts[0] ?? '')?.s ?? WORLD, says: this.quarrel(p), press: p.facts.reduce((n, k) => n + (this.canon.get(k)?.w ?? 0), 0) })); }
+  paradoxes(): Found[] { return this.view.open.filter((p) => !this.marks(p)).map((p) => ({ kind: 'paradox' as const, about: p.about ?? this.view.fact(p.facts[0] ?? '')?.s ?? WORLD, says: this.quarrel(p), press: p.facts.reduce((n, k) => n + (this.canon.get(k)?.w ?? 0), 0) })); }
+  /** Whether all that is at odds is a mark a deed leaves, yes or no, under a word of this world's own: something the simulation keeps count by, and nobody's account of anything. */
+  private marks(p: Paradox): boolean { const fs = p.facts.flatMap((k) => this.view.fact(k) ?? []); return p.kind === 'ghost' && fs.length > 0 && fs.every((f) => typeof f.o === 'boolean' && !PREDICATES.has(f.p)); }
   private quarrel(p: Paradox): string {
     const fs = p.facts.flatMap((k) => this.view.fact(k) ?? []), f = fs[0], who = p.about === undefined ? '' : this.name(p.about), year = (s: Id, q: string): string => { const n = this.number(s, q); return n === undefined ? 'a year nobody agrees on' : String(n); };
     if (!f) return cap(`${p.says.replace(/\.$/, '')}. What should stand there?`);
@@ -127,6 +129,8 @@ class Reader {
         out.push({ kind: 'loose-end', way: 'gap', about: s, press: Math.min(499, 300 + n * 3), says: `${cap(this.name(last.who))} ${had} ${this.name(s)} until ${r.from}, and ${this.name(next.who)} from ${r.to}. Who ${had} it for the ${n === 1 ? 'year' : years(n)} between?` });
       });
     }
+    // A world that has dated what happened in it, and never said what year it is.
+    if (this.number(WORLD, 'now') === undefined && this.plain.some((f) => f.p === 'when' && this.kind(f.s) === 'event')) out.push({ kind: 'loose-end', way: 'now', about: WORLD, press: 490, says: 'What year is it now?', asks: { s: WORLD, p: 'now' } });
     // A telling that never disagrees with anything.
     for (const s of this.ids) {
       const told = this.view.facts.filter((f) => f.in === s && f.m === 'Asserted');
@@ -139,12 +143,12 @@ class Reader {
   }
 
   consequences(): Found[] {
-    const out: Found[] = [], events = this.ids.filter((e) => this.kind(e) === 'event'), now = this.world.year;
+    const out: Found[] = [], events = this.ids.filter((e) => this.kind(e) === 'event'), now = this.number(WORLD, 'now') === undefined ? Infinity : this.world.year;
     for (const e of events) {
       if (this.view.of(e, 'led-to').some((f) => f.m !== 'Counterfactual') || this.view.to(e).some((f) => f.p === 'led-to' && f.m !== 'Counterfactual')) continue;
       if (!this.view.of(e, 'kind').some((f) => f.m === 'Asserted')) continue;
-      const who = this.refs(e, 'who').slice(0, 2).map((x) => this.name(x)), when = this.number(e, 'when'), n = cap(this.name(e)), dated = when === undefined || n.includes(String(when)) ? '' : `, in ${when},`;
-      out.push({ kind: 'consequence', way: 'event', about: e, press: 200 + 20 * who.length + (when !== undefined && when < now ? 10 : 0), says: when !== undefined && when > now ? `${n} is set down for ${when}. What is bringing it on?` : who.length > 0 ? `${n}${dated} came of nothing and nothing came of it. What did it cost ${and(who, ' or ')}?` : `${n}${dated} came of nothing and nothing came of it. What is different because it happened?` });
+      const who = this.refs(e, 'who').slice(0, 2).map((x) => this.name(x)), when = this.number(e, 'when'), n = cap(this.name(e)), dated = when === undefined || n.includes(String(when)) ? '' : String(when), titled = n.startsWith('“');
+      out.push({ kind: 'consequence', way: 'event', about: e, press: 200 + 20 * who.length + (when !== undefined && when < now ? 10 : 0), says: when !== undefined && when > now ? `${n} is set down for ${when}. What is bringing it on?` : `${titled ? `${dated === '' ? '' : `In ${when}: `}${n}. Nobody has said what brought it about` : `Nobody has said what brought about ${this.name(e)}${dated === '' ? '' : `, in ${when}`}`}, or what came of it. ${who.length > 0 ? `What did it cost ${and(who, ' or ')}?` : 'What is different because it happened?'}` });
     }
     // Two people whose wants cannot both come true, and nothing has yet happened between them.
     const wants = this.plain.filter((f) => f.p === 'wants').flatMap((f) => { const m = mapOf(f.o), that = m?.['that'] === undefined ? null : readConds(m['that']); return that && that.length > 0 ? [{ f, that, says: typeof m?.['says'] === 'string' ? m['says'] : undefined, strength: typeof m?.['strength'] === 'number' ? m['strength'] : 5 }] : []; }), met = new Set<string>();
@@ -187,9 +191,10 @@ class Reader {
       if (this.kind(g) !== 'good') continue;
       const prices = this.view.of(g, 'worth').filter((f) => f.m === 'Asserted' && f.in !== undefined && typeof f.o === 'string'), a = prices[0], c = prices.find((f) => a !== undefined && f.in !== a.in && !sameVal(f.o, a.o) && overlap(f.t, a.t));
       if (!a || !c) continue;
-      const n = this.name(g), say = (f: Fact): string => { const t = short60(this.prose(f.o as string)); return /^(?:A|An|The|One|Two|Nothing|Whatever|By|Half) /.test(`${t} `) ? t.slice(0, 1).toLowerCase() + t.slice(1) : t; };
+      // What a thing is worth is somebody's way of putting it, so it is given as they put it.
+      const n = this.name(g), say = (f: Fact): string => { const t = short60(this.prose(f.o as string)); return `“${cap(t)}${/[.!?]$/.test(t) ? '' : '.'}”`; }, by1 = (f: Fact, first: boolean): string => { const s = f.in as Id, place = ['place', 'region', 'site'].includes(this.kind(s)); return place ? `${first ? cap(this.where(s)) : this.where(s)} they say${first ? ` of ${n}` : ''}` : `${first ? cap(this.name(s)) : this.name(s)} ${this.several(s) ? 'say' : 'says'}${first ? ` of ${n}` : ''}`; };
       const ask = ['Who carries it from one to the other, and who would rather they did not?', 'Who has noticed, and what have they done about it?', 'What happened to make that so?'], many = this.several(g);
-      out.push({ kind: 'consequence', way: 'price', about: g, press: 280, says: `${cap(this.where(a.in as Id))}, ${n} ${many ? 'are' : 'is'} worth ${say(a)}. ${cap(this.where(c.in as Id))}, ${say(c)}. ${(ask[out.filter((f) => f.way === 'price').length % ask.length] as string).replace('carries it', many ? 'carries them' : 'carries it')}` });
+      out.push({ kind: 'consequence', way: 'price', about: g, press: 280, says: `${by1(a, true)}: ${say(a)} ${cap(by1(c, false))}: ${say(c)} ${(ask[out.filter((f) => f.way === 'price').length % ask.length] as string).replace('carries it', many ? 'carries them' : 'carries it')}` });
     }
     return out;
   }
@@ -252,7 +257,7 @@ class Reader {
       faction: (n) => `Nobody belongs to ${n} and nobody is against them. Who have they crossed?`, people: (n) => `Nobody else has anything to say of ${n}. What do their neighbours call them?`, god: (n) => `Nobody is said to answer to ${n}. Who does, and what has it cost them?`, faith: (n) => `Nobody is said to keep to ${n}. Who does, and who has stopped?`, rite: (n) => `Nobody is said to keep ${n}. Who stays away from it, and what is said of them?`,
       text: (n) => `Nobody is said to have read ${n}. Who has, and who wishes they had not?`, good: (n, it) => `Nobody makes ${n}, lacks ${it} or carries ${it}. Who cannot do without ${it}?`, species: (n, it) => `Nothing eats ${n} and nothing fears ${it}. What would change if ${it === 'it' ? 'it' : 'they'} were gone?`, creature: (n) => `Nobody mentions ${n}. Whose is it?`,
     };
-    return this.ids.filter((s) => Object.hasOwn(ask, this.kind(s)) && this.view.to(s).every((f) => f.s === s) && this.view.of(s, 'kind').some((f) => f.m === 'Asserted') && !this.view.facts.some((f) => f.in === s) && !this.spokenOf(s))
+    return this.ids.filter((s) => !s.startsWith('walker:') && Object.hasOwn(ask, this.kind(s)) && this.view.to(s).every((f) => f.s === s) && this.view.of(s, 'kind').some((f) => f.m === 'Asserted') && !this.view.facts.some((f) => f.in === s) && !this.spokenOf(s))
       // The more has been written of something nobody mentions, the odder it is; and what leads nowhere itself is the more alone.
       .map((s) => ({ kind: 'orphan' as const, way: this.kind(s), about: s, press: (this.view.of(s).some((f) => refsIn(f.o).length > 0) ? 0 : 50) + Math.min(40, this.view.of(s).length) + (this.kind(s) === 'person' ? 5 : 0), says: cap((ask[this.kind(s)] as (n: string, it: string) => string)(this.name(s), this.several(s) ? 'them' : 'it')) }));
   }
@@ -299,7 +304,7 @@ class Reader {
 }
 
 /**
- * At most twelve, never two of a kind about one entity, each a question naming names. In order:
+ * At most twelve, never two of a kind about one entity, and never the same sentence with another name in it about something nobody mentions, each a question naming names. In order:
  *  paradox      not held
  *  promise      a [[name]] in prose, or a ref, with no entry
  *  loose-end    someone at an event outside their own lifetime; a gap between two rulers of one thing; a telling that never disagrees with anything
@@ -321,11 +326,11 @@ export function openings(store: Store, world: World, view: View, canon: Canon): 
     const met = new Set<string>(), ways = new Map<string, number>(), late = kind === 'orphan' || kind === 'one-voice';
     const list = all[kind]().sort((a, b) => b.press - a.press || by(a.about, b.about) || by(a.says, b.says)).filter((f) => { const k = kind === 'silent-chapter' ? f.chapter ?? '' : f.about; return !met.has(k) && !(late && asked.has(f.about)) && met.add(k); });
     for (const f of list) asked.add(f.about);
-    return list.map((f, i) => { const n = ways.get(f.way ?? '') ?? 0; ways.set(f.way ?? '', n + 1); return { f, n, i }; }).sort((a, b) => a.n - b.n || a.i - b.i).map((x) => x.f);
+    return list.map((f, i) => { const n = ways.get(f.way ?? '') ?? 0; ways.set(f.way ?? '', n + 1); return { f, n, i }; }).filter((x) => x.n === 0 || !(kind === 'orphan' || x.f.way === 'telling')).sort((a, b) => a.n - b.n || a.i - b.i).map((x) => x.f);
   });
   // Every kind gets its share first, so that a world with twenty quarrels is still asked about its empty throne; then whatever room is left goes in order.
   const take = KINDS.map(([, most], i) => Math.min(most, (found[i] as Found[]).length));
   for (let i = take.length - 1, over = take.reduce((n, x) => n + x, 0) - MOST; i >= 0 && over > 0; i--) { const cut = Math.min(over, take[i] as number); take[i] = (take[i] as number) - cut; over -= cut; }
   for (let i = 0, room = MOST - take.reduce((n, x) => n + x, 0); i < take.length && room > 0; i++) { const more = Math.min(room, (found[i] as Found[]).length - (take[i] as number)); take[i] = (take[i] as number) + more; room -= more; }
-  return KINDS.flatMap(([kind, , worth], i) => (found[i] as Found[]).slice(0, take[i]).map((f, n): Opening => ({ id: short([kind, f.about, f.chapter ?? null]), kind, about: f.about, chapter: f.chapter ?? r.chapter(f.about), says: f.says, worth: worth - n, ...(f.custom ? { custom: f.custom } : {}) })));
+  return KINDS.flatMap(([kind, , worth], i) => (found[i] as Found[]).slice(0, take[i]).map((f, n): Opening => ({ id: short([kind, f.about, f.chapter ?? null]), kind, about: f.about, chapter: f.chapter ?? r.chapter(f.about), says: f.says, worth: worth - n, ...(f.custom ? { custom: f.custom } : {}), ...(f.asks ? { asks: f.asks } : {}) })));
 }

@@ -9,7 +9,7 @@ import type { Law, RGB, Val } from './types.js';
 
 /** Ticks in a second of play. */
 export const TICKS = 20;
-export const ENGINE = 'plv-sim/1';
+export const ENGINE = 'plv-sim/2';
 export const WORLD = '@world';
 /** mm per tick at full stick for anyone driven from outside, and the pace of someone with nowhere to be. */
 export const RUN = 200;
@@ -342,6 +342,9 @@ export function scanOf(v: Val | undefined): Scan | null {
   const { hash, splats, bytes } = v as Readonly<Record<string, unknown>>, whole = (n: unknown, most: number): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0 && n <= most;
   return typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash) && whole(splats, LIMITS.scanSplats) && whole(bytes, LIMITS.scanBytes) ? { hash, splats, bytes } : null;
 }
+
+/** What a table has under a word that somebody said. A word like `constructor` stands for something in any table of the language's own, and here for nothing. */
+export const filed = <T>(table: Readonly<Record<string, T>>, word: string): T | undefined => (Object.hasOwn(table, word) ? table[word] : undefined);
 
 export const isRef = (v: Val | undefined): v is { readonly ref: string } =>
   typeof v === 'object' && v !== null && !Array.isArray(v) && typeof (v as { ref?: unknown }).ref === 'string';

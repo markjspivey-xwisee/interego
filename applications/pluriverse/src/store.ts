@@ -23,6 +23,8 @@ export class Store {
   private readonly rank = new Map<Hex, number>();
   private readonly pasts = new Map<Hex, ReadonlySet<Hex>>();
   private stands = new Map<UniverseId, readonly Hex[]>();
+  /** Universes somebody here let go of. They are not taken in again until they are asked for. */
+  readonly forgotten = new Set<UniverseId>();
   private seen = 0;
   private strays = 0;
 
@@ -42,8 +44,10 @@ export class Store {
     };
     const already = (x: unknown): boolean => { const r = typeof x === 'object' && x !== null ? this.turned.get(x) : undefined; if (r) refused.push(r); return r !== undefined; };
 
+    const gone = this.gone(listOf(b.charters));
     for (const x of listOf(b.charters)) {
       if (this.charters.has(nameOf(x))) { known++; continue; }
+      if (gone.has(nameOf(x))) { refused.push({ id: nameOf(x), why: this.forgotten.has(nameOf(x)) ? 'You let go of that universe.' : 'It was begun from a universe that you let go of.', next: 'Take it in by hand if you want it.' }); continue; }
       if (already(x)) continue;
       const ok = checkCharter(x);
       if (!ok.ok) { turnAway(x, ok); continue; }
@@ -79,6 +83,7 @@ export class Store {
       const h = keep(x as Head), charter = this.charters.get(h.u), seal = this.seals.get(h.u);
       if (charter && !charter.keepers.includes(h.by)) { turnAway(x, this.notAKeeper(charter)); continue; }
       if (seal && !same(seal, h.heads)) { turnAway(x, { why: HELD, next: 'Fork it: your branch shares all of its past, and moves.' }); continue; }
+      if (!charter && this.forgotten.has(h.u)) { turnAway(x, { why: 'You let go of that universe.', next: 'Take it in by hand if you want it.' }, false); continue; }
       if (!charter && this.strays >= LIMITS.parked) { turnAway(x, { why: 'It speaks of a universe nobody has described here, and too many already do.', next: 'Send the charter of that universe first.' }, false); continue; }
       if (!charter) this.strays++;
       const l = this.said.get(h.u);
@@ -87,6 +92,14 @@ export class Store {
     }
     if (added.charters + added.heads + added.commits + refused.length > 0) this.stands = new Map();
     return { added, known, left, parked: this.parked(), refused };
+  }
+  /** Which of these somebody here has let go of, or were begun from one of those. */
+  private gone(charters: readonly unknown[]): ReadonlySet<string> {
+    const out = new Set<string>(this.forgotten), of = new Map<string, string[]>();
+    if (out.size === 0) return out;
+    for (const x of charters) for (const f of listOf((x as Raw | null | undefined)?.['from'])) { const u = String((f as Raw | null | undefined)?.['u']), l = of.get(u); if (l) l.push(nameOf(x)); else of.set(u, [nameOf(x)]); }
+    for (const u of out) for (const x of of.get(u) ?? []) out.add(x);
+    return out;
   }
   private notAKeeper(c: Charter): { readonly why: string; readonly next: string } { return { why: `Whoever signed this does not keep ${c.name}, so it cannot say where ${c.name} stands.`, next: 'Fork it, and speak in the branch.' }; }
   /** Adds a commit all of whose parents are here, then everything that waited for it. */
@@ -249,6 +262,8 @@ export class Store {
     }
     return out;
   }
+  /** Whether a key had a part in it: whoever began it has, and so has a keeper who has said where it stands. A charter may name anybody among its keepers, and they need not know of it. */
+  took(u: UniverseId, key: Pubkey): boolean { const c = this.charters.get(u); return c !== undefined && c.keepers.includes(key) && (c.by === key || this.headsBy(u).has(key)); }
   /** Commits its heads name that we have not been given. They do not stop the rest. */
   missing(u: UniverseId): readonly Hex[] {
     const keepers = this.charters.get(u)?.keepers ?? [], out = new Set<Hex>();
@@ -269,6 +284,20 @@ export class Store {
     this.stands = new Map();
   }
   sealed(u: UniverseId): boolean { return this.seals.has(u); }
+  /**
+   * Lets go of universes, and of what was said in no other one here. Returns those of them that something else here still rests on: when there are any, nothing is let go of.
+   * A grow-only set cannot say that a thing is gone, so this is only so on this device, and whoever has it still can give it.
+   */
+  forget(us: readonly UniverseId[]): readonly UniverseId[] {
+    const go = new Set(us.filter((u) => this.charters.has(u))), rest = this.bundle([...this.charters.keys()].filter((u) => !go.has(u))), needed = rest.charters.map((c) => c.id).filter((u) => go.has(u));
+    if (needed.length > 0) return needed;
+    const stay = new Set(rest.commits.map((c) => c.id)), gone = this.closure([...go].flatMap((u) => this.heads(u))), all = this.inOrder(this.commits.keys());
+    for (const u of go) { this.charters.delete(u); this.said.delete(u); this.seals.delete(u); this.forgotten.add(u); }
+    // The commit every world begins from is nobody's to let go of.
+    for (const id of all) { const ps = this.commits.get(id)?.parents ?? []; if (!stay.has(id) && ps.length > 0 && (gone.has(id) || ps.some((p) => !this.commits.has(p)))) { this.commits.delete(id); this.rank.delete(id); } }
+    this.pasts.clear(); this.stands = new Map();
+    return [];
+  }
 }
 /** The merge: the antichain of the united heads. */
 export function join(store: Store, ...heads: readonly (readonly Hex[])[]): Hex[] { return store.frontier(heads.flat()); }

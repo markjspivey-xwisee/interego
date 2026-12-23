@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { sha256, voice } from '../src/bytes.js';
 import { Pluriverse } from '../src/engine.js';
 import { verifyPlay } from '../src/replay.js';
-import { PAGE, renderPage } from '../tools/page.js';
+import { plainText, PAGE, renderPage } from '../tools/page.js';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url)), html = await renderPage();
 const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1] ?? '', markup = html.replace(script, '');
@@ -48,6 +48,12 @@ describe('the page as a file', () => {
     expect(html.match(/<\/script/gi)).toHaveLength(1); expect(html.match(/<script/gi)?.length).toBeGreaterThanOrEqual(1);
     expect(markup.match(/<script/gi)).toHaveLength(1); expect(script).not.toContain('<!--'); expect(script.length).toBeGreaterThan(100_000);
     expect(() => new Script(script)).not.toThrow();
+  });
+
+  it('is text to whatever reads the tree, and nothing in it passes for somebody\'s key', () => {
+    // A stray control character makes it a binary file to git and to grep; and the pattern the privacy screen looks for a private key with is taken for one.
+    expect(html.match(/[\u0000-\u0008\u000b-\u001f\u007f]/)).toBeNull(); expect(html.match(/-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----/)).toBeNull();
+    const dashes = '-'.repeat(5); expect(plainText(`a\u0000b\n"${dashes}BEGIN"`)).toBe('a\\x00b\n"\\x2d----BEGIN"');
   });
 
   it('asks no other host for anything', () => {
@@ -124,8 +130,9 @@ describe('the page in a browser', () => {
       const looked: string[] = [], look = async (when: string): Promise<readonly string[]> => { await p.waitForTimeout(300); const { seen, wrong } = await ask<{ seen: string[]; wrong: string[] }>(CONTROLS); looked.push(...wrong.map((w) => `${when}: ${w}`)); return seen; };
 
       await p.addInitScript(`localStorage.setItem('plv.fine', '6')`); await p.goto(own); await until(`window.__plv && __plv.ready && __plv.info().firstSplats && document.querySelector('#offer .big')?.checkVisibility()`, 90_000);
-      // The first moment is the world, one line about it and one thing to do.
-      expect(await look('at first')).toHaveLength(1); expect(await ask<string>(`[...document.querySelectorAll('#premise.on')].map((e) => e.innerText).join('')`)).not.toBe('');
+      // The first moment is the world, one line about it and one thing to do, with the sound in the corner for whoever wants it: it is off until then.
+      const plainly = (t: string): string => t.replace(/\d+/g, 'some'); // Whoever it leads to may take a step meanwhile.
+      expect([...await look('at first')].map(plainly).sort()).toEqual([plainly(await ask<string>(`document.querySelector('#offer .big').innerText.replace(/\\s+/g, ' ').trim()`)), 'Turn the sound on'].sort()); expect(await ask<string>(`[...document.querySelectorAll('#premise.on')].map((e) => e.innerText).join('')`)).not.toBe('');
       expect(await ask<string>(`[...document.querySelectorAll('#now, #bar, #corner, #news')].filter((e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true })).map((e) => e.innerText).join('')`)).toBe('');
 
       // The big button leads through the opening. What it opens is read and closed. Time on the way is let go by faster than it would.
@@ -137,10 +144,10 @@ describe('the page in a browser', () => {
       }
       expect(await changed(), `nothing was done in ${presses} presses`).toBe(true); expect(presses).toBeGreaterThan(2); expect(sheets).toBeGreaterThan(0);
 
-      // A thumb on the left of the world walks.
-      const where = (): Promise<[number, number, number]> => ask('__plv.info().at'), from = await where();
-      await touch('touchStart', [[90, 560]]); for (const y of [540, 520, 500]) await touch('touchMove', [[90, y]]); await p.waitForTimeout(400); await ask('__plv.step(20)'); await touch('touchEnd', []); await p.waitForTimeout(300);
-      const to = await where(); expect(Math.hypot(to[0] - from[0], to[2] - from[2])).toBeGreaterThan(300);
+      // A thumb on the left of the world walks: one way or, where a stone stands in it, the other.
+      const where = (): Promise<[number, number, number]> => ask('__plv.info().at'), from = await where(), gone = async (): Promise<number> => { const to = await where(); return Math.hypot(to[0] - from[0], to[2] - from[2]); };
+      for (const way of [-1, 1]) { if (await gone() > 300) break; await touch('touchStart', [[90, 560]]); for (const n of [20, 40, 60]) await touch('touchMove', [[90, 560 + way * n]]); await p.waitForTimeout(400); await ask('__plv.step(20)'); await touch('touchEnd', []); await p.waitForTimeout(300); }
+      expect(await gone()).toBeGreaterThan(300);
 
       // Going to look at the other universes keeps what was done.
       const named = (t: string, inside: string): string => `[...document.querySelectorAll('${inside} button')].find((e) => e.innerText.trim() === '${t}')`;

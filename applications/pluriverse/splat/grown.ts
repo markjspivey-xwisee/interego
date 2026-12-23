@@ -10,7 +10,7 @@ import type { Dice, Vec3 } from './cloud.js';
 import { along, ellipsoid, glow, mist, paintSurface, rough, strand } from './brush.js';
 import type { Brush, Painter, Painters, Sdf } from './brush.js';
 import { away, isHere, outline } from '../src/ground.js';
-import { FORM } from '../src/vocab.js';
+import { FORM, filed } from '../src/vocab.js';
 import type { Place, RGB } from '../src/types.js';
 
 const { sqrt, abs, max, min, floor, ceil, round, sin, cos, PI } = Math;
@@ -63,6 +63,8 @@ interface Terrain {
 }
 const DEEP = -9;
 const known = new WeakMap<Place, Terrain>();
+/** How high the land lies at a spot, metres, going on past the edge as it is painted there. Null until the place has been painted. */
+export const landHigh = (place: Place, x: number, z: number): number | null => known.get(place)?.y(x, z) ?? null;
 function terrainOf(place: Place, sun: Vec3): Terrain {
   const had = known.get(place); if (had) return had;
   const g = place.ground, n = g.n, cell = g.cell / 1000, half = (n * cell) / 2, H = new Float32Array(n * n), dry = g.sea < -100_000;
@@ -97,16 +99,16 @@ function terrainOf(place: Place, sun: Vec3): Terrain {
   const open = new Float32Array(n * n).fill(1), lit = new Float32Array(n * n).fill(1), sy = max(0.35, sun[1]), sx = sun[0] / sy, sz = sun[2] / sy;
   for (const s of place.sites) {
     const f = FORM.get(s.form); if (!isHere(s) || !f || f.group === 'sign' || s.form === 'pool' || s.form === 'fire' || s.focus < 200) continue;
-    const o = outline(s), x = s.at[0] / 1000, z = s.at[2] / 1000, r = (o.r || Math.hypot(o.hw, o.hd)) / 1000, h = min(12, s.size[1] / 1000), leafy = s.form === 'tree' || s.form === 'grove', deck = f.foot === 'deck', tufts = f.foot === 'none' && !leafy, long = h * 1.3;
+    const o = outline(s), x = s.at[0] / 1000, z = s.at[2] / 1000, r = (o.r || Math.hypot(o.hw, o.hd)) / 1000, h = min(12, s.size[1] / 1000), leafy = s.form === 'tree' || s.form === 'grove', deck = f.foot === 'deck', tufts = f.foot === 'none' && !leafy, long = h * 1.3, clear = s.stuff === 'glass' || s.stuff === 'crystal';
     each(x - r - long, x + r + long, z - r - long, z + r + long, (c, a, d) => {
-      const e = away(o, a * 1000, d * 1000) / 1000, dark = tufts ? 0.2 : leafy ? (s.form === 'grove' ? 0.42 : 0.3) : 0.6, k = 1 - dark * (1 - ease(0, leafy ? 2.4 : 0.5 + h * 0.18, e));
+      const e = away(o, a * 1000, d * 1000) / 1000, dark = tufts || clear ? 0.2 : leafy ? (s.form === 'grove' ? 0.42 : 0.3) : 0.6, k = 1 - dark * (1 - ease(0, leafy ? 2.4 : 0.5 + h * 0.18, e));
       if (k < open[c]!) open[c] = k;
       if (tufts) return;
       const up = deck ? s.size[1] / 1000 : h;
       for (let i = 0; i < 6; i++) {
         const t = deck ? up : (h * (i + 0.5)) / 6, q = away(o, (a + sx * t) * 1000, (d + sz * t) * 1000);
         if (q > 0 || (leafy && t < h * 0.35)) continue;
-        const v = s.form === 'grove' ? 0.25 + 0.75 * ease(0.42, 0.62, flatNoise(a, d, 2.2, 3)) : 0.12;
+        const v = s.form === 'grove' ? 0.25 + 0.75 * ease(0.42, 0.62, flatNoise(a, d, 2.2, 3)) : clear ? 0.7 : 0.12;
         if (v < lit[c]!) lit[c] = v; break;
       }
     });
@@ -206,6 +208,11 @@ function wrack(d: Dressing, share: number, weed: Vec3, shell: Vec3): void {
     else strand(b, [p, add(p, [cos(a) * 0.45, 0.07, sin(a) * 0.45]), add(p, [cos(a) * 0.95, 0.04, sin(a) * 0.95])], { r: 0.03, tip: 0.014, colour: [0.6, 0.55, 0.48], n: 3 });
   });
 }
+/** A stroke in the crack nearest to p, `off` metres away. It lies on the slope it is in: laid level it would stand out of a hillside like a shard of slate. */
+function crack(d: Dressing, l: Lie, p: Vec3, c: { readonly dx: number; readonly dz: number }, off: number, long: number, wide: number, rgb: Vec3, o: { hard?: number; ao?: number; glow?: number }): Vec3 {
+  const x = p[0] - c.dz * off, z = p[2] + c.dx * off, q: Vec3 = [x, d.t.y(x, z) + 0.012, z], gx = -l.fx * l.steep, gz = -l.fz * l.steep;
+  mark(d.b, q, [-gx, 1, -gz], [c.dx, gx * c.dx + gz * c.dz, c.dz], long, wide, rgb, o); return q;
+}
 /** Stones the sea has rounded and sorted, thickest where the waves break at high water. */
 function shingle(d: Dressing, share: number, c: Vec3, size = 0.2, spread = 0.35): void {
   if (d.t.dry) return;
@@ -273,7 +280,7 @@ const COUNTRIES: Readonly<Record<string, (base: Vec3, stuff: (n: string) => Vec3
       },
       dress(d) {
         const { b, r, t } = d;
-        d.sow(0.34, (l) => 0.15 + 0.6 * ease(0.4, 0.1, crazed(l.x, l.z, size, salt).edge) * ease(0.5, 0.62, flatNoise(l.x, l.z, 6, salt + 3)), (l, p) => { const c = crazed(l.x, l.z, size, salt); mark(b, add(p, [-c.dz * c.edge, 0.01, c.dx * c.edge]), [0, 1, 0], [c.dx, 0, c.dz], 0.3 + 0.35 * r(), 0.035 + 0.03 * r(), tone(dark, 0.5), { hard: 7, ao: 130 }); });
+        d.sow(0.34, (l) => 0.15 + 0.6 * ease(0.4, 0.1, crazed(l.x, l.z, size, salt).edge) * ease(0.5, 0.62, flatNoise(l.x, l.z, 6, salt + 3)), (l, p) => { const c = crazed(l.x, l.z, size, salt); crack(d, l, p, c, c.edge, 0.13 + 0.15 * r(), 0.016 + 0.014 * r(), mix3(d.ink(l.x, l.z), tone(dark, 0.62), 0.6), { hard: 3, ao: 190 }); });
         d.sow(0.24, (l) => (1 - l.worn) * 0.8 * ease(0.55, 0.7, flatNoise(l.x, l.z, 8, salt + 1)), (_l, p) => tussock(b, p, r, 0.22, tone(moss, 0.7), mix3(moss, [0.8, 0.8, 0.5], 0.45), 6, 0.6));
         d.sow(0.3, (l) => (1 - l.worn) * (0.1 + ease(0.52, 0.7, flatNoise(l.x, l.z, 5, salt + 4))), (_l, p) => { for (let i = 0; i < 3; i++) { const x = p[0] + r() - 0.5, z = p[2] + r() - 0.5; pebble(b, [x, t.y(x, z), z], r, 0.08 + 0.3 * r() * r() * r(), mix3(base, r() < 0.5 ? pale : dark, 0.5 * r())); } });
         d.sow(0.05, () => 0.3, (_l, p) => { const c: Vec3 = r() < 0.5 ? [0.82, 0.66, 0.28] : [0.78, 0.82, 0.74]; for (let i = 0; i < 4; i++) fleck(b, add(p, [0.3 * (r() - 0.5), 0, 0.3 * (r() - 0.5)]), r, 0.05 + 0.06 * r(), c, 0.015); });
@@ -295,7 +302,7 @@ const COUNTRIES: Readonly<Record<string, (base: Vec3, stuff: (n: string) => Vec3
       },
       dress(d) {
         const { b, r } = d, char: Vec3 = [0.1, 0.09, 0.11];
-        d.sow(0.2, (l) => live(l) * 1.4 * ease(0.8, 0.2, crazed(l.x, l.z, size, salt).edge), (l, p) => { const c = crazed(l.x, l.z, size, salt), q = add(p, [-c.dz * c.edge * 0.9, 0.02, c.dx * c.edge * 0.9]); mark(b, q, [0, 1, 0], [c.dx, 0, c.dz], 0.24 + 0.2 * r(), 0.028, mix3(hot, [0.9, 0.2, 0.06], 0.7 * r()), { hard: 5, glow: 150 + 90 * r() }); if (r() < 0.3) b.cloud.push(add(q, [0, 0.08, 0]), [0, 0, 0, 1], [0.32, 0.1, 0.32], hot, 0.1, { kind: KIND.GLOW, glow: 255 }); });
+        d.sow(0.2, (l) => live(l) * 1.4 * ease(0.8, 0.2, crazed(l.x, l.z, size, salt).edge), (l, p) => { const c = crazed(l.x, l.z, size, salt), q = crack(d, l, p, c, c.edge * 0.9, 0.16 + 0.14 * r(), 0.022, mix3(hot, [0.9, 0.2, 0.06], 0.7 * r()), { hard: 5, glow: 150 + 90 * r() }); if (r() < 0.3) b.cloud.push(add(q, [0, 0.08, 0]), [0, 0, 0, 1], [0.32, 0.1, 0.32], hot, 0.1, { kind: KIND.GLOW, glow: 255 }); });
         d.sow(0.34, (l) => 0.1 + 0.7 * ease(0.5, 0.7, flatNoise(l.x, l.z, 12, salt + 7)), (_l, p) => { const h = 0.2 + 0.6 * r() * r(), a = r() * TAU, l = 0.3 * r(); strand(b, [p, add(p, [cos(a) * l * h, h * 0.6, sin(a) * l * h]), add(p, [cos(a + 0.5) * l * 2 * h, h, sin(a + 0.5) * l * 2 * h])], { r: 0.022, tip: 0.006, colour: char, tipColour: [0.3, 0.27, 0.28], n: 3, tipSway: 40 }); });
         d.sow(0.36, (l) => 0.12 + 0.6 * ease(0.5, 0.66, flatNoise(l.x, l.z, 7, salt + 8)), (_l, p) => pebble(b, p, r, 0.06 + 0.32 * r() * r() * r(), r() < 0.6 ? [0.22, 0.2, 0.23] : pale));
         wrack(d, 0.05, char, pale); shingle(d, 0.05, [0.24, 0.23, 0.27], 0.22);
@@ -393,7 +400,7 @@ const COUNTRIES: Readonly<Record<string, (base: Vec3, stuff: (n: string) => Vec3
 function countryOf(place: Place): Country {
   const c = of255(place.look.stuff[place.look.ground]), stuff = (n: string): Vec3 => of255(place.look.stuff[n]);
   const near = (): string => { const s = max(...c) - min(...c), l = (c[0] + c[1] + c[2]) / 3; return l > 0.8 ? 'snow' : s < 0.09 ? (l < 0.45 ? 'ash' : 'stone') : c[1] >= c[0] ? 'grass' : l < 0.34 ? 'peat' : 'sand'; };
-  return (COUNTRIES[place.look.ground] ?? COUNTRIES[near()]!)(c, stuff, (place.seed % 89) + 1);
+  return (filed(COUNTRIES, place.look.ground) ?? COUNTRIES[near()]!)(c, stuff, (place.seed % 89) + 1);
 }
 
 /** Everything about a spot, and the colour it is given: the country's own, then what the sea has done to it. */
@@ -450,10 +457,10 @@ const PATCH = 3.2;
 const patchOf = (x: number, z: number): string => `lay${floor(x / PATCH)},${floor(z / PATCH)}`;
 /**
  * Paints the land inside the place, up to about 30,000 splats at density 1 for one 120 m across. World metres: the brush must be one with no `at`.
- * Its parts are the patches, named `lay<i>,<j>`; Underfoot is given them. All of them are ground.
+ * Its parts are the patches, named `lay<i>,<j>`; Underfoot is given them. All of them are ground. With `only`, no other patch is painted: `unlike` names them.
  */
-export function paintGround(b: Brush, place: Place): void {
-  const patches = new Map<string, number>(), onto = (x: number, z: number): void => { const k = patchOf(x, z); b.cloud.pen.obj = patches.get(k) ?? (patches.set(k, b.part(k)), patches.get(k)!); };
+export function paintGround(b: Brush, place: Place, only?: ReadonlySet<string>): void {
+  const patches = new Map<string, number>(), onto = (x: number, z: number): void => { const k = patchOf(x, z); b.cloud.pen.obj = patches.get(k) ?? (patches.set(k, b.part(k)), patches.get(k)!); }, left = (x: number, z: number): boolean => only !== undefined && !only.has(patchOf(x, z));
   const t = terrainOf(place, b.sun), land = countryOf(place), eye = reader(place, t, land), r = dice(place.seed ^ 0x6c0), area = 4 * t.half * t.half, all = allowance(2 * t.half) * b.density;
   // Shares of the paint for the three coats and for what lies on the ground.
   const sun: Vec3 = b.sun, closer = (x: number, z: number): number => { const deep = t.dry ? 0 : t.sea - t.y(x, z); return (1.12 - 0.36 * min(1.1, t.near(x, z))) * (1 + 1.4 * ease(0.2, 2, deep)); };
@@ -461,7 +468,7 @@ export function paintGround(b: Brush, place: Place): void {
   let need = 0; for (let j = 0; j < 40; j++) for (let i = 0; i < 40; i++) need += closer(((i + 0.5) / 20 - 1) * t.half, ((j + 0.5) / 20 - 1) * t.half) ** -2 / 1600;
   const gaps = [0.16, 0.42, 0.15].map((s) => max(0.3, sqrt((0.66 * area * need) / (all * s))));
   gaps.forEach((g, coat) => spread(t.half, g * 0.7, g * 2.4, (x, z) => { const y = t.y(x, z); return coat === 2 && y < t.sea - 0.1 ? 0 : g * min(2.4, closer(x, z)); }, r, (x, z) => {
-    if (t.drowned(x, z)) return; const l = eye.lie(x, z, max(0.45, g * 0.4)); if (coat === 0 && l.under > 5.5 && r() < 0.5) return;
+    if (left(x, z) || t.drowned(x, z)) return; const l = eye.lie(x, z, max(0.45, g * 0.4)); if (coat === 0 && l.under > 5.5 && r() < 0.5) return;
     const g1 = g * min(2.4, closer(x, z)), run = eye.run(l), a = 0.32 * (r() - 0.5), dx = run[0] * cos(a) - run[1] * sin(a), dz = run[0] * sin(a) + run[1] * cos(a), asp = coat === 0 ? 1.45 : (land.aspect ?? 3.2) * (coat === 2 ? 1.9 : 1) * (0.8 + 0.4 * r());
     const [gx, gz] = t.slope(x, z, max(0.45, g * 0.4)), n = unit([-gx + 0.05 * (r() - 0.5), 1, -gz + 0.05 * (r() - 0.5)]), w = g1 * (coat === 0 ? 0.98 : coat === 1 ? 0.74 : 0.34) * (0.85 + 0.3 * r()); let sx = w * sqrt(asp), sy = w / sqrt(asp);
     // A flat stroke across a hollow or a brow is cut shorter until it lies on the ground.
@@ -477,17 +484,33 @@ export function paintGround(b: Brush, place: Place): void {
     c = mix3(c, SHADE, 0.32 * (1 - open)); onto(x, z);
     mark(b, [x, y1 + (coat === 0 ? -0.05 : coat === 1 ? 0.015 : 0.04), z], n, [dx, gx * dx + gz * dz, dz], sx, sy, tone(c, v, warm), { alpha: coat === 0 ? 1 : coat === 1 ? 0.96 : 0.8, hard: coat === 0 ? 12 : coat === 1 ? 8 : 4, ao: 255 * clamp((0.94 - hollow * 0.55) * (0.45 + 0.55 * open), 0.3), sun: 15 * lit, rand: r.u32() & 255 });
   }));
-  land.dress(dressing(b, t, eye, r, all * 0.27, 0, 0, t.half, onto));
+  land.dress(dressing(b, t, eye, r, all * 0.27, 0, 0, t.half, onto, left));
 }
-function dressing(b: Brush, t: Terrain, eye: ReturnType<typeof reader>, r: Dice, room: number, cx: number, cz: number, half: number, onto?: (x: number, z: number) => void): Dressing {
+/**
+ * The patches where two places laid out on one grid do not lie alike: higher here than there, trodden, in the shade of something the other has not, or of another colour
+ * altogether. `wet`: land lies otherwise where the sea comes, so that the water over it is not the same either. Null where they are not of one size.
+ */
+export function unlike(a: Place, b: Place, sun: Vec3): { readonly patches: ReadonlySet<string>; readonly wet: boolean } | null {
+  const g = a.ground, k = b.ground; if (g.n !== k.n || g.cell !== k.cell) return null;
+  const s = terrainOf(a, sun), t = terrainOf(b, sun), patches = new Set<string>(), cell = g.cell / 1000, soil = (p: Place): string => JSON.stringify([p.seed, p.look.ground, p.look.stuff[p.look.ground]]), all = soil(a) !== soil(b), low = max(s.high, t.high) + 0.15;
+  let wet = s.sea !== t.sea || s.high !== t.high;
+  for (let j = 0; j < g.n; j++) for (let i = 0; i < g.n; i++) {
+    const x = (i + 0.5) * cell - s.half, z = (j + 0.5) * cell - s.half, y0 = s.y(x, z), y1 = t.y(x, z), rise = abs(y0 - y1) > 0.05; if (rise && min(y0, y1) < low) wet = true;
+    const name = patchOf(x, z); if (patches.has(name)) continue;
+    if (all || rise || abs(s.worn(x, z) - t.worn(x, z)) > 0.2 || abs(s.open(x, z) - t.open(x, z)) > 0.12 || abs(s.lit(x, z) - t.lit(x, z)) > 0.25 || s.drowned(x, z) !== t.drowned(x, z)) patches.add(name);
+  }
+  return { patches, wet: wet && !(s.dry && t.dry) };
+}
+function dressing(b: Brush, t: Terrain, eye: ReturnType<typeof reader>, r: Dice, room: number, cx: number, cz: number, half: number, onto?: (x: number, z: number) => void, left: (x: number, z: number) => boolean = () => false): Dressing {
   const from = b.cloud, lie = (x: number, z: number): Lie => eye.lie(x, z);
   return { b, t, r, lie, ink: (x, z, coat = 1) => eye.ink(lie(x, z), coat, r),
     sow(share, want, put) {
-      const stop = from.n + room * share; const tries = room * share * 6;
-      for (let i = 0; i < tries && from.n < stop; i++) {
+      const stop = from.n + room * share; const tries = room * share * 6; let spared = 0, each = 4;
+      for (let i = 0; i < tries && from.n + spared < stop; i++) {
         const x = cx + (2 * r() - 1) * half, z = cz + (2 * r() - 1) * half, k = r(); if (t.drowned(x, z)) continue; if (t.y(x, z) < t.sea - 0.3) continue;
         const l = lie(x, z); if (l.wet > 0.9 && l.y < t.sea) continue;
-        if (k < want(l)) { onto?.(x, z); const first = from.n, dim = t.open(x, z), lit = t.lit(x, z); put(l, [x, l.y, z]); if (dim < 0.98 || lit < 0.98) for (let q = first; q < from.n; q++) { from.ao[q] = from.ao[q]! * (0.4 + 0.6 * dim); from.sun[q] = round(from.sun[q]! * lit); } }
+        // What is left out is counted, so that what is painted stands no closer than it would among the rest.
+        if (k < want(l)) { if (left(x, z)) { spared += each; continue; } onto?.(x, z); const first = from.n, dim = t.open(x, z), lit = t.lit(x, z); put(l, [x, l.y, z]); each += (from.n - first - each) * 0.2; if (dim < 0.98 || lit < 0.98) for (let q = first; q < from.n; q++) { from.ao[q] = from.ao[q]! * (0.4 + 0.6 * dim); from.sun[q] = round(from.sun[q]! * lit); } }
       }
     } };
 }
@@ -507,17 +530,17 @@ export class Underfoot {
   private dimmed = new Map<string, number>();
   private readonly each: number;
   /** `parts` are those of the brush paintGround was given. */
-  constructor(private readonly o: { readonly cloud: Cloud; readonly place: Place; readonly density: number; readonly sun: Vec3; readonly uni?: number; readonly next: () => number; readonly parts: readonly { readonly obj: number; readonly name: string }[] }) {
+  constructor(private readonly o: { readonly cloud: Cloud; place: Place; readonly density: number; readonly sun: Vec3; readonly uni?: number; readonly next: () => number; readonly parts: readonly { readonly obj: number; readonly name: string }[] }) {
     this.each = round(340 * max(0.35, o.density));
     for (const p of o.parts) if (p.name.startsWith('lay')) this.broad.set(p.name, p.obj);
     for (let i = 0; i < WIDE * WIDE; i++) { const n = o.next(); this.slots.push({ obj: n, key: '', x: 0, z: 0 }); for (let k = 0; k < this.each; k++) o.cloud.push([0, -900, 0], [0, 0, 0, 1], [1e-4, 1e-4, 1e-4], [0, 0, 0], 0, { obj: n, uni: o.uni ?? 0 }); }
   }
   get objects(): readonly number[] { return this.slots.map((s) => s.obj); }
   /**
-   * Call as the eye moves; paints at most `most` patches, the nearest first. `set` is told how much of each one, and of the broad patches near it, shows.
+   * Call as the eye moves; paints at most `most` patches, the nearest first. `set` is told how much of each one, and of the broad patches near it, shows, and which patch it is.
    * True when the cloud changed, so setCloud is due.
    */
-  follow(eye: Vec3, set: (obj: number, s: { readonly alpha: number }) => void, most = 2): boolean {
+  follow(eye: Vec3, set: (obj: number, s: { readonly alpha: number }, patch: string) => void, most = 2): boolean {
     const i0 = floor(eye[0] / PATCH), j0 = floor(eye[2] / PATCH), reach = (WIDE - 1) / 2, want = new Map<string, readonly [number, number]>(), t = terrainOf(this.o.place, this.o.sun);
     // From high up there is nothing to gain by it.
     const low = ease(11, 6, eye[1] - max(t.y(eye[0], eye[2]), t.sea)), far = (x: number, z: number): number => Math.hypot(x - eye[0], z - eye[2]);
@@ -526,12 +549,17 @@ export class Underfoot {
     for (const [key, [x, z]] of [...want].sort((a, b) => far(...a[1]) - far(...b[1]))) { const s = idle.pop(); if (!s || left-- <= 0) break; s.key = key; s.x = x; s.z = z; this.paint(s); changed = true; }
     const dim = new Map<string, number>(), out = PATCH * reach;
     for (const s of this.slots) {
-      const d = s.key === '' ? 99 : far(s.x, s.z), shows = low * ease(out, out - 2, d); set(s.obj, { alpha: shows });
-      const under = this.broad.get(s.key), gone = low * ease(out - 1.4, out - 3.6, d); if (under !== undefined && gone > 0) { dim.set(s.key, under); set(under, { alpha: 1 - gone }); }
+      const d = s.key === '' ? 99 : far(s.x, s.z), shows = low * ease(out, out - 2, d); set(s.obj, { alpha: shows }, s.key);
+      const under = this.broad.get(s.key), gone = low * ease(out - 1.4, out - 3.6, d); if (under !== undefined && gone > 0) { dim.set(s.key, under); set(under, { alpha: 1 - gone }, s.key); }
     }
-    for (const [key, obj] of this.dimmed) if (!dim.has(key)) set(obj, { alpha: 1 });
+    for (const [key, obj] of this.dimmed) if (!dim.has(key)) set(obj, { alpha: 1 }, key);
     this.dimmed = dim;
     return changed;
+  }
+  /** The ground is another place's from now on, laid out alike but for these patches, which are other objects by now. Those are painted again as follow is next called. */
+  onto(place: Place, patches: ReadonlyMap<string, number>): void {
+    this.o.place = place; for (const [k, obj] of patches) { this.broad.set(k, obj); this.dimmed.delete(k); }
+    for (const s of this.slots) if (patches.has(s.key)) s.key = '';
   }
   /** The ground has changed under these cells: their patches are painted again as follow is next called. */
   again(cells: Iterable<number>): void {
@@ -550,6 +578,8 @@ export class Underfoot {
         const l = eye.lie(x, z, 0.4), run = eye.run(l), a = 0.5 * (r() - 0.5), dx = run[0] * cos(a) - run[1] * sin(a), dz = run[0] * sin(a) + run[1] * cos(a), gx = -l.fx * l.steep, gz = -l.fz * l.steep, open = t.open(x, z), lit = t.lit(x, z) * (0.3 + 0.7 * sunOver(t, x, l.y, z, sun)), v = 0.8 + 0.4 * r();
         let c = eye.ink(l, coat, r); if (coat === 0) c = mix3(c, SHADE, 0.24); if (coat === 2) c = mix3(c, [1, 0.97, 0.86], 0.16); c = mix3(c, SHADE, 0.32 * (1 - open));
         mark(b, [x, l.y + 0.02 * coat - 0.02, z], [-gx, 1, -gz], [dx, gx * dx + gz * dz, dz], w * sqrt(asp) * v, (w / sqrt(asp)) * v, tone(c, 0.88 + 0.24 * r(), 0.03 * (r() - 0.5)), { alpha: coat === 0 ? 1 : 0.92, hard: [12, 8, 5][coat]!, ao: 240 * open, sun: 15 * lit });
+        // A stroke turned away from the eye is not drawn, and just over the brow of a slope that left a hole to look through. What is under the first coat has thickness.
+        if (coat === 0 && l.steep > 0.12) b.cloud.push([x, l.y - 0.12, z], facing([-gx, 1, -gz], [dx, gx * dx + gz * dz, dz]), [w * 0.8, w * 0.6, 0.05], tone(c, 0.92), 1, { kind: KIND.CORE, hard: 12, ao: 240 * open, sun: 15 * lit });
       }
     }
     land.dress(dressing(b, t, eye, r, this.each - fine.n, s.x, s.z, PATCH / 2));
@@ -603,8 +633,23 @@ export function paintWater(b: Brush, place: Place): void {
     const c = hue(x, z, s, depth);
     b.cloud.push([x, t.sea + 0.02 * r(), z], facing([0.03 * (r() - 0.5), 1, 0.03 * (r() - 0.5)], [dirX, 0, dirZ]), [s * sqrt(asp), s / sqrt(asp), 0.01], tone(c, 0.93 + 0.14 * r()), a, { kind: KIND.STROKE, hard: 0, sway: 40, ao: 245, rand: r.u32() & 255 });
   };
-  spread(half, 1.3 / d, 3 / d, (x, z) => { const y = t.y(x, z); return y > mean - 0.9 ? 0 : (y > t.sea - 2.5 ? 2 : 2.7) / d; }, r, (x, z) => floorOf(x, z, 2.2 / d, 1, 0.2));
-  spread(half, 0.62 / d, 1.9 / d, (x, z) => { const y = t.y(x, z); return y > t.high + 0.12 ? 0 : (0.8 + 1.1 * ease(0.2, 4, mean - y)) / d; }, r, (x, z) => {
+  // Splats are drawn from the farthest to the nearest by their middles, so a broad wave whose middle is nearer than the boards over it would be drawn on
+  // top of them. Around a deck the water is laid in strokes small enough never to be, whatever the sharpness, and in broader ones the farther off it is.
+  const decks = place.sites.filter((s) => FORM.get(s.form)?.foot === 'deck' && isHere(s) && s.focus > 0).map((s) => ({ o: outline(s), x: s.at[0] / 1000, z: s.at[2] / 1000, r: Math.hypot(s.size[0], s.size[2]) / 2000 }));
+  const apart = (x: number, z: number, from = 0): number => { let q = 99; for (let i = from; i < decks.length; i++) { const k = decks[i]!; if (abs(x - k.x) < k.r + 12 && abs(z - k.z) < k.r + 12) q = min(q, away(k.o, x * 1000, z * 1000) / 1000); } return q; };
+  const broad = (s: number, x: number, z: number): boolean => decks.length > 0 && apart(x, z) < min(9, 2.3 * s);
+  decks.forEach((k, i) => {
+    for (const [from, to, g] of [[0, 1, 0.5], [1, 2.4, 0.8], [2.4, 4.6, 1.25], [4.6, 9, 2]] as const) {
+      const side = k.r + to, n = ceil((2 * side) / g);
+      for (let c = 0; c < n * n; c++) {
+        const x = k.x - side + ((c % n) + r()) * g, z = k.z - side + (floor(c / n) + r()) * g, q = away(k.o, x * 1000, z * 1000) / 1000; if (q < from || q >= to || abs(x) > half || abs(z) > half || apart(x, z, i + 1) <= q) continue;
+        const depth = mean - t.y(x, z); if (t.y(x, z) > t.high + 0.12 || !broad((0.8 + 1.1 * ease(0.2, 4, depth)) / d, x, z)) continue;
+        wave(x, z, g * 0.86, 2.7, 0.96, 0.28 + 0.4 * (r() - 0.5), depth, lerp(0.97, 0.62, ease(1.3, 0.1, depth)));
+      }
+    }
+  });
+  spread(half, 1.3 / d, 3 / d, (x, z) => { const y = t.y(x, z); return y > mean - 0.9 || broad(2.75 / d, x, z) ? 0 : (y > t.sea - 2.5 ? 2 : 2.7) / d; }, r, (x, z) => floorOf(x, z, 2.2 / d, 1, 0.2));
+  spread(half, 0.62 / d, 1.9 / d, (x, z) => { const y = t.y(x, z), s = (0.8 + 1.1 * ease(0.2, 4, mean - y)) / d; return y > t.high + 0.12 || broad(s, x, z) ? 0 : s; }, r, (x, z) => {
     const y = t.y(x, z), depth = mean - y, near = ease(2.4, 0.3, depth), [gx, gz] = t.slope(x, z, 1.4), l = Math.hypot(gx, gz) || 1, s = (0.8 + 1.1 * ease(0.2, 4, depth)) / d;
     // Near the shore waves turn to run along it.
     const a = r() - 0.5, ux = lerp(0.96, -gz / l, near) + 0.3 * a, uz = lerp(0.28, gx / l, near);
@@ -655,7 +700,8 @@ export function seaPose(place: Place, sea: number, seconds: number, name: string
 /** Land past the edge of the place, out to about 900 m, with its woods and banks of haze: up to about 3,000 splats. World metres; it never moves. */
 export function paintFar(b: Brush, place: Place): void {
   const t = terrainOf(place, b.sun), land = countryOf(place), eye = reader(place, t, land), r = dice(place.seed ^ 0xfa2), d = sqrt(b.density), half = t.half, name = place.look.ground, air = of255(place.look.fog), salt9 = (place.seed % 613) + 5;
-  let q = half * 0.99, gap = 2.25 / d; const woods: Vec3[] = [];
+  // Fine at the edge, where somebody may stand with the eye behind them over the land beyond: a broad stroke there would lie across them to the waist.
+  let q = half * 0.99, gap = 0.85 / d; const woods: Vec3[] = [];
   while (q < 900) {
     const n = ceil((8 * q) / (gap * 1.25)), turn = r();
     for (let i = 0; i < n; i++) {
@@ -668,7 +714,7 @@ export function paintFar(b: Brush, place: Place): void {
       if (gap < 9 && r() < 0.42) mark(b, [x + gap * (r() - 0.5), t.y(x, z) + 0.05, z + gap * (r() - 0.5)], [-gx, 1, -gz], [run[0], gx * run[0] + gz * run[1], run[1]], gap * 0.7, gap * 0.2, tone(eye.ink(l, 2, r), 1.05), { hard: 5, alpha: 0.85, sun: 15 * lit });
       if ((name === 'grass' || name === 'peat' || name === 'snow') && over > 1.2 && l.steep < 0.6 && q > half * 1.06 && flatNoise(x, z, 38, 31) > 0.52 && r() < 0.1 + 0.012 * gap * gap && woods.length < 80 * b.density) woods.push([x, l.y, z]);
     }
-    q += gap; gap = max(gap, (2.25 + (q - half) * 0.13) / d);
+    q += gap; gap = max(gap, min(0.85 + (q - half) * 0.24, 2.25 + (q - half) * 0.13) / d);
   }
   const leaf = of255(place.look.stuff['leaf']), dark = mix3(leaf, [0.08, 0.18, 0.17], 0.6), light = name === 'snow' ? mix3(leaf, [0.86, 0.9, 0.95], 0.6) : mix3(leaf, [0.72, 0.66, 0.26], 0.35);
   for (const p of woods) {
@@ -705,19 +751,21 @@ export function paintSky(b: Brush, place: Place): void {
     const a = (k + 0.75 * r()) * (TAU / banks), up = 0.17 + 0.3 * r() ** 1.5, wide = (13 + 17 * r()) * (heavy ? 1.3 : 1), tall = wide * (0.2 + 0.13 * r()), cx = cos(a) * VAULT, cz = sin(a) * VAULT, cy = VAULT * up, side: Vec3 = [-sin(a), 0, cos(a)], back: Vec3 = unit([-cos(a), -up, -sin(a)]);
     const at = (u: number, v: number, near: number): Vec3 => add([cx + side[0] * u, cy + v, cz + side[2] * u], back, near);
     // A bank is a row of heads on a flat foot. Each is laid in from the back: shade first, then arcs of light round the side the sun is on.
-    const many = 6 + floor(4 * r()), heads = Array.from({ length: many }, (_, i) => { const u = ((i + 0.5 + 0.6 * (r() - 0.5)) / many) * 2 - 1, R = tall * (0.36 + 0.66 * sqrt(max(0, 1 - u * u)) * (0.62 + 0.55 * r())); return { u: u * wide, v: R * (0.55 + 0.35 * r()), R, z: 3 * r() }; }).sort((p, q) => p.z - q.z), total = heads.reduce((n, h) => n + h.R, 0), sunSide = clamp((b.sun[0] * side[0] + b.sun[2] * side[2]) * 1.4, -1, 1);
+    // Neither a ruled line nor a slab: the foot sags and lifts, and here and there the bank thins to nothing.
+    const sag = r() * 9, foot = (u: number): number => tall * (0.16 * sin(u / wide * 2.6 + sag) + 0.12 * sin(u / wide * 6.1 + sag * 2.3));
+    const many = 6 + floor(4 * r()), heads = Array.from({ length: many }, (_, i) => { const u = ((i + 0.5 + 0.6 * (r() - 0.5)) / many) * 2 - 1, R = tall * (0.36 + 0.66 * sqrt(max(0, 1 - u * u)) * (0.62 + 0.55 * r())); return { u: u * wide, v: R * (0.55 + 0.35 * r()) + foot(u * wide), R, z: 3 * r() }; }).sort((p, q) => p.z - q.z), total = heads.reduce((n, h) => n + h.R, 0), sunSide = clamp((b.sun[0] * side[0] + b.sun[2] * side[2]) * 1.4, -1, 1);
     for (const h of heads) {
       const n = max(8, round((per * 0.8 * h.R) / total));
       for (let i = 0; i < 4; i++) b.cloud.push(at(h.u + h.R * 0.6 * (r() - 0.5), h.v * 0.8 + h.R * 0.35 * (r() - 0.5), h.z), facing(back, side), [h.R * 0.46, h.R * 0.36, 0.2], mix3(dark, bright, 0.42 + 0.2 * r()), 0.6, { kind: KIND.GAUSS, glow: 80, sun: 9, sway: 0 });
       for (let i = 0; i < n; i++) {
-        const e = r() * TAU, q = sqrt(r()), cu = cos(e) * q, sv = sin(e) * q; if (sv < -0.3 && r() < 0.6) continue;
+        const e = r() * TAU, q = sqrt(r()), cu = cos(e) * q, sv = sin(e) * q; if (sv < -0.3 && r() < 0.35) continue;
         const lit = clamp(0.5 + 0.42 * sv + 0.34 * cu * sunSide + 0.25 * (q - 0.6) * (sv > 0 ? 1 : -1) + 0.28 * (r() - 0.5)), s = h.R * (0.15 + 0.15 * r()), run = add([side[0] * -sv, cu, side[2] * -sv], side, 0.25 * (r() - 0.5));
         b.cloud.push(at(h.u + cu * h.R * 1.08, h.v + sv * h.R * 0.92, h.z + 1.2 + 0.8 * r()), facing(add(back, side, 0.2 * (r() - 0.5)), run), [s * 1.5, s * 0.8, 0.05], mix3(dark, bright, lit), 0.72, { kind: KIND.CORE, hard: 3, glow: 95, ao: 255, sun: 4 + 11 * lit, rand: r.u32() & 255 });
       }
     }
     // Its foot, long and level, and shreds that the wind has pulled off.
     const n = round(per * 0.2);
-    for (let i = 0; i < n; i++) { const u = (2 * r() - 1) * wide * 1.12, torn = r() < 0.35; b.cloud.push(at(torn ? u * 1.25 : u, torn ? tall * (1.4 * r() - 0.3) : tall * 0.1 * (r() - 0.5), 4.6), facing(back, add(side, [0, 1, 0], 0.1 * (r() - 0.5))), [wide * (0.1 + 0.07 * r()), tall * (torn ? 0.035 : 0.07), 0.05], mix3(dark, bright, torn ? 0.7 : 0.18 + 0.3 * r()), torn ? 0.4 : 0.55, { kind: KIND.CORE, hard: 2, glow: 95, ao: 255, sun: 8 }); }
+    for (let i = 0; i < n; i++) { const u = (2 * r() - 1) * wide * 1.12, torn = r() < 0.45, q = r() * r(); b.cloud.push(at(torn ? u * 1.25 : u, foot(u) + (torn ? tall * (1.4 * r() - 0.35) : tall * (0.1 - 0.42 * q)), 4.6), facing(back, add(side, [0, 1, 0], 0.4 * (r() - 0.5))), [wide * (torn ? 0.07 + 0.06 * r() : 0.045 + 0.05 * r()), tall * (torn ? 0.035 : 0.075 + 0.05 * r()), 0.05], mix3(dark, bright, torn ? 0.7 : 0.22 + 0.3 * r()), torn ? 0.4 : 0.5 * (1 - 0.6 * q), { kind: KIND.CORE, hard: 1, glow: 95, ao: 255, sun: 8 }); }
   }
 }
 export const skyPose = (eye: Vec3): PartPose => ({ m: shifted(eye[0], eye[1], eye[2]) });
@@ -737,7 +785,7 @@ export function paintWeather(b: Brush, place: Place): void {
     const n = round((w === 'mist' ? 170 : 40) * b.density);
     for (let i = 0; i < n; i++) { const x = (2 * r() - 1) * t.half, z = (2 * r() - 1) * t.half, y = max(t.y(x, z), t.high), a = r() * PI; b.cloud.push([x, y + 0.5 + 2.2 * r() * r(), z], facing([0, 1, 0], [cos(a), 0, sin(a)]), [4 + 5 * r(), 2.5 + 2 * r(), 0.5 + 0.6 * r()], mix3(air, [1, 1, 1], 0.2), w === 'mist' ? 0.2 : 0.1, { kind: KIND.GAUSS, sway: 60, glow: 70 }); }
   }
-  const speed = SPEEDS[w]; if (!speed) return;
+  const speed = filed(SPEEDS, w); if (!speed) return;
   const slant = (speed[1] * (0.4 + place.dials.wind / 400)) / max(0.6, abs(speed[0])), hot = of255(place.look.stuff['ember'], [1, 0.55, 0.2]), own = round((w === 'rain' ? 40 : w === 'embers' ? 12 : 30) * b.density);
   for (let k = 0; k < 3; k++) {
     b.part('fall' + k);
@@ -755,7 +803,7 @@ export function paintWeather(b: Brush, place: Place): void {
 }
 /** Where a part painted by paintWeather is for an eye here, this many seconds in. */
 export function weatherPose(place: Place, eye: Vec3, seconds: number, name: string): PartPose {
-  const speed = SPEEDS[place.dials.weather]; if (name === 'body' || !speed) return { m: shifted(0, 0, 0) };
+  const speed = filed(SPEEDS, place.dials.weather); if (name === 'body' || !speed) return { m: shifted(0, 0, 0) };
   const k = Number(name.slice(4)), blow = speed[1] * (0.4 + place.dials.wind / 400), rate = 1 + 0.22 * (k - 1), wrap = (v: number, near: number, size: number): number => v + size * round((near - v) / size);
   return { m: shifted(wrap(blow * seconds * rate + k * 3.7, eye[0], REPEAT), wrap(-speed[0] * seconds * rate - RISE * 0.9, eye[1] - RISE * 0.9, RISE), wrap(blow * 0.5 * seconds * rate + k * 5.1, eye[2], REPEAT)) };
 }
@@ -992,20 +1040,37 @@ const fungus: Painter = (b) => {
   for (let i = 0; i < 12 * d; i++) b.cloud.push([(r() - 0.5) * W, H * r() * 0.8, (r() - 0.5) * D], [0, 0, 0, 1], [0.014, 0.014, 0.014], bright, 0.8, { kind: KIND.GLOW, glow: 255, sway: 150 });
 };
 
+/** How dark a fire's own colour has to be before it gives no light at all. */
+const UNSEEN = 0.2;
+/** The colours of a flame, from the one it is said to have: what its edge, its body and its heart are. Only an orange one is red at the edge, as wood fires are; `seen` is false for one that gives no light. */
+export function flameOf(c: Vec3): { readonly edge: Vec3; readonly body: Vec3; readonly heart: Vec3; readonly seen: boolean } {
+  const top = max(c[0], c[1], c[2]), low = min(c[0], c[1], c[2]), wood = c[0] === top && c[2] === low ? clamp(1 - abs((c[1] - low) / max(0.01, top - low) - 0.46) / 0.3) : 0;
+  // Thinner in the other two colours at the edge, so a pale flame has an edge as well.
+  const deep = c.map((v) => (v / max(0.01, top)) ** 1.7 * top * 0.8) as unknown as Vec3;
+  return { edge: mix3(deep, [0.93, 0.24, 0.05], wood * 0.85), body: mix3(c, [1, 0.56, 0.12], wood * 0.5), heart: mix3(c, mix3([1, 1, 1], [1, 0.93, 0.62], wood), 0.62), seen: 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2] > UNSEEN };
+}
 const fire: Painter = (b) => {
-  const [W, H, D] = b.size, r = dice(b.seed), d = b.density, hot = own(b), lit = !/^(out|cold|dead|unlit)$/.test(b.state), char: Vec3 = [0.12, 0.1, 0.11], stone = b.stuff('rock'), logs = 6;
+  const [W, H, D] = b.size, r = dice(b.seed), d = b.density, hot = own(b), { edge, body, heart, seen } = flameOf(hot), lit = !/^(out|cold|dead|unlit)$/.test(b.state), char: Vec3 = [0.12, 0.1, 0.11], stone = b.stuff('rock'), logs = 6;
   for (let i = 0; i < 11; i++) { const a = ((i + 0.3 * r()) / 11) * TAU; pebble(b, [cos(a) * W * 0.46, 0, sin(a) * D * 0.46], r, W * (0.15 + 0.07 * r()), tone(stone, 0.75)); }
-  for (let i = 0; i < 40 * d; i++) { const a = r() * TAU, q = 0.38 * sqrt(r()); mark(b, [cos(a) * q * W, 0.03 + 0.03 * r(), sin(a) * q * D], [0, 1, 0], [cos(a * 3), 0, sin(a * 3)], 0.1, 0.05, lit && r() < 0.6 ? mix3(hot, [0.86, 0.16, 0.05], r()) : tone([0.5, 0.48, 0.48], 0.5 + 0.6 * r()), { glow: lit ? 170 * r() : 0, ao: 170, sun: 6 }); }
-  for (let i = 0; i < logs; i++) { const a = (i / logs) * TAU + 0.4 * r(), s = lit ? 1 : 0.55; limb(b, [[cos(a) * W * 0.42, 0.05, sin(a) * D * 0.42], [cos(a) * W * 0.2, H * 0.16 * s, sin(a) * D * 0.2], [-cos(a) * W * 0.04, H * 0.3 * s, -sin(a) * D * 0.04]], W * 0.055, W * 0.04, char, lit ? [0.46, 0.27, 0.18] : [0.36, 0.34, 0.35], r, { grain: 0.13 }); }
+  for (let i = 0; i < 40 * d; i++) { const a = r() * TAU, q = 0.38 * sqrt(r()); mark(b, [cos(a) * q * W, 0.03 + 0.03 * r(), sin(a) * q * D], [0, 1, 0], [cos(a * 3), 0, sin(a * 3)], 0.1, 0.05, lit && seen && r() < 0.6 ? mix3(body, edge, r()) : lit && !seen ? tone(hot, 0.7 + 0.6 * r()) : tone([0.5, 0.48, 0.48], 0.5 + 0.6 * r()), { glow: lit && seen ? 170 * r() : 0, ao: 170, sun: 6 }); }
+  for (let i = 0; i < logs; i++) { const a = (i / logs) * TAU + 0.4 * r(), s = lit ? 1 : 0.55; limb(b, [[cos(a) * W * 0.42, 0.05, sin(a) * D * 0.42], [cos(a) * W * 0.2, H * 0.16 * s, sin(a) * D * 0.2], [-cos(a) * W * 0.04, H * 0.3 * s, -sin(a) * D * 0.04]], W * 0.055, W * 0.04, char, lit && seen ? mix3([0.36, 0.3, 0.28], body, 0.3) : [0.36, 0.34, 0.35], r, { grain: 0.13 }); }
   if (!lit) return;
-  // Tongues: wide and red at the outside, narrow and pale within, each leaning in as it climbs.
-  const tongues = round(30 * sqrt(d));
-  for (let i = 0; i < tongues; i++) {
-    const k = i / tongues, a = i * 2.399963, q = 0.27 * (1 - k) * (0.6 + 0.5 * r()), h = H * lerp(0.62, 1.02, r()) * lerp(0.62, 0.86, k), x = cos(a) * q * W, z = sin(a) * q * D, w = W * lerp(0.085, 0.04, k), out = mix3([0.96, 0.26, 0.06], hot, 0.25 + 0.55 * k), heart = mix3(hot, [1, 0.8, 0.36], k);
-    for (let s = 0; s < 4; s++) { const t = (s + 0.4 + 0.4 * r()) / 4, g = 1 - t * 0.85; b.cloud.push([x * g + 0.05 * W * sin(t * 6 + a), H * 0.1 + h * t * 0.94, z * g + 0.05 * D * cos(t * 5 + a)], facing([cos(a), 0, sin(a)], [0.18 * sin(a * 7), 1, 0.18 * cos(a * 5)]), [h * 0.13, w * (1.15 - 0.8 * t), w * (1.15 - 0.8 * t)], mix3(heart, out, clamp(0.25 + t * (1 - 0.3 * k))), (0.2 - 0.1 * t) * (1 + 0.5 * k), { kind: KIND.GLOW, glow: 255, sway: 40 + 60 * t }); }
+  if (!seen) {
+    // It burns, and there is no flame to see: a dark heart, air that shakes over it, and smoke.
+    for (let i = 0; i < 18 * sqrt(d); i++) { const t = r(), a = r() * TAU, q = 0.17 * (1 - 0.7 * t) * sqrt(r()); b.cloud.push([cos(a) * q * W, H * (0.1 + 0.34 * t), sin(a) * q * D], facing([cos(a), 0, sin(a)], [0.3 * (r() - 0.5), 1, 0.3 * (r() - 0.5)]), [H * 0.09, W * 0.05 * (1.2 - t), W * 0.05], tone(hot, 0.8), 0.62 - 0.4 * t, { kind: KIND.CORE, hard: 2, ao: 90, sun: 0, sway: 130 }); }
+    for (let i = 0; i < 14 * sqrt(d); i++) { const t = (i + r()) / (14 * sqrt(d)), a = r() * TAU; b.cloud.push([cos(a) * W * 0.16, H * (0.35 + 1.05 * t), sin(a) * D * 0.16], facing([cos(a), 0, sin(a)], [0.5 * sin(i * 2), 1, 0.5 * cos(i * 3)]), [H * 0.085, W * 0.018, W * 0.018], [0.86, 0.87, 0.92], 0.26 * (1 - 0.6 * t), { kind: KIND.CORE, hard: 1, ao: 255, sun: 6, sway: 240, glow: 60 }); }
+    mist(b, [0.1 * H, H * 1.5, 0.06 * H], [W * 0.26, H * 0.95, D * 0.26], round(14 * d), W * 0.24, mix3(hot, [0.2, 0.18, 0.21], 0.5), 0.13, 0); return;
   }
-  glow(b, [0, H * 0.36, 0], H * 1.15, mix3(hot, [1, 0.4, 0.12], 0.6), 70, 0.4);
-  for (let i = 0; i < 18 * d; i++) { const t = r(); b.cloud.push([(r() - 0.5) * W * (0.4 + t), H * (0.7 + 1.5 * t), (r() - 0.5) * D * (0.4 + t)], [0, 0, 0, 1], [0.012, 0.012, 0.012], mix3(hot, [1, 0.8, 0.4], r()), 0.95 * (1 - t * 0.6), { kind: KIND.GLOW, glow: 255, sway: 150 }); }
+  // Tongues laid on like paint, so a flame keeps its colour before a pale wall: dark and wide outside, narrow and pale within, each leaning in as it climbs.
+  const tongues = round(24 * sqrt(d));
+  for (let i = 0; i < tongues; i++) {
+    const k = i / tongues, a = i * 2.399963, q = 0.25 * (1 - k) * (0.7 + 0.5 * r()), h = H * lerp(0.42, 1.05, r()) * lerp(1, 0.6, k * k), x = cos(a) * q * W, z = sin(a) * q * D, w = W * lerp(0.07, 0.04, k), inner = clamp(k * 1.5 - 0.35);
+    for (let s = 0; s < 4; s++) { const t = (s + 0.3 + 0.4 * r()) / 4, g = 1 - t * 0.8, c = mix3(mix3(edge, body, clamp(inner * 2 + 0.3 * (1 - t))), heart, clamp(inner * 2 - 1.1 + 0.5 * (1 - t))); b.cloud.push([x * g + 0.07 * W * sin(t * 6 + a), H * 0.07 + h * t * 0.94, z * g + 0.07 * D * cos(t * 5 + a)], facing([cos(a), 0, sin(a)], [0.3 * sin(a * 7 + t * 3), 1, 0.3 * cos(a * 5 + t * 4)]), [h * 0.13, w * (1.1 - 0.85 * t), w * (1.1 - 0.85 * t)], c, (0.8 - 0.42 * t) * (0.62 + 0.38 * inner), { kind: KIND.CORE, hard: 3, glow: 255, sway: 60 + 150 * t }); }
+  }
+  // The light inside it, which adds to what is behind and so is palest where the flame is thickest.
+  for (let i = 0; i < 9; i++) { const t = i / 8, a = i * 2.4; b.cloud.push([0.05 * W * cos(a) * (1 - t), H * (0.13 + 0.46 * t), 0.05 * D * sin(a) * (1 - t)], facing([0, 0, -1], [0.12 * sin(a), 1, 0]), [H * 0.085, W * (0.075 - 0.05 * t), W * (0.075 - 0.05 * t)], mix3(heart, body, 0.5 * t), 0.62 - 0.34 * t, { kind: KIND.GLOW, glow: 255, sway: 30 + 50 * t }); }
+  glow(b, [0, H * 0.34, 0], H * 0.95, mix3(body, edge, 0.35), 70, 0.42);
+  for (let i = 0; i < 18 * d; i++) { const t = r(); b.cloud.push([(r() - 0.5) * W * (0.4 + t), H * (0.7 + 1.5 * t), (r() - 0.5) * D * (0.4 + t)], [0, 0, 0, 1], [0.012, 0.012, 0.012], mix3(body, heart, r()), 0.95 * (1 - t * 0.6), { kind: KIND.GLOW, glow: 255, sway: 150 }); }
   mist(b, [0.12 * H, H * 2, 0.08 * H], [W * 0.34, H * 0.85, D * 0.34], round(9 * d), W * 0.26, [0.4, 0.38, 0.4], 0.09, 20);
 };
 

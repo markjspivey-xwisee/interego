@@ -1,10 +1,11 @@
 /** Sync between people who never agreed on a server: any channel that carries text will do. */
-import { Refusal, by, canonical, checkHead, newKeys, short, uniq } from './bytes.js';
+import { Refusal, by, canonical, checkCharter, checkHead, newKeys, sha256, short, uniq } from './bytes.js';
 import { die } from './fixed.js';
 import type { Bundle, Charter, Commit, Head, Hex, IngestReport, Pubkey, UniverseId } from './types.js';
 import type { Store } from './store.js';
+import { schnorrSign, schnorrVerify } from '@interego/core/crypto';
 
-export interface Channel { send(text: string): void | Promise<void>; onText(fn: (text: string) => void): () => void; close?(): void }
+export interface Channel { send(text: string): void | Promise<void>; onText(fn: (text: string) => void): () => void; close?(): void; /** Whether anything said now would go anywhere. Left out by a channel that cannot tell. */ up?(): boolean }
 
 /** Peers on this page that have been handed something and not finished with it. */
 let working = 0;
@@ -57,7 +58,8 @@ export interface PeerStats {
 
 // ── what goes over the wire ─────────────────────────────────────────────────────────────
 //
-// hello  what I share, with a digest for each universe, and whose hellos I have made good
+// hello  what I share, with a digest for each universe, and whose hellos I have made good. It carries a number of mine, and is signed over the numbers the others gave,
+//        so that it says who is here now: one kept from before names numbers nobody asks for any more
 // want   to one peer: tell me about these universes; give me these things; what lies under these commits that I may lack
 // give   to whoever asked, heard by all: what a universe consists of, things, and the ids that lead up to a commit, oldest first
 //
@@ -74,6 +76,8 @@ const QUEUED = 16_000_000;
 const TURN = 6;
 /** Ids in one list; universes one peer may offer; peers remembered; hellos of ours after which a silent peer is taken to have left. */
 const IDS = 500, OFFERS = 500, PEERS = 64, GONE = 8;
+/** Universes one channel may bring here for as long as it is open. Whoever wants more of them can leave it and join again. */
+const WORLDS = 600;
 
 type Raw = Readonly<Record<string, unknown>>;
 const HEX64 = /^[0-9a-f]{64}$/, MARK = /^[0-9a-f]{16}$/, OURS = /^\{"plv":"(?:hello|want|give)"/;
@@ -97,9 +101,16 @@ interface Other {
   need: readonly Hex[]; at: number;
   /** The last thing we asked of them, and whether they have had time to answer. */
   asked: string; fresh: boolean;
+  /** The number they last wanted signed, and the key that has signed one of ours, or ''. */
+  q: string; signs: boolean; proven: Pubkey;
   answered: string; quiet: number;
 }
 interface Job { readonly from: Other | undefined; readonly path: Raw | null; charters: readonly unknown[]; commits: readonly unknown[]; heads: readonly unknown[]; left: number; readonly added: { charters: number; heads: number; commits: number }; known: number; readonly refused: Map<string, IngestReport['refused'][number]> }
+/** The end of a channel that belongs to a key. */
+const from = (key: Pubkey, n: string): string => short(['plv end', key, n]);
+/** What is signed of a hello: all of it. */
+const greeting = (body: Raw): Hex => sha256(`plv hello\n${canonical(body)}`);
+const signedBy = (sig: unknown, body: Raw, key: Pubkey): boolean => { try { return typeof sig === 'string' && /^[0-9a-f]{128}$/.test(sig) && schnorrVerify(sig, greeting(body), key); } catch { return false; } };
 interface Want { readonly us: readonly UniverseId[]; readonly ids: readonly Hex[]; readonly under: readonly Hex[]; readonly have: readonly Hex[]; readonly at: number }
 
 /**
@@ -107,8 +118,8 @@ interface Want { readonly us: readonly UniverseId[]; readonly ids: readonly Hex[
  * answers a request only for a commit in the past of one of them, a charter one of them needs, or a head of one of them.
  */
 export class Peer {
-  /** This end of this channel, for as long as it is open. Says nothing about who. */
-  private readonly s = newKeys('peer').pub.slice(0, 16);
+  /** This end of this channel, for as long as it is open: made of our key and a number of its own, so that nobody else can speak from it. */
+  private readonly s: string; private readonly n = newKeys('peer').pub.slice(0, 16);
   private readonly others = new Map<string, Other>();
   private readonly stop: () => void;
   private readonly memo = new Map<UniverseId, About | null>();
@@ -116,33 +127,41 @@ export class Peer {
   private readonly came = new Set<Hex>();
   /** Heads that came and were judged, taken or not. Those a seal refused must not be asked for again. */
   private readonly judged = new Set<Hex>();
+  /** Charters that were taken from nobody, because of what they were begun from. */
+  private readonly unwanted = new Set<UniverseId>();
   private readonly refused = new Map<string, IngestReport['refused'][number]>();
   private readonly inbox: string[] = [];
   private queued = 0; private job: Job | null = null;
   private spent = 0; private timer: ReturnType<typeof setTimeout> | null = null; private running = false; private counted = false; private shut = false;
-  private heard = 0; private sent = 0; private last = '';
+  private heard = 0; private sent = 0; private last = ''; private worlds = 0;
+  /** The numbers we have asked to have signed, latest first. */
+  private readonly asks: string[] = [newKeys('peer').pub.slice(0, 16)];
 
-  constructor(private readonly store: Store, private readonly channel: Channel, private readonly opts: { readonly share: () => readonly UniverseId[]; readonly me?: { readonly pub: Pubkey; readonly name: string }; readonly onChange?: (r: IngestReport) => void }) {
+  constructor(private readonly store: Store, private readonly channel: Channel, private readonly opts: { readonly share: () => readonly UniverseId[]; /** Without `priv` nobody can be sure that it is you. */ readonly me?: { readonly pub: Pubkey; readonly name: string; readonly priv?: Hex }; readonly onChange?: (r: IngestReport) => void }) {
+    this.s = opts.me?.priv === undefined ? this.n : from(opts.me.pub, this.n);
     this.stop = channel.onText((text) => { this.hear(text); });
   }
   /** Safe to repeat, and it must be repeated: a message may be lost. It carries a digest of heads and of what is still wanted; a peer with the same digest stays silent. The page calls it every 4 seconds while visible. */
   hello(): void {
     if (this.shut) return;
     this.memo.clear();
+    this.asks.unshift(newKeys('peer').pub.slice(0, 16)); this.asks.length = Math.min(this.asks.length, GONE);
     for (const p of [...this.others.values()]) if (++p.quiet > GONE) this.others.delete(p.s);
     this.announce();
     for (const p of this.others.values()) this.ask(p, true);
   }
   stats(): PeerStats {
     const parked = new Set(this.store.parked()), lacks = new Set<Hex>(), d = this.digest();
-    for (const p of this.others.values()) for (const x of [...p.need, ...[...p.us.keys()].flatMap((u) => p.told.get(u)?.names ?? [])]) if (!this.store.commits.has(x) && !parked.has(x)) lacks.add(x);
+    for (const p of this.others.values()) for (const x of [...p.need, ...[...p.us.keys()].flatMap((u) => (this.wants(u, p) ? p.told.get(u)?.names ?? [] : []))]) if (!this.store.commits.has(x) && !parked.has(x)) lacks.add(x);
     return {
       heard: this.heard, sent: this.sent, refused: [...this.refused.values()], waiting: lacks.size,
       here: [...this.others.values()].map((p) => ({
-        by: p.by, name: p.name, universes: [...p.us].map(([u, e]) => ({ u, name: this.store.charters.get(u)?.name ?? e.name })), inStep: p.d === d || (p.ok === d && this.lacking(p) === null),
+        by: p.proven, name: p.name, universes: [...p.us].map(([u, e]) => ({ u, name: this.store.charters.get(u)?.name ?? e.name })), inStep: p.d === d || (p.ok === d && this.lacking(p) === null),
       })),
     };
   }
+  /** What those here call themselves, by the key each has shown to be theirs: for a key nobody has written a name for yet. */
+  names(): readonly (readonly [Pubkey, string])[] { return [...this.others.values()].flatMap((p) => (p.proven !== '' && p.name.trim() !== '' ? [[p.proven, p.name] as const] : [])); }
   /** Stops listening. The channel stays open: whoever opened it closes it. */
   close(): void {
     this.shut = true; this.stop();
@@ -171,6 +190,7 @@ export class Peer {
   private lacking(p: Other): Want | null {
     const { store } = this, us: UniverseId[] = [], things: Hex[] = [], ends: Hex[] = [];
     for (const [u, e] of p.us) {
+      if (!this.wants(u, p)) continue;
       const own = this.about(u), t = p.told.get(u);
       if (own?.d === e.d) continue;
       if (!t) { us.push(u); continue; }
@@ -183,6 +203,11 @@ export class Peer {
     const under = p.need.length > 0 ? [] : uniq(ends).slice(0, IDS);
     if (us.length + things.length + p.need.length + under.length === 0) return null;
     return { us: us.slice(0, IDS), ids: [...uniq(things), ...p.need].slice(0, IDS), under, have: under.length > 0 ? this.have() : [], at: under.length > 0 ? p.at : 0 };
+  }
+  /** Not one that somebody here let go of, or that was begun from one of those, nor any more new ones than a channel may bring. */
+  private wants(u: UniverseId, p: Other): boolean {
+    const { store } = this, no = (x: UniverseId): boolean => !store.charters.has(x) && (store.forgotten.has(x) || this.unwanted.has(x) || this.worlds >= WORLDS);
+    return !no(u) && !p.told.get(u)?.charters.some(no);
   }
   /** Where we stand, in commits this channel knows of anyway: what else we hold is nobody's business. It only spares the other side a longer list. */
   private have(): Hex[] {
@@ -212,7 +237,9 @@ export class Peer {
   private announce(): void {
     const us = this.shared().map(([u, a]) => [u, this.store.charters.get(u)?.name ?? '', a.d] as const), ok = this.good();
     this.last = short([us.map((x) => [x[0], x[2]]), ok]);
-    this.say({ plv: 'hello', s: this.s, ...(this.opts.me ? { by: this.opts.me.pub, name: this.opts.me.name } : {}), us, ok });
+    const { me } = this.opts, to = [...this.others.values()].filter((p) => p.q !== '').map((p) => [p.s, p.q] as const).sort((a, b) => by(a[0], b[0]));
+    const body: Raw = { plv: 'hello', s: this.s, ...(me ? { by: me.pub, name: me.name } : {}), us, ok, n: this.n, q: this.asks[0], to };
+    this.say(me?.priv === undefined ? body : { ...body, sig: schnorrSign(greeting(body), me.priv) });
   }
   /** Those whose hellos we have made good, by the digest they had. */
   private good(): (readonly [string, string])[] { return [...this.others.values()].filter((p) => this.lacking(p) === null).map((p) => [p.s, p.d] as const).sort((a, b) => by(a[0], b[0])); }
@@ -294,20 +321,25 @@ export class Peer {
   }
   private meet(m: Raw, s: string): void {
     let p = this.others.get(s);
+    const { sig, ...body } = m, key = isHex(m['by']) ? m['by'] : '', met = p !== undefined, now = list(m['to']).slice(0, PEERS).some((x) => { const [who, q] = list(x); return who === this.s && this.asks.includes(q as string); });
+    if (sig !== undefined) { this.spent++; if (key === '' || !isMark(m['n']) || from(key, m['n']) !== s || !signedBy(sig, body, key)) return; }
+    // Whoever has shown whose they are goes on doing so. A letter that anybody could have written in their name, or kept from before, is not theirs.
+    if (p && ((p.proven !== '' && !now) || (p.signs && sig === undefined))) return;
     if (!p) {
       if (this.others.size >= PEERS) { const out = [...this.others.values()].sort((a, b) => b.quiet - a.quiet || by(a.s, b.s))[0]; if (out) this.others.delete(out.s); }
-      this.others.set(s, p = { s, by: '', name: '', d: '', us: new Map(), ok: '', told: new Map(), need: [], at: 0, asked: '', fresh: false, answered: '', quiet: 0 });
+      this.others.set(s, p = { s, by: '', name: '', d: '', us: new Map(), ok: '', told: new Map(), need: [], at: 0, asked: '', fresh: false, q: '', signs: false, proven: '', answered: '', quiet: 0 });
     }
     const us = new Map<UniverseId, { readonly name: string; readonly d: string }>();
     for (const x of list(m['us']).slice(0, OFFERS)) { const [u, name, d] = list(x); if (isHex(u) && typeof name === 'string' && isMark(d)) us.set(u, { name: name.slice(0, 120), d }); }
     p.quiet = 0; p.us = us; p.d = short([...us].map(([u, e]) => [u, e.d]));
-    p.by = isHex(m['by']) ? m['by'] : ''; p.name = typeof m['name'] === 'string' ? m['name'].slice(0, 120) : '';
+    p.by = key; p.name = typeof m['name'] === 'string' ? m['name'].slice(0, 120) : ''; p.q = isMark(m['q']) ? m['q'] : '';
+    if (sig !== undefined) { p.signs = true; if (now) p.proven = key; }
     p.ok = ''; for (const x of list(m['ok']).slice(0, PEERS)) { const [who, d] = list(x); if (who === this.s && isMark(d)) p.ok = d; }
     for (const [u, t] of p.told) if (us.get(u)?.d !== t.d) p.told.delete(u);
     this.ask(p, true);
     // They have not heard, or not yet made good, what we have. Said once for each state the two of us are in; the rest is up to the next hello.
     const d = this.digest(), state = `${p.d} ${p.ok} ${d}`;
-    if (p.d !== d && p.ok !== d && p.answered !== state) { p.answered = state; this.announce(); }
+    if ((p.d !== d && p.ok !== d && p.answered !== state) || (!met && p.q !== '' && this.opts.me?.priv !== undefined)) { p.answered = state; this.announce(); }
   }
   /** Checks and takes in as much of what was given as this turn has room for. */
   private step(j: Job): void {
@@ -315,7 +347,15 @@ export class Peer {
       j.added.charters += r.added.charters; j.added.commits += r.added.commits; j.added.heads += r.added.heads; j.known += r.known;
       for (const x of r.refused) j.refused.set(`${x.id} ${x.why}`, x);
     };
-    if (j.charters.length > 0) { const now = j.charters.slice(0, room); j.charters = j.charters.slice(room); this.spent += now.length; tally(store.ingest({ charters: now as readonly Charter[] })); return; }
+    if (j.charters.length > 0) {
+      const fresh = this.worlds >= WORLDS ? j.charters.filter((x) => !store.charters.has(idOf(x) as Hex)) : [], now = fresh.length > 0 ? [] : j.charters.slice(0, room);
+      j.charters = fresh.length > 0 ? j.charters.filter((x) => !fresh.includes(x)) : j.charters.slice(room); this.spent += Math.max(1, now.length);
+      if (fresh.length > 0) { j.refused.set('full', { id: '?', why: `${WORLDS} universes have come over this channel already, and no more are taken from it.`, next: 'Let go of those you do not want, leave the channel, and join it again.' }); return; }
+      const r = store.ingest({ charters: now as readonly Charter[] }); this.worlds += r.added.charters; tally(r);
+      // Refused though nothing is wrong with it: it is not wanted here.
+      if (store.forgotten.size > 0) for (const x of now) { const id = idOf(x); if (isHex(id) && !store.charters.has(id) && checkCharter(x).ok) this.unwanted.add(id); }
+      return;
+    }
     if (j.commits.length > 0) {
       const r = store.ingest({ commits: j.commits as readonly Commit[] }, { max: room });
       tally(r);
@@ -359,7 +399,7 @@ export class Peer {
 /** JSON, a line to each thing in it, so that two copies can be compared by eye and no program has to break a line where it hurts. */
 export function writeBundle(b: Bundle): string {
   const part = (k: 'charters' | 'heads' | 'commits'): string => `"${k}":[${b[k].map((x) => `\n${canonical(x)}`).join()}]`;
-  return `{"plv":1,${part('charters')},\n${part('heads')},\n${part('commits')}}\n`;
+  return `{"plv":1,${b.leans ? `"leans":${canonical(b.leans)},\n` : ''}${part('charters')},\n${part('heads')},\n${part('commits')}}\n`;
 }
 const OPENS = /\{\s*"(?:plv|charters|heads|commits)"\s*:/g;
 /** Where the object that begins at `from` ends, or -1. */
@@ -383,7 +423,7 @@ export function readBundle(text: string): Bundle {
   if (typeof text !== 'string') throw none();
   if (text.length > 4 * QUEUED) throw new Refusal('too-large', 'That is more text than can be read here at once.', 'Ask for one universe at a time.');
   // No line of a bundle is broken inside a name or a word, so a break and the marks a mail program puts after it carry nothing.
-  const flat = text.replace(/\r?\n(?:[ \t]*>[ \t]?)*/g, ''), out = { charters: [] as unknown[], heads: [] as unknown[], commits: [] as unknown[] };
+  const flat = text.replace(/\r?\n(?:[ \t]*>[ \t]?)*/g, ''), out = { charters: [] as unknown[], heads: [] as unknown[], commits: [] as unknown[] }, on = new Set<Hex>(), of = new Set<string>();
   let found = 0, cut = false, newer = false, at = 0;
   // Text can be made to look like the start of a bundle a great many times. A few false starts are enough.
   for (let tries = 0; tries < 32; tries++) {
@@ -399,8 +439,9 @@ export function readBundle(text: string): Bundle {
     if (b['plv'] !== 1) { if (typeof b['plv'] === 'number') newer = true; continue; }
     at = end + 1; found++;
     for (const k of ['charters', 'heads', 'commits'] as const) for (const x of list(b[k])) out[k].push(x);
+    const leans = b['leans']; if (raw(leans)) { for (const x of ids(leans['on'], IDS)) on.add(x); for (const x of list(leans['of']).slice(0, OFFERS)) if (typeof x === 'string') of.add(x.slice(0, 120)); }
   }
-  if (found > 0) return { plv: 1, charters: out.charters as Charter[], heads: out.heads as Head[], commits: out.commits as Commit[] };
+  if (found > 0) return { plv: 1, charters: out.charters as Charter[], heads: out.heads as Head[], commits: out.commits as Commit[], ...(on.size > 0 ? { leans: { on: [...on], of: [...of] } } : {}) };
   if (newer) throw new Refusal('newer', 'This was written by a newer copy of the engine than this one.', 'Load the page again, or ask for it in version 1 of the format.');
   if (cut) throw new Refusal('cut-off', 'There is the beginning of a universe in that text, and not all of it.', 'Copy it again from the first bracket to the last. If it is too long for where it was sent, send it as a file.');
   throw none();

@@ -19,6 +19,8 @@ export interface Mind {
   readonly tideHigh: boolean;
   /** Tick it last did this deed to this thing, or null. It does not do it again until a day has passed (ten minutes where the sun is stopped), or, where there is a tide, until high water has come between. */
   lately(deed: Id, on: Id | null): number | null;
+  /** Whether it has something to say aloud, to somebody or at a thing, that whoever would hear it has not heard. */
+  unsaid(on: Id): boolean;
   /** Its own dice, 0..n-1. */
   roll(stream: number, n: number): number;
   readonly home: readonly [number, number] | null;
@@ -130,9 +132,9 @@ export function decide(who: Id, p: Percept, mind: Mind): Intent | null {
     const above = wants.filter((x) => x.that && x.strength > w.strength).map((x) => ({ c: x.that as Cond, now: plan.holds(x.that as Cond) }));
     const step = plan.toward([c], plan.bind(), 3, (after) => above.every((x) => x.now === 0 || plan.holds(x.c, after) >= x.now), w.on);
     if (step) return step.deed === 'go' ? { do: 'go', to: step.on as Id } : { do: 'deed', deed: step.deed, ...(step.on === null ? {} : { on: step.on }) };
-    // It cannot have its way, so it goes to where the trouble is and says so. Once, until it has rested.
+    // It cannot have its way, so it goes to where the trouble is and says so, while there is anybody who has not heard it.
     const where = named(c).find((id) => id !== who && plan.ids.includes(id));
-    if (w.says !== undefined && where !== undefined && mind.lately(TELL.id, where) === null) return { do: 'deed', deed: TELL.id, on: where };
+    if (w.says !== undefined && where !== undefined && mind.lately(TELL.id, where) === null && mind.unsaid(where)) return { do: 'deed', deed: TELL.id, on: where };
   }
   return going ? null : idle(plan, wants);
 }
@@ -151,7 +153,7 @@ function idle(plan: Planner, wants: readonly Want[]): Intent | null {
   }
   // Whoever comes near hears what it is that they want.
   const says = wants.some((w) => w.says !== undefined && (!w.that || plan.holds(w.that) < 1000));
-  const hearer = says ? folk.find((s) => s.far <= 5 && mind.lately(TELL.id, s.id) === null) : undefined;
+  const hearer = says ? folk.find((s) => s.far <= 5 && mind.lately(TELL.id, s.id) === null && mind.unsaid(s.id)) : undefined;
   if (hearer && mind.roll(2, 3) > 0) return { do: 'deed', deed: TELL.id, on: hearer.id };
   if (away > (night ? 3000 : 14_000)) return { do: 'go', to: home };
   if (night) return null;

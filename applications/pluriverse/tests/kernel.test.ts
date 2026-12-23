@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { schnorrSign as schnorr } from '@interego/core/crypto';
-import { Refusal, canonical, checkCharter, checkCommit, checkHead, didKey, grammarCommit, makeCharter, makeCommit, makeHead, newKeys, readKeys, sha256, uniq, voice, writeKeys } from '../src/bytes.js';
+import { Refusal, canonical, checkCharter, checkCommit, checkHead, didKey, grammarCommit, makeCharter, makeCommit, makeHead, newKeys, readKeys, sha256, uniq, visitorId, voice, writeKeys } from '../src/bytes.js';
 import { Store, join } from '../src/store.js';
 import { factKey, inside, refsIn, view, viewOf } from '../src/view.js';
 import type { ViewOptions } from '../src/view.js';
@@ -30,6 +30,11 @@ const ref = (id: Id): Val => ({ ref: id });
 const kinds = (v: View): string => v.paradoxes.map((p) => p.kind + (p.held ? '*' : '') + (p.soft ? '?' : '')).sort().join();
 const told = (v: View): string => v.facts.map((f) => `${f.s}.${f.p}=${typeof f.o === 'string' ? f.o : canonical(f.o)}`).sort().join(' ');
 const ruler: Law = { k: 'one', p: 'ruler' };
+const cpu = (f: () => void): number => { const was = process.cpuUsage(); f(); const { user, system } = process.cpuUsage(was); return user + system; };
+/** Text sorted, kept and found again: what reading a history is made of, and always as much of it. */
+const yard = (): void => { const m = new Map(Array.from({ length: 40_000 }, (_, i) => `${Math.imul(i, 0x9E3779B1) >>> 0} ${i}`).sort().map((x, i) => [x, i])); let n = 0; for (const k of m.keys()) n += m.get(k)! + k.length; if (n === 0) throw new Error('nothing was done'); };
+/** What something costs, in yards: by the processor's count and never the clock's, beside work that does not change. So a slow machine is as good a judge as a quick one, and a busy one as a quiet. */
+const cost = (f: () => void): number => { const one = [cpu(yard), cpu(yard)]; const took = cpu(f); one.push(cpu(yard), cpu(yard)); return took / Math.min(...one); };
 
 const U: ViewOptions = { u: 'U', keepers: ['mira'], quorum: 1 }, PAIR: ViewOptions = { u: 'U', keepers: ['mira', 'odo'], quorum: 2 }, ANYONE: ViewOptions = {};
 interface History { readonly s: Store; readonly ids: readonly Hex[]; readonly r: () => number; pick<T>(xs: readonly T[]): T }
@@ -314,10 +319,11 @@ describe('paradoxes', () => {
     expect(v.paradoxes.find((p) => p.kind === 'dangling')?.soft).toBe(true);
   });
   it('a thousand rivals for one question are one paradox, and it takes no time', () => {
-    const s = blank(), h = put(s, [G], 'm', Array.from({ length: 1000 }, (_, i) => S('b', 'name', `n${i}`))), t = performance.now(), v = view(s, [h]), p = at(v.open, 0), c = canon(s, v), r = readings(v, c);
+    const s = blank(), h = put(s, [G], 'm', Array.from({ length: 1000 }, (_, i) => S('b', 'name', `n${i}`))), read = (): readonly [View, ReturnType<typeof readings>] => { const v = view(s, [h]); return [v, readings(v, canon(s, v))]; };
+    expect(cost(read), 'yards').toBeLessThan(12);
+    const [v, r] = read(), p = at(v.open, 0), c = canon(s, v);
     expect([v.open.length, p.facts.length]).toEqual([1, 1000]);
     expect(p.says.length).toBeLessThan(200);
-    expect(performance.now() - t).toBeLessThan(400);
     // Those past the twelfth are not offered. Every reading holds one of them.
     expect([r.count, r.best.out.length]).toEqual([LIMITS.rivals, 999]);
     expect(worldOf(v, c).all('b', 'name').length).toBe(1);
@@ -464,7 +470,7 @@ describe('what comes in', () => {
     expect(() => readKeys('{"priv":"zz"}')).toThrow(Refusal);
     // However it is quoted, and however much is pasted round it.
     expect(readKeys(`Here it is:\r\n${writeKeys(k).split('\n').map((l) => `> ${l}`).join('\r\n')}`).priv).toBe(k.priv);
-    const t = performance.now(); expect(() => readKeys('\n'.repeat(100_000))).toThrow(Refusal); expect(performance.now() - t).toBeLessThan(1000);
+    expect(cost(() => { expect(() => readKeys('\n'.repeat(100_000))).toThrow(Refusal); }), 'yards').toBeLessThan(12);
     expect(voice('ann').pub).toBe(ann.pub);
   });
   it('writes one text for one thing', () => {
@@ -567,9 +573,8 @@ describe('a store', () => {
   it('twenty thousand commits in a line are read without running out of anything', () => {
     const s = blank(); let h = G;
     for (let i = 0; i < 20_000; i++) h = put(s, [h], `a${i % 7}`, [S(`e${i % 2000}`, 'called', `n${i}`)]);
-    const t = performance.now(), v = view(s, [h]);
+    expect(cost(() => view(s, [h])), 'yards').toBeLessThan(80); const v = view(s, [h]);
     expect([v.facts.length, s.past(h).size, s.before(G, h), s.depth(h), s.frontier([h, G]).length]).toEqual([20_000, 20_001, true, 20_000, 1]);
-    expect(performance.now() - t).toBeLessThan(4000);
   });
 });
 
@@ -637,6 +642,67 @@ describe('who may do what', () => {
     expect(firm(viewOf(s, u)).length).toBe(2);
     say(s, cy, u, [{ op: 'ratify', u, dots: [`${one.id}/0`] }]);
     expect([firm(viewOf(s, u)), viewOf(s, u).asks.length, viewOf(s, u).open.length]).toEqual([[0], 0, 0]);
+  });
+  it('a rule bends to nobody who only visits: not by another name for a thing, nor for one place, nor by what is said of a law', () => {
+    const { s, u } = vale(), law = say(s, ann, u, [S('toll', 'kind', 'law'), S('toll', 'name', 'The toll'), S('toll', 'does', [{ set: ['?it', 'state', 'paid'] }]), S('quay', 'kind', 'place'), S('mud', 'kind', 'site')]), f = fork(s, mal, u, { name: 'm', salt: 'm' }).id, before = viewOf(s, u);
+    // Each of these undoes a rule of Vale without naming it.
+    const c = say(s, mal, f, [{ op: 'same', a: 'bridge', b: 'mud' }, S('quay', 'firm', 0), S('toll', 'does', [{ set: ['?it', 'state', 'free'] }]), { op: 'unsay', over: [`${law.id}/0`] }, S('toll', 'name', 'The old toll'), S('mud', 'stuff', 'clay')]);
+    converge(s, ann, u, f); const v = viewOf(s, u);
+    expect([v.of('mud', 'kind').length, v.of('quay', 'firm').length, v.of('toll', 'does').length, v.of('toll', 'kind').map((x) => x.o), v.asks.length]).toEqual([1, 0, 1, ['law'], 4]);
+    // How the law is told anybody may say, and whatever else they brought is there.
+    expect([v.of('toll', 'name').length, v.of('mud', 'stuff').map((x) => x.o), before.facts.every((x) => v.fact(x.k))]).toEqual([2, ['clay'], true]);
+    expect(v.asks.map((a) => a.says).join(' ')).not.toMatch(/undefined|\[object|[0-9a-f]{16}/);
+    // In their own branch it is so, and in Vale as soon as Ann allows it.
+    expect(viewOf(s, f).of('quay', 'firm').map((x) => x.o)).toEqual([0]);
+    say(s, ann, u, [{ op: 'ratify', u, dots: [0, 1, 2, 3].map((n) => `${c.id}/${n}`) }]);
+    const w = viewOf(s, u); expect([w.of('quay', 'firm').map((x) => x.o), w.of('toll', 'kind').length, w.asks.length, new Set(w.facts.map((x) => x.s)).has('mud')]).toEqual([[0], 0, 0, false]);
+  });
+  it('an oath by a walker is the word of that walker or it holds nothing up, and nobody else says what a walker is called', () => {
+    const { s, u } = vale(), f = fork(s, mal, u, { name: 'm', salt: 'm' }).id, g = fork(s, bo, u, { name: 'b', salt: 'b' }).id, me = visitorId(bo.pub), oath = S('bridge', 'vouched', ref(me));
+    const how = (x: UniverseId, p: string, of: Id): string[] => viewOf(s, x).of(of, p).map((y) => `${y.m} ${typeof y.o === 'string' ? y.o : canonical(y.o)}`).sort();
+    // Mal swears in the name of Bo, and calls him what she likes, in her own branch and then in Vale.
+    say(s, mal, f, [S(me, 'kind', 'person'), S(me, 'name', 'Liar'), oath, S('ro', 'kind', 'person'), S('bridge', 'vouched', ref('ro'))]); converge(s, ann, u, f);
+    expect([how(u, 'vouched', 'bridge'), how(u, 'name', me), how(f, 'vouched', 'bridge')]).toEqual([[`Asserted {"ref":"ro"}`, `Hypothetical {"ref":"${me}"}`], ['Hypothetical Liar'], [`Asserted {"ref":"ro"}`, `Hypothetical {"ref":"${me}"}`]]);
+    // Bo does so himself.
+    say(s, bo, g, [S(me, 'kind', 'person'), S(me, 'name', 'Bo'), oath]); converge(s, ann, u, g);
+    expect([how(u, 'vouched', 'bridge'), how(u, 'name', me)]).toEqual([[`Asserted {"ref":"ro"}`, `Asserted {"ref":"${me}"}`, `Hypothetical {"ref":"${me}"}`], ['Asserted Bo', 'Hypothetical Liar']]);
+    // A name is something a keeper may say. An oath is not.
+    say(s, ann, u, [S(visitorId(cy.pub), 'name', 'Cy'), S('bridge', 'vouched', ref(visitorId(cy.pub)))]);
+    expect([how(u, 'name', visitorId(cy.pub)), how(u, 'vouched', 'bridge').filter((x) => x.includes(visitorId(cy.pub)))]).toEqual([['Asserted Cy'], [`Hypothetical {"ref":"${visitorId(cy.pub)}"}`]]);
+  });
+  it('who may do what comes out alike in whatever order it is heard, and a branch begins as what it left', () => {
+    const keys = [ann, bo, cy], ids = keys.map((k) => visitorId(k.pub)); let waited = 0;
+    for (let seed = 1; seed <= 8; seed++) {
+      const r = rng(seed), pick = <T>(xs: readonly T[]): T => at(xs, Math.floor(r() * xs.length)), { s, u } = vale(seed % 3 === 0 ? [bo] : []), us: [UniverseId, Keys][] = [[u, ann]];
+      say(s, ann, u, [S('toll', 'kind', 'law'), S('toll', 'by', 'law')]);
+      for (let i = 0; i < 12; i++) {
+        const [x, k] = pick(us), v = viewOf(s, x), f = pick(v.facts), over = r() < .5 ? { over: f.dots } : {}, n = r();
+        try {
+          if (n < .25) { const g = pick(keys), b = fork(s, g, x, { name: `F${i}`, salt: `${i}` }).id; expect([seed, i, viewOf(s, b).hash]).toEqual([seed, i, v.hash]); us.push([b, g]); } else if (n < .5) converge(s, k, x, pick(us)[0]);
+          else say(s, k, x, [n < .6 ? S('bridge', 'vouched', ref(pick(ids)), over) : n < .68 ? S(pick(ids), 'name', pick(['Sam', 'Ruth'])) : n < .74 ? { op: 'same', a: pick(ids), b: 'bridge' } : n < .84 ? S('toll', 'by', pick(['love', 'chance']), over) : n < .9 ? S('quay', 'firm', 0) : n < .95 && v.asks.length > 0 ? { op: 'ratify', u: x, dots: [pick(v.asks).dot] } : { op: 'unsay', over: f.dots }]);
+        } catch (e) { expect(e).toBeInstanceOf(Refusal); }
+      }
+      const b = s.bundle(us.map(([x]) => x)), t = new Store(), tell = (z: Store): unknown => us.map(([x]) => { const v = viewOf(z, x); waited += v.asks.length; return [v.hash, v.asks.map((a) => `${a.dot} ${a.says}`).sort(), v.facts.map((f) => `${f.k} ${f.m} ${uniq(f.dots).join()}`)]; });
+      for (const one of [...b.charters.map((x) => ({ charters: [x] })), ...b.commits.map((x) => ({ commits: [x] })), ...b.heads.map((x) => ({ heads: [x] }))].map((x) => ({ x, k: r() })).sort((p, q) => p.k - q.k)) t.ingest(one.x);
+      expect([seed, tell(t)]).toEqual([seed, tell(s)]);
+    }
+    expect(waited).toBeGreaterThan(20);
+  });
+  it('a branch of a branch, five thousand deep, is read like any other', () => {
+    const { s, u } = vale(), heads = s.heads(u), like = s.charters.get(u); if (!like) throw new Error('no Vale'); let last = u;
+    // Nobody signed these. Whether they may be held is tried elsewhere; what is tried here is what it takes to read them.
+    for (let i = 0; i < 5000; i++) { const id = sha256(`deep ${i}`); s.charters.set(id, { ...like, id, how: 'fork', from: [{ u: last, heads }] }); last = id; }
+    s.ingest({ heads: [makeHead({ u: last, heads, seq: 0 }, ann)] }); expect(viewOf(s, last).hash).toBe(viewOf(s, u).hash);
+  });
+  it('what somebody lets go of is gone with all that came of it, comes back only by hand, and nothing else reads otherwise', () => {
+    const { s, u } = vale(), f = fork(s, mal, u, { name: 'Junk', salt: 'm' }).id; say(s, mal, f, [S('junk', 'name', 'Junk')]); const g = fork(s, mal, f, { name: 'More junk', salt: 'n' }).id, h = fork(s, bo, u, { name: 'b', salt: 'b' }).id; say(s, bo, h, [S('quay', 'kind', 'place')]);
+    const sent = s.bundle([f, g]), was = [viewOf(s, u).hash, viewOf(s, h).hash, viewOf(s, g).hash], n = s.commits.size;
+    expect([s.forget([f]), s.charters.has(f)]).toEqual([[f], true]);
+    expect([s.forget([f, g]), s.charters.size, s.commits.size, viewOf(s, u).hash, viewOf(s, h).hash]).toEqual([[], 2, n - 1, was[0], was[1]]);
+    const r = s.ingest(sent); expect([r.added.charters, r.refused.length > 0, r.refused.every((x) => /let go of/.test(x.why)), s.charters.size]).toEqual([0, true, true, 2]);
+    // One that was begun from it since, and sent without it.
+    const t = new Store(); t.ingest(sent); const late = fork(t, mal, g, { name: 'Junk again', salt: 'o' }); expect(s.ingest({ charters: [...sent.charters, late] }).added.charters).toBe(0);
+    s.forgotten.clear(); s.ingest(sent); expect([viewOf(s, g).hash, s.parked().length]).toEqual([was[2], 0]);
   });
   it('what was settled before a parting is settled after it, and a guest gains nothing by leaving', () => {
     const { s, u, c } = vale(), guest = fork(s, mal, u, { name: 'm', salt: 'm' }).id;
@@ -761,6 +827,12 @@ describe('settling', () => {
     // The same wherever it is done.
     const r = quarrel(); expect(r.after(settle(r.v, r.p, 'braid', {}), 'somebody else').hash).toBe(v.hash);
   });
+  it('braid: whoever swore to one of two and says where it is had that one in mind', () => {
+    const q = quarrel(), h = put(q.s, q.h, 'y', [S('bridge', 'at', [9, 4], { in: 'oda' })]), was = view(q.s, [h]);
+    const v = view(q.s, [put(q.s, [h], 'x', settle(was, at(was.open, 0), 'braid', {}))]);
+    // One of each, and neither stands in two places.
+    expect(v.facts.filter((f) => f.p === 'at').map((f) => [v.of(f.s, 'stuff')[0]?.o, f.in, f.o]).sort((a, b) => (canonical(a as Val) < canonical(b as Val) ? -1 : 1))).toEqual([['stone', undefined, [9, 4]], ['timber', undefined, [3, 4]]]);
+  });
   it('the ways offered all work, and each says what it means', () => {
     let n = 0;
     for (let seed = 1; seed <= 250; seed++) {
@@ -811,7 +883,7 @@ describe('readings and worlds', () => {
     expect(oda.passed('tax', 'name').map((f) => f.o).sort()).toEqual(['The tax', 'The theft']);
     expect([w.all('tax', 'called'), [...oda.all('tax', 'called')].sort()]).toEqual([['the penny'], ['the penny', 'the pinch']]);
     expect([w.get('ruler', 'name'), vale.get('ruler', 'name'), w.kind('person'), w.ghosts.length, w.functional.has('name'), w.functional.has('called')]).toEqual(['Bror', 'Ansa', ['oda'], 1, true, false]);
-    expect([w.focusOf('oda'), w.focusOf('nobody'), w.num('oda', 'born', 7), w.text(WORLD, 'now')]).toEqual([333, 0, 7, '200']);
+    expect([w.focusOf('oda'), w.focusOf('nobody'), w.num('oda', 'born', 7), w.text(WORLD, 'now')]).toEqual([600, 0, 7, '200']);
     expect(worldOf(v, c, { through: 'oda' })).toBe(oda);
   });
 });
@@ -834,6 +906,8 @@ describe('between universes', () => {
     const m = converge(s, ann, u, f), after = viewOf(s, u);
     expect([after.facts.length - before.facts.length + p.lost.length === p.gained.length, after.open.map((x) => x.id)]).toEqual([true, p.opened.map((x) => x.id)]);
     expect([m.parents.length, causeOf(s, m).cause, s.heads(u)]).toEqual([2, 'love', [m.id]]);
+    // What follows from a deed is the work of whatever the deed is said to be the work of.
+    for (const [by1, comes] of [[undefined, 'law'], ['chance', 'chance'], ['love', 'love']] as const) { const d = say(s, ann, u, [S('deed:storm', 'kind', 'deed'), ...(by1 ? [S('deed:storm', 'by', by1)] : [])]), k = say(s, ann, u, [S('mill', 'fell', 1, { because: [`${d.id}/0`] })]); expect(causeOf(s, k).cause).toBe(comes); }
     expect(() => converge(s, ann, u, f)).toThrow(Refusal);
     // The other way brings both to one state.
     converge(s, bo, f, u);
@@ -898,6 +972,8 @@ describe('between universes', () => {
     const q = clean(s, bo, u, 'Vale anew').id;
     expect([viewOf(s, q).hash === viewOf(s, u).hash, compare(s, q, u).same]).toEqual([true, true]);
     expect(JSON.stringify(s.bundle([q]))).not.toContain('Secret');
+    // Asked for again it is the same copy, until somebody has said something in it.
+    expect(clean(s, bo, u, 'Vale anew').id).toBe(q); say(s, bo, q, [S('mill', 'name', 'Bo’s')]); const n = clean(s, bo, u, 'Vale anew').id; expect([n === q, viewOf(s, n).hash === viewOf(s, u).hash]).toEqual([false, true]);
   });
 });
 
@@ -982,8 +1058,9 @@ describe('packs', () => {
     add('hut', { kind: 'site', form: 'gazebo', within: { ref: 'quay' }, says: 'By [[the-lake]].' }); add('far', { kind: 'site', form: 'wall', within: { ref: 'quay' }, at: [900, 0] }); add('lost', { kind: 'site', form: 'rift', within: { ref: 'quay' } });
     add('yard', { kind: 'place' }); add('cart', { kind: 'thing', within: { ref: 'yard' } }); add('hum', { kind: 'deed', name: 'Hum' }); add('cheat', { kind: 'deed', costs: [{ gone: '?it' }], does: [{ any: [{ world: 'vouch' }] }] });
     add('feud', { kind: 'thread', step: { at: 1 }, stakes: 'everything' }); add('odd', { kind: 'person', born: 'long ago', 'shoe-size': 9 }); add('gap', { kind: 'person', lives: { ref: 'nowhere' } });
+    add('riddle', { kind: 'thread', step: [{ text: 'Guess.', done: { all: [['?me', 'did', 'hum']] } }] });
     const said = checkPack(p).map((n) => `${n.grave ? '!' : '.'} ${n.where}: ${n.says}`);
-    for (const x of [/! .*hut.*gazebo/, /\. .*hut.*the-lake/, /! .*far.*outside/, /! .*lost.*rift/, /! .*yard.*arrive/, /! .*hum.*costs nothing/, /! .*cheat.*engine/, /! .*feud.*after/, /! .*odd.*born.*number/, /\. .*shoe-size/, /\. .*gap.*nowhere/, /\. .*far.*0 names/]) expect(said.some((n) => x.test(n)), `${String(x)} in\n${said.join('\n')}`).toBe(true);
+    for (const x of [/! .*riddle.*step 1.*not a pattern/, /! .*hut.*gazebo/, /\. .*hut.*the-lake/, /! .*far.*outside/, /! .*lost.*rift/, /! .*yard.*arrive/, /! .*hum.*costs nothing/, /! .*cheat.*engine/, /! .*feud.*after/, /! .*odd.*born.*number/, /\. .*shoe-size/, /\. .*gap.*nowhere/, /\. .*far.*0 names/]) expect(said.some((n) => x.test(n)), `${String(x)} in\n${said.join('\n')}`).toBe(true);
     expect(said.join(' ')).not.toMatch(/undefined|\[object|[0-9a-f]{16}/);
   });
 });
@@ -1077,10 +1154,10 @@ describe('fast enough to call on every edit', () => {
     }
     view(s, [h]);
     const took: number[] = [];
-    for (let i = 0; i < 15; i++) { h = put(s, [h], 'a1', [S(`e${n(400)}`, 'says', `x${i}`)]); const t = performance.now(), v = view(s, [h]); took.push(performance.now() - t); expect(v.facts.length).toBeGreaterThanOrEqual(5000); }
-    // The quickest of fifteen is what it costs: some 20 ms on a small server. The bound is loose, so that a busy machine does not fail it.
-    expect(Math.min(...took)).toBeLessThan(150);
-    const t = performance.now(); view(s, [h]); expect(performance.now() - t).toBeLessThan(5);
+    for (let i = 0; i < 15; i++) { h = put(s, [h], 'a1', [S(`e${n(400)}`, 'says', `x${i}`)]); took.push(cost(() => view(s, [h]))); const v = view(s, [h]); expect(v.facts.length).toBeGreaterThanOrEqual(5000); }
+    // The least of fifteen is what it costs: a third of a yard.
+    expect(Math.min(...took), 'yards').toBeLessThan(3);
+    expect(view(s, [h]), 'read once, it is there').toBe(view(s, [h]));
   });
   it('a history made to be slow is not: long quarrels, and crowds against crowds', () => {
     const n = 1500, spans = (p: string, o: (i: number) => Val, x = 'p'): Op[] => Array.from({ length: n }, (_, i) => S(x, p, o(i), { t: [i, 9000 + i] })), all = (s: Store, h: readonly Hex[]): View => { const v = view(s, h), c = canon(s, v); expect(readings(v, c).others.length).toBeGreaterThanOrEqual(0); worldOf(v, c, { year: 700 }); for (const p of v.open.slice(0, 20)) waysToSettle(v, p); return v; };
@@ -1091,11 +1168,11 @@ describe('fast enough to call on every edit', () => {
       ['two things kept apart, each said in as many ways', (s) => put(s, [put(s, [put(s, [G], 'k', [{ op: 'law', law: { k: 'never', a: ['tag', 1], b: ['mark', 1] } }])], 'm', spans('tag', () => 1))], 'm', spans('mark', () => 1)), 1],
       ['a heap of things in one space', (s) => put(s, [put(s, [G], 'k', [{ op: 'law', law: { k: 'solid', p: 'fills' } }])], 'm', Array.from({ length: n }, (_, i) => S(`b${i}`, 'fills', { box: [i, 0, 0, 9000 + i, 5, 5] }))), 1],
     ];
-    for (const [what, make, open] of cases) { const s = blank(), h = make(s), t = performance.now(), v = all(s, [h]); expect([what, v.open.length, performance.now() - t < 2500]).toEqual([what, open, true]); }
+    for (const [what, make, open] of cases) { const s = blank(), h = make(s); let v: View | undefined; const took = cost(() => { v = all(s, [h]); }); expect([what, v?.open.length, took < 60 ? '' : took]).toEqual([what, open, '']); }
   });
   it('fifteen hundred separate disputes still have a best reading and some others', () => {
-    const s = blank(), hs = ['a', 'b', 'c'].map((who) => put(s, [G], who, Array.from({ length: 1500 }, (_, i) => S(`e${i}`, 'stuff', who)))), t = performance.now(), v = view(s, hs), r = readings(v, canon(s, v));
+    const s = blank(), hs = ['a', 'b', 'c'].map((who) => put(s, [G], who, Array.from({ length: 1500 }, (_, i) => S(`e${i}`, 'stuff', who)))), read = (): readonly [View, ReturnType<typeof readings>] => { const v = view(s, hs); return [v, readings(v, canon(s, v))]; };
+    expect(cost(read), 'yards').toBeLessThan(50); const [v, r] = read();
     expect([v.open.length, r.count, r.best.out.length, r.others.length]).toEqual([1500, 1e9, 3000, 64]);
-    expect(performance.now() - t).toBeLessThan(3000);
   });
 });

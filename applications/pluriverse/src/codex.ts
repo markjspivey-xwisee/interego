@@ -1,9 +1,9 @@
 /** The world as something to read. Every sentence knows the claims it came from. */
 import type { Canon, Cause, Commit, Cond, Effect, Fact, Id, Modal, Pubkey, Say, Span, Val, View, World } from './types.js';
 import type { Store } from './store.js';
-import { by, canonical, uniq, voiceOf } from './bytes.js';
+import { WALKER, by, canonical, uniq, voiceOf } from './bytes.js';
 import { bearing, dist } from './fixed.js';
-import { CHAPTERS, CHAPTER_OF_KIND, FORM, PREDICATES, P_SHAPE, RUN, TICKS, WORLD, asOf, isRef, scanOf } from './vocab.js';
+import { CHAPTERS, CHAPTER_OF_KIND, FORM, PREDICATES, P_SHAPE, RUN, STUFF, TICKS, WORLD, asOf, filed, isRef, scanOf } from './vocab.js';
 import { factKey, inside, overlap, refsIn, sameVal } from './view.js';
 import { causeOf } from './multiverse.js';
 import { isTriple, readConds, readEffects } from './deeds.js';
@@ -16,11 +16,26 @@ export interface Sentence {
   readonly links: readonly { readonly from: number; readonly to: number; readonly id: Id }[];
   /** In a paradox. */
   readonly disputed: boolean;
+  /** Of a step of a story: which, from 0. */
+  readonly step?: number;
 }
 export interface Entry {
-  readonly id: Id; readonly name: string; readonly kind: string; readonly lead: Sentence | null; readonly body: readonly Sentence[];
+  readonly id: Id; readonly name: string; readonly kind: string;
+  /** Its own account, as it was written, and the keys that say it. */
+  readonly lead: Sentence | null; readonly by: readonly Pubkey[];
+  readonly body: readonly Sentence[];
   /** What others say of it, in their own entries. */
   readonly spoken: readonly Sentence[];
+  /** How it works: conditions, states, measures, and notes for whoever draws it. A reader is not shown these unasked. */
+  readonly works: readonly Sentence[];
+  /** What comes of it: the steps of a story after its first and how it ends, and what somebody says only once something has happened. Not shown unasked either. */
+  readonly later: readonly Sentence[];
+  /** Keys of claims that nobody has given a sentence for. They are in the book that can be changed. */
+  readonly quiet: readonly string[];
+  /** Nobody has written a word of it: something else to list at the end of its chapter, and not somewhere to be taken. */
+  readonly bare: boolean;
+  /** It is said that there is no such thing. All there is to read is what is said of that. */
+  readonly denied: boolean;
   readonly partOf: readonly Id[]; readonly madeOf: readonly Id[];
   readonly disputed: number;
 }
@@ -39,7 +54,7 @@ const and = (xs: readonly Bits[], joint = ', ', last = ' and '): Bits => xs.flat
 /** Lists whose parts have commas of their own. */
 const semis = (xs: readonly Bits[]): Bits => and(xs, '; ', '; and ');
 /** Names in a list, those with a comma of their own last. */
-const names = (xs: readonly Bits[]): Bits => { const split = xs.filter((x) => /,/.test(flat(x))), list = [...xs.filter((x) => !split.includes(x)), ...split]; return split.length > 0 && list.length > 2 ? semis(list) : and(list); };
+const names = (xs: readonly Bits[]): Bits => { const split = xs.filter((x) => /,/.test(flat(x).replace(/“[^”]*”/g, ''))), list = [...xs.filter((x) => !split.includes(x)), ...split]; return split.length > 1 && list.length > 2 ? semis(list) : and(list); };
 const COUNT = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
 const num = (n: number): string => (Number.isInteger(n) && n >= 1 && n <= 12 ? COUNT[n] as string : String(Math.round(n * 1000) / 1000));
 const TENS = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'], TEENS = ['thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
@@ -51,9 +66,17 @@ const possessive = (s: string): string => (/s$/.test(s) ? `${s}'` : `${s}'s`);
 const LITTLE = new Set('a an the that this these those by to in on of for from with without what whatever who whoever when where while whose nothing nobody one two three four it its they them there he she her his some somebody someone something any anybody anything all every everybody everything each both no not and or if as at under over more most only your you our we'.split(' '));
 /** Words that go on from the middle of a sentence. A name keeps its capital, and so does I. */
 const low = (s: string): string => (LITTLE.has((/^[A-Za-z]+/.exec(s)?.[0] ?? '').toLowerCase()) ? s.slice(0, 1).toLowerCase() + s.slice(1) : s);
-/** After a colon a sentence keeps its capital, and a phrase does not want one. */
-const after = (s: string): string => (ended(s) ? s : low(s));
+/** What the book itself says, after a comma. */
+const soft = (s: string): string => (/^I\b/.test(s) ? s : s.slice(0, 1).toLowerCase() + s.slice(1));
+/** After a colon several sentences keep their capitals, and one thing said does not want one. */
+const after = (s: string): string => (inner(s) ? s : low(s));
 const ended = (s: string): boolean => /[.!?…]["”’')*\]]*$/.test(s);
+/** Whether it runs to more than one sentence. */
+const inner = (s: string): boolean => /[.!?…]["”’')*\]]*\s+\S/.test(s);
+/** Whether it is a phrase that can go on from the middle of a sentence. */
+const phrase = (s: string): boolean => !inner(s) && !/^(?:it|he|she|they|we|you|I|there|this|that|to|when|if)\b/i.test(s) && !/[?!]["”’')*\]]*$/.test(s);
+/** What somebody says of a friend may be a phrase ("an old friend"), or words of their own. */
+const voiced = (s: string): boolean => inner(s) || /^(?:it|he|she|they|we|you)\b/i.test(s) || /\b(?:I|me|my|we|our)\b/.test(s);
 const duration = (s: number): string => {
   if (s < 1) return s === 0.5 ? 'half a second' : `${s} seconds`;
   const some = (n: number, one: string): string => `${tale(n)} ${one}${n === 1 ? '' : 's'}`;
@@ -62,6 +85,12 @@ const duration = (s: number): string => {
   return h >= 2 ? `${some(h, 'hour')}${m % 60 > 0 ? ` and ${some(m % 60, 'minute')}` : ''}` : `${some(m, 'minute')}${rest > 0 ? ` and ${some(rest, 'second')}` : ''}`;
 };
 const metres = (n: number): string => (n < 1 && n > 0 ? some(Math.round(n * 100), 'centimetre') : some(Math.round(n * 10) / 10, 'metre'));
+const PRONOUNS = { he: ['he', 'his', 'him'], she: ['she', 'her', 'her'], it: ['it', 'its', 'it'], they: ['they', 'their', 'them'] } as const;
+/** What a name is the name of ends where one of these begins: the hills over the bay are hills, and the peg where he stops is a peg. */
+const HEAD = / (?:of|at|in|on|by|with|from|for|to|under|over|outside|inside|within|without|above|below|behind|before|after|between|through|upon|off|that|which|who|whom|whose|where|when|while|why|how|nobody|nothing|there|he|she|it|they|we|you|I)(?: .*)?$/;
+/** Whether what a thing is called is a sentence: somebody resigns, and a rule is posted. */
+const tells = (title: string): boolean => { const t = title.replace(HEAD, ''); return / (?:is|are|was|were|has|have|had|go|come|begin|fall|die)\b/.test(t) || (/^(?:the|an?) /i.test(t) ? /^\S+(?: \S+)* [a-z]+[^su]s$/.test(t) : / [a-z]+s\b/.test(t)); };
+const SEVERAL: ReadonlySet<string> = new Set('teeth feet men women people folk children geese mice two three four five six seven eight nine ten eleven twelve both'.split(' '));
 /** Width, height and depth, the way a carpenter would say it. */
 const measure = ([w, h, d]: readonly number[]): string => {
   const [a = 0, c = 0, e = 0] = [w, h, d], cm = a < 1 && c < 1 && e < 1, at = (n: number): number => (cm ? Math.round(n * 100) : Math.round(n * 10) / 10), plain = [a, c, e].every((n) => Number.isInteger(at(n)) && at(n) <= 12), k = (n: number): string => (plain ? num(at(n)) : String(at(n))), unit = `${cm ? 'centimetre' : 'metre'}${at(a) === 1 ? '' : 's'}`;
@@ -95,6 +124,8 @@ const rank = (p: string): number => RANK.get(p) ?? RANK.size;
 interface X {
   /** The one spoken of, or a pronoun; of them; and them when something is done to them. */
   readonly s: Bits; readonly own: Bits; readonly them: Bits; readonly many: boolean;
+  /** The three pronouns, for speaking of them a second time in one sentence. */
+  readonly pro: readonly [string, string, string];
   /** now: it holds. since: it has held from some year and still does. past: it is over. */
   readonly tense: 'now' | 'since' | 'past';
   /** " from 455 to 489", or nothing. */
@@ -105,6 +136,13 @@ const is = (x: Pick<X, 'many' | 'tense'>): string => (x.tense === 'past' ? (x.ma
 const has = (x: Pick<X, 'many' | 'tense'>): string => verb(x, 'has', 'have', 'had');
 
 // ── the scribe ──────────────────────────────────────────────────────────────────────────
+
+/**
+ * Two questions a world answers for its reader, and the grammar does not ask. `pronoun`, of anybody: he, she, it or they. `phrase`, of the world, as many as it
+ * has questions of its own: {p: 'grew-from', says: '{who} grew from {what}.', not: ...}, where `not` is for no and for none. A question with no phrase is
+ * never read aloud.
+ */
+const PRONOUN = 'pronoun', PHRASE = 'phrase';
 
 /** One reader of one world: what is written, in whose telling, by which calendar. */
 class Scribe {
@@ -117,8 +155,18 @@ class Scribe {
   readonly counted: ReadonlySet<string>;
   private readonly called = new Map<Id, string>();
   private readonly years: { readonly id: Id; readonly zero: number } | null;
+  /** Sentences the world gives for questions of its own, by question. */
+  readonly phrases = new Map<string, { readonly says?: string; readonly not?: string; readonly works: boolean; readonly later: boolean }>();
+  /** What its world says is only found out in time: whatever is the answer to such a question. */
+  readonly found: ReadonlySet<Id>;
   constructor(readonly world: World, readonly view: View, readonly canon: Canon, readonly telling?: Id) {
-    this.now = world.year;
+    // Where nobody has said what year it is, whatever has a date is over.
+    this.now = world.year !== 0 || view.of(WORLD, 'now').some((f) => typeof f.o === 'number' && f.m === 'Asserted') ? world.year : Infinity;
+    for (const f of [...view.of(WORLD, PHRASE)].sort((x, y) => this.focus(y.k) - this.focus(x.k) || by(x.k, y.k))) {
+      const m = mapOf(f.o), p = m?.['p'], says = m?.['says'], not = m?.['not'];
+      if (f.m === 'Asserted' && typeof p === 'string' && !PREDICATES.has(p) && !this.phrases.has(p)) this.phrases.set(p, { ...(typeof says === 'string' ? { says } : {}), ...(typeof not === 'string' ? { not } : {}), works: m?.['works'] === true, later: m?.['later'] === true });
+    }
+    this.found = new Set(view.facts.flatMap((f) => (f.m === 'Asserted' && isRef(f.o) && this.phrases.get(f.p)?.later === true ? [f.o.ref] : [])));
     this.counted = new Set(view.facts.filter((f) => typeof f.o === 'number').map((f) => f.p));
     this.eyes = telling === undefined ? [] : this.chain(inside(view).find(telling));
     const clash = new Map<string, Set<string>>(), all = new Map<string, Set<string>>(), put = (m: Map<string, Set<string>>, k: string, x: string): void => { const s = m.get(k); if (s) s.add(x); else m.set(k, new Set([x])); };
@@ -151,21 +199,25 @@ class Scribe {
     return undefined;
   }
   kind(id: Id): string { const o = this.said(id, 'kind')?.o; return typeof o === 'string' ? o : ''; }
-  /** As a heading has it. */
+  /** What is said not to be so, where nothing in its place is said to be. */
+  denial(s: Id, p: string): Fact | undefined { return this.said(s, p) ? undefined : this.top(this.view.of(s, p).filter((f) => f.m === 'Counterfactual' && (f.in === undefined || this.eyes.includes(f.in)))); }
+  /** What it is said not to be, when it is said to be nothing: there was no war. */
+  denied(id: Id): string { const o = this.denial(id, 'kind')?.o; return typeof o === 'string' ? o : ''; }
+  /** As a heading has it. What is said not to be there is still called what it would have been. A walker goes by no name that is only told of them. */
   title(id: Id): string {
     let n = this.called.get(id);
-    if (n === undefined) { const o = this.said(id, 'name')?.o; this.called.set(id, n = typeof o === 'string' && o.trim() !== '' ? o.trim() : id === WORLD ? 'This world' : cap(inside(this.view).words.name(id))); }
+    if (n === undefined) { const f = this.said(id, 'name') ?? this.denial(id, 'name'), o = f?.m === 'Hypothetical' && id.startsWith(WALKER) ? undefined : f?.o; this.called.set(id, n = typeof o === 'string' && o.trim() !== '' ? o.trim() : id === WORLD ? 'This world' : cap(inside(this.view).words.name(id))); }
     return n;
   }
   /** As a sentence has it. */
   name(id: Id): Bit { return id === WORLD && this.said(id, 'name') === undefined ? 'this world' : { id, as: this.running(id) }; }
   /** Salt and lamp oil are not names, whatever their headings look like; and what a deed or a story is called is quoted, since it may be a sentence. */
-  private running(id: Id): string { const t = this.title(id), k = this.kind(id); return (k === 'good' || k === 'species') && /^[A-Z][a-z]+(?:,? [a-z-]+)*$/.test(t) ? t.toLowerCase() : k === 'deed' || k === 'thread' || k === 'law' || (k === 'event' && !/^(?:the|an?) /i.test(t) && / [a-z]+s\b/.test(t)) ? `“${t}”` : t.replace(/^(The|A|An) (?=\S)/, (w) => w.toLowerCase()); }
+  private running(id: Id): string { const t = this.title(id), k = this.kind(id); return (k === 'good' || k === 'species') && /^[A-Z][a-z]+(?:,? [a-z-]+)*$/.test(t) ? t.toLowerCase() : k === 'deed' || k === 'thread' || k === 'law' || (k === 'event' && tells(t)) || (k === 'text' && /^(?:What|Who|How|Why|When|Where) /.test(t)) ? `“${t}”` : t.replace(/^(The|A|An) (?=\S)/, (w) => w.toLowerCase()); }
   /** What someone wrote, with the names in it made into links. */
   prose(text: string): Bits {
     const out: Bit[] = [];
     let at = 0;
-    for (const m of text.matchAll(LINK)) { const id = inside(this.view).find(m[1] as string); if (m.index > at) out.push(text.slice(at, m.index)); out.push({ id, as: m[2] ?? flat([this.name(id)]) }); at = m.index + m[0].length; }
+    for (const m of text.matchAll(LINK)) { const id = inside(this.view).find(m[1] as string); if (m.index > at) out.push(text.slice(at, m.index)); const name = flat([this.name(id)]); out.push({ id, as: m[2] ?? (/\b(?:the|an?|my|your|his|her|its|our|their|this|that|one|no) $/i.test(text.slice(0, m.index)) ? name.replace(/^the /, '') : name) }); at = m.index + m[0].length; }
     if (at < text.length || out.length === 0) out.push(text.slice(at));
     return out;
   }
@@ -181,18 +233,34 @@ class Scribe {
     const o = v as Readonly<Record<string, Val>>, keys = Object.keys(o).sort(by);
     return keys.length === 0 ? ['nothing'] : semis(keys.map((k) => b(`${k.replace(/[-_]/g, ' ')} `, this.value(o[k] as Val, deep + 1))));
   }
-  /** Whether its name is the name of several. */
+  /** Whether its name is the name of several. Whoever is one person never is, whatever they are called. */
   many(id: Id): boolean {
-    const k = this.kind(id), last = /(\S+)$/.exec(this.title(id).replace(/ (?:of|at|in|on|by|with|from|for|to|under|outside|inside|within|without|above|below)(?: .*)?$/, ''))?.[1] ?? '';
-    return k === 'people' || (k === 'faction' && /(?:folk|men|people)$/i.test(last)) || ((['good', 'species'].includes(k) || (['faction', 'site', 'thing', 'place', 'region', 'faith'].includes(k) && /^the /i.test(this.title(id)))) && /[^suiaos']s$/i.test(last) && !/^(?:news|thanks)$/.test(last));
+    const k = this.kind(id) || this.denied(id), last = /(\S+)$/.exec(this.title(id).replace(HEAD, ''))?.[1]?.toLowerCase() ?? '';
+    if (k === 'people') return true;
+    if (!['good', 'species'].includes(k) && !(['faction', 'site', 'thing', 'place', 'region', 'faith'].includes(k) && /^the /i.test(this.title(id)))) return k === 'faction' && /(?:folk|men|people)$/.test(last);
+    return SEVERAL.has(last) || (k === 'faction' && /(?:folk|men|people)$/.test(last)) || (/[^suiao']s$/.test(last) && !/^(?:news|thanks)$/.test(last));
+  }
+  /** He, she, it or they, as the world says; and where it says nothing, they for whoever has a mind of their own and it for whatever has not. */
+  pronoun(id: Id): readonly [string, string, string] {
+    const o = this.said(id, PRONOUN)?.o, p = typeof o === 'string' ? o.trim().toLowerCase() : '';
+    return PRONOUNS[this.many(id) ? 'they' : p === 'he' || p === 'she' || p === 'it' || p === 'they' ? p : ['person', 'god', 'faction'].includes(this.kind(id) || this.denied(id)) ? 'they' : 'it'];
   }
   /** It, by name or by a pronoun, at the time a claim speaks of. */
   about(id: Id, t?: Span, named = true, over = this.gone(id)): X {
-    const crowd = this.many(id), they = crowd || ['person', 'god', 'faction'].includes(this.kind(id)), n = this.name(id);
+    const [s, own, them] = this.pronoun(id), n = this.name(id);
     return {
-      s: named ? [n] : [they ? 'they' : 'it'], them: named ? [n] : [they ? 'them' : 'it'], own: named ? [n, flat([n]).endsWith('s') ? "'" : "'s"] : [they ? 'their' : 'its'],
-      many: named ? crowd : they, tense: this.tense(t, over), years: this.spell(t),
+      s: named ? [n] : [s], them: named ? [n] : [them], own: named ? [n, flat([n]).endsWith('s') ? "'" : "'s"] : [own], pro: [s, own, them],
+      many: named ? this.many(id) : s === 'they', tense: this.tense(t, over), years: this.spell(t),
     };
+  }
+  /** Whether anybody has given a sentence for what is asked here. */
+  worded(p: string): boolean { return Object.hasOwn(SAID, p) || p === 'step' || this.phrases.has(p); }
+  /** A claim in the sentence its world gives for the question; none where it gives none. `{who}`, `{their}`, `{them}`, `{what}`, and `{burns|burn}` for one and for several. */
+  phrased(x: X, all: readonly Pick<Fact, 'p' | 'o'>[]): Bits | null {
+    const f = all[0] as Pick<Fact, 'p' | 'o'>, row = this.phrases.get(f.p), no = f.o === false || f.o === 0, form = no && row?.not !== undefined ? row.not : f.o === false ? undefined : row?.says;
+    if (form === undefined) return null;
+    const what = (quoted: boolean): Bits => names(all.map((g) => (typeof g.o === 'number' ? [tale(g.o)] : typeof g.o === 'string' ? this.prose(quoted ? g.o : low(g.o)) : this.value(g.o))));
+    return b(...form.replace(/\.$/, '').split(/(\{[^{}]*\})/).map((t, i, ts): Bits => { const at = /^\{(.*)\}$/.exec(t)?.[1]; return at === undefined ? [t] : at === 'who' ? x.s : at === 'their' ? x.own : at === 'them' ? x.them : at === 'what' ? what((ts[i - 1] ?? '').endsWith('“')) : at.includes('|') ? [at.split('|')[x.many ? 1 : 0] as string] : []; }), x.years);
   }
   /** Notes that run on come last in a list. */
   long(f: Fact): boolean { return /[.!?] /.test(asOf(f.o) ?? ''); }
@@ -212,6 +280,8 @@ class Scribe {
   /** A year in the calendar this book is written by, or in that of whoever is speaking, named. */
   year(y: number, speaker?: Id): string {
     const theirs = speaker === undefined || this.eyes.includes(speaker) ? null : this.calendar([speaker]), c = theirs && theirs.id !== this.years?.id ? theirs : null, n = y - ((c ?? this.years)?.zero ?? 1) + 1;
+    // Nobody has said how the years are counted, so a year is what somebody wrote.
+    if (n < 1 && !c && !this.years) return `the year ${y}`;
     return `${n < 1 ? `${1 - n} before the count` : n < 100 && Number.isInteger(n) ? `the year ${n}` : String(n)}${c ? ` by ${flat([this.name(c.id)])}` : ''}`;
   }
   get countedBy(): Id | null { return this.years?.id ?? null; }
@@ -235,7 +305,7 @@ class Scribe {
   scope(id: Id, of: Id): Bits { return id === of ? ['By their own account, '] : id === WORLD ? ['Here, '] : ['place', 'region'].includes(this.kind(id)) ? ['In ', this.name(id), ', '] : ['According to ', this.name(id), ', ']; }
 
   /** Puts a sentence together: a capital, a full stop, and where its links are. */
-  line(bits: Bits, facts: readonly Fact[], o: { readonly m?: Modal; readonly in?: Id; readonly of?: readonly Fact[] } = {}): Sentence {
+  line(bits: Bits, facts: readonly Fact[], o: { readonly m?: Modal; readonly in?: Id; readonly of?: readonly Fact[]; readonly step?: number } = {}): Sentence {
     const links: { from: number; to: number; id: Id }[] = [];
     let text = '';
     for (const x of bits) if (typeof x === 'string') text += x; else { links.push({ from: text.length, to: text.length + x.as.length, id: x.id }); text += x.as; }
@@ -243,15 +313,22 @@ class Scribe {
     text = text.slice(0, start) + text.slice(start, start + 1).toUpperCase() + text.slice(start + 1);
     if (!ended(text)) text = `${text.replace(/[\s,;:]+$/, '')}.`;
     const keys = [...new Set(facts.map((f) => f.k))], of = o.of ?? facts;
-    return { text, facts: keys, m: o.m ?? 'Asserted', focus: of.reduce((n, f) => Math.min(n, this.focus(f.k)), 1000), ...(o.in !== undefined ? { in: o.in } : {}), links: links.filter((l) => l.to <= text.length), disputed: keys.some((k) => this.quarrels.has(k)) };
+    return { text, facts: keys, m: o.m ?? 'Asserted', focus: of.reduce((n, f) => Math.min(n, this.focus(f.k)), 1000), ...(o.in !== undefined ? { in: o.in } : {}), links: links.filter((l) => l.to <= text.length), disputed: keys.some((k) => this.quarrels.has(k)), ...(o.step !== undefined ? { step: o.step } : {}) };
   }
 }
 
 // ── patterns in words ───────────────────────────────────────────────────────────────────
 
 const LABELS: Readonly<Record<string, string>> = { 'many': 'number', 'says': 'account', 'called': 'other name', 'owner': 'owner', 'vouched': 'names behind it', 'bears': 'writing', 'tells': 'words', 'wants': 'wish', 'knows': 'acquaintance', 'owes': 'debt', 'carrying': 'load', 'within': 'place' };
-const noun = (p: string): string => LABELS[p] ?? label(p);
-const DONE: Readonly<Record<string, string>> = { look: 'looked closely', talk: 'talked to', vouch: 'given your word', hold: 'held a moment', cross: 'crossed over', settle: 'settled a dispute', converge: 'brought two histories together', keep: 'kept what you did' };
+const noun = (p: string): string => filed(LABELS, p) ?? label(p);
+/** What a run remembers of whoever walked in it: with nothing named, and where a thing is. */
+const DONE: Readonly<Record<string, readonly [string, string]>> = {
+  look: ['looked closely', 'looked closely at @'], talk: ['talked to someone', 'talked to @'], vouch: ['given your word', 'given your word for @'], hold: ['held a moment', 'held a moment at @'], cross: ['crossed over', 'crossed over at @'],
+  settle: ['settled a dispute', 'settled what was said of @'], settled: ['settled a dispute', 'settled what was said of @'], 'settled-each': ['let each account be so somewhere', 'let each account of @ be so somewhere'], 'settled-elsewhere': ['settled it elsewhere', 'settled what was said of @ in another history'],
+  converge: ['brought two histories together', 'brought two histories together at @'], keep: ['kept what you did', 'kept what you did'], disputed: ['heard two accounts', 'heard two accounts of @'],
+  'vouch-one': ['stood behind one account', 'stood behind one account of @'], 'vouch-both': ['stood behind both accounts', 'stood behind both accounts of @'], 'vouch-together': ['stood behind both accounts at once', 'stood behind both accounts of @ at once'],
+  'vouch-elsewhere': ['stood behind it in another history', 'stood behind @ in another history'], fell: ['been let fall in the water', 'been let go of by @'], 'held-sworn': ['held the moment too late', 'held the moment too late, with your name on @'],
+};
 /** Says conditions and effects of a deed as somebody would who had never seen a pattern. */
 class Patterns {
   /** What is known of the things nobody has named: "a jar", for ?j. */
@@ -262,6 +339,8 @@ class Patterns {
   private it = 'the thing';
   /** It is a person. */
   private they = false;
+  /** Whether all of it came out as something anybody would say. */
+  fit = true;
   /** `known`: conditions already told, so that what they named can be spoken of again. */
   constructor(private readonly q: Scribe, conds: readonly Cond[] = [], known: readonly Cond[] = []) { this.learn(known); for (const c of known) this.cond(c); this.learn(conds); }
   private learn(conds: readonly Cond[]): void {
@@ -288,18 +367,24 @@ class Patterns {
   private whose(s: string): Bits { return s === '?it' ? [this.they ? 'their' : 'its'] : s === '?me' ? ['your'] : [possessive(flat(this.thing(s)))]; }
   /** A thing nobody has named is known afterwards by the question it answered: "it has a flame", and then "the flame". */
   private call(v: Val, by1: string): void { if (typeof v === 'string' && /^\?[a-z]{1,2}$/.test(v) && !this.nouns.has(v)) { this.nouns.set(v, an(by1)); this.met.add(v); } }
+  /** What a question is called when it is spoken of as a thing somebody has. "At low water" and "then says" are not things. */
+  private noun(p: string): string { const n = noun(p), first = n.split(' ')[0] ?? n; if (WHEN.test(first) || MODAL.test(first) || DONE_TO.test(n) || /^(?:off|out|up|down|over|then|there|here|now|not|no|is|was|has|can)$/.test(first) || (n.includes(' ') && (verbal(first) || / (?:\w+ing|to|by|with|from|for|of|at|on|in|as)$/.test(n)))) this.fit = false; return n; }
   private free(v: Val): boolean { return typeof v === 'string' && /^\?[a-z]{1,2}$/.test(v) && !['?it', '?me'].includes(v) && !this.nouns.has(v); }
   /** You, or they: whatever takes a plain verb. */
   private you(s: string): boolean { return s === '?me' || (s === '?it' && this.they) || (s === '?who' && this.met.has(s)); }
   private deed(o: Val): Bits {
-    const s = typeof o === 'string' ? o : isRef(o) ? o.ref : '', at = s.indexOf(':'), id = this.q.view.of(s).length > 0 || at < 0 ? s : s.slice(0, at), on = id === s ? '' : s.slice(at + 1);
-    if (Object.hasOwn(DONE, id)) return id === 'talk' ? b('talked to ', on === '' ? 'someone' : this.thing(on)) : [DONE[id] as string];
+    const s = typeof o === 'string' ? o : isRef(o) ? o.ref : '', at = s.indexOf(':'), id = this.q.view.of(s).length > 0 || at < 0 ? s : s.slice(0, at), on = id === s ? '' : s.slice(at + 1), step = /^(.+)\/(\d+)$/.exec(s);
+    if (Object.hasOwn(DONE, id)) { const [alone, with1] = DONE[id] as readonly [string, string], [before = '', behind = ''] = with1.split('@'); return on === '' ? [alone] : b(before, with1.includes('@') ? this.thing(on) : '', behind); }
+    if (step) return b(`come through step ${num(Number(step[2]))} of `, this.q.name(step[1] as string));
     return b('done ', this.q.name(id), on === '' ? '' : b(' to ', this.thing(on)));
   }
   cond(c: Cond, not = false): Bits {
     const no = not ? ' not' : '';
     if (isTriple(c)) {
-      const [s, p, o] = c, you = this.you(s), am = you ? 'are' : 'is', S = this.doer(s), free = this.free(o), O = free ? ['something'] : this.thing(o), words = label(p), first = words.split(' ')[0] ?? words, tail = words.slice(first.length);
+      const [s, p, o] = c, fresh = !this.met.has(s), you = this.you(s), am = you ? 'are' : 'is', S = this.doer(s), free = this.free(o), O = free ? ['something'] : this.thing(o), words = label(p), first = words.split(' ')[0] ?? words, tail = words.slice(first.length);
+      // Nobody in particular has not done it: nobody has.
+      if (not && s.startsWith('?') && !['?it', '?me', '?place', '?made'].includes(s) && !this.nouns.has(s) && fresh) { this.met.delete(s); const [who, ...rest] = this.cond(c); this.met.delete(s); return b(who === 'something' ? 'nothing' : who === 'somebody' ? 'nobody' : typeof who === 'string' ? who.replace(/^an? /, 'no ') : who ?? '', rest); }
+      if ((p === 'fell' || p === 'died') && typeof o === 'string' && o.startsWith('?')) return b(S, you ? ' have' : ' has', no, p === 'died' ? ' died' : ' come to an end');
       switch (p) {
         case 'state': if (free) { this.call(o, 'state'); return b(S, ` ${am} one way or another`); } return b(S, ` ${am}${no} `, O);
         case 'form': case 'kind': return b(S, ` ${am}${no} `, typeof o === 'string' ? an(o) : O);
@@ -312,18 +397,19 @@ class Patterns {
         case 'did': return b(S, you ? ' have' : ' has', no, ' ', this.deed(o));
         case 'carried': return b(S, ` ${am}${o === true ? no : not ? '' : ' not'} light enough to carry`);
         default:
+          if (this.q.phrases.has(p) && !free && !not && !(typeof o === 'string' && o.startsWith('?'))) { const x: X = { s: S, them: S, own: this.whose(s), pro: ['it', 'its', 'it'], many: you, tense: 'now', years: '' }, said = this.q.phrased(x, [{ p, o }]); if (said) return said; }
           if (typeof o === 'boolean') return b(S, yesNo(p, o !== not, you));
           if (MODAL.test(first)) return words === 'will not' ? b(S, you ? ' have' : ' has', not ? ' not' : '', ' forsworn ', O) : b(not ? 'it is not so that ' : '', S, ` ${words} `, O);
-          if (typeof o === 'number') return b(S, ` ${you ? 'have' : 'has'}${no} ${num(o)} ${noun(p)}`);
+          if (typeof o === 'number') return b(S, ` ${you ? 'have' : 'has'}${no} ${num(o)} ${this.noun(p)}`);
           if (free && WHEN.test(first)) { this.met.add(o as string); return b(S, ` ${you ? 'have' : 'has'} ${not ? 'nothing' : 'something'} to show ${words}`); }
-          if (free && this.q.counted.has(p)) { this.call(o, noun(p)); return b(S, ` ${you ? 'have' : 'has'} ${not ? 'no' : 'some'} ${noun(p)}`); }
+          if (free && this.q.counted.has(p)) { this.call(o, this.noun(p)); return b(S, ` ${you ? 'have' : 'has'} ${not ? 'no' : 'some'} ${this.noun(p)}`); }
           if (verbal(first) && tail !== '' && joining(tail) !== ' ' && free) { this.call(o, tail.trim()); return b(S, not ? ` ${you ? 'do' : 'does'} not ${root(first)}${tail}` : ` ${you ? root(first) : first}${tail}`); }
           if (free) this.met.add(o as string);
           if (verbal(first) && !Object.hasOwn(LABELS, p)) return b(S, not ? ` ${you ? 'do' : 'does'} not ${root(first)}${tail}` : ` ${you ? root(first) : first}${tail}`, joining(tail), O);
-          if (DONE_TO.test(words)) return b(S, ` ${you ? 'have' : 'has'}${no} ${words} `, O);
-          if (free) this.call(o, noun(p));
-          if (free) return b(S, not ? ` ${you ? 'have' : 'has'} no ` : ` ${you ? 'have' : 'has'} `, not || /s$/.test(noun(p)) ? noun(p) : an(noun(p)));
-          return b(this.whose(s), ` ${noun(p)} is${no} `, O);
+          if (DONE_TO.test(words)) { if (typeof o === 'string' && !o.startsWith('?') && this.q.view.of(o).length === 0) this.fit = false; return b(S, ` ${you ? 'have' : 'has'}${no} ${words} `, O); }
+          if (free) this.call(o, this.noun(p));
+          if (free) return b(S, not ? ` ${you ? 'have' : 'has'} no ` : ` ${you ? 'have' : 'has'} `, not || /s$/.test(this.noun(p)) ? this.noun(p) : an(this.noun(p)));
+          return b(this.whose(s), ` ${this.noun(p)} is${no} `, O);
       }
     }
     if ('not' in c) return this.cond(c.not, !not);
@@ -333,10 +419,11 @@ class Patterns {
       if (p === 'vouched') return up ? b(k === 1 ? 'somebody stands behind ' : `at least ${num(k)} stand behind `, S) : b(k <= 0 ? 'nobody stands behind ' : `no more than ${num(k)} ${k === 1 ? 'stands' : 'stand'} behind `, S);
       if (DONE_TO.test(label(p))) return up ? b(S, ` ${have} ${label(p)} ${k === 1 ? 'something' : `at least ${num(k)} things`}`) : b(S, ` ${have} ${label(p)} ${k <= 0 ? 'nothing' : `no more than ${some(k, 'thing')}`}`);
       if (p === 'many') return up ? b('there is ', k === 1 ? 'some' : `at least ${num(k)}`, ' left of ', S) : b('there is ', k <= 0 ? 'none' : `no more than ${num(k)}`, ' left of ', S);
-      return up ? b(S, ` ${have} ${k === 1 ? 'some' : `at least ${num(k)}`} ${noun(p)}`) : b(S, ` ${have} ${k <= 0 ? 'no' : `no more than ${num(k)}`} ${noun(p)}`);
+      return up ? b(S, ` ${have} ${k === 1 ? 'some' : `at least ${num(k)}`} ${this.noun(p)}`) : b(S, ` ${have} ${k <= 0 ? 'no' : `no more than ${num(k)}`} ${this.noun(p)}`);
     }
     if ('near' in c) return b(this.doer(c.near[0]), ` ${this.you(c.near[0]) ? 'are' : 'is'}${no} within ${metres(c.near[2])} of `, this.thing(c.near[1]));
     if ('has' in c) return b(`you are${no} carrying `, this.thing(c.has));
+    if ('same' in c && !c.same.every((x) => !x.startsWith('?') || ['?it', '?me', '?who'].includes(x) || this.nouns.has(x))) this.fit = false;
     if ('same' in c) return b(this.doer(c.same[0]), ` ${this.you(c.same[0]) ? 'are' : 'is'}${no} `, this.thing(c.same[1]));
     if ('sheltered' in c) return b(this.thing(c.sheltered), ` ${this.you(c.sheltered) ? 'are' : 'is'}${no} under a roof`);
     if ('hour' in c) return [`it is${no} between ${clock(c.hour[0] / 1000)} and ${clock(c.hour[1] / 1000)}`];
@@ -346,7 +433,11 @@ class Patterns {
   /** What a deed can be done to: "a lamp that is out and within three metres of the oil cask". */
   target(cs: readonly Cond[]): Bits {
     const same = cs.find((c) => 'same' in c && c.same.includes('?it')) as { readonly same: readonly [string, string] } | undefined;
-    if (same && cs.length === 1) return this.thing(same.same[0] === '?it' ? same.same[1] : same.same[0]);
+    if (same) {
+      // One thing in particular, by its name; and by its name again in whatever else has to be so.
+      const one = same.same[0] === '?it' ? same.same[1] : same.same[0], else1 = cs.filter((c) => c !== same) as readonly Cond[];
+      return b(this.thing(one), else1.length === 0 ? '' : b(', so long as ', this.conds(JSON.parse(JSON.stringify(else1).replaceAll('"?it"', JSON.stringify(one))) as readonly Cond[])));
+    }
     const what = cs.find((c) => isTriple(c) && c[0] === '?it' && (c[1] === 'form' || c[1] === 'kind') && typeof c[2] === 'string') as readonly [string, string, string] | undefined, rest = cs.filter((c) => c !== what);
     // "A person who waits", but afterwards "they wait".
     const they = this.they;
@@ -365,29 +456,30 @@ class Patterns {
   effect(e: Effect): Bits {
     if ('set' in e || 'also' in e) {
       const [s, p, o] = 'set' in e ? e.set : e.also, you = this.you(s), S = this.doer(s), O = this.thing(o), w = mapOf(o), says = w?.['says'] ?? w?.['text'];
-      if (p === 'state') return o === 'out' ? b(S, you ? ' go out' : ' goes out') : b(S, you ? ' become ' : ' becomes ', O);
+      if (p === 'state') return o === 'out' ? b(S, you ? ' go out' : ' goes out') : typeof o === 'string' && /^(?:said|heard|met|sworn)$/.test(o) ? b(S, you ? ' are' : ' is', ` ${o}`) : b(S, you ? ' become ' : ' becomes ', O);
       if (p === 'vouched') return b(O, flat(O) === 'you' ? ' stand behind ' : ' stands behind ', S);
-      if (p === 'called') return b(S, you ? ' are called ' : ' is called ', O);
+      if (p === 'called') return b(S, you ? ' are called ' : ' is called ', typeof o === 'string' && !o.startsWith('?') ? this.q.quote(o) : O);
       if (p === 'owes') return b(S, you ? ' owe ' : ' owes ', O);
       if (typeof says === 'string') return b(S, p === 'wants' ? ' comes to want something: ' : ' has something new to say: ', this.q.quote(says));
       if (typeof o === 'boolean') return b('from then on ', S, yesNo(p, o, you));
       if (p === 'word' && typeof o === 'number') return b(S, ` may stand behind ${num(o)} things at once`);
-      if (typeof o === 'string' && o.split(' ').length > 3) return b(this.whose(s), ` ${noun(p)} becomes this: “`, this.q.prose(o), '”');
+      if (typeof o === 'string' && o.split(' ').length > 3) return b(this.whose(s), ` ${this.noun(p)} becomes this: “`, this.q.prose(o), '”');
       const words = label(p), first = words.split(' ')[0] ?? words, tail = words.slice(first.length);
-      if (typeof o === 'number' && verbal(first)) return b(S, ` ${you ? 'have' : 'has'} ${num(o)} ${noun(p)}`);
+      if (o === '') return b(this.whose(s), ` ${this.noun(p)} is gone`);
+      if (typeof o === 'number' && verbal(first)) return b(S, ` ${you ? 'have' : 'has'} ${num(o)} ${this.noun(p)}`);
       if (verbal(first) && !Object.hasOwn(LABELS, p)) return b(S, ` ${you ? root(first) : first}${tail}`, joining(tail), O);
-      if (DONE_TO.test(words)) return b(S, ` ${you ? 'have' : 'has'} ${words} `, O);
-      return 'set' in e ? b(this.whose(s), ` ${noun(p)} becomes `, O) : b(O, ' is added to ', this.whose(s), ` ${noun(p)}`);
+      if (DONE_TO.test(words)) { if (typeof o === 'string' && this.q.view.of(o).length === 0) this.fit = false; return b(S, ` ${you ? 'have' : 'has'} ${words} `, O); }
+      return 'set' in e ? b(this.whose(s), ` ${this.noun(p)} becomes `, O) : b(O, ' is added to ', this.whose(s), ` ${this.noun(p)}`);
     }
     if ('drop' in e) {
       const [s, p, o] = e.drop, you = this.you(s), S = this.doer(s);
       if (p === 'vouched') return o === undefined ? b('every name comes off ', S) : b(this.thing(o), flat(this.thing(o)) === 'you' ? ' take your name off ' : ' no longer stands behind ', S);
       const first = label(p).split(' ')[0] ?? '';
-      if (verbal(first) && !Object.hasOwn(LABELS, p)) return b(S, ` no longer ${you ? label(p).replace(first, root(first)) : label(p)}`, joining(label(p).slice(first.length)) === ' ' && o !== undefined ? b(' ', this.thing(o)) : '');
+      if (verbal(first) && !Object.hasOwn(LABELS, p)) return b(S, ` no longer ${you ? label(p).replace(first, root(first)) : label(p)}`, joining(label(p).slice(first.length)) !== ' ' || !label(p).includes(' ') ? '' : b(' ', o === undefined ? 'anything' : this.thing(o)));
       if (DONE_TO.test(first)) return b(S, ` ${you ? 'are' : 'is'} no longer ${label(p)}`);
-      return o === undefined || (typeof o === 'string' && o.startsWith('?')) ? b(S, you ? ' lose your ' : ' loses its ', noun(p)) : b(this.thing(o), ' is taken from ', this.whose(s), ` ${noun(p)}`);
+      return o === undefined || (typeof o === 'string' && o.startsWith('?')) ? (p === 'wants' ? b(S, you ? ' want' : ' wants', ' nothing more') : b(S, you ? ' lose ' : ' loses ', s === '?me' ? 'your' : s === '?it' ? (this.they ? 'their' : 'its') : this.q.pronoun(s)[1], ` ${this.noun(p)}`)) : b(this.thing(o), ' is taken from ', this.whose(s), ` ${this.noun(p)}`);
     }
-    if ('add' in e) { const [s, p, n] = e.add, you = this.you(s), S = this.doer(s); return p === 'many' ? b('there is ', num(Math.abs(n)), n < 0 ? ' less of ' : ' more of ', S) : b(S, you ? (n < 0 ? ' lose ' : ' gain ') : n < 0 ? ' loses ' : ' gains ', num(Math.abs(n)), ' of ', this.whose(s), ` ${noun(p)}`); }
+    if ('add' in e) { const [s, p, n] = e.add, you = this.you(s), S = this.doer(s); return p === 'many' ? b('there is ', num(Math.abs(n)), n < 0 ? ' less of ' : ' more of ', S) : b(S, you ? (n < 0 ? ' lose ' : ' gain ') : n < 0 ? ' loses ' : ' gains ', Math.abs(n) === 1 && !/s$/.test(noun(p)) ? 'a little of ' : `${num(Math.abs(n))} of `, this.whose(s), ` ${this.noun(p)}`); }
     if ('take' in e) return b('you pick up ', this.thing(e.take));
     if ('give' in e) return b(this.thing(e.give[0]), ' passes to ', this.thing(e.give[1]));
     if ('make' in e) return [`there is something new, ${e.make.name === undefined ? an(e.make.form ?? e.make.kind) : `“${e.make.name}”`}`];
@@ -396,15 +488,19 @@ class Patterns {
     if ('chance' in e) return b(`${odds(e.chance.in1000)}, `, this.effects(e.chance.then), e.chance.else && e.chance.else.length > 0 ? b('; otherwise ', this.effects(e.chance.else)) : '');
     return ['it reaches out of this world'];
   }
-  /** Several wishes come to one person, or several sayings, are told once. */
+  /** Several wishes come to one person, or several sayings, are told once, and more than two of them by the first. */
   private gathered(es: readonly Effect[]): readonly Bits[] {
     const out: Bits[] = [], met = new Set<string>(), key = (e: Effect): string => { const t = 'also' in e ? e.also : 'set' in e ? e.set : undefined, m = mapOf(t?.[2]); return t && (t[1] === 'wants' || t[1] === 'tells') && typeof (m?.['says'] ?? m?.['text']) === 'string' ? `${t[0]} ${t[1]}` : ''; };
     for (const e of es) {
       const k = key(e), same = k === '' ? [] : es.filter((x) => key(x) === k);
       if (same.length < 2) out.push(this.effect(e));
-      else if (!met.has(k)) { met.add(k); const [who, p] = k.split(' ') as [string, string]; out.push(b(this.thing(who), p === 'wants' ? ' comes to want these things: ' : ' has these things to say: ', and(same.map((x) => { const m = mapOf(('also' in x ? x.also : 'set' in x ? x.set : ['', '', null])[2]); return this.q.quote(String(m?.['says'] ?? m?.['text'])); })))); }
+      else if (!met.has(k)) { met.add(k); const [who, p] = k.split(' ') as [string, string]; out.push(b(this.thing(who), p === 'wants' ? ' comes to want these things: ' : ' has these things to say: ', and([...same.slice(0, same.length > 3 ? 1 : 3).map((x) => { const m = mapOf(('also' in x ? x.also : 'set' in x ? x.set : ['', '', null])[2]); return this.q.quote(String(m?.['says'] ?? m?.['text'])); }), ...(same.length > 3 ? [[`${tale(same.length - 1)} more like it`]] : [])]))); }
     }
     return out;
+  }
+  /** Only what is heard when it happens, and whether that is all there may be to hear. */
+  heard(es: readonly Effect[]): readonly Bits[] {
+    return es.flatMap((e): readonly Bits[] => ('say' in e ? [this.aloud(e.say)] : 'chance' in e ? [...this.heard(e.chance.then), ...this.heard(e.chance.else ?? [])] : []));
   }
   /** What is said aloud comes last, as what it all happens to the sound of. */
   effects(es: readonly Effect[]): Bits {
@@ -420,6 +516,8 @@ const clock = (day: number): string => { const m = Math.round(day * 1440) % 1440
 type Clause = (x: X, f: Fact, q: Scribe, all: readonly Fact[], i: number) => Bits;
 const objs = (all: readonly Fact[], q: Scribe): Bits => { const xs = all.map((f) => q.value(f.o)); return all.some((f) => asOf(f.o) !== undefined) && xs.length > 1 && xs.some((x) => flat(x).includes(',')) ? semis(xs) : names(xs); };
 const str = (f: Fact): string => (typeof f.o === 'string' ? f.o.trim() : '');
+/** What somebody says, after what leads up to it; and where it begins with how it is said, in the air or with both hands, that comes before the marks. */
+const speech = (before: string, text: string, q: Scribe): Bits => { const [, how, rest] = /^([a-z][^:.?!“”]{2,40}): (?=\S)(.+)$/s.exec(text.trim()) ?? []; return b(`${before}${how === undefined ? '' : `, ${how}`}: `, q.quote(rest ?? text)); };
 /** A text that may be a clause ("That we are owed"), a phrase, or whole sentences of its own. */
 const thatOr = (f: Fact, q: Scribe, clause: Bits, colon: Bits): Bits => { const t = str(f); return t === '' ? b(colon, q.value(f.o)) : /^(?:that|to) /i.test(t) ? b(clause, q.prose(low(t))) : b(colon, q.prose(after(t))); };
 const amount = (f: Fact): number => (typeof f.o === 'number' ? f.o : NaN);
@@ -429,21 +527,21 @@ const EACH: ReadonlySet<string> = new Set(['says', 'custom', 'believes', 'fears'
 const own = (f: Fact, k: string): Bits | null => { const v = typeof f.o === 'string' ? f.o : mapOf(f.o)?.[k]; return typeof v === 'string' && v.trim() !== '' ? [v.trim()] : null; };
 
 const SAID: Readonly<Record<string, Clause>> = {
-  'kind': (x, f, q) => b(x.s, ` ${is(x)} `, typeof f.o === 'string' ? an(f.o) : q.value(f.o), x.years),
-  'name': (x, f, q) => b(x.own, x.tense === 'past' ? ' name was ' : ' name is ', q.value(f.o), x.years),
+  'kind': (x, f, q) => b(x.s, ` ${is(x)} `, typeof f.o === 'string' ? filed(KINDS, f.o) ?? an(f.o) : q.value(f.o), x.years),
+  'name': (x, f, q) => b(x.s, ` ${is(x)} called `, q.quote(str(f) || flat(q.value(f.o))), x.years),
   'says': (_x, f, q) => q.value(f.o),
   'called': (x, _f, q, all) => b(x.s, ` ${is(x)} also called `, all.some((f) => /[,.?!;]/.test(str(f))) ? and(all.map((f) => q.quote(str(f)))) : objs(all, q), x.years),
-  'part-of': (x, _f, q, all) => b(x.s, ` ${is(x)} part of `, objs(all, q), x.years),
+  'part-of': (x, f, q, all) => (q.kind(f.s) === 'event' && all.every((g) => q.kind(refOf(g)) !== 'event') ? b(x.s, ' happened ', inAt(all, q), x.years) : b(x.s, ` ${is(x)} part of `, objs(all, q), x.years)),
   'inversion': (_x, f, q) => q.value(f.o),
   'question': (x, f, q) => b('What ', x.s, ' keeps asking: ', q.value(f.o)),
-  'tone': (x, f, q) => (/^like /i.test(str(f)) ? b(x.s, ' should read like ', q.prose(str(f).slice(5))) : b(x.own, ' tone is ', q.prose(str(f).slice(0, 1).toLowerCase() + str(f).slice(1)))),
+  'tone': (x, f, q) => (/^like /i.test(str(f)) ? b(x.s, ' should read like ', q.prose(str(f).slice(5))) : b(x.own, ' tone is ', q.prose(soft(str(f))))),
   'now': (_x, f, q) => ['It is now ', typeof f.o === 'number' ? q.year(f.o, f.in) : flat(q.value(f.o)), ...(q.countedBy && typeof f.o === 'number' ? [' by ', q.name(q.countedBy)] : [])],
   'day': (_x, f) => (amount(f) === 0 ? ['The sun does not move'] : [`From one dawn to the next is ${duration(amount(f))}`]),
   'hour': (_x, f) => [`It is ${clock(amount(f) / 24)} when you arrive`],
   'tide': (x, f, q) => { const t = mapOf(f.o), r = t?.['rise'], s = t?.['seconds']; return typeof r === 'number' && typeof s === 'number' ? [`The sea rises ${metres(r)} and goes out again every ${duration(s)}`] : b(x.own, ' tide: ', q.value(f.o)); },
   'light': (_x, f) => (amount(f) === 0 ? ['Light arrives at once'] : [`Light goes at ${metres(amount(f))} a second${amount(f) * 1000 < RUN * TICKS ? ', which is slower than you can run' : ''}`]),
   'firm': (_x, f) => (amount(f) === 0 ? ['A thing bears weight whether or not anyone will swear to it'] : [`A thing bears weight when ${amount(f) === 1 ? 'somebody swears' : `${num(amount(f))} people swear`} to it, and not before`]),
-  'word': (x, f) => b(f.s === WORLD ? 'One person' : x.s, amount(f) === 0 ? ' may stand behind as many things as they like' : ` may stand behind ${some(amount(f), 'thing')} at a time`),
+  'word': (x, f, q) => b(f.s === WORLD ? 'One person' : ['place', 'region'].includes(q.kind(f.s)) ? b('In ', x.them, ' one person') : x.s, amount(f) === 0 ? ' may stand behind as many things as they like' : ` may stand behind ${some(amount(f), 'thing')} at a time`),
   'fade': (_x, f) => (amount(f) === 0 ? ['A trail once walked stays'] : [`A trail nobody walks loses a footfall every ${duration(amount(f))}`]),
   'weather': (_x, f, q) => { const w: Readonly<Record<string, string>> = { clear: 'The sky is clear', mist: 'There is mist', rain: 'It is raining', ash: 'Ash is falling', snow: 'It is snowing', embers: 'Embers are coming down' }; return Object.hasOwn(w, str(f)) ? [w[str(f)] as string] : b('The weather is ', q.value(f.o)); },
   'wind': (_x, f) => { const n = amount(f); return [n === 0 ? 'There is no wind' : `The wind is ${n <= 2 ? 'light' : n <= 4 ? 'steady' : n <= 7 ? 'strong' : 'a gale'}, ${num(n)} on a scale of ten`]; },
@@ -453,8 +551,8 @@ const SAID: Readonly<Record<string, Clause>> = {
     return parts.length === 0 && typeof m['far'] !== 'number' ? b('Its light: ', q.value(f.o)) : b(and(parts, ', ', ', and '), typeof m['far'] === 'number' ? `${parts.length > 0 ? '. ' : ''}Nothing can be made out beyond ${metres(m['far'])}` : '');
   },
   'salt': (_x, f, q) => b('Its grain is ', q.value(f.o), ': with any other its pebbles would lie differently'),
-  'stuff-of': (_x, f, q) => { const m = mapOf(f.o) ?? {}, xs = Object.keys(m).sort(by).flatMap((k): Bits[] => { const c = colour(m[k]), n = k.replace(/-/g, ' '); return c === undefined ? [] : [[`${n} `, n.split(' ').includes(c) ? 'as it should be' : c]]; }); return xs.length === 0 ? b('What things are made of here: ', q.value(f.o)) : b('Here ', xs[0]?.[0] === undefined ? '' : `${String(xs[0][0])}is `, xs[0]?.slice(1) ?? '', xs.length > 1 ? b(', ', and(xs.slice(1))) : ''); },
-  'within': (x, _f, q, all) => b(x.s, ` ${is(x)} in `, objs(all, q), x.years),
+  'stuff-of': (_x, f, q) => { const m = mapOf(f.o) ?? {}, xs = Object.keys(m).sort(by).flatMap((k): Bits[] => { const c = colour(m[k]), n = k.replace(/-/g, ' '); return c === undefined || n.split(' ').includes(c) ? [] : [[`${n} `, c]]; }); return Object.keys(m).length === 0 ? b('What things are made of here: ', q.value(f.o)) : xs.length === 0 ? ['Things here are the colour of what they are made of'] : b('Here ', String(xs[0]?.[0]), 'is ', xs[0]?.slice(1) ?? '', xs.length > 1 ? b(', ', and(xs.slice(1))) : ''); },
+  'within': (x, f, q, all) => (q.kind(f.s) === 'event' ? b(x.s, ' happened ', inAt(all, q), x.years) : b(x.s, ` ${is(x)} in `, objs(all, q), x.years)),
   'lies': (x, f, q) => { const p = pair(f.o); return p ? b(x.s, ` ${verb(x, 'lies', 'lie', 'lay', 'lain')} `, lying(p, 'miles')) : b(x.s, ' lies at ', q.value(f.o)); },
   'span': (x, f) => b(x.s, ` ${is(x)} ${metres(amount(f))} across`),
   'relief': (x, f, q) => b(x.s, ` ${is(x)} `, relief(f.o, undefined) ?? b('shaped so: ', q.value(f.o))),
@@ -468,34 +566,34 @@ const SAID: Readonly<Record<string, Clause>> = {
   'start': (_x, f, q) => { const p = pair(f.o); return b('Whoever comes arrives ', p ? standing(p) : q.value(f.o)); },
   'path': (x, _f, _q, all) => { const wide = Math.max(...all.map((f) => { const w = mapOf(f.o)?.['width']; return typeof w === 'number' ? w : 0; })); return b(cap(some(all.length, 'path')), all.length === 1 ? ' crosses ' : ' cross ', x.them, wide > 0 ? `, ${all.length === 1 ? '' : 'the widest '}${metres(wide)} wide` : ''); },
   'worn': (_x, _f, _q, all) => [`Feet have worn a way here, in ${some(all.length, 'walk')} that ${all.length === 1 ? 'was' : 'were'} kept`],
-  'mood': (_x, f, q) => (/^that /i.test(str(f)) ? b('The feeling there is ', q.prose(low(str(f)))) : q.value(f.o)),
-  'form': (x, f, q) => (['site', 'thing'].includes(q.kind(f.s)) ? b(x.s, ` ${is(x)} `, typeof f.o === 'string' ? shape(f.o) : q.value(f.o)) : b(x.s, ` ${has(x)} the shape of `, typeof f.o === 'string' ? an(f.o) : q.value(f.o))),
-  'stuff': (x, f, q) => b(x.s, ` ${is(x)} made of `, q.value(f.o)),
+  'mood': (_x, f, q) => { const t = str(f); return /^that /i.test(t) ? b('The feeling there is ', q.prose(low(t))) : t !== '' && phrase(t) && t.split(/\s+/).length < 4 ? b('The feeling there is ', q.prose(soft(t))) : q.value(f.o); },
+  'form': (x, f, q) => b(x.s, ` ${is(x)} `, typeof f.o === 'string' ? b(f.in !== undefined ? '' : ['site', 'thing'].includes(q.kind(f.s)) ? 'drawn as ' : 'shaped like ', shape(f.o)) : b('drawn as ', q.value(f.o))),
+  'stuff': (x, f, q) => b(x.s, ` ${is(x)} ${typeof f.o !== 'string' || STUFFS.has(f.o) ? 'made of' : 'painted as'} `, q.value(f.o)),
   'at': (x, f, q) => { const p = pair(f.o); return b(x.s, ` ${verb(x, 'stands', 'stand', 'stood')} `, p ? standing(p) : b('at ', q.value(f.o))); },
-  'turn': (x, f) => b(x.s, ` ${verb(x, 'faces', 'face', 'faced')} ${facing(amount(f))}`),
+  'turn': (x, f, q) => q.kind(f.s) === 'place' ? b(`Whoever comes looks ${facing(amount(f))} first`) : b(x.s, ` ${verb(x, 'faces', 'face', 'faced')} ${facing(amount(f))}`),
   'size': (x, f, q) => b(x.s, ` ${verb(x, 'measures', 'measure', 'measured')} `, Array.isArray(f.o) && (f.o as readonly Val[]).every((n) => typeof n === 'number') ? measure(f.o as readonly number[]) : q.value(f.o)),
-  'look': (x, f, q) => { const m = mapOf(f.o); return b('For whoever paints ', x.them, ': ', m ? and(Object.keys(m).sort(by).map((k) => painted(k, m[k] as Val, q))) : q.value(f.o)); },
-  'state': (x, f, q) => b(x.s, ` ${is(x)} `, x.tense === 'now' ? 'now ' : '', q.value(f.o), x.years),
+  'look': (x, f, q) => { const m = mapOf(f.o); return b(x.s, ` ${is(x)} drawn so: `, m ? and(Object.keys(m).sort(by).map((k) => painted(k, m[k] as Val, q)), ', ', ', ') : q.value(f.o)); },
+  'state': (x, f, q) => b(x.s, ` ${is(x)} `, q.value(f.o), x.years),
   'owner': (x, _f, q, all) => b(x.s, ` ${verb(x, 'belongs', 'belong', 'belonged')} to `, objs(all, q), x.years),
   'maker': (x, _f, q, all) => b(objs(all, q), ' made ', x.them),
-  'bears': (x, f, q) => b('On ', x.them, ' is written: ', q.quote(str(f) || flat(q.value(f.o)))),
+  'bears': (x, f, q) => str(f) === '' && typeof f.o === 'string' ? b('Nothing is written on ', x.them) : b('On ', x.them, ' is written: ', q.quote(str(f) || flat(q.value(f.o)))),
   'vouched': (x, _f, q, all) => b(objs(all, q), all.length === 1 && !q.many(refOf(all[0])) ? (x.tense === 'past' ? ' swore to ' : ' swears to ') : x.tense === 'past' ? ' swore to ' : ' swear to ', x.them, x.years),
   'roof': (x, f) => b('Whatever stands under ', x.them, f.o === false ? ' gets wet' : ' stays dry'),
-  'leads-to': (x, f, q) => { const m = mapOf(f.o), to = m?.['place'], at = typeof to === 'string' ? to : isRef(to) ? to.ref : undefined; return b(x.s, ` ${verb(x, 'opens', 'open', 'opened')} on `, m && typeof m['universe'] === 'string' ? b('another universe, ', m['universe'], typeof m['keeper'] === 'string' ? `, which ${/^[0-9a-f]{64}$/.test(m['keeper']) ? voiceOf(m['keeper']) ?? `whoever holds the key ${m['keeper'].slice(0, 4)}…${m['keeper'].slice(-4)}` : m['keeper']} keeps` : '', at !== undefined && q.view.of(at).length > 0 ? b(', at ', q.name(at)) : '') : q.value(f.o)); },
+  'leads-to': (x, f, q) => { const m = mapOf(f.o), to = m?.['place'], at = typeof to === 'string' ? to : isRef(to) ? to.ref : undefined, k = m?.['keeper'], whose = typeof k !== 'string' ? undefined : /^[0-9a-f]{64}$/.test(k) ? voiceOf(k) : k; return b(x.s, ` ${verb(x, 'opens', 'open', 'opened')} on `, m && typeof m['universe'] === 'string' ? b('another universe, ', m['universe'], whose === undefined ? '' : `, which ${whose} keeps`, at !== undefined && q.view.of(at).length > 0 ? b(', at ', q.name(at)) : '') : q.value(f.o)); },
   'carried': (x, f) => b('One person can', f.o === false ? 'not' : '', ' carry ', x.them),
   'scan': (x, f, q) => { const c = scanOf(f.o); return b(x.s, ` ${is(x)} drawn from a scan`, c ? ` of ${tale(c.splats)} splats, which is a file by itself` : b(' that is not one: ', q.value(f.o))); },
   'credit': (x, f, q) => b('Credit for ', x.them, ' as shown: ', q.prose(str(f) || flat(q.value(f.o)))),
   'species': (x, f, q) => b(x.s, ` ${is(x)} `, isRef(f.o) ? [{ id: f.o.ref, as: an(q.title(f.o.ref).replace(/^(?:the|an?) /i, '')) }] : q.value(f.o)),
   'eats': (x, _f, q, all) => b(x.s, ` ${verb(x, 'lives', 'live', 'lived')} on `, objs(all, q)),
   'lives': (x, _f, q, all) => b(x.s, ` ${verb(x, 'lives', 'live', 'lived')} in `, objs(all, q), x.years),
-  'needs': (x, f, q) => b('What ', x.s, x.tense === 'past' ? ' could not do without: ' : ' cannot do without: ', q.prose(after(str(f) || flat(q.value(f.o))))),
+  'needs': (x, f, q) => { const t = str(f); return t !== '' && !t.includes(',') && phrase(t) ? b(x.s, x.tense === 'past' ? ' could not do without ' : ' cannot do without ', q.prose(low(soft1(t)))) : b('What ', x.s, x.tense === 'past' ? ' could not do without: ' : ' cannot do without: ', q.prose(after(t || flat(q.value(f.o))))); },
   'many': (x, f, q) => (['people', 'species'].includes(q.kind(f.s)) ? b(x.s, ` ${verb(x, 'numbers', 'number', 'numbered')} ${tale(amount(f))}`, x.years) : ['place', 'region'].includes(q.kind(f.s)) ? b(cap(tale(amount(f))), x.tense === 'past' ? ' lived in ' : ' live in ', x.them, x.years) : b(x.s, ` ${has(x)} ${tale(amount(f))} in it`, x.years)),
   'speaks': plainly('speaks', 'speak', 'spoke', 'spoken'),
   'custom': (x, f, q) => { const t = own(f, 'says'), d = mapOf(f.o), deed = d?.['deed']; return t ? q.prose(flat(t)) : typeof deed === 'string' ? b('It is the custom of ', x.them, ' to do this: ', q.name(deed.replace(/:.*$/, '')), d?.['on'] === undefined ? '' : b(', to ', new Patterns(q).thing(d['on']))) : q.value(f.o); },
   'believes': (x, f, q) => thatOr(f, q, b(x.s, ` ${verb(x, 'believes', 'believe', 'believed')} `), b('What ', x.s, ` ${verb(x, 'holds', 'hold', 'held')} to be true: `)),
-  'fears': (x, f, q) => thatOr(f, q, b('What ', x.s, ` will not say aloud is `), b('What ', x.s, ' will not say aloud: ')),
+  'fears': (x, f, q) => { const t = str(f), will = x.tense === 'past' ? 'would' : 'will'; return /^(?:an?|the) /i.test(t) && phrase(t) ? b(x.s, ` ${verb(x, 'fears', 'fear', 'feared')} `, q.prose(low(t).replace(/\.$/, '')), `, and ${will} not say so`) : thatOr(f, q, b('What ', x.s, ` ${will} not say aloud is `), b('What ', x.s, ` ${will} not say aloud: `)); },
   'follows': plainly('answers to', 'answer to', 'answered to'),
-  'asks-of': (x, f, q, _all, i) => (/^(?:in return|it |they )/i.test(str(f)) ? q.value(f.o) : thatOr(f, q, b(x.s, ` ${i > 0 ? 'also ' : ''}${verb(x, 'asks', 'ask', 'asked')} `), b('What ', x.s, ` ${verb(x, 'asks', 'ask', 'asked')} of people: `))),
+  'asks-of': (x, f, q, _all, i) => (/^(?:in return|it |they )/i.test(str(f)) ? q.value(f.o) : thatOr(f, q, b(x.s, ` ${i > 0 ? 'also ' : ''}${verb(x, 'asks', 'ask', 'asked')} `), b(x.s, ` ${i > 0 ? 'also ' : ''}${verb(x, 'asks', 'ask', 'asked')} this of people: `))),
   'denies': (x, _f, q, all) => b(x.s, ` cannot live beside the account of `, objs(all, q)),
   'teller': (x, _f, q, all) => b(x.s, ` ${is(x)} told by `, objs(all, q)),
   'sounds': (x, f, q) => { const m = mapOf(f.o), l = (k: string): string => { const v = m?.[k]; return Array.isArray(v) ? (v as readonly Val[]).filter((s) => typeof s === 'string' && s !== '').join(', ') : ''; }; return m && l('onsets') !== '' && l('vowels') !== '' ? [`Its words open on ${l('onsets')}, turn on ${l('vowels')}${l('codas') === '' ? '' : `, and close on ${l('codas')}${(m['codas'] as readonly Val[]).includes('') ? ' or nothing' : ''}`}${typeof m['stress'] === 'string' ? `; the weight falls on the ${m['stress']} beat` : ''}`] : b('The sounds of ', x.them, ': ', q.value(f.o)); },
@@ -505,7 +603,7 @@ const SAID: Readonly<Record<string, Clause>> = {
   'sense': (x, f, q) => meaning(b(x.s, ` ${verb(x, 'means', 'mean', 'meant')}`), f, q),
   'root': (x, _f, q, all) => b(x.s, ` ${is(x)} made from `, objs(all, q)),
   'spelt': (x, f, q) => b(x.s, ` ${is(x)} said `, q.value(f.o)),
-  'when': (x, f, q) => b(x.s, amount(f) > q.now ? ` ${verb({ ...x, tense: 'now' }, 'comes', 'come', '')} in ${q.year(amount(f), f.in)}` : ` happened in ${q.year(amount(f), f.in)}`),
+  'when': (x, f, q) => b(x.s, q.kind(f.s) !== 'event' && amount(f) <= q.now ? ` ${verb(x, 'dates', 'date', 'dated')} from ${q.year(amount(f), f.in)}` : amount(f) > q.now ? ` ${verb({ ...x, tense: 'now' }, 'comes', 'come', '')} in ${q.year(amount(f), f.in)}` : ` happened in ${q.year(amount(f), f.in)}`),
   'ended': (x, f, q) => b(x.s, ` ended in ${q.year(amount(f), f.in)}`),
   'day-of': (x, f, q) => b(x.s, q.kind(f.s) === 'event' ? ` fell on day ${amount(f)} of the year` : ` ${verb(x, 'is kept', 'are kept', 'was kept')} on day ${amount(f)} of the year`),
   'slack': (x, f) => b('The year of ', x.them, amount(f) === 0 ? ' is exact' : ` might be wrong by ${some(amount(f), 'year')} either way`),
@@ -513,25 +611,30 @@ const SAID: Readonly<Record<string, Clause>> = {
   'led-to': (x, _f, q, all) => b(x.s, ' led to ', objs(all, q)),
   'born': (x, f, q) => b(x.s, ` ${x.many ? 'were' : 'was'} born in ${q.year(amount(f), f.in)}`),
   'died': (x, f, q) => b(x.s, amount(f) > q.now ? ' will die in ' : ' died in ', q.year(amount(f), f.in)),
-  'built': (x, f, q) => b(x.s, ` ${BEGAN[q.kind(f.s)] ?? 'began'} in ${q.year(amount(f), f.in)}`.replace('was', x.many ? 'were' : 'was')),
+  'built': (x, f, q) => b(x.s, ` ${filed(BEGAN, q.kind(f.s)) ?? 'began'} in ${q.year(amount(f), f.in)}`.replace('was', x.many ? 'were' : 'was')),
   'fell': (x, f, q) => b(x.s, amount(f) > q.now ? ' ends in ' : q.kind(f.s) === 'tongue' ? ' fell silent in ' : ' came to an end in ', q.year(amount(f), f.in)),
   'zero': (x, f, q) => (q.countedBy === f.s ? b('The years in this book are counted by ', x.them) : b('Year one of ', x.them, ' is ', q.year(amount(f)))),
   'counts-by': (x, _f, q, all) => b(x.s, ` ${verb(x, 'counts', 'count', 'counted')} the years by `, objs(all, q), x.years),
   'holds': plainly('holds', 'hold', 'held'),
   'rival': (x, _f, q, all) => asides(b(x.s, ` ${is(x)} at odds with `), all, q, x.years),
-  'ruler': (x, _f, q, all) => b(x.s, ` ${is(x)} ruled by `, objs(all, q), x.years),
+  'ruler': (x, _f, q, all) => (all.some((f) => asOf(f.o) !== undefined) ? b(x.s, ` ${is(x)} ruled${x.years} by `, objs(all, q)) : b(x.s, ` ${is(x)} ruled by `, objs(all, q), x.years)),
   'member': (x, f, q, all) => b(x.s, q.many(f.s) ? ` ${verb(x, 'belongs', 'belong', 'belonged')} to ` : ` ${is(x)} of `, objs(all, q), x.years),
-  'aim': (x, f, q) => (/^to /i.test(str(f)) ? b(x.s, ` ${verb(x, 'means', 'mean', 'meant')} `, q.prose(low(str(f)))) : /^(?:they|it) /i.test(str(f)) ? q.value(f.o) : b('What ', x.s, ' would call winning: ', q.prose(after(str(f) || flat(q.value(f.o)))))),
+  'aim': (x, f, q) => { const t = str(f); return /^(?:they|it|he|she) /i.test(t) ? q.value(f.o) : t !== '' && (/^(?:to|that) /i.test(t) || LITTLE.has((/^[A-Za-z]+/.exec(t)?.[0] ?? '').toLowerCase())) ? b('What ', x.s, ' would call winning is ', q.prose(low(t))) : b('What ', x.s, ' would call winning: ', q.prose(after(t || flat(q.value(f.o))))); },
   'makes': plainly('makes', 'make', 'made'),
   'lacks': plainly('lacks', 'lack', 'lacked'),
-  'worth': (x, f, q) => (/^(?!what)[^.!?,]* is /i.test(str(f)) ? b('What ', x.s, ` ${is(x)} worth: `, q.value(f.o)) : b(x.s, ` ${is(x)} worth `, q.prose(low(str(f) || flat(q.value(f.o)))), x.years)),
-  'on': (x, f, q) => { const cs = readConds(f.o); return cs && cs.length > 0 ? b(q.kind(f.s) === 'law' ? b(x.s, ' falls on ') : b(x.s, ' can be done to '), new Patterns(q, cs).target(cs)) : cs ? b(x.s, ' needs nothing to be done to') : b(x.s, ' can be done to: ', q.value(f.o)); },
-  'needs-that': (_x, f, q) => { const cs = readConds(f.o); return cs && cs.length > 0 ? b('It works only while ', within(f, q, cs, ['on']).conds(cs)) : cs ? ['It needs nothing first'] : b('It needs: ', q.value(f.o)); },
-  'costs': (_x, f, q) => { const es = readEffects(f.o); return es && es.length > 0 ? b('The price: ', within(f, q).effects(es)) : es ? ['It costs nothing'] : b('It costs: ', q.value(f.o)); },
-  'does': (_x, f, q) => { const es = readEffects(f.o); return es && es.length > 0 ? b('Then ', within(f, q).effects(es)) : es ? ['It changes nothing'] : b('What it does: ', q.value(f.o)); },
+  'worth': (x, f, q) => {
+    const t = str(f);
+    if (/^by the /i.test(t)) return b(x.s, ` ${is(x)} sold `, q.prose(low(soft1(t))), x.years);
+    if (/^[^.!?]* for (?:an?|the|one|two|three) /i.test(t)) return b(x.s, ` ${verb(x, 'changes', 'change', 'changed')} hands at `, q.prose(low(t)), x.years);
+    return /^(?!what)[^.!?,]* (?:is|are|has|have|was|were) /i.test(t) ? b('What ', x.s, ` ${is(x)} worth: `, q.prose(after(t))) : b(x.s, ` ${is(x)} worth `, q.prose(low(t || flat(q.value(f.o)))), x.years);
+  },
+  'on': (x, f, q) => { const cs = readConds(f.o); return cs && cs.length > 0 ? fitly(new Patterns(q, cs), q.kind(f.s) === 'law' ? b(x.s, ' falls on ') : b(x.s, ' can be done to '), (p) => p.target(cs)) : cs ? b(x.s, ' needs nothing to be done to') : b(x.s, ' can be done to: ', q.value(f.o)); },
+  'needs-that': (_x, f, q) => { const cs = readConds(f.o); return cs && cs.length > 0 ? fitly(within(f, q, cs, ['on']), ['It works only while '], (p) => p.conds(cs)) : cs ? ['It needs nothing first'] : b('It needs: ', q.value(f.o)); },
+  'costs': (_x, f, q) => { const es = readEffects(f.o); return es && es.length > 0 ? fitly(within(f, q), ['The price: '], (p) => p.effects(es)) : es ? ['It costs nothing'] : b('It costs: ', q.value(f.o)); },
+  'does': (_x, f, q) => { const es = readEffects(f.o); return es && es.length > 0 ? fitly(within(f, q), ['Then '], (p) => p.effects(es)) : es ? ['It changes nothing'] : b('What it does: ', q.value(f.o)); },
   'takes': (_x, f) => [`It takes ${duration(amount(f))}`],
   'reach': (_x, f) => [`It can be done from ${metres(amount(f))} away`],
-  'by': (x, f, q) => b(x.s, ` ${is(x)} the work of `, q.value(f.o)),
+  'by': (x, f, q) => { const how: Readonly<Record<string, string>> = { law: 'happens by habit', chance: 'happens by chance', love: 'happens because somebody wanted it to' }; return Object.hasOwn(how, str(f)) ? b(x.s, ` ${how[str(f)] as string}`) : b(x.s, ' comes of ', q.value(f.o)); },
   'refuses': (_x, f, q) => b('When it cannot be done: ', q.quote(str(f) || flat(q.value(f.o)))),
   'costless-because': (_x, f, q) => b('Why it costs nothing: ', q.prose(after(str(f) || flat(q.value(f.o))))),
   'each': (_x, f, q) => { const t: Readonly<Record<string, string>> = { dawn: 'every dawn', dusk: 'every dusk', high: 'every high water', low: 'every low water' }; return b('It happens by itself, at ', Object.hasOwn(t, str(f)) ? t[str(f)] as string : q.value(f.o)); },
@@ -539,39 +642,63 @@ const SAID: Readonly<Record<string, Clause>> = {
   'binds': plainly('binds', 'bind', 'bound'),
   'broken': (x, f, q) => b('What becomes of whoever breaks ', x.them, ': ', q.prose(after(str(f) || flat(q.value(f.o))))),
   'wants': (x, f, q, all, i) => {
-    const t = own(f, 'says'), w = mapOf(f.o), that = w?.['that'] === undefined ? null : readConds(w['that']), more = i > 0;
-    if (t && /^to /i.test(flat(t))) return b(x.s, ` ${more ? 'also ' : ''}${verb(x, 'wants', 'want', 'wanted')} `, q.prose(low(flat(t))));
-    const lead: Bits = more ? [i === 1 ? 'After that: ' : 'And: '] : b('What ', x.s, ` ${verb(x, 'wants', 'want', 'wanted')}${all.length > 1 ? ' most' : ''}: `);
-    return t ? b(lead, q.quote(flat(t))) : that && that.length > 0 ? b(x.s, ` ${verb(x, 'wants', 'want', 'wanted')} this: that `, new Patterns(q, that).conds(that)) : b(lead, q.value(f.o));
+    const t = own(f, 'says'), w = mapOf(f.o), that = w?.['that'] === undefined ? null : readConds(w['that']), more = i > 0, wants = verb(x, 'wants', 'want', 'wanted');
+    if (t && /^to /i.test(flat(t))) return b(x.s, ` ${more ? 'also ' : ''}${wants} `, q.prose(low(flat(t))));
+    return t ? (more ? speech('And this', flat(t), q) : b('What ', x.s, speech(` ${wants}${all.length > 1 ? ' most' : ''}`, flat(t), q))) : that && that.length > 0 ? fitly(new Patterns(q, that), b(x.s, ` ${wants} this: that `), (p) => p.conds(that)) : b('What ', x.s, ` ${wants}: `, q.value(f.o));
   },
   'tells': (x, f, q, _all, i) => {
-    const t = own(f, 'text'), when = readConds(mapOf(f.o)?.['when']), cs = when ?? [], quote = t ? q.quote(flat(t)) : q.value(f.o);
-    const they: Bits = x.s.length === 1 && typeof x.s[0] === 'string' ? x.s : i === 0 ? x.s : ['they'];
-    return cs.length > 0 ? b('When ', new Patterns(q, cs).conds(cs), i === 0 ? b(', ', they, ' will say: ') : ': ', quote) : i === 0 ? b('Ask ', x.them, ', and they will say: ', quote) : b('Or: ', quote);
+    const t = own(f, 'text'), cs = readConds(mapOf(f.o)?.['when']) ?? [], will = i > 0 ? ' will also say' : ' will say';
+    const when = cs.length > 0 ? fitly(new Patterns(q, cs), ['When '], (p) => b(p.conds(cs), ', ')) : [];
+    return b(when, x.s, t ? speech(will, flat(t), q) : b(`${will}: `, q.value(f.o)));
   },
-  'burden': (_x, f, q) => q.value(f.o),
+  // "None. Sleeps well." is an answer, and wants what it answers in front of it.
+  'burden': (x, f, q) => (/^none\b/i.test(str(f)) ? b(x.own, ' burden: ', q.prose(str(f).slice(0, 1).toLowerCase() + str(f).slice(1))) : q.value(f.o)),
   'knows': (x, _f, q, all) => asides(b(x.s, ` ${verb(x, 'knows', 'know', 'knew', 'known')} `), all, q, x.years),
   'child-of': (x, _f, q, all) => b(x.s, ` ${is(x)} the ${all.length > 0 && x.many && x.s.length > 1 ? 'children' : 'child'} of `, objs(all, q)),
   'wed': (x, _f, q, all) => (x.years === '' ? b(x.s, ' wed ', objs(all, q)) : b(x.s, ` ${is(x)} married to `, objs(all, q), x.years)),
-  'calling': (x, _f, q, all) => calling(x, all, q),
+  // A calling is given as it was written, and needs nobody to have it: "Keeper of the rolls." "Between posts." One that is a thing done needs somebody to do it.
+  'calling': (x, f, q, all) => all.length === 1 ? (DOING.test(str(f)) ? b(x.s, ' ', q.prose(x.many ? str(f).replace(DOING, root) : str(f)), x.years) : q.value(f.o)) : b(x.own, ` calling ${x.tense === 'past' ? 'was' : 'is'} `, and(all.map((f) => q.quote(str(f) || flat(q.value(f.o))))), x.years),
   'owes': (x, _f, q, all) => b(x.s, ` ${verb(x, 'owes', 'owe', 'owed')} `, and(all.map((f) => { const as = asOf(f.o); return b(q.ref(f.o), as === undefined ? '' : /^(?:for|because|since|that|an?|the|his|her|their|one|two|three|\d+) /.test(as) ? ` ${as}` : `, ${as}`); }))),
   'wears': (x, f, q) => { const d = dress(f.o); return d ? b(x.s, ` ${is(x)} `, d) : b('You would know ', x.them, ' by this: ', q.value(f.o)); },
   'carrying': plainly('carries', 'carry', 'carried'),
-  'stakes': (_x, f, q) => (ended(str(f)) ? q.value(f.o) : b('What is lost if nobody does it: ', q.prose(after(str(f) || flat(q.value(f.o)))))),
-  'after': (_x, f, q) => { const es = readEffects(f.o); return es && es.length > 0 ? b('When it is done, ', new Patterns(q).effects(es)) : es ? ['When it is done, nothing changes'] : b('When it is done: ', q.value(f.o)); },
-  'lost': (_x, f, q) => { const m = mapOf(f.o), when = readConds(m?.['when']), says = m?.['says']; return when && when.length > 0 ? b('It is lost if ', new Patterns(q, when).conds(when), typeof says === 'string' ? b('. ', q.prose(says)) : '') : b('How it is lost: ', q.value(f.o)); },
+  'stakes': (_x, f, q) => { const t = str(f); return t !== '' && phrase(t) && !/ (?:is|are|has|have|will|was|were|goes|go|does|do|gets|stays|loses) /.test(t) ? b('What is lost if nobody does it: ', q.prose(after(t))) : q.value(f.o); },
+  'after': (_x, f, q) => { const es = readEffects(f.o); return es && es.length > 0 ? fitly(new Patterns(q), ['When it is done, '], (p) => p.effects(es)) : es ? ['When it is done, nothing changes'] : b('When it is done: ', q.value(f.o)); },
+  'lost': (_x, f, q) => { const m = mapOf(f.o), when = readConds(m?.['when']), says = m?.['says']; return when && when.length > 0 ? fitly(new Patterns(q, when), ['It is lost if '], (p) => b(p.conds(when), typeof says === 'string' ? b('. ', q.prose(says)) : '')) : typeof says === 'string' ? b('If it is lost: ', q.prose(says)) : b('How it is lost: ', q.value(f.o)); },
   'first': (_x, f) => [f.o === false ? 'It is not where a newcomer begins' : 'This is where a newcomer begins'],
 };
+/** A pattern in words after what leads up to it, or nothing at all where it will not go into words anybody would say. */
+const fitly = (p: Patterns, before: Bits, say: (p: Patterns) => Bits): Bits => { const said = say(p); return p.fit ? b(before, said) : []; };
 /** The effects of a deed speak of what its conditions have already named. */
 const within = (f: Fact, q: Scribe, cs: readonly Cond[] = [], from: readonly string[] = ['on', 'needs-that']): Patterns => new Patterns(q, cs, from.flatMap((p) => readConds(q.said(f.s, p)?.o) ?? []));
 const BEGAN: Readonly<Record<string, string>> = { faction: 'was founded', people: 'began', text: 'was begun', site: 'was built', thing: 'was made', tongue: 'was first spoken', place: 'was begun' };
+const worded = (s: string): string => squash(s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ')).trim();
+/** "mends nets", as against "Boatman" or "boss of the quay". */
+const DOING = /^[a-z]+[^s\W]s\b/;
+/** Words for the kinds that are not words anybody would say. */
+const KINDS: Readonly<Record<string, string>> = { site: 'something built', good: 'something to trade', text: 'something written', species: 'a kind of living thing', rite: 'something people do together' };
+const soft1 = (s: string): string => (/^[A-Z][a-z]+\b/.test(s) && !/^[A-Z][a-z]+ [A-Z]/.test(s) && !/^(?:[A-Z][a-z]+)['’]s /.test(s) ? soft(s) : s);
 const refOf = (f: Fact | undefined): Id => (f && isRef(f.o) ? f.o.ref : '');
-const lying = ([x, z]: readonly [number, number], unit: string): string => (x === 0 && z === 0 ? 'at the middle' : `${num(far(x, z))} ${far(x, z) === 1 ? unit.slice(0, -1) : unit} ${way(x, z)} of the middle`);
+const inAt = (all: readonly Fact[], q: Scribe): Bits => b(all.every((f) => ['place', 'region'].includes(q.kind(refOf(f)))) ? 'in ' : 'at ', objs(all, q));
+/** Where a place is on the map of what it lies in. Under a mile is no distance to print. */
+const lying = ([x, z]: readonly [number, number], unit: string): string => { const d = far(x, z); return d < 0.3 ? 'in the middle' : d < 1 ? `a little ${way(x, z)} of the middle` : `${num(Math.round(d))} ${Math.round(d) === 1 ? unit.slice(0, -1) : unit} ${way(x, z)} of the middle`; };
 const standing = (p: readonly [number, number]): string => (far(p[0], p[1]) < 1 ? 'in the middle' : `${metres(Math.round(far(p[0], p[1])))} ${way(p[0], p[1])} of the middle`);
-const shorter = (long: string | undefined): Bits => [long ?? ''];
 const facing = (deg: number): string => WINDS[Math.floor(((((Math.round(deg) % 360) + 360) % 360) + 22.5) / 45) % 8] as string;
-const HEAPS: Readonly<Record<string, string>> = { stones: 'a ring of stones', rocks: 'a heap of rocks', reeds: 'a stand of reeds', flowers: 'a bed of flowers', shelves: 'a set of shelves', motes: 'a drift of lights', crop: 'a field under crop', crystal: 'a cluster of crystal', fungus: 'a clump of fungus', thorn: 'a tangle of thorn', person: 'a figure' };
-const shape = (form: string): string => HEAPS[form] ?? an(form);
+const HEAPS: Readonly<Record<string, string>> = { stone: 'a standing stone', stones: 'a ring of standing stones', cairn: 'a heap of stones', table: 'a table', rocks: 'a heap of rocks', reeds: 'a stand of reeds', flowers: 'a bed of flowers', shelves: 'a set of shelves', motes: 'a drift of lights', crop: 'a field under crop', grove: 'a grove of trees', crystal: 'a cluster of crystal', fungus: 'a clump of fungus', thorn: 'a tangle of thorn', bundle: 'something small, wrapped up', rift: 'a way into somewhere else', person: 'somebody' };
+const shape = (form: string): string => filed(HEAPS, form) ?? an(form);
+/** Stuffs that are the name of a stuff. Others are only colours to whoever paints. */
+const STUFFS: ReadonlySet<string> = new Set([...Object.keys(STUFF).filter((k) => !['light', 'flesh', 'skin', 'ember', 'rift', 'waystone'].includes(k)), ...'linen sailcloth canvas paper rope tallow tar oil obsidian pumice ironwood wax wool chalk marble gold silver copper lead bone ice mud flint oak pine felt silk'.split(' ')]);
+const said1 = (title: string, word: string): boolean => new RegExp(`(?:^|[^a-z])${word.replace(/[^a-z]/g, '').replace(/s$/, '')}`, 'i').test(title);
+/** Other names for what a thing is drawn as, so that a bench is not told to be a table. */
+const ALSO: Readonly<Record<string, readonly string[]>> = { table: ['bench', 'desk', 'counter', 'stall', 'altar'], house: ['hut', 'home', 'cottage', 'hall', 'inn', 'mill'], mill: ['pump'], crystal: ['tooth'], pool: ['pan', 'bath', 'brine', 'pond', 'well'], bed: ['cot'] };
+/** What a thing is to look at, in as few words as will do, and nothing that its name says already: "A wall, of tile." Empty when there is nothing to add. */
+function glance(q: Scribe, id: Id): Bits {
+  const f = q.said(id, 'form')?.o, s = q.said(id, 'stuff')?.o, title = q.title(id), known = typeof f === 'string' ? FORM.get(f) : undefined;
+  if (typeof f !== 'string' || f === 'person' || f === 'unformed') return [];
+  const of = typeof s === 'string' && STUFFS.has(s) && known?.group !== 'grown' && known?.group !== 'body' && !(known?.group === 'sign' && known.stuff === s) && !['stone', 'stones', 'cairn'].includes(f) && !said1(title, s) ? s : '', named = said1(title, f) || (filed(ALSO, f) ?? []).some((x) => said1(title, x));
+  // A heap is of whatever lies in it.
+  if (f === 'cairn' && typeof s === 'string' && s !== 'stone') return said1(title, s) ? [] : [`a heap of ${s}`];
+  return named ? (of === '' ? [] : [`made of ${of}`]) : [`${shape(f)}${of === '' ? '' : `, of ${of}`}`];
+}
 const relief = (v: Val, ground: string | undefined): string | undefined => {
   const m = mapOf(v), kind = m?.['kind'], high = m?.['high'], rough = m?.['rough'];
   if (typeof kind !== 'string') return undefined;
@@ -583,30 +710,16 @@ const shifts = (v: Val): readonly Bits[] => (Array.isArray(v) ? (v as readonly V
 const meaning = (before: Bits, f: Fact, q: Scribe): Bits => { const t = str(f); return t === '' ? b(before, ' ', q.value(f.o)) : /^[A-Z]/.test(t) || ended(t) ? b(before, ' this: ', q.prose(t)) : b(before, ' “', q.prose(t), '”'); };
 /** Who was there, and as what. */
 function attendance(x: X, all: readonly Fact[], q: Scribe): Bits {
-  const as = all.some((f) => asOf(f.o) !== undefined), at: Bits = q.kind((all[0] as Fact).s) === 'thread' ? b('in ', x.them) : x.s.length === 1 && x.s[0] === 'it' ? ['there'] : b('at ', x.s);
-  if (!as) return b(and(all.map((f) => q.ref(f.o))), all.length > 1 || q.many(refOf(all[0])) ? ' were ' : ' was ', at);
+  const as = all.some((f) => asOf(f.o) !== undefined), story = q.kind((all[0] as Fact).s) === 'thread', were = story ? 'are' : 'were', was = story ? 'is' : 'was', at: Bits = story ? b('in ', x.them) : x.s.length === 1 && x.s[0] === 'it' ? ['there'] : b('at ', x.s);
+  if (!as) return b(and(all.map((f) => q.ref(f.o))), all.length > 1 || q.many(refOf(all[0])) ? ` ${were} ` : ` ${was} `, at);
   const close = (f: Fact | undefined): string => (/^,/.test(flat(q.value((f as Fact).o)).slice(q.title(refOf(f)).length)) ? ',' : '');
-  if (all.length === 1) return b(q.value((all[0] as Fact).o), `${close(all[0])} was `, at);
-  return all.length < 3 ? b(and(all.map((f) => b(q.value(f.o), close(f))), ' ', ' and '), ' were ', at) : b('Those ', at, ': ', semis(all.map((f) => q.value(f.o))));
+  if (all.length === 1) return b(q.value((all[0] as Fact).o), `${close(all[0])} ${was} `, at);
+  return all.length < 3 ? b(and(all.map((f) => b(q.value(f.o), close(f))), ' ', ' and '), ` ${were} `, at) : b('Those ', at, ': ', semis(all.map((f) => q.value(f.o))));
 }
-/** "A, a man she keeps meaning to relieve; and B". Where a note runs to sentences of its own it is given last, after a colon. */
+/** "A, an old friend; and B: “he owes me a hat”". What is said in somebody's own words is in quotation marks, and comes last. */
 function asides(before: Bits, all: readonly Fact[], q: Scribe, years: string): Bits {
-  const long = all.filter((f) => /[.!?] /.test(asOf(f.o) ?? '')), rest = all.filter((f) => !long.includes(f)), noted = rest.some((f) => asOf(f.o) !== undefined);
-  const list = [...rest.map((f) => q.value(f.o)), ...long.map((f, i) => b(q.ref(f.o), i === long.length - 1 ? ': ' : ' (', i === long.length - 1 ? q.prose(asOf(f.o) ?? '') : b(q.prose((asOf(f.o) ?? '').replace(/\.$/, '')), ')')))];
-  return b(before, noted && list.length > 1 ? semis(list) : and(list), years);
-}
-/** A calling may be a title, a trade, or what somebody does all day. */
-function trade(t: string): { readonly does: string } | { readonly is: string } {
-  if (/^[a-z]+s\b/.test(t) && !/^(?:his|this|always|as)\b/.test(t)) return { does: t };
-  if (/^[a-z]+ing\b/i.test(t)) return { is: t };
-  const words = t.split(/\s+/);
-  return { is: / (?:of|to|for) /.test(t) || words.filter((w) => /^[A-Z]/.test(w)).length > 1 ? t : an(t.slice(0, 1).toLowerCase() + t.slice(1)) };
-}
-function calling(x: X, all: readonly Fact[], q: Scribe): Bits {
-  const ts = all.map((f) => trade(str(f) || flat(q.value(f.o)))), be = ts.flatMap((t) => ('is' in t ? [q.prose(t.is)] : [])), does = ts.flatMap((t) => ('does' in t ? [q.prose(t.does)] : []));
-  // What somebody did all day, once they are dead, is told and not conjugated.
-  const doing = does.length === 0 ? [] : x.many || x.tense !== 'now' ? b(be.length > 0 ? '; ' : b(x.own, ' calling: '), and(does)) : b(be.length > 0 ? ' and ' : b(x.s, ' '), and(does));
-  return b(be.length > 0 ? b(x.s, ` ${is(x)} `, names(be)) : '', doing, x.years);
+  const spoken = (f: Fact): boolean => voiced(asOf(f.o) ?? ''), list = [...all.filter((f) => !spoken(f)).map((f) => q.value(f.o)), ...all.filter(spoken).map((f) => b(q.ref(f.o), ': ', q.quote(asOf(f.o) ?? '')))];
+  return b(before, all.some((f) => asOf(f.o) !== undefined) && list.length > 1 ? semis(list) : and(list), years);
 }
 /** A detail for whoever paints a thing. */
 const painted = (k: string, v: Val, q: Scribe): Bits => {
@@ -631,9 +744,9 @@ const dress = (v: Val): Bits | null => {
   const cloak = colour(m['cloak']), hair = hairs(m['hair']), hat = m['hat'], h = m['height'], w = m['build'], carries = m['carries'];
   const body = [...(typeof w === 'number' && w < 0.75 ? ['thin'] : typeof w === 'number' && w > 1.1 ? ['broad'] : []), ...(typeof h === 'number' ? [h < 1.3 ? 'very small' : h < 1.62 ? 'short' : h < 1.8 ? 'of middling height' : h < 1.95 ? 'tall' : 'very tall'] : [])];
   const flesh = [...(hair ? [`${hair} hair`] : []), ...(tone === tone ? [`${tone > 580 ? 'pale' : tone > 500 ? 'fair' : tone > 400 ? 'light brown' : tone > 290 ? 'brown' : 'dark brown'} skin`] : typeof skin === 'string' ? [`${skin} skin`] : [])];
-  const worn = [...(cloak ? [`${an(cloak)} cloak`] : []), ...(typeof hat === 'string' ? [/^(?:cap|hood|hat)$/.test(hat) ? an(hat) : `${an(hat)} hat`] : [])];
-  const rest = Object.keys(m).filter((k) => !['cloak', 'skin', 'hair', 'hat', 'height', 'build', 'carries'].includes(k)).sort(by).map((k) => `${k} ${colour(m[k]) ?? String(m[k])}`), line = (xs: readonly string[]): string => flat(and(xs.map((x) => [x])));
-  const parts = [...(body.length > 0 ? [line(body)] : []), ...(flesh.length > 0 ? [`with ${line(flesh)}`] : []), ...(worn.length > 0 ? [`in ${line(worn)}`] : []), ...(rest.length > 0 ? [line(rest)] : []), ...(typeof carries === 'string' ? [`carrying ${carries}`] : [])];
+  const worn = [...(cloak ? [`${an(cloak)} cloak`] : []), ...(typeof hat === 'string' ? [/^(?:cap|hood|hat|scarf|veil|crown|helmet|bonnet|wreath)$/.test(hat) ? an(hat) : hat === 'brim' ? 'a brimmed hat' : `${an(hat)} hat`] : [])];
+  const line = (xs: readonly string[]): string => flat(and(xs.map((x) => [x])));
+  const parts = [...(body.length > 0 ? [line(body)] : []), ...(flesh.length > 0 ? [`with ${line(flesh)}`] : []), ...(worn.length > 0 ? [`in ${line(worn)}`] : []), ...(typeof carries === 'string' ? [`carrying ${/^[a-z]+$/.test(carries) && !/s$/.test(carries) ? an(carries) : carries}`] : [])];
   return parts.length === 0 ? null : [parts.join(', ')];
 };
 /** A question asked with what has been done: heard, sealed. */
@@ -654,19 +767,8 @@ function yesNo(p: string, yes: boolean, many: boolean, be = many ? 'are' : 'is')
   if (verbal(first)) return yes ? ` ${many ? root(first) : first}${tail}` : ` ${many ? 'do' : 'does'} not ${root(first)}${tail}`;
   return ` ${be}${yes ? '' : ' not'} ${words}`;
 }
-/** A predicate nobody here has heard of, under its own name, in the best sentence its name will bear. */
-function unheard(x: X, all: readonly Fact[], q: Scribe): Bits {
-  const f = all[0] as Fact, words = label(f.p), first = words.split(' ')[0] ?? words, tail = words.slice(first.length), v = f.o, given = and(all.map((g) => q.value(g.o))), brief = all.every((g) => isRef(g.o) || (typeof g.o === 'string' && !ended(g.o.trim())));
-  if (typeof v === 'boolean') return b(x.s, yesNo(f.p, v, x.many, is(x)), x.years);
-  // "Covers levels" and a number is a verb with something to count; "tiles missing" is only the thing counted.
-  if (typeof v === 'number' && verbal(first) && / [a-z]+s$/.test(tail)) return b(x.s, ` ${x.many ? root(first) : first} ${num(v)}${tail}`, x.years);
-  if (typeof v === 'number') return verbal(first) || first === 'has' ? b(x.s, ` ${has(x)} ${v === 0 ? 'no' : num(v)} ${first === 'has' ? tail.trim() : words}`, x.years) : b(x.own, ` ${words} is ${num(v)}`, x.years);
-  if (WHEN.test(first)) return b(x.s.length > 1 || typeof x.s[0] !== 'string' ? b(x.s, ', ') : '', words, ': ', given, x.years);
-  if (MODAL.test(first)) return b(x.s, ` ${words} `, given, x.years);
-  if (verbal(first)) return b(x.s, ` ${x.many ? root(first) : first}${tail}${joining(tail)}`, given, x.years);
-  if (/ (?:by|to|from|as|in|into|at|on|with|of)$/.test(words)) return b(x.s, ` ${is(x)} ${words} `, given, x.years);
-  return b(x.own, ` ${words}${brief ? (all.length > 1 ? ' are ' : ' is ') : ': '}`, given, x.years);
-}
+/** A question nobody here has heard of, in the sentence its world gives for it; and where there is none, set down as it is and not made into a sentence. */
+const unheard = (x: X, all: readonly Fact[], q: Scribe): Bits => q.phrased(x, all) ?? b(x.s, `, ${label((all[0] as Fact).p)}: `, objs(all, q), x.years);
 
 // ── an entry ────────────────────────────────────────────────────────────────────────────
 
@@ -675,133 +777,179 @@ const mentions = (bits: Bits, id: Id): boolean => bits.some((x) => typeof x !== 
 const spanKey = (t: Span | undefined): string => (t ? `${t[0] ?? ''}-${t[1] ?? ''}` : '');
 /** The order things are told in, by kind. Whatever is not named here follows in the order of the vocabulary. */
 const TOLD: Readonly<Record<string, readonly string[]>> = {
-  person: ['says', 'name', 'kind', 'called', 'born', 'died', 'child-of', 'wed', 'calling', 'member', 'speaks', 'lives', 'within', 'at', 'turn', 'wears', 'state', 'holds', 'follows', 'burden', 'believes', 'fears', 'wants', 'knows', 'rival', 'owes', 'carrying', 'word', 'vouched', 'tells'],
+  person: ['says', 'name', 'kind', 'wears', 'tells', 'calling', 'member', 'called', 'born', 'died', 'child-of', 'wed', 'speaks', 'lives', 'within', 'holds', 'follows', 'burden', 'believes', 'fears', 'wants', 'knows', 'rival', 'owes', 'carrying', 'vouched'],
   event: ['says', 'name', 'kind', 'called', 'when', 'ended', 'slack', 'day-of', 'within', 'who', 'led-to'],
-  place: ['says', 'name', 'kind', 'called', 'within', 'lies', 'relief', 'ground', 'span', 'sea', 'mood', 'many', 'ruler', 'makes', 'lacks', 'needs', 'custom', 'leads', 'start', 'path', 'worn'],
-  deed: ['says', 'name', 'kind', 'called', 'on', 'needs-that', 'costs', 'costless-because', 'does', 'takes', 'reach', 'by', 'refuses'],
-  law: ['says', 'name', 'kind', 'called', 'on', 'each', 'every', 'needs-that', 'does', 'costless-because', 'by', 'binds', 'broken'],
-  thread: ['says', 'name', 'kind', 'called', 'first', 'stakes', 'step', 'after', 'lost'],
+  place: ['says', 'name', 'kind', 'called', 'within', 'lies', 'mood', 'relief', 'ground', 'span', 'many', 'ruler', 'makes', 'lacks', 'needs', 'custom', 'leads'],
+  deed: ['says', 'name', 'kind', 'called', 'costless-because', 'refuses', 'on', 'needs-that', 'costs', 'does', 'takes', 'reach', 'by'],
+  law: ['says', 'name', 'kind', 'called', 'costless-because', 'binds', 'broken', 'on', 'each', 'every', 'needs-that', 'does', 'by'],
+  thread: ['says', 'name', 'kind', 'called', 'stakes', 'step', 'after', 'lost'],
   tongue: ['says', 'name', 'kind', 'called', 'parent', 'shifts', 'sounds'],
   people: ['says', 'name', 'kind', 'called', 'many', 'lives', 'speaks', 'ruler', 'custom', 'believes', 'fears', 'needs', 'makes', 'lacks'],
+  site: ['says', 'name', 'kind', 'called', 'bears', 'form', 'stuff', 'built', 'fell', 'maker', 'within', 'owner', 'vouched'],
 };
-const orderOf = (kind: string): ((p: string) => number) => { const l = TOLD[kind === 'region' ? 'place' : kind === 'creature' ? 'person' : kind] ?? ['says', 'name', 'kind', 'called']; return (p) => { const i = l.indexOf(p); return i < 0 ? l.length + rank(p) : i; }; };
+const orderOf = (kind: string): ((p: string) => number) => { const l = filed(TOLD, kind === 'region' ? 'place' : kind === 'creature' ? 'person' : kind === 'thing' ? 'site' : kind) ?? ['says', 'name', 'kind', 'called']; return (p) => { const i = l.indexOf(p); return i < 0 ? l.length + rank(p) : i; }; };
+/** How a thing works and how it is drawn: true, and no part of an account of it. */
+const WORKS: ReadonlySet<string> = new Set(['state', 'at', 'turn', 'size', 'look', 'roof', 'carried', 'scan', 'salt', 'stuff-of', 'light-of', 'tone', 'start', 'path', 'on', 'needs-that', 'costs', 'does', 'takes', 'reach', 'by', 'each', 'every', 'first']);
+/** What walking about in a world has left in it, and doors to elsewhere: no part of any book. */
+const TRACES: ReadonlySet<string> = new Set(['worn', 'leads-to']);
+/** Said by a world to its reader about how to read. */
+const ASIDE: ReadonlySet<string> = new Set([PRONOUN, PHRASE]);
+/** Where in an entry a claim is told. */
+type Part = 'body' | 'works' | 'later';
+/** Whoever passed through and left a name and a tired pair of feet; written of, they are somebody like anybody else. And what is sworn to where nobody has said that it is there. */
+const passing = (view: View, id: Id): boolean => (id.startsWith('walker:') ? !view.of(id).some((f) => ['says', 'calling', 'burden', 'wants', 'tells', 'believes', 'fears'].includes(f.p)) : id !== WORLD && view.of(id).every((f) => f.p === 'vouched' || f.p === 'state' || TRACES.has(f.p)));
 
 const about = (f: Fact): { readonly m: Modal; readonly in?: Id } => ({ m: f.m, ...(f.in !== undefined ? { in: f.in } : {}) });
 /** Questions answered in a writer's own sentences, which the book gives as they are. */
-const OWN_WORDS: readonly string[] = ['says', 'inversion', 'custom', 'burden', 'mood', 'asks-of', 'aim', 'stakes'];
+const OWN_WORDS: readonly string[] = ['says', 'inversion', 'custom', 'burden', 'mood', 'asks-of', 'aim', 'stakes', 'calling'];
 /** One claim standing by itself: whose telling, how sure, and the thing called by its name. `bare`: it does not say what it is about. */
-function apart(q: Scribe, id: Id, gs: readonly Fact[], how: number, outside: boolean, account: string): { readonly bits: Bits; readonly bare: boolean } {
-  const g = gs[0] as Fact, said = clauseOf(g)(q.about(id, g.t), g, q, gs, 0), bare = !mentions(said, id), scope = outside ? q.scope(g.in as Id, id) : [];
-  const lead: Bits = b(scope, account === '' ? [] : outside ? `${account.toLowerCase()}, ` : `${account}, `), sure = how === 2 ? (bare ? 'perhaps: ' : 'perhaps ') : how === 3 ? (bare ? 'it is not so: ' : 'it is not so that ') : '';
-  if (!bare) return { bits: b(lead, sure, lead.length + sure.length > 0 && typeof said[0] === 'string' ? b(low(said[0]), said.slice(1)) : said), bare };
-  // Somebody's own words come after a colon, and the book's after a comma.
-  const theirs = OWN_WORDS.includes(g.p) && (['says', 'inversion', 'custom', 'burden'].includes(g.p) || !/^(?:What|The feeling)/.test(flat(said))), first = said[0], mine: Bits = typeof first === 'string' ? b(low(first), said.slice(1)) : said;
-  const cut = lead.length > 0 ? b(lead.slice(0, -1), String(lead[lead.length - 1]).replace(/, $/, ': ')) : lead;
-  return { bits: !theirs ? b(lead, sure.replace(/: $/, sure.startsWith('perhaps') ? ' ' : ' that '), mine) : sure === '' ? b(cut, said) : b(lead, sure, said), bare };
+function apart(q: Scribe, id: Id, gs: readonly Fact[], how: number, outside: boolean, account: string, named = true): { readonly bits: Bits; readonly bare: boolean } {
+  const g = gs[0] as Fact, said = clauseOf(g)(q.about(id, g.t, named), g, q, gs, 0), bare = !mentions(said, id), scope = outside ? q.scope(g.in as Id, id) : [];
+  if (flat(said) === '') return { bits: [], bare };
+  const lead: Bits = b(scope, account === '' ? [] : outside ? `${account.toLowerCase()}, ` : `${account}, `);
+  const theirs = bare && OWN_WORDS.includes(g.p) && gs.length === 1 && flat(said) === flat(q.value(typeof g.o === 'string' ? g.o : own(g, 'says')?.[0] ?? g.o));
+  // Somebody's own words stay as they are: after a colon, and in quotation marks where it is somebody else who gives them. What was never so is told as it is told.
+  if (theirs) return { bare, bits: how === 3 && g.p === 'says' ? (lead.length === 0 ? said : colon(lead, b('“', said, '”'))) : how === 3 ? colon(b(lead, 'not so here, '), b('“', said, '”')) : how === 2 ? colon(b(lead, 'perhaps, '), lead.length > 0 ? b('“', said, '”') : said) : lead.length === 0 ? said : colon(lead, b('“', said, '”')) };
+  const sure = how === 2 ? 'perhaps ' : how === 3 ? 'it is not so that ' : '', first = said[0];
+  return { bare, bits: b(lead, sure, lead.length + sure.length > 0 && typeof first === 'string' ? b(soft(first), said.slice(1)) : said) };
 }
+/** "By one account, " becomes "By one account: ". */
+const colon = (lead: Bits, words: Bits): Bits => b(lead.slice(0, -1), String(lead[lead.length - 1]).replace(/, $/, ': '), words);
 
-/** Writes one entry. Whatever has been put into a sentence is taken off the pile, and nothing is left on it at the end. */
+/** Writes one entry. Whatever has been put into a sentence is taken off the pile, and nothing is left on it at the end but what nobody has a sentence for. */
 class Writer {
-  readonly out: Sentence[] = [];
+  readonly body: Sentence[] = [];
+  readonly works: Sentence[] = [];
+  readonly later: Sentence[] = [];
+  readonly quiet: string[] = [];
   private readonly pile: Fact[];
   private readonly done = new Set<string>();
   private readonly kind: string;
   private readonly over: boolean;
-  /** Sentences since it was last called by its name. */
-  private since = 9;
-  constructor(private readonly q: Scribe, private readonly id: Id, facts: readonly Fact[]) { this.pile = [...facts]; this.kind = q.kind(id); this.over = q.gone(id); }
+  /** It has been told what they say to whoever asks. */
+  private spoke = false;
+  /** Sentences since it was last called by its name, in each part. */
+  private readonly since: Record<Part, number> = { body: 9, works: 9, later: 9 };
+  /** `told`: it has an account of its own, which says what it is better than a word for its shape would. */
+  constructor(private readonly q: Scribe, private readonly id: Id, facts: readonly Fact[], private readonly told: boolean) {
+    this.kind = q.kind(id); this.over = q.gone(id); this.pile = [];
+    const doubted = this.kind !== '' && facts.some((f) => f.p === 'kind' && f.m === 'Counterfactual');
+    for (const f of facts) if (TRACES.has(f.p) || ASIDE.has(f.p) || (doubted && f.m === 'Counterfactual' && !['kind', 'says'].includes(f.p)) || !q.worded(f.p) || (f.p === 'form' && f.o === 'person' && this.kind === 'person') || (!Object.hasOwn(SAID, f.p) && f.p !== 'step' && q.phrased(q.about(id), [f]) === null)) this.quiet.push(f.k); else this.pile.push(f);
+  }
 
   private x(t: Span | undefined, named: boolean): X { return this.q.about(this.id, t, named, this.over); }
   /** Something said plainly: asserted, by nobody in particular, and with no rival. */
   private plain(f: Fact): boolean { return f.m === 'Asserted' && (f.in === undefined || this.q.eyes.includes(f.in)) && !this.q.rivals.has(f.k); }
   /** Takes the plain, undated answers to a question off the pile. */
   private take(p: string): readonly Fact[] { const fs = this.pile.filter((f) => f.p === p && !this.done.has(f.k) && this.plain(f) && f.t === undefined && !(PREDICATES.get(p)?.type === 'number' && typeof f.o !== 'number')); for (const f of fs) this.done.add(f.k); return [...fs].sort((x, y) => Number(this.q.long(x)) - Number(this.q.long(y)) || by(this.q.sortable(x), this.q.sortable(y)) || by(x.k, y.k)); }
-  private put(bits: Bits, facts: readonly Fact[], o: { readonly m?: Modal; readonly in?: Id } = {}): void { this.out.push(this.q.line(bits, facts, o)); }
+  private back(...fs: readonly (readonly Fact[])[]): void { for (const f of fs.flat()) this.done.delete(f.k); }
+  private put(bits: Bits, facts: readonly Fact[], o: { readonly m?: Modal; readonly in?: Id; readonly step?: number } = {}, part: Part = 'body'): void { if (flat(bits) === '') this.quiet.push(...facts.map((f) => f.k)); else this[part].push(this.q.line(bits, facts, o)); }
   /** A sentence about it: by name to begin with and every so often after, and otherwise by a pronoun. */
-  private tell(facts: readonly Fact[], say: (x: X) => Bits, t?: Span): void {
+  private tell(facts: readonly Fact[], say: (x: X) => Bits, t?: Span, part: Part = 'body'): void {
     if (facts.length === 0) return;
-    const named = this.since >= 3, scope = facts.find((f) => f.in !== undefined)?.in, bits = say(this.x(t, named));
-    this.since = mentions(bits, this.id) ? 0 : this.since + 1;
-    this.put(bits, facts, scope === undefined ? {} : { in: scope });
+    const named = this.since[part] >= 4, scope = facts.find((f) => f.in !== undefined)?.in, bits = say(this.x(t, named));
+    if (flat(bits) === '') { this.put(bits, facts); return; }
+    this.since[part] = mentions(bits, this.id) ? 0 : this.since[part] + 1;
+    this.put(bits, facts, scope === undefined ? {} : { in: scope }, part);
   }
   /** Several things said of it in one breath: "S a, b and c". */
   private breath(parts: readonly { readonly facts: readonly Fact[]; readonly say: (x: X) => Bits }[]): void {
     const on = parts.filter((p) => p.facts.length > 0);
+    // A name with a comma in it would run into whatever is said next.
+    if (on.some((p) => /,/.test(flat(p.say(this.x(undefined, false)))))) { for (const p of on) this.tell(p.facts, (x) => b(x.s, ' ', p.say(x))); return; }
     this.tell(on.flatMap((p) => p.facts), (x) => b(x.s, ' ', and(on.map((p) => p.say(x)))));
   }
 
-  write(): readonly Sentence[] {
-    const life = (): void => { if (this.id === WORLD) this.whole(); else if (this.kind === 'event') this.event(); else if (this.kind === 'person' || this.kind === 'creature') this.person(); else if (this.kind === 'place' || this.kind === 'region') this.place(); else if (this.kind === 'site' || this.kind === 'thing') this.thing(); else if (this.kind === 'people' || this.kind === 'faction') this.crowd(); else if (this.kind === 'species') this.kindred(); else if (this.kind === 'word') this.word(); else if (this.kind === 'deed') this.deed(); };
-    life();
+  write(): this {
+    // What happened, and what was once said, may be called by a sentence, so they go by a pronoun; and so does what is said of whatever has just been told of.
+    if (['event', 'site', 'thing', 'text'].includes(this.kind) || (this.told && this.kind !== 'person')) this.since.body = 0;
+    this.since.works = 0;
+    if (this.id === WORLD) this.whole(); else if (this.kind === 'event') this.event(); else if (this.kind === 'person' || this.kind === 'creature') this.person(); else if (this.kind === 'place' || this.kind === 'region') this.place(); else if (this.kind === 'site' || this.kind === 'thing') this.thing(); else if (this.kind === 'people' || this.kind === 'faction') this.crowd(); else if (this.kind === 'species') this.kindred(); else if (this.kind === 'word') this.word(); else if (this.kind === 'deed' || this.kind === 'law') this.deed();
     this.reigns();
     this.rest();
-    return this.out;
+    this.once();
+    return this;
+  }
+  /** What is written on a thing is not given twice, where something else said of it gives it whole: it goes with that. */
+  private once(): void {
+    const plain = (s: Sentence): boolean => s.m === 'Asserted' && !s.disputed && s.in === undefined;
+    for (const s of [...this.body]) {
+      const f = s.facts.length === 1 ? this.pile.find((g) => g.k === s.facts[0]) : undefined, words = f?.p === 'bears' ? str(f) : '';
+      const i = words === '' || !plain(s) ? -1 : this.body.findIndex((o) => o !== s && plain(o) && o.text.includes(`“${words}”`)), into = this.body[i];
+      if (into) { this.body[i] = { ...into, facts: [...into.facts, ...s.facts] }; this.body.splice(this.body.indexOf(s), 1); }
+    }
   }
 
   private event(): void {
-    // What happened may be called by a sentence, so when is said of it by a pronoun.
-    this.since = 0;
     const q = this.q, when = this.take('when'), y = when[0]?.o;
-    if (typeof y !== 'number') { for (const f of when) this.done.delete(f.k); } else {
-      const end = this.take('ended'), slack = this.take('slack'), day = this.take('day-of'), to = end[0]?.o, give = slack[0]?.o, year = q.year(y), all = [...when, ...end, ...slack, ...day];
-      const about = typeof give === 'number' && give > 0, on = typeof day[0]?.o === 'number' ? ` on day ${day[0].o} of` : about ? ' about' : ' in';
-      this.tell(all, (x) => b(x.s, typeof to === 'number' && to !== y ? ` lasted from ${about ? 'about ' : ''}${day.length > 0 ? `day ${String(day[0]?.o)} of ` : ''}${year} to ${q.year(to)}` : ` ${y > q.now ? verb({ ...x, tense: 'now' }, 'is', 'are', '') + ' to come' : 'happened'}${on} ${year}`, to === y ? ', and was over the same year' : '', about ? `, give or take ${give === 1 ? 'a year' : some(give, 'year')}` : ''));
-    }
+    if (typeof y !== 'number') { this.back(when); return; }
+    const end = this.take('ended'), slack = this.take('slack'), day = this.take('day-of'), to = end[0]?.o, give = slack[0]?.o, year = q.year(y), all = [...when, ...end, ...slack, ...day];
+    const about = typeof give === 'number' && give > 0, on = typeof day[0]?.o === 'number' ? ` on day ${day[0].o} of` : about ? ' about' : ' in';
+    this.tell(all, (x) => b(x.s, typeof to === 'number' && to !== y ? ` lasted from ${about ? 'about ' : ''}${day.length > 0 ? `day ${String(day[0]?.o)} of ` : ''}${year} to ${q.year(to)}` : ` ${y > q.now ? verb({ ...x, tense: 'now' }, 'is', 'are', '') + ' to come' : 'happened'}${on} ${year}`, to === y ? ', and was over the same year' : '', about ? `, give or take ${give === 1 ? 'a year' : some(give, 'year')}` : ''));
   }
+  /** What they look like, and one thing they say; then what they do, who they are of, and the rest of a life. */
   private person(): void {
-    const q = this.q, born = this.take('born'), from = this.take('child-of'), died = this.take('died'), y = born[0]?.o, z = died[0]?.o, dead = typeof z === 'number' && z <= q.now;
-    const age = typeof y === 'number' && typeof z === 'number' && z > y && !q.quarrels.has((born[0] as Fact).k) ? z - y : 0;
-    const parents = objs(from, q);
-    if (born.length + died.length > 0) this.tell([...born, ...from, ...died], (x) => b(x.s, typeof y === 'number' ? ` ${x.many ? 'were' : 'was'} born in ${q.year(y)}` : '', from.length > 0 ? b(typeof y === 'number' ? ', the' : `, the`, ` child of `, parents, typeof y === 'number' && died.length === 0 ? '' : ',') : '', typeof z === 'number' ? `${typeof y === 'number' ? ' and' : ''} ${dead ? 'died' : 'will die'} in ${q.year(z)}${age > 0 ? `, at ${tale(age)}` : ''}` : ''));
-    else if (from.length > 0) this.tell(from, (x) => clauseOf(from[0] as Fact)(x, from[0] as Fact, q, from, 0));
+    const q = this.q, wears = this.take('wears'), look = wears[0] ? dress(wears[0].o) : null, form = this.take('form');
+    if (wears[0] && look) this.tell(wears, (x) => b(x.s, ` ${is(x)} `, look)); else this.back(wears);
+    if (form.length > 0) this.tell(form, (x) => clauseOf(form[0] as Fact)(x, form[0] as Fact, q, form, 0), undefined, 'works');
+    const lines = this.take('tells').filter((f) => own(f, 'text') !== null), open = lines.filter((f) => (readConds(mapOf(f.o)?.['when']) ?? []).length === 0);
+    this.back(lines.filter((f) => f !== open[0]));
+    if (open[0]) { const f = open[0]; this.spoke = true; this.tell([f], (x) => b(this.over ? '' : 'Ask ', this.over ? x.s : x.them, speech(this.over ? ' would say' : `, and ${x.pro[0]} will say`, flat(own(f, 'text') ?? []), q))); }
     const work = this.take('calling'), of = this.take('member');
-    const trades = work.map((f) => trade(str(f) || flat(q.value(f.o)))), all: X = q.about(this.id, undefined, true, this.over);
-    // A calling needs nobody to have it: "Keeper of the Lower Locks, and one of the Nine."
-    if (work.length > 0 && trades.every((t) => 'is' in t)) this.put(b(names(trades.flatMap((t) => ('is' in t ? [q.prose(t.is)] : []))), of.length > 0 ? b(', and one of ', objs(of, q)) : ''), [...work, ...of]);
-    else if (work.length > 0) { this.put(b(calling(all, work, q), of.length > 0 ? b(`, and ${is(all)} one of `, objs(of, q)) : ''), [...work, ...of]); this.since = 0; } else if (of.length > 0) this.put(b('One of ', objs(of, q)), of);
-    const lives = this.take('lives'), speaks = this.take('speaks');
-    this.breath([{ facts: lives, say: (x) => b(verb(x, 'lives', 'live', 'lived'), ' in ', objs(lives, q)) }, { facts: speaks, say: (x) => b(verb(x, 'speaks', 'speak', 'spoke'), ' ', objs(speaks, q)) }]);
+    for (const f of work) this.tell([f], (x) => clauseOf(f)(x, f, q, [f], 0));
+    if (of.length > 0) this.tell(of, (x) => b(x.s, ` ${is(x)} one of `, objs(of, q)));
+    const born = this.take('born'), from = this.take('child-of'), died = this.take('died'), y = born[0]?.o, z = died[0]?.o, dead = typeof z === 'number' && z <= q.now;
+    const age = typeof y === 'number' && typeof z === 'number' && z > y && !q.quarrels.has((born[0] as Fact).k) ? z - y : 0, parents = objs(from, q);
+    if (born.length + died.length > 0) this.tell([...born, ...from, ...died], (x) => b(x.s, typeof y === 'number' ? ` ${x.many ? 'were' : 'was'} born in ${q.year(y)}` : '', from.length > 0 ? b(', the child of ', parents, died.length === 0 ? '' : ',') : '', typeof z === 'number' ? `${typeof y === 'number' ? ' and' : ''} ${dead ? 'died' : 'will die'} in ${q.year(z)}${age > 0 ? `, at ${tale(age)}` : ''}` : ''));
+    else if (from.length > 0) this.tell(from, (x) => clauseOf(from[0] as Fact)(x, from[0] as Fact, q, from, 0));
+    // Where somebody lives is where they are to be found, unless it is not.
+    const lives = this.take('lives'), speaks = this.take('speaks'), at = this.take('within'), home = lives.length > 0 && at.every((f) => lives.some((g) => refOf(g) === refOf(f)));
+    if (!home) this.back(at);
+    this.breath([{ facts: [...lives, ...(home ? at : [])], say: (x) => b(verb(x, 'lives', 'live', 'lived'), ' in ', objs(lives, q)) }, { facts: speaks, say: (x) => b(verb(x, 'speaks', 'speak', 'spoke'), ' ', objs(speaks, q)) }]);
     this.where((x) => verb(x, 'is to be found', 'are to be found', 'was to be found'));
   }
-  private where(stands: (x: X) => string, also: readonly Fact[] = []): void {
-    const q = this.q, within = this.take('within'), at = this.take('at'), turn = this.take('turn'), p = pair(at[0]?.o);
-    if (at.length > 0 && !p) { for (const f of at) this.done.delete(f.k); return this.where(stands, also); }
-    if (within.length + at.length === 0) { if (turn.length > 0) this.tell(turn, (x) => b(x.s, ` ${verb(x, 'faces', 'face', 'faced')} ${facing(amount(turn[0] as Fact))}`)); return; }
-    this.tell([...within, ...at, ...turn, ...also], (x) => b(x.s, ' ', stands(x), within.length > 0 ? b(' in ', objs(within, q)) : '', p ? `${within.length > 0 ? ', ' : ' '}${standing(p)}` : '', turn.length > 0 ? `${p ? ', facing ' : ', and faces '}${facing(amount(turn[0] as Fact))}` : ''));
+  /** Which place it is in is worth a sentence. How many metres from the middle, which way it faces and how big it is are for whoever builds there. */
+  private where(stands: (x: X) => string): void {
+    const q = this.q, within = this.take('within'), at = this.take('at'), turn = this.take('turn'), size = this.take('size'), p = pair(at[0]?.o), m = size[0]?.o;
+    if (within.length > 0) this.tell(within, (x) => b(x.s, ' ', stands(x), ' in ', objs(within, q)));
+    if (at.length > 0 && !p) this.back(at);
+    const long = Array.isArray(m) && m.length === 3 && (m as readonly Val[]).every((n) => typeof n === 'number') ? measure(m as readonly number[]) : undefined;
+    if (long === undefined) this.back(size);
+    const spots = [...(p ? [standing(p)] : []), ...(turn.length > 0 ? [`facing ${facing(amount(turn[0] as Fact))}`] : [])];
+    if (spots.length > 0) this.tell([...(p ? at : []), ...turn], (x) => b(x.s, ` ${p ? verb(x, 'stands', 'stand', 'stood') : is(x)} ${spots.join(', ')}`), undefined, 'works');
+    if (long !== undefined) this.tell(size, (x) => b(x.s, ` ${is(x)} ${long}`), undefined, 'works');
   }
   /** The world itself: the year it is, and by whose count. */
   private whole(): void {
     const q = this.q, now = this.take('now'), by1 = this.take('counts-by');
-    if (now[0]) this.held.push({ p: 'now', facts: [...now, ...by1], bits: clauseOf(now[0])(this.x(undefined, false), now[0], q, now, 0) }); else for (const f of by1) this.done.delete(f.k);
+    if (now[0]) this.held.push({ p: 'now', facts: [...now, ...by1], bits: clauseOf(now[0])(this.x(undefined, false), now[0], q, now, 0) }); else this.back(by1);
   }
   private place(): void {
     const q = this.q, within = this.take('within'), lies = this.take('lies'), built = this.take('built'), fell = this.take('fell'), p = pair(lies[0]?.o);
-    if (lies.length > 0 && !p) for (const f of lies) this.done.delete(f.k);
+    if (lies.length > 0 && !p) this.back(lies);
     const where = p ? lies : [], y = built[0]?.o, z = fell[0]?.o;
-    if (within.length + where.length > 0) this.tell([...within, ...where, ...built, ...fell], (x) => b(x.s, ` ${verb(x, 'lies', 'lie', 'lay', 'lain')}`, within.length > 0 ? b(' in ', objs(within, q), p ? `, ${lying(p, 'miles').replace('the middle', 'its middle')}` : '') : p ? ` ${lying(p, 'miles')}` : '', typeof y === 'number' ? (typeof z === 'number' ? `, and stood from ${q.year(y)} to ${q.year(z)}` : `, and has stood since ${q.year(y)}`) : typeof z === 'number' ? `, and came to an end in ${q.year(z)}` : ''));
-    else for (const f of [...built, ...fell]) this.done.delete(f.k);
+    if (within.length + where.length > 0) this.tell([...within, ...where, ...built, ...fell], (x) => b(x.s, ` ${verb(x, 'lies', 'lie', 'lay', 'lain')}`, within.length > 0 ? b(p && far(p[0], p[1]) < 0.3 ? ' in the middle of ' : ' in ', objs(within, q), p && far(p[0], p[1]) >= 0.3 ? `, ${lying(p, 'miles').replace('the middle', 'its middle')}` : '') : p ? ` ${lying(p, 'miles')}` : '', typeof y === 'number' ? (typeof z === 'number' ? `, and stood from ${q.year(y)} to ${q.year(z)}` : `, and has stood since ${q.year(y)}`) : typeof z === 'number' ? `, and came to an end in ${q.year(z)}` : ''));
+    else this.back(built, fell);
     const land = this.take('relief'), ground = this.take('ground'), span = this.take('span'), sea = this.take('sea'), of = typeof ground[0]?.o === 'string' ? ground[0].o : undefined, lie = land[0] ? relief(land[0].o, of) : undefined;
-    if (lie !== undefined) this.tell([...land, ...ground, ...span, ...sea], (x) => b(x.s, ` ${is(x)} ${lie}`, span[0] ? `, ${metres(amount(span[0]))} across` : '', sea[0] ? amount(sea[0]) === 0 ? ', with the water at its edge' : `, with the water standing at ${metres(amount(sea[0]))}` : ''));
-    else for (const f of [...land, ...ground, ...span, ...sea]) this.done.delete(f.k);
+    if (lie !== undefined) this.tell([...land, ...ground, ...span, ...sea], (x) => b(x.s, ` ${is(x)} ${lie}`, sea[0] ? ', with the water at its edge' : '', span[0] ? `, ${metres(amount(span[0]))} across` : ''));
+    else this.back(land, ground, span, sea);
     this.trade();
   }
   private thing(): void {
-    const q = this.q, form = this.take('form'), stuff = this.take('stuff'), size = this.take('size'), built = this.take('built'), fell = this.take('fell'), maker = this.take('maker'), owner = this.take('owner');
-    const f = form[0]?.o, s = stuff[0]?.o, m = size[0]?.o, y = built[0]?.o, z = fell[0]?.o, known = typeof f === 'string' ? FORM.get(f) : undefined, self = typeof f === 'string' && new RegExp(`\\b${f.replace(/[^a-z]/g, '')}`, 'i').test(q.title(this.id)), of = typeof s === 'string' && !(known?.group === 'grown' && known.stuff === s) ? s : undefined;
-    const what: Bits = self && of === undefined ? [] : typeof f === 'string' && !(self && of !== undefined) ? [of !== undefined && HEAPS[f] === undefined ? an(`${of} ${f}`) : shape(f), of !== undefined && HEAPS[f] !== undefined ? ` in ${of}` : ''] : of !== undefined ? [`of ${of}`] : [];
-    const long = Array.isArray(m) && m.length === 3 && (m as readonly Val[]).every((n) => typeof n === 'number') ? measure(m as readonly number[]) : undefined;
-    // A lamp called the reading lamp need not be told it is a lamp, so long as something else is said of it.
-    let also: readonly Fact[] = [];
-    const placed = this.pile.some((g) => !this.done.has(g.k) && g.p === 'within' && this.plain(g) && g.t === undefined);
-    if (what.length > 0 || (self && long !== undefined)) {
-      const age = typeof y === 'number' ? (typeof z === 'number' && z <= q.now ? `, and stood from ${q.year(y)} to ${q.year(z)}` : `, ${this.kind === 'site' ? 'built' : 'made'} in ${q.year(y)}`) : '';
-      this.tell([...form, ...stuff, ...(long === undefined ? [] : size), ...built, ...fell, ...maker], (x) => b(x.s, ` ${is(x)} `, what.length > 0 ? what : shorter(long), what.length === 0 || long === undefined ? '' : `, ${long}`, age, maker.length > 0 ? b(age.startsWith(', and') || age === '' ? ', made by ' : ' by ', objs(maker, q)) : '', typeof z === 'number' && !(age.startsWith(', and')) ? `, ${z <= q.now ? 'which came to an end' : 'which ends'} in ${q.year(z)}` : ''));
-      if (long === undefined) for (const g of size) this.done.delete(g.k);
-    } else { also = self && placed ? form : []; for (const g of [...form, ...stuff, ...size, ...built, ...fell, ...maker]) if (!also.includes(g)) this.done.delete(g.k); }
-    this.where((x) => (this.kind === 'site' ? verb(x, 'stands', 'stand', 'stood') : verb(x, 'lies', 'lie', 'lay')), also);
-    const state = this.take('state'), names = this.take('vouched'), sworn = names.length === 0 ? [] : b(objs(names, q), names.length > 1 || q.many(refOf(names[0])) ? ' swear to ' : ' swears to ');
-    if (owner.length + state.length === 0) for (const g of names) this.done.delete(g.k);
-    else this.tell([...owner, ...state, ...names], (x) => b(x.s, ' ', and([...(owner.length > 0 ? [b(`${verb(x, 'belongs', 'belong', 'belonged')} to `, objs(owner, q))] : []), ...(state[0] ? [b(`${is(x)} `, x.tense === 'now' ? 'now ' : '', q.value(state[0].o))] : [])]), names.length > 0 ? b(', and ', sworn, x.many ? 'them' : 'it') : ''));
+    const q = this.q, bears = this.take('bears');
+    for (const f of bears) this.tell([f], (x) => clauseOf(f)(x, f, q, [f], 0));
+    const form = this.take('form'), stuff = this.take('stuff'), seen = glance(q, this.id), shown = form.length > 0 && seen.length > 0, part: Part = this.told || !shown ? 'works' : 'body';
+    if (shown && part === 'body' && bears.length === 0 && !flat(seen).startsWith('made ')) this.put(seen, [...form, ...stuff]); else if (shown) this.tell([...form, ...stuff], (x) => b(x.s, ` ${is(x)} `, seen), undefined, part); else {
+      if (form.length > 0) this.tell(form, (x) => clauseOf(form[0] as Fact)(x, form[0] as Fact, q, form, 0), undefined, 'works');
+      if (stuff.length > 0) this.tell(stuff, (x) => clauseOf(stuff[0] as Fact)(x, stuff[0] as Fact, q, stuff, 0), undefined, 'works');
+    }
+    const built = this.take('built'), fell = this.take('fell'), maker = this.take('maker'), owner = this.take('owner'), y = built[0]?.o, z = fell[0]?.o, dated = typeof y === 'number';
+    if (dated || maker.length > 0) this.tell([...built, ...maker, ...(dated ? fell : [])], (x) => b(x.s, ` ${x.many ? 'were' : 'was'} ${this.kind === 'site' ? 'built' : 'made'}`, maker.length > 0 ? b(' by ', objs(maker, q)) : '', dated ? ` in ${q.year(y)}` : '', dated && typeof z === 'number' ? `, and ${z <= q.now ? 'came to an end' : 'comes to an end'} in ${q.year(z)}` : ''));
+    if (!dated) this.back(fell);
+    this.where((x) => (this.kind === 'site' ? verb(x, 'stands', 'stand', 'stood') : is(x)));
+    const sworn = this.take('vouched');
+    this.breath([{ facts: owner, say: (x) => b(`${verb(x, 'belongs', 'belong', 'belonged')} to `, objs(owner, q)) }]);
+    if (sworn.length > 0) this.tell(sworn, (x) => clauseOf(sworn[0] as Fact)(x, sworn[0] as Fact, q, sworn, 0));
   }
   private crowd(): void {
     const q = this.q, many = this.take('many'), lives = this.take('lives'), speaks = this.take('speaks'), built = this.take('built'), y = built[0]?.o;
@@ -821,18 +969,22 @@ class Writer {
   private trade(): void {
     const q = this.q, makes = this.take('makes'), lacks = this.take('lacks');
     if (makes.length > 0 && lacks.length > 0) this.tell([...makes, ...lacks], (x) => b(x.s, ` ${verb(x, 'makes', 'make', 'made')} `, objs(makes, q), ', and ', objs(lacks, q), lacks.length > 1 || q.many(refOf(lacks[0])) ? ' have to be brought in' : ' has to be brought in'));
-    else for (const f of [...makes, ...lacks]) this.done.delete(f.k);
+    else this.back(makes, lacks);
   }
   private word(): void {
     const q = this.q, of = this.take('of-tongue'), sense = this.take('sense'), root = this.take('root'), spelt = this.take('spelt'), s = sense[0];
-    if (of.length === 0 || !s) { for (const f of [...of, ...sense, ...root, ...spelt]) this.done.delete(f.k); return; }
+    if (of.length === 0 || !s) { this.back(of, sense, root, spelt); return; }
     const t = str(s), whole = t === '' || /^[A-Z]/.test(t) || ended(t);
+    this.since.body = 9;
     this.tell([...of, ...sense], (x) => (whole ? b('In ', objs(of, q), ', ', x.s, ' means this: ', q.value(s.o)) : b(x.s, ' is ', objs(of, q), ' for “', q.prose(t), '”')));
-    this.breath([{ facts: root, say: () => b('is made from ', and(root.map((f) => { const from = isRef(f.o) ? q.said(f.o.ref, 'of-tongue')?.o : undefined, same = isRef(from) && of.some((o) => isRef(o.o) && o.o.ref === from.ref); return b(isRef(from) && !same ? b('the ', q.name(from.ref), ' ') : '', q.ref(f.o)); }))) }, { facts: spelt, say: () => b('is said ', q.value((spelt[0] as Fact).o)) }]);
+    this.breath([{ facts: root, say: () => b('is made from ', and(root.map((f) => { const from = isRef(f.o) ? q.said(f.o.ref, 'of-tongue')?.o : undefined, same = isRef(from) && of.some((o) => isRef(o.o) && o.o.ref === from.ref); return b(isRef(from) && !same ? b('the ', q.name(from.ref), ' ') : '', q.ref(f.o)); }))) }, { facts: spelt, say: () => b('is said ', q.quote(str(spelt[0] as Fact) || flat(q.value((spelt[0] as Fact).o)))) }]);
   }
+  /** What is heard when it is done is told to a reader; what has to be true first, what it takes and what it changes are how it works. */
   private deed(): void {
+    const q = this.q, does = this.pile.find((f) => f.p === 'does' && this.plain(f)), es = does ? readEffects(does.o) : null, heard = does && es ? within(does, q).heard(es) : [];
+    if (does && heard.length > 0) this.held.push({ p: 'costless-because', facts: [does], bits: b(this.kind === 'law' ? 'When it happens: ' : 'When it is done: ', and(heard.slice(0, 2), ' ', heard.length > 2 ? ' ' : ' or ')) });
     const takes = this.take('takes'), reach = this.take('reach');
-    if (takes.length > 0 && reach.length > 0) { this.held.push({ p: 'takes', facts: [...takes, ...reach], bits: [`It takes ${duration(amount(takes[0] as Fact))}, from no more than ${metres(amount(reach[0] as Fact))} away`] }); } else for (const f of [...takes, ...reach]) this.done.delete(f.k);
+    if (takes.length > 0 && reach.length > 0) this.held.push({ p: 'takes', facts: [...takes, ...reach], bits: [`It takes ${duration(amount(takes[0] as Fact))}, from no more than ${metres(amount(reach[0] as Fact))} away`] }); else this.back(takes, reach);
   }
   /** Sentences made early that belong further on. */
   private readonly held: { readonly p: string; readonly facts: readonly Fact[]; readonly bits: Bits }[] = [];
@@ -849,47 +1001,59 @@ class Writer {
       if (gap > 0 && prior) this.put([`Then for ${gap === 1 ? 'a year' : `${tale(gap)} years`} nobody is said to have ruled`], [prior, f], f.in === undefined ? {} : { in: f.in });
       if (contested) told++; else told = 0;
       const who = q.ref(f.o), follows = prior !== undefined && start === last && !contested && !q.rivals.has(prior.k);
-      this.since = 0; this.done.add(f.k);
+      this.since.body = 0; this.done.add(f.k);
       const bits = follows ? b(before, who, to === null ? ' followed, and rules still' : ` followed, until ${q.year(to)}`) : b(before, who, to !== null && to <= q.now ? ' ruled' : q.many(refOf(f)) ? ' have ruled' : ' has ruled', prior ? '' : b(' ', q.name(this.id)), q.spell(f.t));
       this.put(bits, [f], f.in === undefined ? {} : { in: f.in });
       if (to === null || to > last) { last = to ?? Infinity; prior = f; }
     }
   }
 
+  /** Which part of the entry a claim belongs in. */
+  private partOf(f: Fact): Part {
+    if (f.p === 'after' || f.p === 'lost' || this.q.phrases.get(f.p)?.later === true || (f.p === 'tells' && (readConds(mapOf(f.o)?.['when']) ?? []).length > 0)) return 'later';
+    return WORKS.has(f.p) || this.q.phrases.get(f.p)?.works === true || (f.s !== WORLD && isDial(f)) || (['form', 'stuff'].includes(f.p) && this.told) || (f.p === 'wants' && own(f, 'says') === null) || (f.p === 'custom' && own(f, 'says') === null) || (f.p === 'many' && ['site', 'thing'].includes(this.kind)) ? 'works' : 'body';
+  }
   /** Everything still on the pile, question by question: what is so, then what is disputed, then what is supposed, then what each teller has. */
   private rest(): void {
     const q = this.q, order = orderOf(this.kind), left = this.pile.filter((f) => !this.done.has(f.k)), scopeRank = (f: Fact): string => (f.in === undefined || q.eyes.includes(f.in) ? '' : f.in), mood = (f: Fact): number => (f.m === 'Asserted' ? (q.rivals.has(f.k) ? 1 : 0) : f.m === 'Hypothetical' ? 2 : 3);
     const strength = (f: Fact): number => { const m = mapOf(f.o), s = m?.['strength']; return typeof s === 'number' ? s : m?.['when'] === undefined ? 0 : -1; };
-    left.sort((x, y) => order(x.p) - order(y.p) || by(x.p, y.p) || by(scopeRank(x), scopeRank(y)) || mood(x) - mood(y) || (x.t?.[0] ?? -Infinity) - (y.t?.[0] ?? -Infinity) || by(spanKey(x.t), spanKey(y.t)) || strength(y) - strength(x) || Number(q.long(x)) - Number(q.long(y)) || by(q.sortable(x), q.sortable(y)) || by(x.k, y.k));
-    const groups: { readonly key: string; readonly fs: Fact[] }[] = [];
-    for (const f of left) { const key = canonical([f.p, scopeRank(f), mood(f), spanKey(f.t)]), g = groups[groups.length - 1]; if (g && g.key === key) g.fs.push(f); else groups.push({ key, fs: [f] }); }
-    const early = (p: string): void => { for (const h of [...this.held]) if (order(h.p) <= order(p)) { this.held.splice(this.held.indexOf(h), 1); this.put(h.bits, h.facts); } };
-    for (const { fs } of groups) {
+    left.sort((x, y) => by(this.partOf(x), this.partOf(y)) || order(x.p) - order(y.p) || by(x.p, y.p) || by(scopeRank(x), scopeRank(y)) || mood(x) - mood(y) || (x.t?.[0] ?? -Infinity) - (y.t?.[0] ?? -Infinity) || by(spanKey(x.t), spanKey(y.t)) || strength(y) - strength(x) || Number(q.long(x)) - Number(q.long(y)) || by(q.sortable(x), q.sortable(y)) || by(x.k, y.k));
+    const groups: { readonly key: string; readonly part: Part; readonly fs: Fact[] }[] = [];
+    for (const f of left) { const part = this.partOf(f), key = canonical([part, f.p, scopeRank(f), mood(f), spanKey(f.t)]), g = groups[groups.length - 1]; if (g && g.key === key) g.fs.push(f); else groups.push({ key, part, fs: [f] }); }
+    const early = (p: string, part: Part): void => { for (const h of [...this.held]) if ((WORKS.has(h.p) ? 'works' : 'body') === part && order(h.p) <= order(p)) { this.held.splice(this.held.indexOf(h), 1); this.put(h.bits, h.facts, {}, part); } };
+    for (const { fs, part } of groups) {
       const f = fs[0] as Fact, outside = scopeRank(f) !== '', how = mood(f);
-      early(f.p);
+      early(f.p, part);
+      // Said by some to be there and by others not to be, it is all there but for that.
+      if (f.p === 'kind' && how === 3) { this.put(b(outside ? q.scope(f.in as Id, this.id) : ['By another account '], `there is ${this.kind === 'person' ? 'nobody' : 'nothing'} here by that name`), fs, about(f), part); continue; }
       if (f.p === 'step') { for (const g of fs) this.steps(g); continue; }
       if (!outside && how === 0) {
-        if (EACH.has(f.p)) fs.forEach((g, i) => { this.tell([g], (x) => clauseOf(g)(x, g, q, fs, i), g.t); });
-        else this.tell(fs, (x) => clauseOf(f)(x, f, q, fs, 0), f.t);
+        if (EACH.has(f.p)) this.each(fs, part);
+        else this.tell(fs, (x) => clauseOf(f)(x, f, q, fs, 0), f.t, part);
         continue;
       }
       // Whatever is disputed, supposed or only told is said one claim at a time, and by name.
       const together = how !== 1 && !EACH.has(f.p) && !(q.world.functional.has(f.p)) ? [fs] : fs.map((g) => [g]);
-      together.forEach((gs, i) => { this.apart(gs, how, outside, how === 1 ? (i === 0 ? 'By one account' : 'By another') : ''); });
+      together.forEach((gs, i) => { this.apart(gs, how, outside, how === 1 ? (i === 0 ? 'By one account' : 'By another') : '', part); });
     }
-    early('\uffff');
-    for (const h of this.held.splice(0)) this.put(h.bits, h.facts);
+    for (const h of this.held.splice(0)) this.put(h.bits, h.facts, {}, WORKS.has(h.p) ? 'works' : 'body');
   }
-  private apart(gs: readonly Fact[], how: number, outside: boolean, account: string): void {
-    const { bits, bare } = apart(this.q, this.id, gs, how, outside, account);
-    this.since = bare ? this.since + 1 : 1;
-    this.put(bits, gs, about(gs[0] as Fact));
+  /** One sentence for each; and where there are a great many wants, the first two and how many more. */
+  private each(fs: readonly Fact[], part: Part): void {
+    const q = this.q, f0 = fs[0] as Fact, few = f0.p === 'wants' && part === 'body' && fs.length > 4 ? 2 : fs.length;
+    fs.slice(0, few).forEach((g, i) => { this.tell([g], (x) => clauseOf(g)(x, g, q, fs, i + (this.spoke && g.p === 'tells' && part === 'body' ? 1 : 0)), g.t, part); });
+    if (few < fs.length) this.tell(fs.slice(few), () => [`And ${tale(fs.length - few)} more like it`], undefined, part);
   }
+  private apart(gs: readonly Fact[], how: number, outside: boolean, account: string, part: Part): void {
+    const { bits, bare } = apart(this.q, this.id, gs, how, outside, account, how !== 2 || outside || this.since[part] >= 4);
+    this.since[part] = bare ? this.since[part] + 1 : 1;
+    this.put(bits, gs, about(gs[0] as Fact), part);
+  }
+  /** How a story begins is for anybody. What follows is for whoever has got there. */
   private steps(f: Fact): void {
-    const q = this.q, list = Array.isArray(f.o) ? f.o as readonly Val[] : [f.o], o = { m: f.m, ...(f.in !== undefined ? { in: f.in } : {}) };
-    const lead = f.m === 'Counterfactual' ? 'It is not so: ' : f.m === 'Hypothetical' ? 'Perhaps: ' : '', scope = f.in !== undefined && !q.eyes.includes(f.in) ? q.scope(f.in, this.id) : [];
-    list.forEach((s, i) => { const t = typeof s === 'string' ? s : mapOf(s)?.['text']; this.put(b(i === 0 ? b(scope, lead) : '', list.length === 1 ? '' : i === 0 ? 'First: ' : i === list.length - 1 ? 'Last: ' : 'Then: ', typeof t === 'string' ? q.prose(after(t)) : q.value(s)), [f], o); });
-    if (list.length === 0) this.put(['Its steps are still to be written'], [f], o);
+    const q = this.q, list = Array.isArray(f.o) ? f.o as readonly Val[] : [f.o], scope = f.in !== undefined && !q.eyes.includes(f.in) ? q.scope(f.in, this.id) : [], sure = f.m === 'Counterfactual' ? 'It does not go like this. ' : f.m === 'Hypothetical' ? 'Perhaps: ' : '';
+    list.forEach((s, i) => { const t = typeof s === 'string' ? s : mapOf(s)?.['text'], says = typeof t === 'string' ? t : flat(q.value(s)); this.put(b(i === 0 ? b(scope, sure) : '', list.length === 1 || sure !== '' ? '' : i === 0 ? 'First: ' : i === list.length - 1 ? 'Last: ' : 'Then: ', q.prose(after(says))), [f], { ...about(f), step: i }, i === 0 ? 'body' : 'later'); });
+    if (list.length === 0) this.put(['Its steps are still to be written'], [f], about(f));
   }
 }
 
@@ -908,78 +1072,96 @@ function given(q: Scribe, id: Id): readonly Fact[] {
 const PATTERNS: readonly string[] = ['on', 'needs-that', 'costs', 'does', 'step', 'after', 'lost', 'wants', 'tells'];
 const isDial = (f: Fact): boolean => PREDICATES.get(f.p)?.chapter === 'physics';
 const WHOLES: readonly string[] = ['within', 'part-of'];
+/** Kinds of which there may be a great many with nothing written of them. Somebody, somewhere to stand and something that happened are worth a page each, however little is on it. */
+const PLENTY: ReadonlySet<string> = new Set(['site', 'thing', 'good', 'species', 'creature', 'text', 'word', '']);
+/** Between two parts of what a list is ordered by: lower than any letter, and fit to be printed. */
+const PAUSE = ' ! ';
 
 class Book {
   private readonly facts = new Map<Id, readonly Fact[]>();
   private readonly shown = new Set<string>();
   constructor(readonly q: Scribe) {
-    for (const s of uniq(q.view.facts.map((f) => f.s))) { const fs = given(q, s); if (fs.length > 0) this.facts.set(s, fs); for (const f of fs) this.shown.add(f.k); }
+    for (const s of uniq(q.view.facts.map((f) => f.s))) { const fs = passing(q.view, s) ? [] : given(q, s); if (fs.length > 0) this.facts.set(s, fs); for (const f of fs) this.shown.add(f.k); }
   }
-  private key(id: Id): string { return `${this.q.title(id).replace(/^(?:the|an?) /i, '').toLowerCase()}\u0001${id}`; }
+  private key(id: Id): string { return `${this.q.title(id).replace(/^(?:the|an?) /i, '').toLowerCase()}${PAUSE}${id}`; }
   private up(id: Id): Id | undefined { const o = this.q.said(id, 'within')?.o; return isRef(o) ? o.ref : undefined; }
   /** Where an entry comes in its chapter: places inside places, events by year, words under their tongue, the rest by name. */
   private place(id: Id, kind: string): string {
     const q = this.q, year = (n: number): string => String(Math.round((n + 1e9) * 1000)).padStart(16, '0');
-    if (kind === 'event') { const w = q.said(id, 'when')?.o, d = q.said(id, 'day-of')?.o; return `1${typeof w === 'number' ? year(w) : '9'}${String(typeof d === 'number' ? d : 0).padStart(6, '0')}${this.key(id)}`; }
+    if (kind === 'event') { const w = (q.said(id, 'when') ?? q.denial(id, 'when'))?.o, d = q.said(id, 'day-of')?.o; return `1${typeof w === 'number' ? year(w) : '9'}${String(typeof d === 'number' ? d : 0).padStart(6, '0')}${this.key(id)}`; }
     if (kind === 'calendar') return `0${this.key(id)}`;
-    if (kind === 'word') { const t = q.said(id, 'of-tongue')?.o; return `${isRef(t) ? this.key(t.ref) : '\uffff'}\u0002${this.key(id)}`; }
+    if (kind === 'word') { const t = q.said(id, 'of-tongue')?.o; return `${isRef(t) ? this.key(t.ref) : '\uffff'}${PAUSE}${this.key(id)}`; }
     if (kind === 'thread') return `${q.said(id, 'first')?.o === true ? 0 : 1}${this.key(id)}`;
-    if (kind === 'region' || kind === 'place') { const line = [this.key(id)], met = new Set([id]); for (let x = this.up(id); x !== undefined && !met.has(x); x = this.up(x)) { met.add(x); line.unshift(this.key(x)); } return line.join('\u0002'); }
-    if (kind === 'site' || kind === 'thing') { const x = this.up(id); return `${x === undefined ? '\uffff' : this.key(x)}\u0002${this.key(id)}`; }
+    if (kind === 'region' || kind === 'place') { const line = [this.key(id)], met = new Set([id]); for (let x = this.up(id); x !== undefined && !met.has(x); x = this.up(x)) { met.add(x); line.unshift(this.key(x)); } return line.join(PAUSE); }
+    if (kind === 'site' || kind === 'thing') { const x = this.up(id); return `${x === undefined ? '\uffff' : this.key(x)}${PAUSE}${this.key(id)}`; }
     return this.key(id);
+  }
+  /** What there never was has one thing said of it, which is what was said when it was taken away; and nothing it would have been. */
+  private absence(id: Id, all: readonly Fact[]): Entry {
+    const q = this.q, told = q.said(id, 'says') ?? q.denial(id, 'says'), account = told && all.includes(told) && typeof told.o === 'string' ? told : undefined, kind = q.denied(id), rest = all.filter((f) => f !== account).map((f) => f.k), head = q.denial(id, 'kind') as Fact;
+    const lead = account ? q.line(q.prose((account.o as string).trim()), [account, head], { of: [account], ...about(account) }) : q.line(['There is nothing here by that name'], [head], about(head));
+    return { id, name: q.title(id), kind, lead, by: account?.who ?? head.who, body: [], spoken: [], works: [], later: [], quiet: rest.filter((k) => k !== head.k), bare: false, denied: true, partOf: [], madeOf: [], disputed: uniq(all.flatMap((f) => q.quarrels.get(f.k) ?? [])).length };
   }
   entry(id: Id, only?: (f: Fact) => boolean): Entry {
     const q = this.q, all = this.facts.get(id) ?? [], mine = only ? all.filter(only) : all, kind = q.kind(id);
+    if (kind === '' && id !== WORLD && q.denied(id) !== '') return this.absence(id, all);
     const settled = (f: Fact | undefined): f is Fact => f !== undefined && mine.includes(f) && f.t === undefined && !q.rivals.has(f.k) && (f.in === undefined || q.eyes.includes(f.in)) && typeof f.o === 'string';
-    const head = [q.said(id, 'name'), q.said(id, 'kind')].filter(settled), told = q.said(id, 'says'), account = settled(told) ? told : undefined;
-    const lead = account ? q.line(b(account.m === 'Hypothetical' ? 'Perhaps: ' : '', q.prose((account.o as string).trim())), [account, ...head], { of: [account], ...about(account) }) : null;
-    let body = [...new Writer(q, id, mine.filter((f) => f !== account && !head.includes(f))).write()];
-    if (!lead && head.length > 0) {
-      const first = body[0], keys = head.map((f) => f.k);
-      body = first ? [{ ...first, facts: [...first.facts, ...keys], disputed: first.disputed || keys.some((k) => q.quarrels.has(k)) }, ...body.slice(1)]
-        : [q.line(b(q.name(id), q.many(id) ? ' are ' : ' is ', kind === '' ? 'a name' : q.many(id) ? 'here by name' : an(kind), kind === 'person' ? ', of whom nothing more has been written' : ', and nothing more has been written of ', kind === 'person' ? '' : q.many(id) ? 'them' : 'it'), head, about(head[0] as Fact))];
+    const told = q.said(id, 'says') ?? q.denial(id, 'says'), account = settled(told) ? told : undefined, words = account ? ` ${worded(str(account))} ` : '';
+    // A calling that its account opens with, or comes to, is said already.
+    const head = [q.said(id, 'name'), q.said(id, 'kind'), ...mine.filter((f) => f.p === 'calling' && words.includes(` ${worded(str(f))} `))].filter(settled);
+    const read = account ? q.line(b(account.m === 'Hypothetical' ? 'Perhaps: ' : '', q.prose((account.o as string).trim())), [account, ...head], { of: [account], ...about(account) }) : null, secret = q.found.has(id), lead = secret ? null : read;
+    const w = new Writer(q, id, mine.filter((f) => f !== account && !head.includes(f)), account !== undefined).write(), partOf = only ? [] : [...new Set(WHOLES.flatMap((p) => mine.filter((f) => f.p === p && f.m !== 'Counterfactual').flatMap((f) => (isRef(f.o) ? [f.o.ref] : []))))];
+    const from = only ? [] : q.view.to(id).filter((f) => this.shown.has(f.k) && f.s !== id), madeOf = uniq(from.filter((f) => WHOLES.includes(f.p) && f.m !== 'Counterfactual' && q.kind(f.s) !== '').map((f) => f.s)).sort((x, y) => by(this.key(x), this.key(y)));
+    const said = this.spoken(id, from.filter((f) => !WHOLES.includes(f.p))), written = mine.some((f) => f.m !== 'Counterfactual' && (['bears', 'tells', 'called', 'believes', 'fears', 'needs', 'sense', 'worth', 'question'].includes(f.p) || OWN_WORDS.includes(f.p) || (f.p === 'wants' && own(f, 'says') !== null)));
+    let { body } = w;
+    if (!read && head.length > 0) {
+      const first = body[0], keys = head.map((f) => f.k), [, , them] = q.pronoun(id);
+      body = first ? [{ ...first, facts: [...first.facts, ...keys], disputed: first.disputed || keys.some((k) => q.quarrels.has(k)) }, ...body.slice(1)] : [q.line([`Nothing has been written of ${them} yet`], head, about(head[0] as Fact))];
     }
-    const partOf = only ? [] : [...new Set(WHOLES.flatMap((p) => mine.filter((f) => f.p === p && f.m !== 'Counterfactual').flatMap((f) => (isRef(f.o) ? [f.o.ref] : []))))];
-    const from = only ? [] : q.view.to(id).filter((f) => this.shown.has(f.k) && f.s !== id), madeOf = uniq(from.filter((f) => WHOLES.includes(f.p) && f.m !== 'Counterfactual').map((f) => f.s)).sort((x, y) => by(this.key(x), this.key(y)));
-    return { id, name: q.title(id), kind, lead, body, spoken: this.spoken(id, from.filter((f) => !WHOLES.includes(f.p))), partOf, madeOf, disputed: uniq(mine.flatMap((f) => q.quarrels.get(f.k) ?? [])).length };
+    return { id, name: q.title(id), kind, lead, by: account?.who ?? [], body, spoken: said.heard, works: [...w.works, ...said.used], later: secret && read ? [read, ...w.later] : w.later, quiet: w.quiet, bare: id !== WORLD && !lead && !written && PLENTY.has(kind), denied: false, partOf, madeOf, disputed: uniq(mine.flatMap((f) => q.quarrels.get(f.k) ?? [])).length };
   }
-  /** What is said of it elsewhere, each in the words of the entry it comes from; and where several say the same, once. */
-  private spoken(id: Id, from: readonly Fact[]): readonly Sentence[] {
-    const q = this.q, out: { readonly at: string; readonly s: Sentence }[] = [], groups = new Map<string, Fact[]>();
+  /** What is said of it elsewhere, each in the words of the entry it comes from; and where several say the same, once. `used`: the deeds and laws it is part of the working of. */
+  private spoken(id: Id, from: readonly Fact[]): { readonly heard: readonly Sentence[]; readonly used: readonly Sentence[] } {
+    const q = this.q, out: { readonly at: string; readonly s: Sentence }[] = [], used: Sentence[] = [], groups = new Map<string, Fact[]>();
     const mine = this.facts.get(id) ?? [], named = q.title(id).toLowerCase();
     for (const f of from) {
+      if (passing(q.view, f.s)) continue;
       // Said already, from this side: whoever holds a thing rules it, and somebody is always at their own death.
-      if (f.p === 'ruler' && mine.some((g) => g.p === 'holds' && isRef(g.o) && g.o.ref === f.s && spanKey(g.t) === spanKey(f.t) && g.in === f.in) || (f.p === 'holds' && mine.some((g) => g.p === 'ruler' && isRef(g.o) && g.o.ref === f.s && spanKey(g.t) === spanKey(f.t) && g.in === f.in)) || (f.p === 'who' && asOf(f.o) === undefined && q.title(f.s).toLowerCase().includes(named))) continue;
-      const together = isRef(f.o) && asOf(f.o) === undefined && f.in === undefined && f.m === 'Asserted' && !EACH.has(f.p) && !q.quarrels.has(f.k), loose = PATTERNS.includes(f.p) && !refsIn(typeof f.o === 'object' ? (mapOf(f.o)?.['says'] ?? mapOf(f.o)?.['text'] ?? null) : f.o).includes(id);
-      const key = canonical(loose ? ['~'] : together ? [f.p, spanKey(f.t)] : [f.p, f.k]), g = groups.get(key);
+      if (f.p === 'ruler' && mine.some((g) => g.p === 'holds' && isRef(g.o) && g.o.ref === f.s && spanKey(g.t) === spanKey(f.t) && g.in === f.in) || (f.p === 'holds' && mine.some((g) => g.p === 'ruler' && isRef(g.o) && g.o.ref === f.s && spanKey(g.t) === spanKey(f.t) && g.in === f.in)) || (f.p === 'holds' && mine.some((g) => g.p === 'owner' && isRef(g.o) && g.o.ref === f.s && g.in === f.in)) || (f.p === 'who' && asOf(f.o) === undefined && q.title(f.s).toLowerCase().includes(named))) continue;
+      const loose = PATTERNS.includes(f.p) && !refsIn(typeof f.o === 'object' ? (mapOf(f.o)?.['says'] ?? mapOf(f.o)?.['text'] ?? null) : f.o).includes(id);
+      // What is only told once something has happened is not told here either, nor what has no sentence, nor what is not so of a thing that is not there.
+      if (!loose && (WORKS.has(f.p) || TRACES.has(f.p) || ASIDE.has(f.p) || q.phrases.get(f.p)?.later === true || f.p === 'after' || f.p === 'lost' || f.p === 'step' || (f.p === 'tells' && (readConds(mapOf(f.o)?.['when']) ?? []).length > 0) || (!Object.hasOwn(SAID, f.p) && q.phrased(q.about(f.s), [f]) === null) || (q.kind(f.s) === '' && q.denied(f.s) !== ''))) continue;
+      const told = f.p === 'says' && f.m !== 'Counterfactual', together = isRef(f.o) && asOf(f.o) === undefined && f.in === undefined && f.m === 'Asserted' && !EACH.has(f.p) && !q.quarrels.has(f.k), key = canonical(loose ? ['~'] : told ? ['~', '~'] : together ? [f.p, spanKey(f.t)] : [f.p, f.k]), g = groups.get(key);
       if (g) g.push(f); else groups.set(key, [f]);
     }
+    const few = (ws: readonly Id[]): Bits => (ws.length > 7 ? b(and(ws.slice(0, 5).map((w): Bits => [q.name(w)]), ', ', ', '), ` and ${tale(ws.length - 5)} others`) : names(ws.map((w): Bits => [q.name(w)])));
     for (const [key, fs] of groups) {
       fs.sort((x, y) => by(this.key(x.s), this.key(y.s)) || by(x.k, y.k));
-      const f = fs[0] as Fact, who = uniq(fs.map((x) => x.s)).sort((x, y) => by(this.key(x), this.key(y))), they = who.length > 7 ? b(and(who.slice(0, 5).map((w): Bits => [q.name(w)]), ', ', ', '), ` and ${tale(who.length - 5)} others`) : names(who.map((w): Bits => [q.name(w)]));
+      const f = fs[0] as Fact, who = uniq(fs.map((x) => x.s)).sort((x, y) => by(this.key(x), this.key(y))), they = few(who);
       if (key === canonical(['~'])) {
-        const acts = who.filter((w) => ['deed', 'law', 'thread'].includes(q.kind(w))), minds = who.filter((w) => !acts.includes(w)), few = (ws: readonly Id[]): Bits => (ws.length > 7 ? b(and(ws.slice(0, 5).map((w): Bits => [q.name(w)]), ', ', ', '), ` and ${tale(ws.length - 5)} others`) : and(ws.map((w): Bits => [q.name(w)])));
-        out.push({ at: '\uffff', s: q.line(b(q.name(id), q.many(id) ? ' come into ' : ' comes into ', acts.length > 0 ? few(acts) : '', acts.length > 0 && minds.length > 0 ? ', and into ' : '', minds.length > 0 ? b('what ', few(minds), minds.length > 1 || q.many(minds[0] as Id) ? ' want or say' : ' wants or says') : ''), fs) });
+        const acts = who.filter((w) => ['deed', 'law', 'thread'].includes(q.kind(w)));
+        if (acts.length > 0) used.push(q.line(b(q.name(id), q.many(id) ? ' have a part in ' : ' has a part in ', few(acts)), fs.filter((x) => acts.includes(x.s))));
         continue;
       }
+      if (key === canonical(['~', '~'])) { out.push({ at: '9999', s: q.line(b(q.name(id), `${q.many(id) ? ' come' : ' comes'} into what is told of `, they), fs) }); continue; }
       if (who.length > 1) {
-        const over = who.every((w) => q.gone(w)), x: X = { s: they, them: they, own: b(they, "'s"), many: true, tense: q.tense(f.t, over), years: q.spell(f.t) };
+        const over = who.every((w) => q.gone(w)), x: X = { s: they, them: they, own: b(they, "'s"), pro: ['they', 'their', 'them'], many: true, tense: q.tense(f.t, over), years: q.spell(f.t) };
         out.push({ at: `${String(rank(f.p)).padStart(4, '0')}${this.key(f.s)}`, s: q.line(f.p === 'kind' ? they : clauseOf(f)(x, f, q, [f], 0), fs) });
         continue;
       }
       for (const g of fs) {
         const outside = g.in !== undefined && !q.eyes.includes(g.in), { bits, bare } = apart(q, g.s, [g], g.m === 'Hypothetical' ? 2 : g.m === 'Counterfactual' ? 3 : 0, outside, '');
-        out.push({ at: `${String(rank(g.p)).padStart(4, '0')}${this.key(g.s)}`, s: q.line(bare ? b(q.name(g.s), ': ', bits) : bits, [g], about(g)) });
+        if (bits.length > 0) out.push({ at: `${String(rank(g.p)).padStart(4, '0')}${this.key(g.s)}`, s: q.line(bare ? b(q.name(g.s), ': ', bits) : bits, [g], about(g)) });
       }
     }
-    return out.sort((x, y) => by(x.at, y.at) || by(x.s.facts[0] ?? '', y.s.facts[0] ?? '')).map((x) => x.s);
+    return { heard: out.sort((x, y) => by(x.at, y.at) || by(x.s.facts[0] ?? '', y.s.facts[0] ?? '')).map((x) => x.s), used };
   }
-  /** Which entries are in which chapter, in the order they are read. The world itself opens the first two. */
+  /** Which entries are in which chapter, in the order they are read. The world itself opens the first two; and what there never was is in the chapter it would have been in. */
   order(): readonly { readonly id: string; readonly title: string; readonly about: string; readonly ids: readonly Id[] }[] {
-    const q = this.q, ids = new Map<string, Id[]>(), world = this.facts.get(WORLD) ?? [];
-    for (const id of this.facts.keys()) if (id !== WORLD) { const c = CHAPTER_OF_KIND.get(q.kind(id)) ?? UNFILED.id, l = ids.get(c); if (l) l.push(id); else ids.set(c, [id]); }
+    const q = this.q, ids = new Map<string, Id[]>(), world = this.facts.get(WORLD) ?? [], kind = (id: Id): string => q.kind(id) || q.denied(id);
+    for (const id of this.facts.keys()) if (id !== WORLD) { const c = CHAPTER_OF_KIND.get(kind(id)) ?? UNFILED.id, l = ids.get(c); if (l) l.push(id); else ids.set(c, [id]); }
     return [...CHAPTERS, UNFILED].map((c) => {
-      const at = (ids.get(c.id) ?? []).map((id) => ({ id, at: this.place(id, q.kind(id)) })).sort((x, y) => by(x.at, y.at) || by(x.id, y.id)).map((x) => x.id), here = c.id === 'premise' ? world.some((f) => !isDial(f)) : c.id === 'physics' && world.some(isDial);
+      const at = (ids.get(c.id) ?? []).map((id) => ({ id, at: this.place(id, kind(id)) })).sort((x, y) => by(x.at, y.at) || by(x.id, y.id)).map((x) => x.id), here = c.id === 'premise' ? world.some((f) => !isDial(f)) : c.id === 'physics' && world.some(isDial);
       return { id: c.id, title: c.title, about: c.about, ids: here ? [WORLD, ...at] : at };
     }).filter((c) => c.id !== UNFILED.id || c.ids.length > 0);
   }
@@ -987,9 +1169,10 @@ class Book {
 }
 /**
  * Written from the view, not the year: a claim with a span is always shown, with its years ("ruled 489 to 513"), and the present tense is kept for what holds
- * now. Dates are in the calendar @world counts by, and in the teller's own inside a telling; `slack` is written "about". A last chapter, Unfiled, holds
- * every entity whose kind has no chapter, and an unknown predicate is written under its own name: nothing said is ever missing from the book.
- * With `telling`, the book as that voice has it.
+ * now; where nobody has said what year it is, whatever has a date is over. Dates are in the calendar @world counts by, and in the teller's own inside a telling;
+ * `slack` is written "about". A last chapter, Unfiled, holds every entity whose kind has no chapter. Every claim is in its entry: in its account and body, in
+ * how it works, in what comes later, or by its key in `quiet`, where nobody has given a sentence for it. Whoever only passed through has no entry until somebody
+ * writes of them. With `telling`, the book as that voice has it.
  */
 export function codex(world: World, view: View, canon: Canon, telling?: Id): CodexChapter[] { return new Book(new Scribe(world, view, canon, telling ?? world.through ?? undefined)).chapters(); }
 
@@ -997,6 +1180,51 @@ export function codex(world: World, view: View, canon: Canon, telling?: Id): Cod
 export function sentence(world: World, view: View, canon: Canon, f: Fact): Sentence {
   const q = new Scribe(world, view, canon), { bits, bare } = apart(q, f.s, [f], f.m === 'Hypothetical' ? 2 : f.m === 'Counterfactual' ? 3 : 0, f.in !== undefined, '');
   return q.line(bare ? b(q.name(f.s), ': ', bits) : bits, [f], about(f));
+}
+/** What a thing is to look at, for a card with nothing better to say of it: "A wall, of tile." Empty where its name has said so. */
+export function inShort(world: World, view: View, id: Id): string { const q = new Scribe(world, view, NOBODY), seen = glance(q, id); return seen.length === 0 || seen.every((x) => x === '') ? '' : q.line(seen, []).text; }
+
+/** What stands in one place, to be read together: what most of it has in common is said once, and of each thing only what is its own. */
+export interface Room { readonly at: Id; readonly title: string; readonly note: string; readonly entries: readonly { readonly entry: Entry; readonly body: readonly Sentence[]; readonly more: string }[] }
+const spokenOf = (view: View, s: Sentence): readonly Fact[] => s.facts.flatMap((k) => { const f = view.fact(k); return f && f.p !== 'name' && f.p !== 'kind' ? [f] : []; });
+function roomsIn(q: Scribe, all: readonly Entry[]): readonly Room[] {
+  const only = (s: Sentence, p: string): readonly Fact[] => { const fs = spokenOf(q.view, s); return s.m === 'Asserted' && s.in === undefined && fs.length > 0 && fs.every((f) => f.p === p) ? fs : []; };
+  const met = new Map<Id, Entry[]>(); for (const e of all) { const at = refOf(q.said(e.id, 'within')), l = met.get(at); if (l) l.push(e); else met.set(at, [e]); }
+  return [...met].map(([at, es]) => {
+    const sworn = es.map((e) => uniq(e.body.flatMap((s) => only(s, 'vouched')).map(refOf)).sort(by).join(' ')), times = new Map<string, number>();
+    for (const x of sworn) if (x !== '') times.set(x, (times.get(x) ?? 0) + 1);
+    const [most, n] = [...times].sort((x, y) => y[1] - x[1] || by(x[0], y[0]))[0] ?? ['', 0], shared = n > 3 && n * 3 > es.length ? most : '';
+    return {
+      at, title: at === '' ? 'Wherever they are' : cap(flat(b(['place', 'region'].includes(q.kind(at)) ? 'in ' : 'at ', q.name(at)))),
+      note: shared === '' ? '' : `${cap(flat(names(shared.split(' ').map((x): Bits => [q.name(x)]))))} ${shared.includes(' ') || q.many(shared) ? 'swear' : 'swears'} to all of it, but where somebody else is named.`,
+      entries: es.map((entry, i) => ({ entry, body: entry.body.filter((s) => !((at !== '' && only(s, 'within').length > 0) || (shared !== '' && sworn[i] === shared && only(s, 'vouched').length > 0))), more: shared !== '' && sworn[i] === '' ? 'Nobody swears to it.' : '' })),
+    };
+  });
+}
+export function rooms(world: World, view: View, canon: Canon, entries: readonly Entry[]): readonly Room[] { return roomsIn(new Scribe(world, view, canon, world.through ?? undefined), entries); }
+
+/** Sentences that are for whoever is standing there, or for whoever builds: no part of a book read in a chair. */
+const UNREAD: ReadonlySet<string> = new Set(['leads', 'refuses', 'step', 'hour', 'fade', 'wind', 'weather', 'first']);
+/**
+ * The book people read: every entry's account and the sentences made for it, chapter by chapter, with whoever said it named. Nothing in it is a working part,
+ * nothing is only found out later, and nothing is said forty times: things are gathered under where they stand, and who swears to most of them is told once.
+ * At the end of a chapter come the names of what nobody has written of. `who` gives a key its name.
+ */
+export function reading(world: World, view: View, canon: Canon, title: string, who: (pub: Pubkey) => string): string {
+  const out: string[] = [`# ${squash(title)}`], q = new Scribe(world, view, canon, world.through ?? undefined);
+  const told = (e: Entry, deep: string, own = e.body, more = ''): void => {
+    const by1 = e.by.map(who).filter((n) => n !== ''), body = [...own.filter((s) => { const fs = spokenOf(view, s); return fs.length === 0 || fs.some((f) => !UNREAD.has(f.p)); }).map((s) => s.text), ...(more === '' ? [] : [more])];
+    out.push(...(e.id === WORLD ? [] : [`${deep} ${cap(squash(e.name))}`]), ...(e.lead ? [e.lead.text, ...(by1.length > 0 ? [`*${flat(and(by1.map((n) => [n])))}*`] : [])] : []), ...(body.length > 0 ? [body.join(' ')] : []));
+  };
+  for (const c of codex(world, view, canon)) {
+    const all = c.entries.filter((e) => !e.bare && (e.lead || e.body.length > 0)), also = c.entries.filter((e) => e.bare);
+    if (all.length + also.length === 0) continue;
+    out.push(`# ${c.id === 'physics' ? 'How it goes here' : c.title}`);
+    if (c.id === 'things') for (const r of roomsIn(q, all)) { out.push(`## ${r.title}`, ...(r.note === '' ? [] : [r.note])); for (const x of r.entries) told(x.entry, '###', x.body, x.more); }
+    else for (const e of all) told(e, '##');
+    if (also.length > 0) out.push(`Also here: ${flat(names(uniq(also.map((e) => e.name.replace(/^(The|A|An) (?=\S)/, (w) => w.toLowerCase()))).map((n) => [n])))}.`);
+  }
+  return `${out.join('\n\n')}\n`;
 }
 
 // ── years ───────────────────────────────────────────────────────────────────────────────
@@ -1022,7 +1250,7 @@ export function timeline(world: World, view: View): readonly { readonly year: nu
     } else if (typeof n === 'number' && f.p === 'ended') { if (!view.of(f.s, 'when').some((g) => g.o === n && g.m === f.m && g.in === f.in)) add(f, n, b('the end of ', name)); else { const e = out.find((x) => x.id === f.s && x.year === n); if (e) e.facts.push(f.k); else kept.add(f.k); } }
     else if (typeof n === 'number' && f.p === 'born') add(f, n, b(name, many ? ' are born' : ' is born'));
     else if (typeof n === 'number' && f.p === 'died') add(f, n, b(name, many ? ' die' : ' dies'));
-    else if (typeof n === 'number' && f.p === 'built') add(f, n, b(name, ` ${(BEGAN[q.kind(f.s)] ?? 'begins').replace('was', many ? 'are' : 'is').replace(/^began$/, 'begins')}`));
+    else if (typeof n === 'number' && f.p === 'built') add(f, n, b(name, ` ${(filed(BEGAN, q.kind(f.s)) ?? 'begins').replace('was', many ? 'are' : 'is').replace(/^began$/, 'begins')}`));
     else if (typeof n === 'number' && f.p === 'fell') add(f, n, b(name, many ? ' come to an end' : ' comes to an end'));
     if (f.t && f.t[0] !== null && !kept.has(f.k)) {
       const h = f.p === 'ruler' && isRef(f.o) ? holds.get(key(f.o.ref, f.s, f.t, f.in)) : undefined, x: X = { ...q.about(f.s, undefined, true, false), years: '' };
@@ -1035,6 +1263,18 @@ export function timeline(world: World, view: View): readonly { readonly year: nu
 }
 
 // ── why ─────────────────────────────────────────────────────────────────────────────────
+
+/** What somebody wrote, in the order it is worth hearing when a whole world is told in a list. */
+const GIST: readonly string[] = ['inversion', 'says', 'question', 'burden', 'wants', 'custom', 'tells', 'believes', 'fears', 'stakes', 'outcome', 'price'];
+/** Where a thing stands, what it is dressed in, and what a world is set to: so many of them, and none of them news. */
+const SMALL: ReadonlySet<string> = new Set([...WORKS, ...TRACES, ...ASIDE, 'form', 'stuff', 'within', 'kind', 'span', 'relief', 'lies', 'wears', 'vouched', 'leads', 'refuses', 'step', 'needs', 'hour', 'fade', 'wind', 'weather', 'slack', 'zero', 'many', 'height', 'build', 'skin']);
+/** Claims out of a whole world, for a list: what is worth reading, first things first, and how many smaller ones there are besides. */
+export function gist(view: View, facts: readonly Fact[]): { readonly told: readonly Fact[]; readonly smaller: number } {
+  const own = new Map(view.facts.flatMap((f) => (f.p === 'name' && f.m === 'Asserted' && f.in === undefined ? [[f.s, f.o] as const] : []))), rows = new Set(CHAPTERS.flatMap((c) => c.predicates.map((p) => p.p)));
+  const dull = (f: Fact): boolean => SMALL.has(f.p) || (f.p === 'name' && (own.get(f.s) ?? f.o) === f.o) || (!rows.has(f.p) && typeof f.o !== 'string'), at = (f: Fact): number => { const i = GIST.indexOf(f.p); return i < 0 ? GIST.length : i; };
+  const told = facts.map((f, i) => [f, i] as const).filter(([f]) => !dull(f)).sort(([x, i], [y, j]) => at(x) - at(y) || i - j).map(([f]) => f);
+  return { told, smaller: facts.length - told.length };
+}
 
 export interface Why {
   readonly fact: Fact;
@@ -1117,6 +1357,9 @@ const code = (v: Val): string => `\`${canonical(v).replace(/`/g, '\\u0060')}\``;
 const uncode = (s: string): Val | undefined => { try { return JSON.parse(s) as Val; } catch { return undefined; } };
 const POINTER = /^\[([^\]]*)\]\(#([^)\s]+)\)(?:, (.+))?$/;
 type Said = { readonly ok: Val } | { readonly why: string };
+/** A value with nothing in it but plain words is those words: "be buried" and {says: "be buried"} are one answer. */
+const unwrapped = (p: string, v: Val): Val => { const field = PREDICATES.get(p)?.plain, m = mapOf(v), t = field === undefined ? undefined : m?.[field]; return field === undefined ? v : Array.isArray(v) ? (v as readonly Val[]).map((x) => unwrapped(p, x)) : m && typeof t === 'string' && Object.keys(m).length === 1 ? t : v; };
+const alike1 = (p: string, x: Val, y: Val): boolean => canonical(unwrapped(p, x)) === canonical(unwrapped(p, y));
 /** Reads a value written after a label. `named` finds an entry by what it is called. */
 function readValue(p: string, s: string, named: (name: string) => readonly Id[]): Said {
   const row = PREDICATES.get(p), whole = /^`(.*)`$/.exec(s), at = POINTER.exec(s), n = /^-?\d+(?:\.\d+)?$/.test(s) ? Number(s) : undefined, yes = /^yes$/i.test(s) ? true : /^no$/i.test(s) ? false : undefined;
@@ -1162,10 +1405,10 @@ function writeRow(f: Fact, title: (id: Id) => string, place: (id: Id) => boolean
     let s = code(v);
     if (typeof v === 'string') s = v; else if (typeof v === 'number') s = String(v); else if (typeof v === 'boolean') s = v ? 'yes' : 'no'; else if (isRef(v)) s = `${link(v.ref)}${asOf(v) === undefined ? '' : `, ${asOf(v) ?? ''}`}`;
     else if (Array.isArray(v) && (row?.type === 'point' || row?.type === 'size')) s = v.map(String).join(', ');
-    else if (row?.plain !== undefined) { const m = mapOf(v), t = m?.[row.plain]; if (m && typeof t === 'string') { const { [row.plain]: _, ...rest } = m; s = `${t} ${code(rest)}`; } }
+    else if (row?.plain !== undefined) { const m = mapOf(v), t = m?.[row.plain]; if (m && typeof t === 'string') { const { [row.plain]: _, ...rest } = m; s = Object.keys(rest).length === 0 ? t : `${t} ${code(rest)}`; } }
     // A line is read whole and trimmed, so that is what is tried.
     const back = s === squash(s) && Object.keys(readNote(s).note).length === 0 ? readValue(f.p, s, () => []) : { why: '' };
-    return 'ok' in back && canonical(back.ok) === canonical(v) ? s : code(v);
+    return 'ok' in back && alike1(f.p, back.ok, v) ? s : code(v);
   };
   if (row?.plain !== undefined && Array.isArray(f.o) && f.o.length > 0 && (f.o as readonly Val[]).every((v) => typeof v === 'string' || typeof mapOf(v)?.[row.plain as string] === 'string')) return [`${head}${note}`, ...(f.o as readonly Val[]).map((v, i) => `  ${i + 1}. ${plain(v)}`)].join('\n');
   return `${head} ${plain(f.o)}${note}`;
@@ -1176,18 +1419,21 @@ function fronts(fs: readonly Fact[]): { readonly name?: Fact; readonly says?: Fa
   const line = (f: Fact | undefined): f is Fact => f !== undefined && typeof f.o === 'string' && f.o === f.o.trim() && f.o !== '';
   return { ...(line(name) && !/[\n{}]/.test(name.o as string) ? { name } : {}), ...(line(says) && !/^\s*(?:[-*#]|\d+\. )/m.test(says.o as string) && !/\n\s*\n\s*\n|[ \t]+\n|\n[ \t]+/.test(says.o as string) ? { says } : {}) };
 }
+/** The first thing in it, so that whoever is handed one knows which of the two books it is. */
+const CHANGING = '*This is the book that can be changed and given back. Change a line, add one, or begin a heading of your own under the chapter it belongs in. What stands in `marks` is for the world to read. Paths that feet have worn and doors to other universes are left out.*';
+const booked = (f: Fact): boolean => !TRACES.has(f.p);
 /**
- * The whole world as a Markdown book: `## Name {#id}`, then its account, then `- label: value`. After a value, in brackets, may come its years, whose telling
- * it is, and how sure: `(from 455 until 489; according to [the Roll](#roll); perhaps)`. Years are the world's own. What has no plain way of being written is
- * given in `marks`, as it was said.
+ * The whole world as the book that can be changed: `## Name {#id}`, then its account, then `- label: value`. After a value, in brackets, may come its years, whose
+ * telling it is, and how sure: `(from 455 until 489; according to [the Roll](#roll); perhaps)`. Years are the world's own. What has no plain way of being written
+ * is given in `marks`, as it was said. The book for reading is `reading`.
  */
 export function book(world: World, view: View, canon: Canon, title: string): string {
-  const q = new Scribe(world, view, canon), name = (id: Id): string => q.title(id), place = (id: Id): boolean => ['place', 'region'].includes(q.kind(id)), out: string[] = [`# ${squash(title)}`];
+  const q = new Scribe(world, view, canon), name = (id: Id): string => q.title(id), place = (id: Id): boolean => ['place', 'region'].includes(q.kind(id)), out: string[] = [`# ${squash(title)}`, CHANGING];
   for (const c of new Book(q).order()) {
     if (c.ids.length === 0) continue;
     out.push(`# ${c.title}`, `*${c.about}*`);
     for (const id of c.ids) {
-      const fs = [...view.of(id)].filter((f) => id !== WORLD || isDial(f) === (c.id === 'physics')), front = fronts(view.of(id)), order = orderOf(q.kind(id));
+      const fs = [...view.of(id)].filter((f) => booked(f) && (id !== WORLD || isDial(f) === (c.id === 'physics'))), front = fronts(view.of(id)), order = orderOf(q.kind(id));
       const rows = fs.filter((f) => f !== front.name && f !== front.says).sort((x, y) => order(x.p) - order(y.p) || by(x.p, y.p) || by(x.in ?? '', y.in ?? '') || (x.t?.[0] ?? -Infinity) - (y.t?.[0] ?? -Infinity) || by(q.sortable(x), q.sortable(y)) || by(x.k, y.k));
       out.push(`## ${squash(name(id)).replace(/[{}]/g, '')} {#${id}}`, ...(front.says && fs.includes(front.says) ? [front.says.o as string] : []), ...(rows.length > 0 ? [rows.map((f) => writeRow(f, name, place)).join('\n')] : []));
     }
@@ -1196,29 +1442,56 @@ export function book(world: World, view: View, canon: Canon, title: string): str
 }
 
 interface Section { readonly heads: string[]; readonly prose: string[]; readonly rows: { readonly line: string; readonly row: Row }[] }
+/** What a book, written in and handed back, would change. */
+export interface Changes {
+  readonly says: readonly { readonly s: Id; readonly p: string; readonly o: Val; readonly was?: string; readonly t?: Span; readonly in?: Id; readonly m?: Modal }[];
+  /** Entries it begins, whose claims come first in `says`. `kinds`: what else each might be, by the chapter it was written in. */
+  readonly begins: readonly { readonly s: Id; readonly name: string; readonly kind: string; readonly kinds: readonly string[] }[];
+  /** What could not be read, and what has been left out, each with what to do. */
+  readonly unread: readonly string[];
+  /** Headings that were passed over with everything under them, by name. */
+  readonly dropped: readonly string[];
+}
 /**
  * Reads the shape `book` writes and returns only what changed, as [subject, predicate, value] to say and fact keys to replace. Loose prose under a heading
- * is its account. Nothing is guessed: what cannot be read, and what has been left out, is given back in `unread` with what to do. A line's years, telling and
- * sureness come with it where it has any, and must be said with it.
+ * is its account. A heading nobody here goes by begins an entry, of the kind its chapter is about, under the id `begin` makes for it. Nothing else is guessed:
+ * what cannot be read, and what has been left out, is given back in `unread` with what to do. A line's years, telling and sureness come with it where it has any,
+ * and must be said with it.
  */
-export function readBook(text: string, view: View): { readonly says: readonly { readonly s: Id; readonly p: string; readonly o: Val; readonly was?: string; readonly t?: Span; readonly in?: Id; readonly m?: Modal }[]; readonly unread: readonly string[] } {
-  const v = inside(view), says: { readonly s: Id; readonly p: string; readonly o: Val; readonly was?: string; readonly t?: Span; readonly in?: Id; readonly m?: Modal }[] = [], unread: string[] = [], called = new Map<string, Id[]>(), bare = (s: string): string => squash(s).toLowerCase().replace(/^(?:the|an?) /, '');
+export function readBook(text: string, view: View, begin: (kind: string, name: string, taken: (id: Id) => boolean) => Id = plainId): Changes {
+  type Change = Changes['says'][number];
+  const v = inside(view), says: Change[] = [], unread: string[] = [], dropped: string[] = [], called = new Map<string, Id[]>(), bare = (s: string): string => squash(s).toLowerCase().replace(/^(?:the|an?) /, '');
   for (const f of view.facts) if (f.p === 'name' && f.m === 'Asserted' && typeof f.o === 'string') { const k = bare(f.o), l = called.get(k); if (!l) called.set(k, [f.s]); else if (!l.includes(f.s)) l.push(f.s); }
-  const named = (s: string): readonly Id[] => called.get(bare(s)) ?? [], sections = new Map<Id, Section>(), abouts = new Set([...CHAPTERS, UNFILED].map((c) => `*${c.about}*`));
+  const named = (s: string): readonly Id[] => called.get(bare(s)) ?? [], sections = new Map<Id, Section>(), abouts = new Set([CHANGING, ...[...CHAPTERS, UNFILED].map((c) => `*${c.about}*`)]), lines = text.replace(/\r\n?/g, '\n').split('\n');
+  const HEADING = /^##\s+(.*?)\s*(?:\{#([^}]*)\})?$/, chapterOf = (line: string): readonly string[] => CHAPTERS.find((c) => c.title.toLowerCase() === line.replace(/^#\s*/, '').trim().toLowerCase())?.kinds ?? [], fresh = new Map<Id, { readonly name: string; readonly kinds: readonly string[] }>();
+  // A name under a chapter is a thing of the sort that chapter is about: another of the same name in another chapter is something else.
+  const here = (name: string, of: readonly string[]): readonly Id[] => { const ids = named(name), own1 = ids.filter((id) => fresh.get(id)?.kinds.join() === of.join() || view.of(id, 'kind').some((f) => typeof f.o === 'string' && of.includes(f.o))); return of.length === 0 || ids.length === 0 ? ids : own1.length > 0 ? own1 : ids.filter((id) => !fresh.has(id) && view.of(id, 'kind').length === 0); };
+  // Whatever is begun here can be spoken of anywhere in the book, before its heading as well as after.
+  let kinds: readonly string[] = [];
+  for (const raw of lines) {
+    const line = raw.trim(), heading = HEADING.exec(line), name = squash(heading?.[1] ?? '');
+    if (/^#(?:\s|$)/.test(line)) kinds = chapterOf(line);
+    if (!heading || name === '') continue;
+    const id = heading[2] !== undefined ? v.find(heading[2]) : here(name, kinds).length === 0 ? begin(kinds[0] ?? '', name, (x) => view.of(x).length > 0 || view.to(x).length > 0 || fresh.has(x)) : null;
+    if (id === null || !ID.test(id) || view.of(id).length > 0 || fresh.has(id) || id === WORLD) continue;
+    fresh.set(id, { name, kinds }); called.set(bare(name), [...named(name), id]);
+  }
+  kinds = [];
   let at: Id | null = null, lost = false, list: { readonly line: string; readonly p: string; readonly note: Omit<Row, 'p' | 'o'>; readonly items: Val[] } | null = null;
   const close = (): void => { if (list && at !== null) { if (list.items.length > 0) sections.get(at)?.rows.push({ line: list.line, row: { p: list.p, o: list.items, ...list.note } }); else unread.push(`"${list.line}": nothing is written after it.`); } list = null; };
-  for (const raw of text.replace(/\r\n?/g, '\n').split('\n')) {
-    const line = raw.trim(), heading = /^##\s+(.*?)\s*(?:\{#([^}\s]+)\})?$/.exec(line), item = /^\s+\d+[.)]\s+(.*)$/.exec(raw);
+  for (const raw of lines) {
+    const line = raw.trim(), heading = HEADING.exec(line), item = /^\s+\d+[.)]\s+(.*)$/.exec(raw);
     if (list && item) { const r = readValue(list.p, squash(item[1] as string), named); if ('ok' in r) list.items.push(r.ok); else unread.push(`"${line}": ${r.why}.`); continue; }
     if (line !== '') close();
     if (heading) {
-      const name = heading[1] as string, ids: readonly Id[] = heading[2] !== undefined ? [v.find(heading[2])] : named(name), id = ids.length === 1 ? ids[0] as Id : null;
+      const name = heading[1] as string, ids: readonly Id[] = heading[2] !== undefined ? [v.find(heading[2])] : here(name, kinds), id = ids.length === 1 ? ids[0] as Id : null;
       at = id !== null && ID.test(id) ? id : null; lost = at === null;
-      if (at === null) { unread.push(`"${line}": ${ids.length > 1 ? 'more than one entry has that name' : 'no entry has that name'}. Put its mark after it, like ${name === '' ? 'Name' : name} {#${bare(name).replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'a-mark'}}, to say which it is or to begin it.`); continue; }
+      if (at === null) { dropped.push(squash(name) || line); unread.push(ids.length > 1 ? `"${line}": ${num(ids.length)} entries have that name. Put the mark of the one you mean after it, like ${name} {#${ids[0] as string}}.` : `"${line}": ${name === '' ? 'a heading is the name of something' : 'a mark is small letters, figures and dashes'}. Everything under it was passed over.`); continue; }
       const s = sections.get(at);
       if (s) s.heads.push(name); else sections.set(at, { heads: [name], prose: [], rows: [] });
-    } else if (/^#(?:\s|$)/.test(line)) { at = null; lost = false; } else if (at === null) {
-      if (line !== '' && !abouts.has(line) && !lost) unread.push(`"${short30(line)}": it stands under no entry. Put it under the heading of whatever it is about.`);
+    } else if (/^#(?:\s|$)/.test(line)) { at = null; lost = false; kinds = chapterOf(line); } else if (abouts.has(line)) continue; // What a chapter is about is said by the chapter, even where a heading was begun above it.
+    else if (at === null) {
+      if (line !== '' && !lost) unread.push(`"${short30(line)}": it stands under no entry. Put it under the heading of whatever it is about.`);
     } else {
       const s = sections.get(at) as Section, row = /^[-*]\s+([^:]+?):\s*(.*)$/.exec(line);
       if (!row) { if (/^[-*]\s/.test(line)) unread.push(`"${short30(line)}" under ${s.heads[0] ?? at}: a line is a label, a colon and what is so.`); else if (line !== '' || s.prose.length > 0) s.prose.push(line); continue; }
@@ -1232,8 +1505,11 @@ export function readBook(text: string, view: View): { readonly says: readonly { 
   close();
 
   for (const [s, sec] of sections) {
-    const facts = view.of(s), front = fronts(facts), left = new Map(facts.map((f) => [f.k, f])), head = squash(sec.heads.find((h) => front.name && squash(h) !== squash(front.name.o as string)) ?? sec.heads[0] ?? ''), prose = sec.prose.join('\n').trim(), spare: { readonly line: string; readonly row: Row }[] = [];
-    const say = (row: Row, was?: Fact): void => { says.push({ s, ...row, ...(was ? { was: was.k } : {}) }); };
+    const facts = view.of(s).filter(booked), front = fronts(facts), left = new Map(facts.map((f) => [f.k, f])), head = squash(sec.heads.find((h) => front.name && squash(h) !== squash(front.name.o as string)) ?? sec.heads[0] ?? ''), prose = sec.prose.join('\n').trim(), spare: { readonly line: string; readonly row: Row }[] = [], fresh1 = fresh.get(s);
+    // An answer that was plain words in a wrapping is put back in it.
+    const wrap = (row: Row, was: Fact): Val => { const field = PREDICATES.get(row.p)?.plain, m = mapOf(was.o); return field !== undefined && typeof row.o === 'string' && m && Object.keys(m).join() === field ? { [field]: row.o } : row.o; };
+    const say = (row: Row, was?: Fact): void => { says.push({ s, ...row, ...(was ? { o: wrap(row, was), was: was.k } : {}) }); };
+    if (fresh1 && fresh1.kinds[0] !== undefined && !sec.rows.some((r) => r.row.p === 'kind')) say({ p: 'kind', o: fresh1.kinds[0] });
     // The world is written up twice, and what is missing from one half may be in the other.
     const whole = s !== WORLD || sec.heads.length > 1;
     if (front.name) { left.delete(front.name.k); if (head !== '' && head !== squash(front.name.o as string)) say({ p: 'name', o: head }, front.name); }
@@ -1242,8 +1518,8 @@ export function readBook(text: string, view: View): { readonly says: readonly { 
     for (const r of sec.rows) {
       const k = factKey({ s, ...r.row });
       if (left.delete(k)) continue;
-      // The same words with their lines broken elsewhere are the same words.
-      const same = [...left.values()].find((f) => f.p === r.row.p && typeof f.o === 'string' && typeof r.row.o === 'string' && squash(f.o) === squash(r.row.o) && alike(f, r.row));
+      // The same words with their lines broken elsewhere are the same words, and so are the same words with nothing round them.
+      const same = [...left.values()].find((f) => f.p === r.row.p && alike(f, r.row) && (alike1(f.p, f.o, r.row.o) || (typeof f.o === 'string' && typeof r.row.o === 'string' && squash(f.o) === squash(r.row.o))));
       if (same) left.delete(same.k); else if (!facts.some((f) => f.k === k)) spare.push(r);
     }
     for (const strict of [true, false]) for (const r of [...spare]) {
@@ -1255,7 +1531,16 @@ export function readBook(text: string, view: View): { readonly says: readonly { 
     const missing = [...left.values()].filter((f) => whole || isDial(f) === sec.rows.some((r) => PREDICATES.get(r.row.p)?.chapter === 'physics'));
     for (const f of missing.sort((x, y) => rank(x.p) - rank(y.p) || by(x.k, y.k))) unread.push(`${head}: "${squash(writeRow(f, (id) => v.words.name(id), () => false)).slice(2, 90)}" is not in this book. Nothing was taken back: take it back in the world if that is what you want.`);
   }
-  return { says, unread };
+  // A page or two handed back is only those pages. Most of a book handed back is the book, and what has gone from it is said.
+  const whole = uniq(view.facts.filter((f) => f.s !== WORLD && booked(f)).map((f) => f.s)).filter((s) => !passing(view, s)), gone = whole.filter((s) => !sections.has(s)), few = gone.slice(0, 12).map((s) => cap(v.words.name(s)));
+  if (gone.length > 0 && gone.length * 2 < whole.length) unread.push(`${flat(and([...few, ...(gone.length > few.length ? [`${tale(gone.length - few.length)} more`] : [])].map((s): Bits => [s])))}: ${gone.length === 1 ? 'that whole entry is' : 'those whole entries are'} not in this book. Nothing was taken back: take it back in the world if that is what you want.`);
+  const begins = [...fresh].filter(([s]) => sections.has(s)).map(([s, x]) => { const k = says.find((c) => c.s === s && c.p === 'kind')?.o; return { s, name: x.name, kind: typeof k === 'string' ? k : '', kinds: x.kinds }; }), begun = new Set(begins.map((x) => x.s));
+  return { says: [...says.filter((c) => begun.has(c.s)), ...says.filter((c) => !begun.has(c.s))], begins, unread, dropped };
+}
+/** An id out of a name, where nobody makes a better one. */
+function plainId(kind: string, name: string, taken: (id: Id) => boolean): Id {
+  const stem = name.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || kind || 'entry';
+  for (let n = 1; ; n++) { const id = n === 1 ? stem : `${stem}-${n}`; if (!taken(id)) return id; }
 }
 const ID = /^[a-z0-9@][a-z0-9:_~.-]{0,119}$/;
 const short30 = (s: string): string => (s.length > 60 ? `${s.slice(0, 57).trimEnd()}...` : s);

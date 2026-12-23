@@ -21,6 +21,11 @@ export interface ObjectState {
   /** 1 crisp, 0 lost: spreads, softens and scatters the splats of an object. This is how doubt looks. */
   readonly focus?: number;
   /**
+   * 0 solid, 1 a drawing with hardly a wash in it: the narrow marks, which are its edges and timbers, stay as they are, and the broad ones between them thin until
+   * one sees through. This is how a thing looks that is clear enough but not yet firm.
+   */
+  readonly thin?: number;
+  /**
    * It belongs to a doorway: whatever of it is within this many metres of the middle of a window is not cut by that window, and near it takes the light of both
    * sides. For the stones of a rift, whose size will do, and for whoever is walking through one, while they do. 0, as at first: windows cut it like anything else.
    */
@@ -142,7 +147,7 @@ void main(){
   uvec4 a=texelFetch(uSplat,at,0), b=texelFetch(uSplat,at+ivec2(1,0),0);
   int obj=int(a.w&0xffffu); ivec2 row=ivec2((obj%${OBJECTS_WIDE})<<3,obj/${OBJECTS_WIDE});
   vec4 r0=texelFetch(uObject,row,0), r1=texelFetch(uObject,row+ivec2(1,0),0), r2=texelFetch(uObject,row+ivec2(2,0),0), fx=texelFetch(uObject,row+ivec2(3,0),0);
-  vec2 more=texelFetch(uObject,row+ivec2(4,0),0).xy; float focus=more.x; int uni=int((a.w>>24)&15u);
+  vec3 more=texelFetch(uObject,row+ivec2(4,0),0).xyz; float focus=more.x; int uni=int((a.w>>24)&15u);
 #ifdef DOORS
   int gate=uWay[uni].x, l=uWay[uni].y; if(gate<0) return;
 #else
@@ -165,6 +170,7 @@ void main(){
   // Focus. Each stroke settles in its own time, so a thing half agreed on is a wash with a few sure marks already in it.
   float sure=clamp(focus*2.2-1.2*die.x,0.,1.), loose=1.-sure, lost=1.-smoothstep(.03,.27,focus);
   if(die.w<loose*.2) return;
+  if(more.z>0.) rgba.a*=1.-more.z*(light?.4:haze?.8:mix(step(.55,die.w)*.35+.45,mix(.6,0.,step(die.z,.3)),1.-smoothstep(.03,.12,min(s.x,s.y))));
   s*=vec3(1.+.15*loose,1.+.7*loose,1.+.4*loose)*(1.+.8*lost);
 
   vec3 p=uintBitsToFloat(a.xyz), sun=uSun[l], sunColour=uSunColour[l], sky=uSky[l], ground=uGround[l], fog=uFog[l]; float blow=uWind[l], fogK=uFogK[l], both=0.; int l2=l;
@@ -209,7 +215,10 @@ void main(){
   for(int k=0;k!=${LAMPS};k++){ int of=int(uLampColour[k].w); if(uLamp[k].w<=0.||(of!=l&&of!=l2)) continue; vec3 d=uLamp[k].xyz-p; float q=dot(d,d)/(uLamp[k].w*uLamp[k].w); if(q<1.) near+=uLampColour[k].rgb*(l==l2?1.:of==l?1.-both:both)*((1.-q)*(1.-q)/(1.+6.*q)*(.55+.45*dot(N,normalize(d)))); }
   L+=near*(.4+.6*ex.z);
   float own=clamp(ex.x+fx.z,0.,1.); if(light) own*=1.-ex.y*.45*(.5+.5*sin(uTime*(7.+5.*die.x)+arc.y)*sin(uTime*3.1+arc.z));
-  vec3 c=rgba.rgb*mix(L,vec3(1.35*uOwn[l]),own);
+  // A little light of its own is only air and cloud passing on the sky's, so it goes down with the sky. What truly shines does not wait for the hour.
+  float airy=light?1.:mix(smoothstep(.27,.55,dot(uSkyLow[l],vec3(.33))),1.,smoothstep(.39,.5,ex.x+fx.z));
+  vec3 c=rgba.rgb*mix(L,vec3(1.35*uOwn[l]*airy),own), dusky=mix(uSkyLow[l],uSkyHigh[l],.4);
+  c=mix(dusky*(.55+.8*dot(rgba.rgb,vec3(.33))),c,mix(1.,.3+.7*airy,smoothstep(.2,.26,ex.x)));  // a cloud at night is a paler or a darker piece of the night, never a white one
   if(wet){ vec3 e=eye/far, m=reflect(e,N); float f=.05+.75*pow(1.-clamp(-dot(e,N),0.,1.),3.5);
     c=mix(c,mix(uSkyLow[l],uSkyHigh[l],clamp(m.y*1.3,0.,1.)),f*.75); float g=max(0.,dot(m,sun)); c+=sunColour*(.9*pow(g,260.)+.10*pow(g,18.)); }
   c*=U.rgb;
@@ -440,6 +449,8 @@ export class SplatRenderer {
   private lost = false;
   private readonly onLost = (e: Event): void => { e.preventDefault(); this.lost = true; this.gpu = null; };
   private readonly onBack = (): void => { this.lost = false; this.build(); };
+  /** The browser has taken the picture away, and nothing can be drawn until it gives it back. That may be in a moment, or never. */
+  get blank(): boolean { return this.lost || this.gpu === null; }
 
   private cloud: Cloud | null = null;
   /** The packed copy: what the GPU has, or is about to be given. */
@@ -531,6 +542,7 @@ export class SplatRenderer {
     if (s.highlight !== undefined) d[o + 15] = s.highlight;
     if (s.focus !== undefined) d[o + 16] = s.focus;
     if (s.door !== undefined) d[o + 17] = s.door;
+    if (s.thin !== undefined) d[o + 18] = s.thin;
     if (s.fore !== undefined && s.fore !== (this.fore.get(obj) ?? 0)) { if (s.fore > 0) this.fore.set(obj, s.fore); else this.fore.delete(obj); this.stale = true; }
     const hidden = d[o + 12]! >= 1 || d[o + 13]! <= 0.004 ? 1 : 0;
     if (hidden !== this.hide[obj]) { this.hide[obj] = hidden; this.stale = true; }

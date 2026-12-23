@@ -9,21 +9,24 @@ import { SplatRenderer } from '../splat/renderer.js';
 import { Refusal, newKeys, readKeys, writeKeys } from '../src/bytes.js';
 import { Pluriverse } from '../src/engine.js';
 import type { Landed } from '../src/engine.js';
-import { record } from '../src/replay.js';
+import { beginsAt } from '../src/quests.js';
+import { unsigned } from '../src/replay.js';
 import { Scans } from '../src/scans.js';
 import { visitorId } from '../src/sim.js';
 import { Walk } from '../src/together.js';
 import type { Ask, News } from '../src/together.js';
-import type { Act, Bundle, Hex, Id, Keys, Pubkey, UniverseId } from '../src/types.js';
+import type { Act, Hex, Id, Keys, PlayRecord, Pubkey, UniverseId } from '../src/types.js';
 import { TICKS } from '../src/vocab.js';
 import type { App, Arrival, Pane, Part, Quality, Road, Surface } from './app.js';
 import { makeCodex } from './codexpane.js';
 import type { CodexPane } from './codexpane.js';
 import { makeCouncil } from './councilpane.js';
-import { findHost } from './host.js';
-import type { Host, Shelf } from './host.js';
-import { makeLoom } from './loom.js';
+import { canLock, findHost, isLocked, lock, unlock } from './host.js';
+import type { Host } from './host.js';
+import { makeLoom, reaches } from './loom.js';
 import type { LoomPane } from './loom.js';
+import { Keeping, openShelf, unite } from './shelf.js';
+import type { Kept, Last } from './shelf.js';
 import { makeSound } from './sound.js';
 import { makeUi } from './ui.js';
 import { makeHands, scanSlot } from './hands.js';
@@ -32,11 +35,11 @@ import { makeWalk } from './walk.js';
 import type { WalkPane } from './walk.js';
 
 const SURFACES: readonly (readonly [Surface, string, string])[] = [
-  ['walk', 'Walk', 'Be in the place'], ['loom', 'Loom', 'Every universe, and the threads between them'], ['codex', 'Codex', 'Read the world, question it, write in it'], ['council', 'Council', 'Agents that propose, and you who decide'],
+  ['walk', 'Walk', 'Be in the place.'], ['loom', 'Loom', 'Every universe, and the threads between them.'], ['codex', 'Codex', 'This world written down: read it, question it, write in it.'], ['council', 'Council', 'Agents that propose, and you who decide.'],
 ];
 /** What a key is called before its owner has said a name. */
 const NOBODY = 'A walker';
-const SAVED = 'Save the key, or if it is lost nobody can add to this world again; anyone can still carry it on in a branch.';
+const SAVED = 'Save it: if it is lost, nobody can add to them again, though anyone can still carry them on in a branch.';
 
 // ── how fine to draw ────────────────────────────────────────────────────────────────────
 
@@ -47,13 +50,14 @@ export function makeLadder(from: number, changed: () => void): { readonly qualit
   let at = Math.max(0, Math.min(LADDER.length - 1, from)), best = 0, wait = 30, good = 0, ms = 0, idle = 1500, budget = 24;
   /** Where the steps down began and how long a frame took there, to see whether they helped. */
   let top: { readonly at: number; readonly ms: number } | null = null;
-  const times: number[] = [], go = (to: number): void => { at = to; times.length = 0; good = 0; idle = 1200; changed(); };
+  const times: number[] = []; let stuck = 0; const go = (to: number): void => { at = to; times.length = 0; good = 0; idle = 1200; changed(); };
   return {
     get quality() { return LADDER[at]![0]; }, get scale() { return LADDER[at]![1]; }, get at() { return at; }, get ms() { return ms; },
     rest(t) { idle = Math.max(idle, t); times.length = 0; },
     frame(dt) {
-      // A gap is not a slow frame: the page was away, or something was being built.
-      if (dt <= 0 || dt > 400) return;
+      // A gap is not a slow frame: the page was away, or something was being built. Three of them one after another are, and then there is no use in going down by steps.
+      if (dt > 400 && idle > 0) idle -= Math.min(dt, 1000); else if (dt > 400 && ++stuck > 2 && at < LADDER.length - 1) { stuck = 0; best = at + 1; top = null; go(LADDER.length - 1); }
+      if (dt <= 0 || dt > 400) return; stuck = 0;
       if (idle > 0) { idle -= dt; return; }
       times.push(dt); if (times.length < 60) return;
       times.sort((a, b) => a - b); ms = times[30]!; const slow = times[52]!; times.length = 0;
@@ -80,21 +84,36 @@ const probe: { ready: boolean; readonly errors: string[]; app: App | null; step(
 const frame = document.getElementById('frame')!, canvas = document.getElementById('world') as HTMLCanvasElement;
 const ui = makeUi(frame);
 const note = (e: unknown): void => { errors.push(e instanceof Error ? `${e.name}: ${e.message}` : String(e)); };
-const FAILED = 'Something in the page failed. What you kept is safe; try that again, or load the page afresh.';
+/** Whether what has been made here is written down somewhere: only then may anybody be told that it is safe. */
+let keeping: Keeping | null = null;
+const safe = (): string => (keeping?.full ? 'Save what you made to a file before you load the page again.' : 'What you kept is safe.'), failed = (): string => `Something in the page failed. ${safe()} Try that again, or load the page afresh.`;
 /** Written down and told. Whatever is not a Refusal is written down by the listener below, which ui.wrong hands it to. */
 const fault = (e: unknown): void => { if (e instanceof Refusal) note(e); ui.wrong(e); };
-window.addEventListener('error', (e) => { if (/ResizeObserver/.test(e.message)) return; note(e.error ?? e.message); ui.tell(FAILED, { tone: 'refused' }); });
-window.addEventListener('unhandledrejection', (e) => { e.preventDefault(); if (e.reason instanceof Refusal) ui.wrong(e.reason); else { note(e.reason); ui.tell(FAILED, { tone: 'refused' }); } });
+window.addEventListener('error', (e) => { if (/ResizeObserver/.test(e.message)) return; note(e.error ?? e.message); ui.tell(failed(), { tone: 'refused' }); });
+window.addEventListener('unhandledrejection', (e) => { e.preventDefault(); if (e.reason instanceof Refusal) ui.wrong(e.reason); else { note(e.reason); ui.tell(failed(), { tone: 'refused' }); } });
 
 const idle = (): Promise<void> => new Promise((ok) => { if (typeof requestIdleCallback === 'function') requestIdleCallback(() => ok(), { timeout: 1500 }); else setTimeout(ok, 200); });
-function readShelf(text: string | null): Shelf | null {
-  if (text === null) return null;
-  try { const s = JSON.parse(text) as Partial<Shelf> | null; return s?.plv === 1 && s.bundle ? (s as Shelf) : null; } catch { return null; }
-}
-async function readKey(host: Host): Promise<Keys> {
-  const text = await host.key?.read().catch(() => null);
-  if (text) { try { return readKeys(text); } catch (e) { fault(e); /* The spoilt key is left where it is: it may still be read by hand. */ return newKeys(NOBODY); } }
-  const me = newKeys(NOBODY); await host.key?.write(writeKeys(me)).catch(() => undefined); return me;
+/** One task for the browser to draw in and to hear a finger, so that long work never holds the page for as long as all of it takes. */
+const breath = (): Promise<void> => new Promise((ok) => { setTimeout(ok); });
+
+/** Whose key it is, and what there is to say about it. `text`: as it is kept on this device. */
+interface Mine { readonly keys: Keys; readonly text: string | null; readonly phrase: string | null; readonly was: 'here' | 'new' | 'spoilt' | 'shut' | 'nowhere' }
+async function readKey(host: Host): Promise<Mine> {
+  const ring = host.key; if (!ring) return { keys: newKeys(NOBODY), text: null, phrase: null, was: 'nowhere' };
+  const { text, made, kept } = await ring.claim(() => writeKeys(newKeys(NOBODY))); if (!kept) return { keys: readKeys(text), text: null, phrase: null, was: 'nowhere' };
+  if (isLocked(text)) {
+    for (;;) {
+      const got = await ui.ask('Your key is locked', [{ id: 'phrase', label: 'The phrase', need: true, secret: true }], 'Open it', 'What you have made here answers to it. If you close this you can still look at everything, and begin something new, but not add to what is yours.'); if (!got) break;
+      try { const open = await unlock(text, got['phrase']!); if (open !== null) return { keys: readKeys(open), text, phrase: got['phrase']!, was: 'here' }; ui.tell('That is not the phrase.', { tone: 'refused' }); } catch (e) { ui.wrong(e); }
+    }
+    // Whoever goes on without it is the same somebody each time.
+    for (const t of ring.before()) try { if (!isLocked(t)) return { keys: readKeys(t), text: null, phrase: null, was: 'shut' }; } catch { /* Not that one. */ }
+    const guest = newKeys(NOBODY); await ring.lay(writeKeys(guest)).catch(note); return { keys: guest, text: null, phrase: null, was: 'shut' };
+  }
+  try { return { keys: readKeys(text), text, phrase: null, was: made ? 'new' : 'here' }; } catch (e) {
+    // What is spoilt is laid behind the new one and not thrown away: somebody may still make it out by hand.
+    note(e); const next = newKeys(NOBODY), t = writeKeys(next); let there = true; await ring.use(t).catch((x: unknown) => { note(x); there = false; }); return { keys: next, text: there ? t : null, phrase: null, was: 'spoilt' };
+  }
 }
 
 async function boot(): Promise<void> {
@@ -103,14 +122,17 @@ async function boot(): Promise<void> {
   ui.premise(pack.title, pack.inversion);
   // One frame, so that the sentence is on the screen before the work begins.
   await new Promise((ok) => { requestAnimationFrame(() => setTimeout(ok)); });
-  const host = await findHost(), [me, shelfText] = await Promise.all([readKey(host), host.shelf.read().catch(() => null)]), kept = readShelf(shelfText);
-  const plv = new Pluriverse(me, { ...(kept?.lens ? { lens: kept.lens } : {}), ...(kept ? { share: kept.shared } : {}) });
-  const first = plv.load(pack), opens = new Map<UniverseId, Id>([[first.open.u, first.open.place]]);
-  if (kept) { const r = plv.import(kept.bundle); if (r.refused.length > 0) errors.push(`shelf: ${r.refused.length} refused, the first because ${r.refused[0]!.why}`); }
+  const host = findHost(), window0 = ((): string | null => { try { return sessionStorage.getItem('plv.window'); } catch { return null; } })(), mined = readKey(host), [mine, shelf] = await Promise.all([mined, openShelf(host.shelf, window0, mined.then((x) => x.keys.pub))]), { keys: me } = mine; let { text: keyText, phrase } = mine;
+  try { sessionStorage.setItem('plv.window', shelf.id); } catch { /* Then a page that is loaded again is taken for the last one that was closed. */ }
+  let kept = shelf.kept;
+  const plv = new Pluriverse(me, { ...(kept?.lens ? { lens: kept.lens[0] } : {}), ...(kept ? { share: Object.entries(kept.gives).filter(([, [on]]) => on).map(([u]) => u), forgotten: Object.entries(kept.gone ?? {}).filter(([, [is]]) => is).map(([u]) => u) } : {}) });
+  await breath(); const first = plv.load(pack), opens = new Map<UniverseId, Id>([[first.open.u, first.open.place]]); await breath();
+  // Every signature is looked at again, and there may be thousands: some at a time.
+  if (kept) for (let left = 1; left > 0; await breath()) { const r = plv.import(kept.bundle, { max: 60 }); left = r.left; if (left === 0 && r.refused.length > 0) { errors.push(`shelf: ${r.refused.length} refused, the first because ${r.refused[0]!.why}`); } }
 
   // ── what is where ──
   const sound = makeSound(), state = { u: first.open.u, place: first.open.place, surface: 'walk' as Surface };
-  let told = kept?.told === true, renderer: SplatRenderer | null = null, blind: unknown = null, frozen = false, walk: WalkPane | null = null;
+  let told = kept?.told === true, about = (): void => undefined, acted = false, renderer: SplatRenderer | null = null, blind: unknown = null, frozen = false, walk: WalkPane | null = null;
   try { renderer = new SplatRenderer(canvas, { bloom: true, half: true }); } catch (e) { blind = e; }
   const step = ((): number => { try { return Number(localStorage.getItem('plv.fine') ?? 2); } catch { return 2; } })();
   const fit = (): void => { renderer?.resize(frame.clientWidth, frame.clientHeight, Math.min(window.devicePixelRatio || 1, ladder.scale)); };
@@ -118,7 +140,9 @@ async function boot(): Promise<void> {
   new ResizeObserver(fit).observe(frame); fit();
 
   const company: Road[] = [], stale = new Set<Surface>(), bar = new Set<Surface>(['walk']);
-  for (const s of kept?.bar ?? []) if (SURFACES.some(([id]) => id === s)) bar.add(s as Surface);
+  /** What has been said to somebody once and need not be again: `key:` that the key of this name is gone, `been:` what a page is for. */
+  const said = new Set<string>(), barOf = (xs: readonly string[] = []): void => { for (const s of xs) if (SURFACES.some(([id]) => id === s)) bar.add(s as Surface); else said.add(s); };
+  barOf(kept?.bar);
   // Files of splats. Whatever is claimed in a universe that is given out may be handed to whoever asks for it by its name.
   const eyes = new Set<(hash: Hex, hung: boolean) => void>(), leaving = new Map<Road['channel'], () => void>(), hanging = new Map<Hex, Promise<void>>(), saw = (hash: Hex, hung: boolean): void => { for (const f of eyes) try { f(hash, hung); } catch (e) { note(e); } };
   const scans = new Scans({ keep: host.shelf.scans, may: (h) => plv.scans().some((s) => s.hash === h), onChange: (h) => saw(h, false) });
@@ -141,29 +165,37 @@ async function boot(): Promise<void> {
       const pane = panes[s], along = app.along;
       // Whatever has been read about in the meantime, one goes back to those one walks with.
       if (s === 'walk' && along) { state.u = along.u; state.place = along.place.id; }
-      if (!pane) { ui.wrong(blind instanceof Refusal && (s === 'walk' || s === 'loom') ? blind : new Refusal('no-pane', `The ${SURFACES.find(([id]) => id === s)![1]} could not be opened.`, 'Load the page again. What you kept is safe.')); return; }
+      if (!pane) { ui.wrong(blind instanceof Refusal && (s === 'walk' || s === 'loom') ? blind : new Refusal('no-pane', `The ${SURFACES.find(([id]) => id === s)![1]} could not be opened.`, `Load the page again. ${safe()}`)); return; }
       if (s === state.surface && !pane.el.hidden) return;
       if (s === 'walk' && !coming && plv.card(state.u).places.length === 0) { ui.wrong(new Refusal('no-place', `There is nowhere in ${plv.card(state.u).name} to stand yet.`, 'Begin a place in the Codex: a name, and what the ground is.')); return; }
-      if (state.surface === 'walk' && s !== 'walk' && !asking()) leave();
+      if (state.surface === 'walk' && s !== 'walk') { ui.premise('', null); if (!asking()) leave(); }
       ui.closeSheet(); const from = panes[state.surface]; if (from) { from.hide(); from.el.hidden = true; }
+      if (!undoing) { const i = trail.indexOf(s); if (i >= 0) trail.length = i; else trail.push(state.surface); }
       state.surface = s; frame.dataset['surface'] = s; frozen = false; bar.add(s); drawBar(); ladder.rest(800);
       pane.el.hidden = false; pane.show(); if (stale.delete(s)) pane.refresh();
       if (s === 'walk' && !coming && !along && stood !== stand()) void arrive({}).catch(ui.wrong);
+      // What a page is for is said once, when somebody first comes to it, and no longer than they are there.
+      about(); if (s !== 'walk' && !said.has(`been:${s}`) && !undoing) { said.add(`been:${s}`); const [, name, says] = SURFACES.find(([id]) => id === s)!; about = ui.tell(`${name}. ${says}`); }
+      if (!undoing) save();
     },
     reveal(s) { if (bar.has(s)) return; bar.add(s); drawBar(s); save(); },
     async enter(u, place, o = {}) {
-      const card = plv.card(u), to = place ?? (card.places.some((p) => p.id === state.place) ? state.place : opens.get(u) ?? card.places[0]?.id);
+      const card = plv.card(u), to = place ?? (card.places.some((p) => p.id === state.place) ? state.place : opens.get(u) ?? beginsAt(plv.world(u)) ?? card.places[0]?.id);
       if (to === undefined) throw new Refusal('no-place', `${card.name} has no place to walk in yet.`, 'Open the Codex and begin one: a name, and what the ground is.');
-      if (!await app.goAlone(`You are about to go to ${card.name}.`)) return;
-      leave();
+      if (!await app.goAlone(`You are about to go ${o.turning ? 'over ' : ''}to ${card.name}.`)) return;
+      const here = state.u; leave(!o.fresh && u === here);
+      // What the walk so far has changed is taken back, and what was written stands: in one's own walk of it, or in the world itself where it is only tried.
+      // Otherwise the same world goes on where that walk has been kept, which may be beside it.
+      if (o.fresh) u = o.trying ? plv.written(u) : plv.fresh(u === here ? state.u : u).u; else if (u === here) u = state.u;
       const before = { u: state.u, place: state.place }, was = walk?.session ?? null;
       state.u = u; state.place = to;
       try { if (state.surface === 'walk') await arrive(o); else { coming = o; app.go('walk'); await arrive(o); } } catch (e) { coming = null; if (walk?.session === was) { state.u = before.u; state.place = before.place; } throw e; }
-      if (u !== before.u) speak(card.name, card.why);
+      // Whoever turned the world has just been told what is otherwise in it.
+      if (u !== before.u && !o.turning) speak(card.name, premise(u));
       save();
     },
     read(u, id) {
-      const card = plv.card(u); if (!book) throw new Refusal('no-pane', 'The Codex could not be opened.', 'Load the page again. What you kept is safe.');
+      const card = plv.card(u); if (!book) throw new Refusal('no-pane', 'The Codex could not be opened.', `Load the page again. ${safe()}`);
       // Keeping the run may have begun a branch of what was asked for, and then it is that branch that is read.
       const from = state.u; if (state.surface === 'walk') leave();
       if (u !== from) { state.u = u; state.place = card.places.some((p) => p.id === state.place) ? state.place : opens.get(u) ?? card.places[0]?.id ?? state.place; for (const [s] of SURFACES) stale.add(s); save(); }
@@ -173,6 +205,7 @@ async function boot(): Promise<void> {
     async act(a) {
       if (!a.ready) throw new Refusal('not-ready', a.need ?? 'That cannot be done now.', '');
       if (a.act === 'walk') { await app.enter(a.u, a.on); return; }
+      if (a.act === 'share' && a.on !== 'off') { await give(a.u); return; }
       let input: Record<string, string> | null = {};
       if (a.expects.length > 0) input = await ui.ask(a.label, a.expects.map((e) => ({ id: e.id, label: e.label, need: e.required, ...(e.options ? { options: e.options } : {}) })), a.label, a.means);
       if (!input) return;
@@ -187,8 +220,8 @@ async function boot(): Promise<void> {
       const along = app.along !== null, moved = r.forked && r.u !== state.u, then = along ? ' You will stand in it when your walk together is over.' : '';
       if (r.commit && walk?.session?.changed && !along) app.keep();
       if (moved) { state.u = r.u; if (along) later = r.u; }
-      if (r.commit) { if (!along && (r.u === state.u || moved)) again(); app.reveal('loom'); if (plv.card(r.u).mine) aboutKey(); }
-      if (moved) ui.tell(said ? `${said} You go on in a universe of your own from here, ${plv.card(r.u).name}, because the other is not yours to change.${then}` : `You do not keep that universe, so this began one of your own: ${plv.card(r.u).name}. It shares all of the other's past.${then}`, { tone: 'good' });
+      if (r.commit) { if (!along && (r.u === state.u || moved)) again(); app.reveal('loom'); }
+      if (moved) ui.tell(`${said ?? 'That is said.'} ${along ? `It is so in a copy of this world that is your own.${then}` : 'You go on in a copy of this world that is your own.'}`, { tone: 'good' });
       else if (said) ui.tell(`${said}${then}`, { tone: 'good' });
       save();
     },
@@ -198,13 +231,14 @@ async function boot(): Promise<void> {
       let u = walk.keep(why);
       if (w) { walkedWith(w, u, plv.store.commits.size > had); if (later !== null && later !== u) { u = later; state.u = u; again(); } later = null; }
       if (u !== state.u) state.u = u;
-      stood = stand(); stale.delete('walk'); app.reveal('loom'); if (plv.card(u).mine) aboutKey(); if (w) drawBar(); save(); return u;
+      stood = stand(); stale.delete('walk'); app.reveal('loom'); if (w) drawBar(); save(); return u;
     },
     join(name, channel) { const had = company.find((c) => c.channel === channel); if (had) return had.peer; const peer = plv.company(channel); company.push({ name, channel, peer, together: plv.together(channel) }); leaving.set(channel, scans.join(channel)); peer.hello(); return peer; },
     quit(r) { if (app.along && r.together.walk === app.along) app.keep(); leaving.get(r.channel)?.(); leaving.delete(r.channel); r.together.close(); r.peer.close(); r.channel.close?.(); const i = company.indexOf(r); if (i >= 0) company.splice(i, 1); },
-    async callMe() {
-      if (plv.who(me.pub).name !== NOBODY) return true;
-      const got = await ui.ask('What are you called?', [{ id: 'name', label: 'Name', need: true, hint: 'It stands over your head, and beside the first and last letters of your key.' }], 'Call me that'); if (!got) return false;
+    get named() { return plv.who(me.pub).name !== NOBODY; },
+    async callMe(again = false) {
+      const now = plv.who(me.pub).name; if (now !== NOBODY && !again) return true;
+      const got = await ui.ask('What are you called?', [{ id: 'name', label: 'Name', need: true, ...(now === NOBODY ? {} : { value: now }), hint: 'It stands over your head, and beside the first and last letters of your key.' }], 'Call me that'); if (!got) return false;
       await rename(got['name']!); return true;
     },
     async come(r, ask) {
@@ -215,6 +249,7 @@ async function boot(): Promise<void> {
       r.together.join(ask, { ...(s && a && s.u === a.u && s.place.id === a.place && s.who !== visitorId(me.pub) ? { as: s.who } : {}), ...(mine?.wears === undefined ? {} : { wears: mine.wears }) });
       r.peer.hello();
     },
+    async anew(place) { await onFoot().anew(place); },
     async goAlone(what) {
       const w = app.along; if (!w) return true;
       const names = listed(fellows(w)), got = await ui.ask(`You are walking with ${names}`, [], 'Go my own way', `${what} That takes you out of the walk. What you have done so far is kept, and ${names} ${fellows(w).length === 1 ? 'goes' : 'go'} on without you.`);
@@ -231,8 +266,12 @@ async function boot(): Promise<void> {
   // ── coming and going ──
   let coming: Arrival | null = null, kept0: UniverseId | null = null;
   /** Leaving a run by any road keeps it, without asking. */
-  const leave = (): void => { kept0 = state.u; if (walk?.session?.changed && !app.along) app.keep(); };
-  const onFoot = (): WalkPane => { if (!walk) throw blind instanceof Refusal ? blind : new Refusal('no-walk', 'The place could not be opened.', 'Load the page again. What you kept is safe.'); if (state.surface !== 'walk') app.go('walk'); return walk; };
+  /** `on`: it goes on in another place of the same world. A walk that was only tried is over otherwise, and nothing of it is kept. */
+  const leave = (on = false): void => {
+    kept0 = state.u; if (walk?.trying && !on) { state.u = walk.drop(); stood = 'elsewhere'; return; }
+    if (walk?.session?.changed && !app.along) app.keep();
+  };
+  const onFoot = (): WalkPane => { if (!walk) throw blind instanceof Refusal ? blind : new Refusal('no-walk', 'The place could not be opened.', `Load the page again. ${safe()}`); if (state.surface !== 'walk') app.go('walk'); return walk; };
   const arrive = async (o: Arrival): Promise<void> => { const w = coming ?? o; coming = null; ladder.rest(4000); frozen = false; stood = stand(); await onFoot().arrive(w); ladder.rest(1500); };
   /** The same spot, in the place as it is now. */
   const again = (): void => {
@@ -240,67 +279,153 @@ async function boot(): Promise<void> {
     stale.delete('walk'); const s = walk.session, b = s?.sim.state.beings.find((x) => x.id === s.who);
     void arrive({ ...(s && b ? { as: s.who, at: [b.x, b.y, b.z] as const } : {}), ...(s && s.world.through !== null ? { through: s.world.through } : {}) }).catch(ui.wrong);
   };
+  /** What a world is about, for whoever comes to it: a branch says what went otherwise there, and one that began by itself the one thing it turns over. */
+  const premise = (u: UniverseId): string => { const c = plv.card(u); return c.how === 'root' && c.inversion ? c.inversion : c.why; };
   let hushed = 0;
   const speak = (title: string, text: string): void => { ui.premise(title, text); const since = performance.now(); hushed = since; const end = (): void => { if (hushed !== since) return; hushed = 0; ui.premise('', null); }; setTimeout(end, 12_000); const go = (): void => { setTimeout(end, Math.max(0, 1600 - (performance.now() - since))); window.removeEventListener('pointerdown', go); window.removeEventListener('keydown', go); }; window.addEventListener('pointerdown', go); window.addEventListener('keydown', go); };
 
   // ── the bar ──
   let hands: Hands | null = null;
-  const nav = document.getElementById('bar')!, corner = document.getElementById('corner')!;
-  const drawBar = (fresh?: Surface): void => {
+  const nav = document.getElementById('bar')!, corner = document.getElementById('corner')!, buttons = new Map<string, HTMLButtonElement>();
+  /** Each is made once and stays the same one, so that whoever goes by the keyboard is not thrown off it by what it does. */
+  const key = (id: string, run: () => void, ...inside: (Node | string)[]): HTMLButtonElement => { let b = buttons.get(id); if (!b) buttons.set(id, b = ui.h('button', { type: 'button', class: id, onclick: () => { try { run(); } catch (e) { ui.wrong(e); } } }, ...inside)); return b; };
+  const lay = (at: HTMLElement, want: readonly HTMLElement[]): void => { for (const c of [...at.children]) if (!want.includes(c as HTMLElement)) c.remove(); want.forEach((b, i) => { if (at.children[i] !== b) at.insertBefore(b, at.children[i] ?? null); }); };
+  const label = (b: HTMLElement, says: string): void => { if (b.title !== says) { b.title = says; b.setAttribute('aria-label', says); } };
+  const drawing = (...d: readonly string[]): SVGElement => ui.svg('svg', { viewBox: '0 0 24 24', width: 22, height: 22, 'aria-hidden': 'true', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.7, 'stroke-linecap': 'round' }, ...d.map((x) => ui.svg('path', { d: x })));
+  /** Building is on hand from the start for whoever asked for everything, and for anyone else once something here is theirs. */
+  const builds = (): boolean => hands !== null && state.surface === 'walk' && !app.along && (SURFACES.every(([s]) => bar.has(s) || !panes[s]) || [...plv.store.charters.values()].some((c) => c.keepers.includes(me.pub) && !plv.store.sealed(c.id)));
+  function drawBar(fresh?: Surface): void {
     const there = SURFACES.filter(([s]) => panes[s]), shown = there.filter(([s]) => bar.has(s));
-    nav.replaceChildren(...(shown.length > 1 ? shown.map(([s, label, title]) => ui.h('button', { type: 'button', title, class: s === fresh ? 'new' : undefined, 'aria-current': s === state.surface ? 'page' : undefined, onclick: () => { try { app.go(s); } catch (e) { ui.wrong(e); } } }, label)) : []),
-      // Building is on hand from the start for whoever asked for everything, and for anyone else once something here is theirs.
-      ...(hands && state.surface === 'walk' && !app.along && (shown.length === there.length || plv.cards().some((c) => c.mine && !c.sealed)) ? [ui.h('button', { type: 'button', title: 'Put something down where you stand (B)', onclick: () => { try { hands?.build(); } catch (e) { ui.wrong(e); } } }, 'Build')] : []));
-    corner.replaceChildren(shown.length < there.length
-      ? ui.h('button', { type: 'button', title: 'Show every way to see this world now', onclick: () => { for (const [s] of SURFACES) bar.add(s); drawBar(); save(); nav.querySelector('button')?.focus({ preventScroll: true }); } }, 'Everything')
-      : ui.h('button', { type: 'button', 'aria-pressed': !sound.muted ? 'true' : 'false', onclick: () => { sound.mute(!sound.muted); drawBar(); corner.querySelector('button')?.focus({ preventScroll: true }); } }, sound.muted ? 'Sound off' : 'Sound on'));
-  };
+    lay(nav, [...(shown.length > 1 ? shown.map(([s, name, title]) => { const b = key(`to-${s}`, () => app.go(s), name); b.title = title; b.classList.toggle('new', s === fresh); if (s === state.surface) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); return b; }) : []),
+      ...(builds() ? [((b) => { b.title = 'Put something down where you stand (B)'; return b; })(key('build', () => hands?.build(), 'Build'))] : [])]);
+    const on = key('sound', () => { sound.mute(!sound.muted); drawBar(); ui.tell(sound.muted ? 'The sound is off.' : 'The sound is on.'); }), off = sound.muted, more = key('more', openAll, drawing('M4.5 7.5c5-.7 10-.7 15-.1M4.8 12.2c5 .5 9.6.3 14.4-.2M4.5 16.8c4.8-.6 9.9-.5 15 .1'));
+    if (on.dataset['is'] !== String(off)) { on.dataset['is'] = String(off); on.replaceChildren(drawing('M4 9.6v4.9h3.2l4.5 3.8V5.8L7.2 9.6z', ...(off ? ['M15.6 9.7l5 5M20.6 9.7l-5 5'] : ['M15 9.3c1.5 1.6 1.5 3.9 0 5.5', 'M17.6 6.8c3 3 3 7.5 0 10.5']))); } label(on, off ? 'Turn the sound on' : 'Turn the sound off'); label(more, 'More: every page, your key, and where your worlds are kept');
+    const all = key('all', () => { for (const [s] of SURFACES) bar.add(s); drawBar(); save(); nav.querySelector('button')?.focus({ preventScroll: true }); ui.tell('Every page of this world is open to you now, at the foot of the screen.', { act: { label: 'What each is for', run: openAll } }); }, 'Everything'); all.title = 'Show every way to see this world now';
+    lay(corner, [...(keeping?.full ? [key('unsaved', openStore, 'Not saved')] : []), shown.length < there.length ? all : more, on]);
+  }
+  /** All there is to go to, and what each is for. */
+  function openAll(): void {
+    const row = (name: string, says: string, run: () => void, here = false): HTMLElement => ui.h('li', {}, ui.h('button', { type: 'button', class: 'way', 'aria-current': here ? 'page' : undefined, onclick: () => { try { run(); } catch (e) { ui.wrong(e); } } }, ui.h('span', { class: 'says' }, name), ui.h('span', { class: 'note' }, says)));
+    const who = plv.who(me.pub).name;
+    ui.sheet('Everything here', [
+      ui.h('ul', { class: 'list' }, ...SURFACES.filter(([s]) => panes[s]).map(([s, name, says]) => row(name, says, () => { ui.closeSheet(); app.go(s); }, s === state.surface)), hands ? row('Build', 'Put something down where you stand, and say what it is.', () => { ui.closeSheet(); app.go('walk'); hands?.build(); }) : null),
+      ui.h('ul', { class: 'list' },
+        row('Your key', 'What you make answers to it. Save it, lock it, or use one you saved.', openKey),
+        row('What you are called', who === NOBODY ? 'You have not said yet.' : `${who}, to everybody else.`, () => { void app.callMe(true).then((yes) => { if (yes) openAll(); }).catch(ui.wrong); }),
+        row('Where your worlds are kept', keeping?.full ? 'What is new is not kept anywhere yet.' : `${host.shelf.where.charAt(0).toUpperCase()}${host.shelf.where.slice(1)}.`, openStore)),
+    ]);
+  }
 
-  // ── the shelf: a second after a change, and at once when the page is put away ──
-  let due = 0, bundle: Bundle | null = null, full = false;
-  const write = async (): Promise<void> => {
-    clearTimeout(due); due = 0;
-    bundle ??= plv.export(plv.cards().filter((c) => !c.sealed).map((c) => c.u));
-    // A run that will not go on paper costs only itself.
-    const s = walk?.session, run = ((): Shelf['run'] => { try { return s?.changed ? record(s.sim, s.u, s.heads, s instanceof Walk ? s.who : undefined) : undefined; } catch (e) { note(e); return undefined; } })();
-    const shelf: Shelf = {
-      plv: 1, bundle, shared: plv.shared(), lens: plv.lens, bar: [...bar], last: { u: state.u, place: state.place, at: Date.now() }, ...(told ? { told: true as const } : {}),
-      ...(run ? { run } : {}),
-    };
-    try { await host.shelf.write(JSON.stringify(shelf)); full = false; } catch (e) { if (!full) ui.wrong(e); full = true; }
+  // ── the way back ──
+  /** Whatever lies open has an entry in the browser's history, so that Back closes it, then goes back a page of this world, and only then leaves. In a frame that has no history of its own nothing is lost but that. */
+  const trail: Surface[] = []; let undoing = false, barred = 0, stands = ((): number => { try { const n = (history.state as { readonly plv?: unknown } | null)?.plv; return typeof n === 'number' ? n : 0; } catch { return 0; } })();
+  const depth = (): number => ui.sheets + (hands?.busy ? 1 : 0) + trail.length + (state.surface === 'codex' || trail.includes('codex') ? book?.behind ?? 0 : 0);
+  const undo = (): void => { undoing = true; try { if (ui.sheets > 0) ui.back(); else if (hands?.busy) hands.drop(); else if (state.surface === 'codex' && book && book.behind > 0) book.back(); else { const s = trail.pop(); if (s) app.go(s); } } catch (e) { ui.wrong(e); } finally { undoing = false; } };
+  const markWay = (now: number): void => { if (now < barred) return; try { for (const d = depth(); stands < d; stands++) history.pushState({ plv: stands + 1 }, ''); } catch { barred = now + 20_000; } };
+  window.addEventListener('popstate', (e) => {
+    const n = (e.state as { readonly plv?: unknown } | null)?.plv, to = typeof n === 'number' ? n : 0, was = stands; stands = to; if (to >= was) return;
+    // What this entry stood for was closed by hand already, so it closes nothing: on to the next that does, or away.
+    if (depth() <= to) { try { history.go(Math.min(-1, depth() - 1 - to)); } catch { /* Then it is only one press more. */ } return; }
+    for (let d = depth(); d > to; d = depth()) { undo(); if (depth() >= d) break; }
+  });
+
+  // ── the shelf: what is made is written down at once, and where one stands within a second ──
+  let going: Last = kept?.last ?? { u: state.u, place: state.place, at: 0 }, unsaid = (): void => undefined;
+  /** Somebody has done something here. A window that is only opened and closed again leaves no word of it. */
+  const stir = (): void => { const s = walk?.session, { through, year } = s?.world ?? {}, u0 = plv.store.charters.has(state.u); going = { u: state.u, place: state.place, at: did, surface: state.surface, ...(book ? { leaf: book.leaf } : {}), ...(state.surface === 'walk' && through != null ? { through } : {}), ...(state.surface === 'walk' && year !== undefined && u0 && year !== plv.world(state.u).year ? { year } : {}) }; };
+  let did = 0;
+  const save = (): void => { acted = true; did = Date.now(); keeping?.moved(); };
+  const unsafe = (): void => { const w = keeping?.full; if (w) { unsaid(); unsaid = ui.tell(`${w.message} ${w.next}`, { tone: 'refused', stay: true, act: { label: 'Save it to a file', run: openStore } }); } };
+  const keeper = keeping = new Keeping(host.shelf, plv, {
+    now: () => { if (!acted && did === 0) return null; if (keyText !== null) host.key?.hold(keyText); let run: PlayRecord | null = null; try { run = walk?.run() ?? null; } catch (e) { note(e); /* A run that will not go on paper costs only itself. */ } stir(); return { last: going, left: walk?.left() ?? [], run }; },
+    get bar() { return [...bar, ...said]; }, get told() { return told; }, get here() { return state.u; },
+    full(why) { unsaid(); unsaid = () => undefined; if (why) unsafe(); drawBar(); },
+    came(k: Kept, how, news) {
+      barOf(k.bar); told ||= k.told === true; walk?.recall(Object.values(k.left)); drawBar();
+      if (how === 'window') return; const last = k.last; kept = kept ? unite(kept, k) : k; if (how === 'late') slow();
+      if (how === 'afar' && mine.was === 'new') whoseKey(k);
+      if (last && last.at > going.at && known(last.u)) ui.tell(how === 'late' ? 'What this browser keeps has opened, and everything you made is here.' : 'What you made on another device has come.', { tone: 'good', act: { label: 'Go to where you were', run: () => { void back(last).catch(ui.wrong); } } }); else if (news > 0) ui.tell(how === 'late' ? 'What this browser keeps has opened, and everything you made is here.' : 'What you made on another device has come.', { tone: 'good' });
+    },
+  }, shelf);
+  let slow = (): void => undefined;
+  /** Where somebody was last: the place, or the leaf the book lay open at. */
+  const back = async (l: Last): Promise<void> => {
+    if (l.surface === undefined || l.surface === 'walk' || !panes[l.surface as Surface]) { await app.enter(l.u, l.place, { ...(l.through === undefined ? {} : { through: l.through }), ...(l.year === undefined ? {} : { year: l.year }) }); return; }
+    if (state.surface === 'walk') leave(); state.u = l.u; state.place = l.place; if (l.leaf !== undefined) book?.turnTo(l.leaf); app.go(l.surface as Surface);
   };
-  const save = (): void => { if (!due) due = window.setTimeout(() => { void write().catch(ui.wrong); }, 1000); };
-  document.addEventListener('visibilitychange', () => { if (document.hidden) void write().catch(note); else for (const c of company) c.peer.hello(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) keeper.leaving(); else for (const c of company) c.peer.hello(); });
   // A page that is closed goes its own way: the others are told, and what was done with them is written down first.
-  window.addEventListener('pagehide', () => { try { if (app.along) app.keep(); } catch (e) { note(e); } void write().catch(note); });
+  window.addEventListener('pagehide', () => { try { if (app.along) app.keep(); } catch (e) { note(e); } keeper.leaving(); });
 
   // ── the key ──
-  const aboutKey = (): void => { if (told) return; told = true;
-    // It can wait: whatever the news offers to do just now, such as to undo, is not talked over, nor is anybody who is in the middle of something.
-    const say = (): void => { if (document.querySelector('#news.on button, #sheets .sheet, #offer .tray')) setTimeout(say, 1500); else ui.tell(`This world answers to a key on this device. ${SAVED}`, { act: { label: 'Save the key', run: openKey } }); }; setTimeout(say, 7000);
+  let telling = false, noticed = false, touched = 0, keyOff = (): void => undefined;
+  for (const e of ['pointerdown', 'pointermove', 'keydown'] as const) window.addEventListener(e, (x) => { if (e !== 'pointermove' || (x as PointerEvent).buttons > 0) { touched = performance.now(); did = Date.now(); } }, { capture: true, passive: true });
+  /** Nobody is in the middle of anything, and nothing else is being said. */
+  const quiet = (): boolean => performance.now() - touched > 2500 && !document.querySelector('#news.on, #premise.on, #words.on, #sheets .sheet, #offer .tray');
+  const whenQuiet = (fn: () => void): void => { if (quiet()) fn(); else setTimeout(() => whenQuiet(fn), 1000); };
+  /** Said when something here answers to the key for the first time, and again another day until somebody has answered. */
+  const aboutKey = (): void => { if (told || telling) return; telling = true; whenQuiet(() => {
+    if (told) return; if (!host.shelf.keeps) { keyOff = ui.tell('This browser keeps nothing for this page. What you make here goes when it closes, and the key to it as well.', { stay: true, seen: () => { told = true; }, act: { label: 'Save it to a file', run: openStore } }); return; }
+    keyOff = ui.tell(keyText === null && mine.was !== 'shut' ? `This browser keeps nothing for this page, so the key to what you make here goes when the page closes. ${SAVED}` : `Your worlds answer to a key that is only on this device. ${SAVED}`, { stay: true, seen: () => { told = true; keeper.write(0); }, act: { label: 'Save the key', run: openKey } });
+  }); };
+  /** Written down again under another name, or locked. */
+  const rekey = async (keys: Keys, lockWith: string | null): Promise<void> => {
+    if (!host.key || keyText === null) return; const text = lockWith === null ? writeKeys(keys) : await lock(writeKeys(keys), lockWith); await host.key.again(keyText, text); keyText = text; phrase = lockWith;
   };
-  async function rename(name: string): Promise<void> { plv.rename(name); await host.key?.write(writeKeys({ ...me, name: plv.who(me.pub).name })); }
+  async function rename(name: string): Promise<void> { plv.rename(name); await rekey({ ...me, name: plv.who(me.pub).name }, phrase); }
+  async function useKey(): Promise<void> {
+    const n = plv.cards().filter((c) => c.mine).length, got = await ui.ask('Use a key I saved', [{ id: 'key', label: 'The whole text of the file', long: true, need: true }, { id: 'phrase', label: 'The phrase, if it was locked with one', secret: true }], 'Use this key', n > 0 ? 'The key that is here now is put behind it and not thrown away, but this page adds to nothing it keeps until you use it again.' : 'The page loads again and signs as that key from then on.');
+    if (!got) return; const given = got['key'] ?? '', shut = given.slice(Math.max(0, given.indexOf('This is the key'))), locked = isLocked(shut);
+    const open = locked ? await unlock(shut, got['phrase'] ?? '') : given; if (open === null) throw new Refusal('not-the-phrase', 'That is not the phrase it was locked with.', 'Try it once more, or use a copy that is not locked.');
+    readKeys(open); if (!host.key) throw new Refusal('no-shelf', 'This browser keeps nothing for this page, so it cannot remember a key.', 'Open the page in a browser window of its own and use the key there.');
+    if (app.along) app.keep(); else leave(); acted = true; keeper.jot(); await keeper.now(); await host.key.use(locked ? shut : writeKeys(readKeys(open))); location.reload();
+  }
+  async function lockKey(): Promise<void> {
+    const got = await ui.ask('Lock the key with a phrase', [{ id: 'phrase', label: 'A phrase', need: true, secret: true, hint: 'Four or five words that nobody would think of together.' }, { id: 'again', label: 'The same once more', need: true, secret: true }], 'Lock it', 'You are asked for it each time the page is opened. Nobody can open the key for you if you forget it, so save the key to a file first and keep that somewhere else.'); if (!got) return;
+    const p = got['phrase']!; if (p !== got['again']) throw new Refusal('not-the-same', 'Those are two different phrases.', 'Write it once more.'); if (p.length < 12) throw new Refusal('too-short', 'That is short enough to guess.', 'Use four words or more.');
+    await rekey({ ...me, name: plv.who(me.pub).name }, p); ui.tell('Locked. You will be asked for the phrase when this page is opened again.', { tone: 'good' }); openKey();
+  }
   function openKey(): void {
-    const mine = plv.cards().filter((c) => c.mine).length, text = writeKeys({ ...me, name: plv.who(me.pub).name });
-    const says = host.key ? (mine > 0 ? `${mine === 1 ? 'One universe here answers' : `${mine} universes here answer`} to a key on this device. ${SAVED}` : 'Whatever you begin or change here will answer to a key on this device. It has not left it.') : `This browser keeps nothing for this page, so your key goes when the page closes. ${SAVED}`;
+    // Whoever looks at it need not be told of it.
+    keyOff(); if (!told) { told = true; keeper.write(0); }
+    const n = plv.cards().filter((c) => c.mine).length, locked = phrase !== null, text = locked ? keyText! : writeKeys({ ...me, name: plv.who(me.pub).name }), here = keyText !== null, seenBy = host.key?.seenBy ?? null;
+    const says = !here ? `${mine.was === 'shut' ? 'The key that is kept here is still locked, so for now you sign with another' : 'This browser keeps nothing for this page, so your key goes when the page closes'}. ${SAVED}` : n > 0 ? `${n === 1 ? 'One universe here answers' : `${n} universes here answer`} to a key that is only on this device. ${SAVED}` : 'Whatever you begin or change here will answer to a key on this device.';
     ui.sheet('Your key', [
       ui.h('p', { class: 'says' }, says),
       ui.h('p', { class: 'meta' }, 'You sign as ', plv.who(me.pub).name, ' ', ui.h('span', { class: 'id' }, plv.who(me.pub).mark)),
+      here && (locked || seenBy !== null) ? ui.h('p', { class: 'note' }, locked ? 'It is locked with a phrase, and nobody without the phrase can read it here while this page is closed.' : `It is kept as plain words, and any other page ${seenBy} can read what this one keeps.${canLock() ? ' A phrase keeps it shut while this page is closed.' : ''}`) : null,
       ui.h('div', { class: 'acts' },
         ui.button('Save the key', async () => {
-          if (await host.save('pluriverse-key.txt', text)) { ui.tell('Saved as pluriverse-key.txt. Whoever holds that file can add to your worlds as you.', { tone: 'good' }); return; }
+          if (await host.save('pluriverse-key.txt', text)) { ui.tell(`Saved as pluriverse-key.txt. ${locked ? 'Whoever holds that file and knows the phrase' : 'Whoever holds that file'} can add to your worlds as you.`, { tone: 'good' }); return; }
           ui.sheet('Your key, in words', [ui.h('p', { class: 'note' }, 'This page could not save a file here. Copy this and keep it somewhere private. Whoever holds it can add to your worlds as you.'), ui.h('textarea', { class: 'raw', readonly: true, rows: '6', 'aria-label': 'Your key', value: text })],
             { foot: [ui.button('Copy the key', async () => { ui.tell(await host.copy(text) ? 'Copied.' : 'It would not copy. Select the text and copy it by hand.'); }, { kind: 'main' })] });
         }, { kind: 'main' }),
-        ui.button('Use a key I saved', async () => {
-          const got = await ui.ask('Use a key I saved', [{ id: 'key', label: 'The whole text of the file', long: true, need: true }], 'Use this key', mine > 0 ? 'Save the key that is here first: what it keeps stays in the history, but this page could no longer add to it.' : 'The page loads again and signs as that key from then on.');
-          if (!got) return; const next = readKeys(got['key'] ?? '');
-          if (!host.key) throw new Refusal('no-shelf', 'This browser keeps nothing for this page, so it cannot remember a key.', 'Open the page in a browser window of its own and use the key there.');
-          if (app.along) app.keep(); else leave(); await write(); await host.key.write(writeKeys(next)); location.reload();
-        }),
-        ui.button('Change what you are called', async () => { const got = await ui.ask('What you are called', [{ id: 'name', label: 'Name', value: plv.who(me.pub).name, need: true, hint: 'Others see it beside the first and last letters of your key, from the next thing you say.' }], 'Call me that'); if (!got) return; await rename(got['name']!); openKey(); }, { kind: 'quiet' })),
+        ui.button('Use a key I saved', useKey),
+        here && canLock() ? (locked ? ui.button('Take the lock off', async () => { await rekey({ ...me, name: plv.who(me.pub).name }, null); ui.tell('The key is kept as plain words again.'); openKey(); }, { kind: 'quiet' }) : ui.button('Lock it with a phrase', lockKey)) : null,
+        ui.button('Change what you are called', async () => { if (await app.callMe(true)) openKey(); }, { kind: 'quiet' })),
     ]);
   }
+  /** A key that has gone is told of, for what was made with it cannot be added to with another. */
+  function whoseKey(k: Kept | null): void {
+    const was = k?.me?.[0], heard = `key:${was?.slice(0, 16) ?? ''}`; if (mine.was === 'spoilt') ui.tell('The key on this device cannot be read, so for now you are somebody new here. Your worlds are safe, but not yours to add to.', { tone: 'refused', stay: true, act: { label: 'Use a key I saved', run: () => { void useKey().catch(ui.wrong); } } });
+    else if (was !== undefined && was !== me.pub && mine.was !== 'shut' && !said.has(heard) && !host.key?.before().some((t) => { try { return readKeys(t).pub === was; } catch { return false; } })) ui.tell('The key you made these with is not on this device. If you saved it, use it now; otherwise what you change begins a branch.', { stay: true, seen: () => { said.add(heard); keeper.write(0); }, act: { label: 'Use a key I saved', run: () => { void useKey().catch(ui.wrong); } } });
+  }
+
+  // ── where it is all kept ──
+  function openStore(): void {
+    const own = plv.cards().filter((c) => !c.sealed), all = (): string => plv.copyText(own.map((c) => c.u)), full = keeper.full, { aside } = shelf;
+    ui.sheet('Where your worlds are kept', [
+      ui.h('p', { class: 'says' }, full ? `${full.message} What is new is only in this page, and goes when it closes.` : own.length === 0 ? `Whatever you make here is kept ${host.shelf.where}.` : `${own.length === 1 ? 'The one universe here that did not come with the page is' : `The ${own.length} universes here that did not come with the page are`} kept ${host.shelf.where}.`),
+      own.length === 0 ? null : ui.h('div', { class: 'acts' },
+        ui.button('Save it all to a file', async () => { ui.tell(await host.save('pluriverse-worlds.txt', all()) ? 'Saved as pluriverse-worlds.txt. The Loom takes it in again, here or on another device. Your key is not in it.' : 'This page could not save a file here. Copy it instead.'); }, { kind: 'main' }),
+        ui.button('Copy it all', async () => { ui.tell(await host.copy(all()) ? 'Copied: every universe of yours, with all of its past.' : 'It would not copy. Save it to a file instead.'); }),
+        host.shelf.keeps ? null : ui.button('Save the key to it', openKey),
+        full ? ui.button('Try to keep it here again', async () => { await keeper.now(); if (keeper.full) throw keeper.full; ui.closeSheet(); ui.tell('It is kept after all.', { tone: 'good' }); }) : null),
+      aside.length === 0 ? null : ui.h('section', { class: 'part' }, ui.h('h3', {}, 'Put aside'), ui.h('p', { class: 'note' }, 'This could not be read when the page was opened. Nothing has been written over it, and it is here for as long as you like. A later printing of the page may be able to read it.'),
+        ui.h('div', { class: 'acts' }, ui.button('Save it to a file', saveAside), ui.button('Throw it away', async () => { if (!await ui.ask('Throw it away?', [], 'Throw it away', 'Whatever is in it and could not be read is gone then.')) return; for (const f of shelf.aside) await f.drop?.(); (shelf as { aside: typeof shelf.aside }).aside = []; openStore(); }, { kind: 'quiet' }))),
+    ]);
+  }
+  async function saveAside(): Promise<void> { ui.tell(await host.save('pluriverse-put-aside.txt', shelf.aside.map((f) => f.text).join('\n\n')) ? 'Saved as pluriverse-put-aside.txt.' : 'This page could not save a file here.'); }
 
   // ── the panes ──
   const panes: Partial<Record<Surface, Pane>> = {};
@@ -310,14 +435,14 @@ async function boot(): Promise<void> {
     try { const p = make(app); p.el.hidden = true; document.getElementById('panes')!.append(p.el); panes[s] = p; return p; } catch (e) { if (e !== blind) note(e); return null; }
   };
   // What can only be drawn is not offered where nothing can be drawn.
-  if (!blind) { walk = pane<WalkPane>('walk', makeWalk); if (walk) { hands = makeHands(app, walk); hands.slot(scanSlot(app, hands)); } loom = pane<LoomPane>('loom', makeLoom); }
-  const book = pane<CodexPane>('codex', makeCodex); pane('council', makeCouncil);
+  await breath(); if (!blind) { walk = pane<WalkPane>('walk', makeWalk); if (walk) { hands = makeHands(app, walk); hands.slot(scanSlot(app, hands)); } loom = pane<LoomPane>('loom', makeLoom); }
+  await breath(); const book = pane<CodexPane>('codex', makeCodex); pane('council', makeCouncil);
   probe.step = (n) => onFoot().step(n); probe.hash = () => onFoot().hash();
   probe.info = () => ({ u: state.u, place: state.place, surface: state.surface, quality: ladder.quality, scale: ladder.scale, ms: ladder.ms, bar: [...bar], shelf: host.shelf.where, universes: plv.cards().length, panes: Object.keys(panes), ...(walk?.info() ?? {}) });
 
   let turning = 0;
   plv.onChange(() => {
-    bundle = null; save(); for (const [s] of SURFACES) stale.add(s);
+    if (keyText !== null) host.key?.hold(keyText); for (const [s] of SURFACES) stale.add(s); if (noticed && !told && !telling && mine.was !== 'shut' && [...plv.store.charters.values()].some((c) => c.keepers.includes(me.pub))) aboutKey();
     // However many things change at once, what is on the screen is told once.
     if (!turning) turning = requestAnimationFrame(() => { turning = 0; if (stale.delete(state.surface)) try { panes[state.surface]?.refresh(); } catch (e) { ui.wrong(e); } });
   });
@@ -329,12 +454,12 @@ async function boot(): Promise<void> {
   const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1), listed = (xs: readonly string[]): string => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]!}`);
   const fellows = (w: Walk): readonly string[] => { const all = w.walkers.filter((x) => !x.you), here = all.filter((x) => x.here); return (here.length > 0 ? here : all).map((x) => x.name); };
   const asking = (): boolean => company.some((r) => r.together.asks().some((a) => a.yours));
-  /** Everything a universe holds goes with it. Whatever in it looks like a secret is shown before it is given. */
-  async function give(u: UniverseId, to: string): Promise<void> {
-    const { alarms } = plv.manifest([u]);
-    if (alarms.length > 0 && !await ui.ask(`Give ${plv.card(u).name}?`, [], 'Give it all the same', `Something in it looks like a secret. ${alarms.slice(0, 5).join(' ')}`)) return;
+  /** Everything a universe holds goes with it, and it goes to everybody who can hear this page. Who that is, and whatever in it looks like a secret, is said before it is given. */
+  async function give(u: UniverseId): Promise<void> {
+    if (!await app.callMe()) return; plv.signed(u); const { alarms } = plv.manifest([u]), { name } = plv.card(u);
+    if (!await ui.ask(`Give out ${name}?`, [], alarms.length > 0 ? 'Give it out all the same' : 'Give it out', `${reaches(app).says} It goes with all of its past, and so does whatever is said in it next. You can stop at any time, and whoever has it by then keeps it.${alarms.length > 0 ? ` Look at this first: something in it looks like a secret. ${alarms.slice(0, 5).join(' ')}` : ''}`)) return;
     plv.share(u, true); for (const r of company) r.peer.hello();
-    ui.tell(`${cap(to)} can have ${plv.card(u).name} now, with all of its past.`, { tone: 'good' });
+    const { who } = reaches(app); ui.tell(who ? `${cap(who)} can have ${name} now, with all of its past.` : `${name} is given out. Nobody is here to take it yet.`, { tone: 'good' });
   }
   function owing(): readonly string[] | null {
     const { u } = state; if (!plv.card(u).mine || plv.shared().includes(u)) return null;
@@ -348,14 +473,14 @@ async function boot(): Promise<void> {
     const names = listed(w.walkers.filter((x) => !x.you).map((x) => x.name)), says = lead; lead = '';
     if (!kept) { if (says) ui.tell(`${says} You changed nothing there, so there is nothing for you to keep. What ${names} did is theirs to give you.`); return; }
     const given = plv.shared().includes(u);
-    ui.tell(`${says} Your part is kept in ${plv.card(u).name}${given ? `, which ${names} can have` : ''}.`.trim(), { tone: 'good', ...(given ? {} : { act: { label: `Give it to ${names}`, run: () => { void give(u, names).catch(ui.wrong); } } }) });
+    ui.tell(`${says} Your part is kept in ${plv.card(u).name}${given ? `, which ${names} can have` : ''}.`.trim(), { tone: 'good', ...(given ? {} : { act: { label: 'Give it out', run: () => { void give(u).catch(ui.wrong); } } }) });
   };
   let known0: { readonly key: string; readonly parts: readonly Part[] } | null = null;
   function parts(): readonly Part[] {
     const at = plv.store.heads(state.u), key = `${state.u} ${plv.store.commits.size} ${at.join()}`; if (known0?.key === key) return known0.parts;
     const here = plv.store.closure(at), out: Part[] = [], past = new Map<UniverseId, ReadonlySet<Hex>>(), all = [...plv.store.charters.values()].filter((c) => c.id !== state.u);
     for (const c of plv.store.commits.values()) {
-      if (c.play?.part === undefined || c.author === me.pub || here.has(c.id) || !c.play.cast.some((m) => m.by === me.pub) || !c.play.heads.every((x) => here.has(x))) continue;
+      if (c.play?.part === undefined || c.author === me.pub || here.has(c.id) || !c.play.cast.some((m) => m.by === me.pub) || unsigned(plv.store, c).some((m) => m.by === me.pub) || !c.play.heads.every((x) => here.has(x))) continue;
       const u = all.filter((x) => { let p = past.get(x.id); if (!p) past.set(x.id, p = plv.store.closure(plv.store.heads(x.id))); return p.has(c.id); }).sort((a, b) => Number(b.keepers.includes(c.author)) - Number(a.keepers.includes(c.author)))[0]; if (u) out.push({ commit: c.id, u: u.id, by: c.author, name: plv.who(c.author).name });
     }
     known0 = { key, parts: out }; return out;
@@ -402,42 +527,65 @@ async function boot(): Promise<void> {
       ui.tell(`${cap(p.name)}’s part of your walk has come.`, { tone: 'good', act: { label: 'See the two together', run: () => { try { app.go('loom'); loom?.preview(at, p.u); } catch (e) { ui.wrong(e); } } } }); break;
     }
   };
-  if (walk) { let broken = 0; setInterval(() => { try { turn(); broken = 0; } catch (e) { if (++broken < 3) { note(e); ui.wrong(e); } } }, 25); }
+  let broken = 0; const turned = (): void => { if (walk) try { turn(); broken = 0; } catch (e) { if (++broken < 3) { note(e); ui.wrong(e); } } };
+  setInterval(turned, 25);
 
+  /** A browser that runs short may take the picture away. The run waits for it, unless others are in it, and whoever is looking at nothing is told why. */
+  let darkSince = 0, darkSaid = 0, darkOff = (): void => undefined;
+  const dark = (now: number): boolean => {
+    if (!renderer?.blank || (state.surface !== 'walk' && state.surface !== 'loom')) { if (darkSince > 0) { darkOff(); darkSince = darkSaid = 0; ladder.rest(1500); } return false; }
+    if (darkSince === 0) darkSince = now; const gone = now - darkSince;
+    // Whoever was speaking says it again once they can be seen.
+    if (gone > 700 && darkSaid === 0) { darkSaid = 1; ui.words(null); darkOff = ui.tell('The picture has gone for a moment. Everything waits until it is back.', { stay: true }); }
+    if (gone > 5000 && darkSaid === 1) { darkSaid = 2; darkOff(); darkOff = ui.tell(`The picture has not come back. ${keeper.full ? safe() : 'Where you are is written down, so load the page again and go on from there.'}`, { stay: true, tone: 'refused', act: { label: 'Load the page again', run: () => { did = Date.now(); keeper.jot(); location.reload(); } } }); }
+    return true;
+  };
+  /** Whoever walks and says nothing is still somewhere, and is found there again. */
+  let penned = 0, pennedAt = 0;
+  const pen = (now: number): void => { const s = walk?.session; if (!s || did === 0 || now - pennedAt < 1500 || s.sim.state.tick === penned) return; penned = s.sim.state.tick; pennedAt = now; keeper.moved(); };
   let last = 0, faults = 0;
   const loop = (now: number): void => {
-    requestAnimationFrame(loop); const dt = now - last; last = now;
+    requestAnimationFrame(loop); const dt = now - last; last = now; markWay(now);
+    // While each key pressed draws a slow picture the timer has no turn, and whoever walks along would think that you had gone.
+    if (performance.now() - beat > 250) turned();
     if (document.hidden || frozen) return;
-    try { panes[state.surface]?.frame?.(now); faults = 0; } catch (e) { note(e); if (++faults > 2) { frozen = true; ui.wrong(e instanceof Refusal ? e : new Refusal('stopped', 'The picture has stopped.', 'What you kept is safe. Load the page again.')); } }
+    if (dark(now) && !app.along) return;
+    pen(now);
+    try { panes[state.surface]?.frame?.(now); faults = 0; } catch (e) { note(e); if (++faults > 2) { frozen = true; ui.wrong(e instanceof Refusal ? e : new Refusal('stopped', 'The picture has stopped.', `${safe()} Load the page again.`)); } }
     ladder.frame(dt);
   };
   requestAnimationFrame(loop);
 
   // ── the first piece ──
-  const run = kept?.run, last0 = run ?? kept?.last;
-  const known = (u: UniverseId): boolean => { try { return plv.card(u).missing === 0; } catch { return false; } };
-  const rest = PACKS.slice(1), more = async (): Promise<void> => { const p = rest.shift(); if (!p) return; const l = plv.load(await p.load()); opens.set(l.open.u, l.open.place); };
+  const { run } = shelf, last0 = run ?? kept?.last; walk?.recall(Object.values(kept?.left ?? {}));
+  function known(u: UniverseId): boolean { try { return plv.card(u).missing === 0; } catch { return false; } }
+  const rest = PACKS.slice(1), more = async (): Promise<void> => { const p = rest.shift(); if (!p) return; const x = await p.load(); await breath(); const l = plv.load(x); await breath(); opens.set(l.open.u, l.open.place); };
   while (last0 && !known(last0.u) && rest.length > 0) await more();
   if (last0 && known(last0.u)) { state.u = last0.u; state.place = last0.place; }
   /** With no ground to stand on there is still a world to read. */
   const read = (): void => { for (const [s] of SURFACES) if (panes[s]) bar.add(s); ui.premise('', null); drawBar(); if (panes.codex) app.go('codex'); else if (panes.council) app.go('council'); };
-  if (walk) try {
-    walk.el.hidden = false; walk.show();
-    try { await arrive(run ? { run } : { ...(state.u === first.open.u && first.open.as !== null ? { as: first.open.as } : {}) }); } catch (e) {
-      if (state.u === first.open.u && !run) throw e;
-      // Where they last stood cannot be stood in now. The opening always can.
-      note(e); state.u = first.open.u; state.place = first.open.place; await arrive({});
-      ui.tell('The place you were last in could not be opened, so this is where the world begins. Nothing you kept is gone: it is in the Loom.', { tone: 'refused' });
+  await breath(); if (walk) try {
+    walk.el.hidden = false; walk.show(); await breath();
+    const { surface, leaf, through, year } = (!run && last0 && state.u === last0.u && kept?.last) || { surface: undefined, leaf: undefined, through: undefined, year: undefined };
+    if (surface !== undefined && surface !== 'walk' && panes[surface as Surface]) { if (leaf !== undefined) book?.turnTo(leaf); ui.premise('', null); app.go(surface as Surface); } else {
+      const fresh0 = state.u === first.open.u && state.place === first.open.place && first.open.as !== null && !walk.left().some((x) => x.u === state.u && x.place === state.place);
+      try { await arrive(run ? { run } : { ...(fresh0 ? { as: first.open.as! } : {}), ...(through === undefined ? {} : { through }), ...(year === undefined ? {} : { year }) }); } catch (e) {
+        if (state.u === first.open.u && !run && !kept?.last) throw e;
+        note(e);
+        // The run cannot be gone through again: this page may not reckon as the one it was begun in did. Then one goes on from where it left everyone, and failing that from where the world begins.
+        try { await arrive({}); } catch (x) { note(x); state.u = first.open.u; state.place = first.open.place; await arrive({}); }
+        ui.tell(`The place you were last in could not be opened as you left it. ${safe()} It is in the Loom.`, { tone: 'refused' });
+      }
+      speak(plv.card(state.u).name, premise(state.u));
     }
-    const c = plv.card(state.u); if (state.u === first.open.u) speak(pack.title, pack.inversion); else speak(c.name, c.why);
-  } catch (e) { fault(e); read(); } else { read(); if (blind) fault(blind); }
+  } catch (e) { fault(e); read(); } else { read(); if (blind instanceof Refusal && book?.leaf.includes('front')) note(blind); /* Its first page says so itself. */ else if (blind) fault(blind); }
   if (run?.cast.some((m) => m.by !== undefined && m.by !== me.pub) && walk?.session?.changed) { lead = ''; const u = app.keep(); ui.tell(`The page was closed while you were walking with others. Your part of it is kept in ${plv.card(u).name}.`, { tone: 'good' }); }
   probe.ready = true;
 
   // ── everything that can wait ──
   /** The place went on without them, by rule and never for longer than a few minutes of its own time. It is only so if they let it be. */
   const away = async (): Promise<void> => {
-    const was = kept?.last; if (!was || run || state.u !== was.u || !plv.card(was.u).mine) return;
+    const was = kept?.last; if (!was || acted || state.surface !== 'walk' || run || state.u !== was.u || !plv.card(was.u).mine) return;
     const gone = Math.floor((Date.now() - was.at) / 1000); if (gone < 600) return;
     await idle(); const w = plv.pass(was.u, Math.min(gone, 240) * TICKS, was.place), seen = new Set<string>(), lines = w.news.filter((e) => e.text !== undefined && (e.kind === 'did' || e.kind === 'met' || e.kind === 'world' || e.kind === 'changed') && !seen.has(e.text) && !!seen.add(e.text)).map((e) => e.text!);
     if (lines.length === 0) return;
@@ -453,11 +601,35 @@ async function boot(): Promise<void> {
     };
     ui.tell(lines.length === 1 ? 'Something happened here while you were away.' : `${lines.length} things happened here while you were away.`, { act: { label: 'See what', run: read } });
   };
+  /** What there is to say about what was kept, once the place is there and nobody is in the middle of anything. */
+  const notices = (): void => {
+    noticed = true;
+    if (host.shelf.slow && mine.was !== 'new') slow = ui.tell('This browser is taking its time to open what it keeps. What you made before is not gone, and comes as soon as it does.', { stay: true });
+    const whole = shelf.spoilt.reduce((n, x) => n + x.whole, 0);
+    if (shelf.spoilt.length > 0) ui.tell(`Part of what this browser kept could not be read. ${whole > 0 ? `${whole === 1 ? 'One thing in it was whole, and is' : `${whole} things in it were whole, and are`} here. ` : ''}The rest is put aside, and nothing is written over it.`, { tone: 'refused', stay: true, act: { label: 'Save it to a file', run: () => { void saveAside().catch(ui.wrong); } } });
+    whoseKey(kept);
+    const out = plv.shared(); if (out.length > 0) whenQuiet(() => { const still = plv.shared().filter((u) => out.includes(u)); if (still.length > 0) ui.tell(`You are still giving out ${listed(still.slice(0, 3).map((u) => plv.card(u).name))}${still.length > 3 ? ` and ${still.length - 3} more` : ''}, to whoever is here.`, { act: { label: 'Stop', run: () => { for (const u of still) plv.share(u, false); ui.tell(`${still.length === 1 ? 'It is' : 'They are'} not given out any more. Whoever has ${still.length === 1 ? 'it' : 'them'} keeps what they have.`); } } }); });
+    if (mine.was === 'shut') return; if (plv.cards().some((c) => c.mine)) aboutKey();
+  };
+  /** What was done in windows that are closed now, and that nobody kept: it is gone through again and kept, as leaving the place would have. */
+  const others = async (): Promise<void> => {
+    for (const { id, run: r } of shelf.others) {
+      await idle(); if (!known(r.u)) continue;
+      try {
+        const s = plv.play(r.u, { place: r.place, cast: r.cast, ...(r.part === undefined ? {} : { as: r.part }), clock: r.clock, year: r.year, ...(r.through === undefined ? {} : { through: r.through }) });
+        for (let t = 0, i = 0; t < r.ticks; t++) { for (; r.log[i]?.[0] === t; i++) s.act(r.log[i]![2], r.log[i]![1]); s.tick(); if (t % 400 === 399) await breath(); }
+        const l = s.finish(); await keeper.kept(id); if (l.commit) ui.tell(`What you did in a window that was closed is kept in ${plv.card(l.u).name}.`, { tone: 'good' });
+      } catch (e) { note(e); }
+    }
+  };
   const meet = (): void => { for (const c of host.channels) if (!company.some((x) => x.channel === c.channel)) try { app.join(c.name, c.channel); } catch (e) { note(e); } };
   host.onChange(() => { meet(); for (const [s] of SURFACES) stale.add(s); if (state.surface !== 'walk' && stale.delete(state.surface)) panes[state.surface]?.refresh(); });
   setInterval(() => { if (document.hidden) return; for (const c of company) c.peer.hello(); scans.beat(); }, 4000);
   while (rest.length > 0) { await idle(); try { await more(); } catch (e) { fault(e); } }
-  meet(); save();
+  /** Copies on the account are looked through as soon as there is one, and only then is what is here laid beside them. */
+  let asked = false;
+  const fromAfar = (): void => { const read = host.shelf.afar; if (!read || asked) return; asked = true; void read().then((texts) => keeper.afar(texts)).catch((e: unknown) => { asked = false; note(e); }); };
+  meet(); notices(); await keeper.now(); host.onChange(fromAfar); fromAfar(); await others().catch(note);
   await away().catch(note);
 }
-boot().catch((e: unknown) => { fault(e); ui.premise('The world did not open', e instanceof Refusal ? `${e.message} ${e.next}` : 'Load the page again. What you kept is safe.'); });
+boot().catch((e: unknown) => { fault(e); ui.premise('The world did not open', e instanceof Refusal ? `${e.message} ${e.next}` : `Load the page again. ${safe()}`); });

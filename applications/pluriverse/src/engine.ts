@@ -1,38 +1,39 @@
 /** One object that does everything. The page, the command line, the bridge and the tests all use this and nothing beneath it. */
 import { screenForSensitiveContent } from '@interego/privacy';
 import type {
-  Act, Bundle, Canon, CastMember, Commit, Driver, Hex, Id, IngestReport, Intent, Keys, Lens, Modal, Dot, Fact, Op, Opening, Pack, Paradox, Percept, Place, Preview, Proposal, Pubkey, Reading, Role,
+  Act, Bundle, Canon, CastMember, Charter, Commit, Driver, Hex, Id, IngestReport, Intent, Keys, Lens, Modal, Dot, Fact, Op, Opening, Pack, Paradox, Percept, Place, Preview, Proposal, Pubkey, Reading, Role,
   Say, SettleArg, Settling, Sim, SimBeing, SimEvent, Span, Trial, UniverseId, Val, View, World,
 } from './types.js';
-import { Refusal, by, canonical, commitId, grammarCommit, makeCommit, readKeys, sha256, short, uniq, voiceOf, writeKeys } from './bytes.js';
+import { Refusal, WALKER, by, canonical, commitId, grammarCommit, makeCommit, readKeys, sha256, short, uniq, voiceOf, writeKeys } from './bytes.js';
 import { Store } from './store.js';
 import { Peer, readBundle, writeBundle } from './fed.js';
 import type { Channel } from './fed.js';
 import { loadPack, through } from './pack.js';
 import type { LoadedPack } from './pack.js';
-import { carry, clean, compare, contact, converge, fork, found, frontOf, keeps, loom, preview, say } from './multiverse.js';
+import { carry, causeOf, clean, compare, contact, converge, fork, found, frontOf, keeps, loom, preview, say } from './multiverse.js';
 import type { SayMeta, Strand } from './multiverse.js';
-import { book, codex, kin, readBook, timeline, why } from './codex.js';
-import type { CodexChapter, Why } from './codex.js';
+import { book, codex, kin, readBook, reading, timeline, why } from './codex.js';
+import type { Changes, CodexChapter, Why } from './codex.js';
 import { openings } from './openings.js';
 import { apart, scansIn } from './scans.js';
 import type { Claimed } from './scans.js';
-import { again, readings, scopesOf, settle, waysToSettle, worldOf } from './settle.js';
+import { again, calledIn, readings, scopesOf, settle, waysToSettle, worldOf } from './settle.js';
 import { EVEN, canon } from './lens.js';
 import { factKey, holdsAt, inside, overlap, sameVal, viewOf } from './view.js';
 import type { Words } from './view.js';
 import { compile, placesOf } from './place.js';
-import { middle, nearest, open } from './ground.js';
+import { cellAt, middle, nearest, open, seaAt } from './ground.js';
 import { createSim, ledgerOf, visitorId } from './sim.js';
 import { OWN, parseDeed } from './deeds.js';
-import { lacking, project, record, stage, transplant, trial, verifyPlay } from './replay.js';
+import { castable, checking, lacking, project, record, stage, transplant, trial, unsigned } from './replay.js';
+import type { Verdict } from './replay.js';
 import { Together } from './together.js';
 import type { Ground, Terms } from './together.js';
-import { ROLES, byModel, byRule, gate, promptFor, readAnswer } from './council.js';
+import { ROLES, asSaid, byModel, byRule, gate, promptFor, questionOf, readAnswer } from './council.js';
 import type { Table } from './council.js';
 import { bundleIn, publishArgs } from './pod.js';
 import { coin, tongueOf } from './tongue.js';
-import { CHAPTERS, CHAPTER_OF_KIND, LIMITS, PREDICATES, WORLD, isRef } from './vocab.js';
+import { CHAPTERS, CHAPTER_OF_KIND, FORM, LIMITS, PREDICATES, WORLD, isRef } from './vocab.js';
 export { Refusal } from './bytes.js';
 
 export interface Card {
@@ -48,8 +49,11 @@ export interface Card {
   readonly facts: number; readonly open: number; readonly held: number; readonly asks: number; readonly hash: string;
   readonly places: readonly { readonly id: Id; readonly name: string; readonly bodies: number }[];
 }
-/** Where something landed. `forked` is the branch begun for you because you do not keep the universe you touched. commit is null when nothing changed. */
-export interface Landed { readonly u: UniverseId; readonly commit: Commit | null; readonly forked: boolean }
+/**
+ * Where something landed. `forked`: in the branch begun for you, because you do not keep the universe you touched. `beside`: you founded it, and what you did on foot is kept beside it, in the
+ * branch your walks there have. commit is null when nothing changed.
+ */
+export interface Landed { readonly u: UniverseId; readonly commit: Commit | null; readonly forked: boolean; readonly beside?: true }
 export interface Slot {
   readonly t?: Span; readonly in?: Id; readonly m?: Modal; readonly because?: readonly Dot[];
   /** Key of the one fact being rewritten. */
@@ -78,8 +82,13 @@ const outside = (t: Span | undefined, cut: Span | undefined): Span[] => {
   if (y !== null && (b === null || b > y)) out.push([a === null || a < y ? y : a, b]);
   return out;
 };
+const COUNT = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
 const listed = (xs: readonly string[]): string => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1] ?? ''}`);
 const fieldsOf = (v: Val | undefined): Readonly<Record<string, Val>> => (typeof v === 'object' && v !== null && !Array.isArray(v) ? v as Readonly<Record<string, Val>> : {});
+/** A name as it may be shown: on one line, without the marks nobody can see or that turn the rest about. */
+const tidy = (s: string, most = 60): string => s.normalize('NFC').replace(/[\p{Cc}\p{Cf}\p{Co}\p{Zl}\p{Zp}\u115f\u1160\u3164\uffa0]/gu, (c) => (/\s/.test(c) ? ' ' : '')).replace(/(\p{M}{3})\p{M}+/gu, '$1').replace(/\s+/g, ' ').trim().slice(0, most);
+/** Two names that would be read as one. */
+const like = (s: string): string => tidy(s).normalize('NFKC').toLowerCase().replace(/^the /, '');
 const placeIn = (v: Val | undefined): Id | null => (typeof v === 'string' ? v : isRef(v) ? v.ref : null);
 /** Kinds whose telling or bounds a claim can hold in. */
 const SCOPES: readonly string[] = ['place', 'region', 'people', 'person', 'faction', 'faith', 'god', 'text', 'tongue'];
@@ -98,17 +107,20 @@ export class Pluriverse {
   private readonly offered: Set<UniverseId>;
   private readonly listeners = new Set<() => void>();
   private readonly peers: Peer[] = [];
+  /** Who asks and who walks on each channel: somebody asked along is given the universe it is in for as long as that lasts. */
+  private readonly walks = new Map<Channel, Together>();
   private busy = 0; private moved = false;
   /** Worked out once for each world, and forgotten with it. */
-  private readonly drawn = new WeakMap<World, { readonly places: Map<Id, Place>; readonly books: Map<string, CodexChapter[]>; readonly rules: Map<string, readonly Proposal[]>; openings?: Opening[] }>();
+  private readonly drawn = new WeakMap<World, { readonly places: Map<Id, Place>; readonly books: Map<string, CodexChapter[]>; readonly rules: Map<string, readonly Proposal[]>; readonly asks: Map<string, Opening | null>; openings?: Opening[] }>();
   private readonly known = new Map<UniverseId, { readonly view: View; readonly canon: Canon; readonly missing: number; readonly present: number; readonly card: Card }>();
-  private readonly checked = new Map<Hex, ReturnType<typeof verifyPlay>>();
+  private readonly checked = new Map<string, Verdict>();
   private readonly pasts = new Map<string, ReadonlySet<Hex>>();
   private called: { readonly size: number; readonly names: ReadonlyMap<Id, readonly { readonly by: Pubkey; readonly name: string }[]> } | null = null;
   private readonly agents = new Map<string, Keys>();
 
-  /** `driver` and `director` label the being you drive and every commit made here. Default: a person. */
-  constructor(me: Keys, private readonly opts: { readonly lens?: Lens; readonly driver?: Driver; readonly director?: Pubkey; readonly share?: readonly UniverseId[] } = {}) {
+  /** `driver` and `director` label the being you drive and every commit made here. Default: a person. null: nobody has said, and nothing is claimed of it. */
+  constructor(me: Keys, private readonly opts: { readonly lens?: Lens; readonly driver?: Driver | null; readonly director?: Pubkey; readonly share?: readonly UniverseId[]; /** What was let go of here before: see forget. */ readonly forgotten?: readonly UniverseId[] } = {}) {
+    for (const u of opts.forgotten ?? []) this.store.forgotten.add(u);
     this.self = me; this.seen = opts.lens ?? EVEN; this.offered = new Set(opts.share ?? []);
     this.setEyes();
   }
@@ -132,27 +144,52 @@ export class Pluriverse {
   private setEyes(): void { const l = this.seen; this.eyes = l.other === EVEN.other && Object.values(l.weights).every((w) => w === EVEN.other) ? EVEN : { ...l }; }
 
   who(pub: Pubkey): Who {
-    const mark = `${pub.slice(0, 4)}…${pub.slice(-4)}`, tidy = (s: string): string => s.replace(/\s+/g, ' ').trim().slice(0, 60);
+    const mark = `${pub.slice(0, 4)}…${pub.slice(-4)}`;
     if (pub === this.self.pub) return { name: this.self.name, mark, kind: 'you' };
     const phrase = voiceOf(pub);
     if (phrase !== undefined) return { name: phrase, mark, kind: 'voice' };
-    const agent = [...this.agents.values()].find((k) => k.pub === pub);
+    const agent = ROLES.find((r) => this.seat(r).pub === pub);
     if (agent) return { name: agent.name, mark, kind: 'named by you' };
     const said = this.names().get(visitorId(pub)) ?? [], mine = said.find((x) => x.by === this.self.pub), theirs = said.find((x) => x.by === pub);
     if (mine) return { name: tidy(mine.name), mark, kind: 'named by you' };
     // Somebody you walked with has said a name for that, if for nothing else yet.
-    return { name: tidy(theirs?.name ?? this.walked.get(pub) ?? '') || 'someone', mark, kind: 'says so' };
+    if (!theirs) this.hear();
+    const name = tidy(theirs?.name ?? this.walked.get(pub) ?? this.met.get(pub) ?? '');
+    // Anybody may take any name. One that is yours already, or a voice's of the worlds here, is told apart by its key.
+    return { name: name === '' ? 'someone' : like(name) === like(this.self.name) || this.voices.has(like(name)) ? `${name} (${mark})` : name, mark, kind: 'says so' };
+  }
+  /** What those who are or were on a channel with you call themselves. It names a key only until somebody has written a name for it. */
+  private readonly met = new Map<Pubkey, string>();
+  private hear(): void {
+    for (const p of this.peers) for (const [k, n] of p.names()) if (this.met.get(k) !== n) { if (this.met.size >= 500) this.met.clear(); this.met.set(k, n); this.known.clear(); }
   }
   /** What others called themselves when they set out with you: only as you or they have written it down. */
   private walked: ReadonlyMap<Pubkey, string> = new Map();
-  /** What a universe is called here. A branch begun without a name is yours only to whoever began it. */
-  private title(u: UniverseId): string { const { name, keepers } = this.charter(u), [k] = keepers; return k !== undefined && name.startsWith('Your ') && !keepers.includes(this.self.pub) ? `${cap(this.who(k).name)}’s ${name.slice(5)}` : name; }
+  /** The names of the voices that wrote the worlds here. */
+  private voices: ReadonlySet<string> = new Set();
+  /** What a universe is called here. A branch begun without a name is yours only to whoever began it, and goes by their key while nobody has a name for them. */
+  title(u: UniverseId): string {
+    const { name: said, by: k, public: whole } = this.charter(u), name = tidy(said, LIMITS.id) || 'A world without a name', yours = /^your\s+(?=\S)/i.exec(name)?.[0];
+    if (whole || k === this.self.pub || (yours === undefined && !/^.{1,60}['’]s?\s/.test(name) && !this.shipped().has(like(name)))) return name;
+    const w = this.who(k), known = w.name !== 'someone';
+    // A name can say that a world is somebody's, or be that of one everybody has, and only whoever began it knows whose it is.
+    if (yours === undefined) return known && like(name).startsWith(like(w.name)) ? name : `${name}, by ${known ? w.name : w.mark}`;
+    return known ? `${cap(w.name)}’s ${name.slice(yours.length)}` : `${name.slice(yours.length)}, by ${w.mark}`;
+  }
+  private wholes: { readonly size: number; readonly names: ReadonlySet<string> } = { size: -1, names: new Set() };
+  /** What the worlds are called that are the same for everybody. */
+  private shipped(): ReadonlySet<string> {
+    const { charters } = this.store;
+    if (this.wholes.size !== charters.size) this.wholes = { size: charters.size, names: new Set([...charters.values()].flatMap((c) => (this.store.sealed(c.id) ? [like(c.name)] : []))) };
+    return this.wholes.names;
+  }
   /** Every name anybody has given a key, newest first. */
   private names(): NonNullable<typeof this.called>['names'] {
     if (this.called?.size === this.store.commits.size) return this.called.names;
     const names = new Map<Id, { by: Pubkey; name: string; far: number }[]>(), walked = new Map<Pubkey, string>();
     for (const c of this.store.commits.values()) if (c.play?.part !== undefined) for (const m of c.play.cast) if (m.by !== undefined && m.name !== undefined && (c.author === m.by || c.author === this.self.pub)) walked.set(m.by, m.name);
     this.walked = walked;
+    this.voices = new Set(uniq([...this.store.commits.values()].map((c) => c.author)).flatMap((k) => { const v = voiceOf(k); return v === undefined ? [] : [like(v)]; }));
     for (const c of this.store.commits.values()) for (const o of c.ops) if (o.op === 'say' && o.p === 'name' && typeof o.o === 'string' && o.s.startsWith('walker:')) {
       const l = names.get(o.s), x = { by: c.author, name: o.o, far: this.store.depth(c.id) };
       if (l) l.push(x); else names.set(o.s, [x]);
@@ -184,6 +221,7 @@ export class Pluriverse {
   /** Oldest first, a branch after what it left. */
   cards(): Card[] { return loom(this.store).strands.map((s) => this.card(s.u)); }
   card(u: UniverseId): Card {
+    this.hear();
     const c = this.charter(u), view = this.view(u), count = this.canon(u), missing = this.store.missing(u).length, by1 = this.store.headsBy(u), had = this.known.get(u);
     if (had && had.view === view && had.canon === count && had.missing === missing && had.present === by1.size) return had.card;
     const world = this.world(u), card: Card = {
@@ -215,7 +253,7 @@ export class Pluriverse {
   world(u: UniverseId, o: Look = {}): World {
     return worldOf(this.view(u), this.canon(u), { reading: o.reading ?? this.readings(u).best, ...(o.year === undefined ? {} : { year: o.year }), ...(o.through === undefined ? {} : { through: o.through }) });
   }
-  private kept(world: World): NonNullable<ReturnType<typeof this.drawn.get>> { let k = this.drawn.get(world); if (!k) this.drawn.set(world, k = { places: new Map(), books: new Map(), rules: new Map() }); return k; }
+  private kept(world: World): NonNullable<ReturnType<typeof this.drawn.get>> { let k = this.drawn.get(world); if (!k) this.drawn.set(world, k = { places: new Map(), books: new Map(), rules: new Map(), asks: new Map() }); return k; }
   place(u: UniverseId, place?: Id, o?: Look): Place { return this.compiled(this.world(u, o), this.view(u), place); }
   private compiled(world: World, view: View, place?: Id): Place {
     const id = place ?? frontOf(world), { places } = this.kept(world);
@@ -234,9 +272,12 @@ export class Pluriverse {
   kin(u: UniverseId, id: Id): ReturnType<typeof kin> { return kin(this.view(u), id); }
   /** Scopes in use, for reading as someone else tells it. */
   tellings(u: UniverseId): readonly { readonly id: Id; readonly name: string }[] { const view = this.view(u), w = inside(view).words; return scopesOf(view).map((id) => ({ id, name: cap(w.name(id)) })); }
+  /** The book that can be changed and given back: every claim, with its marks. */
   book(u: UniverseId): string { return book(this.world(u), this.view(u), this.canon(u), this.charter(u).name); }
+  /** The book people read: prose in chapter order, with whoever said it named, no working parts, and no endings. */
+  reading(u: UniverseId): string { return reading(this.world(u), this.view(u), this.canon(u), this.title(u), (pub) => { const { name, kind } = this.who(pub); return kind === 'you' || name === 'someone' ? '' : name; }); }
   /** What a book, written in and handed back, would change. */
-  readBook(u: UniverseId, text: string): ReturnType<typeof readBook> { return readBook(text, this.view(u)); }
+  readBook(u: UniverseId, text: string): Changes { return readBook(text, this.view(u), (kind, name, taken) => this.idFor(kind, name, taken)); }
   coin(u: UniverseId, tongue: Id, sense: string, kind?: 'word' | 'person' | 'place'): string {
     const t = tongueOf(this.world(u), tongue);
     if (!t) throw new Refusal('no-such-tongue', `Nothing here says how words are made in ${tongue}.`, 'Say that it is a tongue, and give it sounds and a shape.');
@@ -246,8 +287,9 @@ export class Pluriverse {
   openings(u: UniverseId): Opening[] { const world = this.world(u), k = this.kept(world); return [...(k.openings ??= openings(this.store, world, this.view(u), this.canon(u)))]; }
   compare(a: UniverseId, b: UniverseId): ReturnType<typeof compare> { return compare(this.store, a, b); }
   waysToSettle(u: UniverseId, paradox: Paradox['id']): ReturnType<typeof waysToSettle> { const view = this.view(u); return waysToSettle(view, this.paradox(view, paradox)); }
-  private paradox(view: View, id: string): Paradox {
-    const p = view.paradoxes.find((x) => x.id === id);
+  private paradox(view: View, id: string, u?: UniverseId): Paradox {
+    const p = view.paradoxes.find((x) => x.id === id), moved = p || u === undefined ? null : this.movedOn(u, { paradox: id });
+    if (moved !== null) throw new Refusal('moved-on', 'That is no longer open in your own branch.', moved);
     if (!p) throw new Refusal('moved-on', 'That paradox is not here any more.', 'Look at the world again: somebody may have settled it already.');
     return p;
   }
@@ -272,11 +314,19 @@ export class Pluriverse {
   acts(u: UniverseId, about?: About): readonly Act[] {
     const view = this.view(u), w = inside(view).words;
     if (about === undefined) return this.actsOn(u, view, w);
-    if ('entity' in about) return view.of(about.entity).length === 0 && about.entity !== WORLD ? (view.to(about.entity).length > 0 ? [this.beginning(u, w, about.entity)] : []) : this.actsOnEntry(u, view, w, about.entity);
+    const moved = this.movedOn(u, about), held = (as: readonly Act[]): readonly Act[] => (moved === null ? as : as.map((a) => (a.act === 'walk' || !a.ready ? a : { ...a, ready: false, need: moved })));
+    if ('entity' in about) return view.of(about.entity).length === 0 && about.entity !== WORLD ? (view.to(about.entity).length > 0 ? [this.beginning(u, w, about.entity)] : []) : held(this.actsOnEntry(u, view, w, about.entity));
     if ('paradox' in about) { const p = view.paradoxes.find((x) => x.id === about.paradox); return p ? this.settlings(u, view, w, p) : []; }
-    if ('fact' in about) { const f = view.fact(about.fact); return f ? this.actsOnClaim(u, view, w, f) : []; }
-    const o = this.openings(u).find((x) => x.id === about.opening);
+    if ('fact' in about) { const f = view.fact(about.fact); return f ? held(this.actsOnClaim(u, view, w, f)) : []; }
+    const o = this.openings(u).find((x) => x.id === about.opening) ?? ROLES.map((r) => this.question(u, r.id)).find((x) => x?.id === about.opening);
     return o ? this.answersTo(u, view, w, o) : [];
+  }
+  /** What is written on a universe you do not keep lands in your branch of it. Where what an act is about has gone from there, who asks is sent to look there, and not back here. */
+  private movedOn(u: UniverseId, about: About): string | null {
+    const { to, view } = this.stand(u);
+    if (to === null || to === u) return null;
+    const gone = 'paradox' in about ? !view.paradoxes.some((p) => p.id === about.paradox) : 'fact' in about ? !view.fact(about.fact) : 'entity' in about ? about.entity !== WORLD && view.of(about.entity).length === 0 && this.view(u).of(about.entity).length > 0 : false;
+    return gone ? `What you say here goes into your own branch, and that has moved on from this already. Look there: ${this.title(to)}, ${to.slice(0, 12)}.` : null;
   }
   /** An act, ready unless something is in the way. */
   private act(a: Omit<Act, 'ready' | 'need' | 'expects'> & { readonly expects?: Expects }, need?: string | null): Act {
@@ -287,10 +337,13 @@ export class Pluriverse {
     const c = this.charter(u), here = this.store.heads(u).length > 0, world = this.world(u), places = placesOf(world), out: Act[] = [], empty = here ? null : `Nothing of ${c.name} has reached this device yet, only its name. Ask whoever sent it for the rest.`;
     for (const p of places) out.push(this.act({ act: 'walk', u, on: p.id, label: `Walk in ${w.name(p.id)}`, means: `You stand in ${w.name(p.id)}, and it goes on around you.` }));
     if (places.length === 0) out.push(this.act({ act: 'walk', u, label: 'Walk here', means: 'You stand in it, and it goes on around you.' }, empty ?? 'There is nowhere in this world to stand yet. Begin a place first: a name, and what the ground is.'));
+    const home = this.written(u), begins = (to: UniverseId, from: UniverseId): Act => { const { name } = this.charter(to); return this.act({ act: 'converge', u: to, on: from, label: `Let ${from === u ? 'this' : 'your walk'} be how ${from === u ? 'it' : name} begins`, means: `From now on ${name} begins the way your walk has left it, for you and for whoever you give it to.` }, this.nothingNew(to, from)); };
+    if (home !== u) out.push(begins(home, u));
     out.push(this.act({ act: 'fork', u, label: 'Fork it', means: `You begin a universe that has all of ${c.name}'s past and goes its own way from here.`, expects: [{ id: 'name', label: 'What is it called?', required: true }, { id: 'why', label: 'What is otherwise there?', required: false }] }, empty));
     out.push(this.act({ act: 'say', u, label: 'Begin an entry', means: 'Something is in this world that was not, under your name.', expects: ENTRY }, empty));
     out.push(this.act({ act: 'propose', u, label: 'Ask the council', means: 'What they notice is written in as only possible, until you take it up. They may have nothing to say.', expects: [{ id: 'role', label: 'Whom do you ask?', required: true, options: ROLES.map((r) => ({ value: r.id, label: r.name })) }] }, empty));
     for (const s of loom(this.store).strands) if (s.u !== u) {
+      if (this.founded(u) && this.beside(u) === s.u) { out.push(begins(u, s.u)); continue; }
       const there = this.store.heads(s.u).length > 0, strange = here && there && this.strangers(u, s.u);
       out.push(this.act({ act: 'converge', u, on: s.u, label: `Bring in ${s.name}`, means: `Both histories become one here. Whatever ${c.name} and ${s.name} disagree about stands side by side until somebody settles it.` }, empty ?? this.nothingNew(u, s.u)));
       if (strange) out.push(this.contacting(u, s.u, c.name, s.name, places.length > 0));
@@ -351,28 +404,37 @@ export class Pluriverse {
   }
   private beginning(u: UniverseId, w: Words, id: Id): Act { return this.act({ act: 'say', u, on: `+${id}`, label: `Say what ${w.name(id)} is`, means: 'What has only been spoken of has an entry, and everything that speaks of it leads there.', expects: ENTRY }); }
 
+  /** What a thing is drawn as is one of what can be drawn. */
+  private shapes(p?: string): { readonly options?: readonly { readonly value: string; readonly label: string }[] } { return p === 'form' ? { options: [...FORM.keys()].map((value) => ({ value, label: value })) } : {}; }
   private settlings(u: UniverseId, view: View, w: Words, p: Paradox): Act[] {
     if (p.kind === 'dangling') return p.about === undefined ? [] : [this.beginning(u, w, p.about)];
-    const scopes = this.scopes(view, w);
+    const scopes = this.scopes(view, w), moved = this.movedOn(u, { paradox: p.id });
+    // Whoever gives an account comes first among those who might be telling it.
+    const tells = (f: Fact, s: Id): boolean => f.who.some((x) => this.who(x).name === w.name(s));
     return waysToSettle(view, p).map((way) => this.act({
       act: 'settle', u, on: p.id, how: way.how, ...(way.side === undefined ? {} : { side: way.side }), label: way.label, means: way.means,
-      expects: way.how === 'retcon' ? [{ id: 'o', label: 'What was really so?', required: true }] : way.how === 'stand' ? [{ id: 'why', label: 'Why are they kept against each other?', required: false }]
-        : way.how === 'bridge' ? p.facts.flatMap((k, i): Expect[] => { const f = view.fact(k); return f ? [{ id: `scope${i}`, label: `Where, or in whose telling: ${w.said(f)}`, required: true, options: scopes }] : []; }) : [],
-    }, way.how === 'bridge' && scopes.length < p.facts.length ? `There are ${p.facts.length} accounts, and only ${scopes.length === 0 ? 'none' : scopes.length} of the entries here could be telling them. Begin an entry for whoever tells each one.` : null));
+      expects: way.how === 'braid' && !p.facts.slice(1).every((k) => { const f = view.fact(k); return f !== undefined && calledIn(view, f) !== undefined; }) ? [{ id: 'name', label: 'What is the other one called?', required: false }] : way.how === 'retcon' ? [{ id: 'o', label: 'What was really so?', required: true, ...this.shapes(view.fact(p.facts[0] ?? '')?.p) }] : way.how === 'stand' ? [{ id: 'why', label: 'Why are they kept against each other?', required: false }]
+        : way.how === 'bridge' ? p.facts.flatMap((k, i): Expect[] => { const f = view.fact(k); return f ? [{ id: `scope${i}`, label: `Where, or in whose telling: ${w.said(f)}`, required: true, options: [...scopes].sort((a, b) => Number(tells(f, b.value)) - Number(tells(f, a.value))) }] : []; }) : [],
+    }, moved ?? (way.how === 'bridge' && scopes.length < p.facts.length ? `There are ${p.facts.length} accounts, and only ${scopes.length === 0 ? 'none' : scopes.length} of the entries here could be telling them. Begin an entry for whoever tells each one.` : null)));
   }
   private scopes(view: View, w: Words): { readonly value: string; readonly label: string }[] {
     const used = scopesOf(view), rest = uniq(view.facts.filter((f) => f.p === 'kind' && f.m === 'Asserted' && typeof f.o === 'string' && SCOPES.includes(f.o)).map((f) => f.s)).filter((s) => !used.includes(s));
     return [...used, ...rest].map((s) => ({ value: s, label: cap(w.scope(s)) }));
   }
   private actsOnClaim(u: UniverseId, view: View, w: Words, f: Fact): Act[] {
-    const out: Act[] = [this.act({ act: 'say', u, on: `#${f.k}`, label: 'Say it otherwise', means: `Yours stands in place of: ${w.claim(f)}. That stays in the history.`, expects: [{ id: 'o', label: cap(w.label(f.p)), required: true }] }),
-      this.act({ act: 'unsay', u, on: `#${f.k}`, label: 'Take it back', means: `No longer: ${w.claim(f)}. The history keeps it.` })];
+    const mine = f.who.includes(this.self.pub), others = f.who.filter((k) => k !== this.self.pub).length;
+    // Yes comes first: a world takes shape by people agreeing about it.
+    const out: Act[] = [mine && others > 0 ? this.act({ act: 'unsay', u, on: `=${f.k}`, label: 'Take my word back', means: `You no longer say so. ${others === 1 ? 'One other does' : `${others} others do`}, and it stands.` })
+      : this.act({ act: 'say', u, on: `=${f.k}`, label: 'I say so too', means: `${w.claim(f)}. You say it as well, in your own voice, and it is that much surer.` }, mine ? 'You have said so already. Now it wants somebody else.' : null),
+      this.act({ act: 'say', u, on: `#${f.k}`, label: 'Say it otherwise', means: `Yours stands in place of: ${w.claim(f)}. That stays in the history.`, expects: [{ id: 'o', label: cap(w.label(f.p)), required: true, ...this.shapes(f.p) }] }),
+      this.act({ act: 'unsay', u, on: `#${f.k}`, label: 'Take it back', means: `No longer: ${w.claim(f)}. ${others > 0 ? 'Nobody says it here any more, whoever said it. ' : ''}The history keeps it.` })];
     for (const x of this.oaths(u, view, this.world(u), w, f.s)) if (x.side === f.k) out.push(this.act({ act: 'vouch', u, on: `#${f.k}`, label: x.label, means: x.means }, x.need));
     for (const p of view.paradoxes) if (p.facts.includes(f.k)) out.push(...this.settlings(u, view, w, p));
     return out;
   }
   private answersTo(u: UniverseId, view: View, w: Words, o: Opening): Act[] {
     const out: Act[] = [], on = `?${o.id}`;
+    if (o.asks) out.push(this.act({ act: 'say', u, on, label: 'Answer it', means: 'p' in o.asks ? `It is written into the entry of ${w.name(o.asks.s)}, under your name.` : 'It begins an entry, under your name.', expects: [...('p' in o.asks ? [] : [{ id: 'name', label: 'What is it called?', required: true }]), { id: 'says', label: o.says, required: true }] }));
     if (o.kind === 'paradox') for (const p of view.open) if ((p.about ?? view.fact(p.facts[0] ?? '')?.s ?? WORLD) === o.about) out.push(...this.settlings(u, view, w, p));
     if (o.kind === 'promise') out.push(this.beginning(u, w, o.about));
     if (o.custom) {
@@ -432,14 +494,14 @@ export class Pluriverse {
       case 'contact': {
         const other = on ?? '', ours = given('ours'), theirs = given('theirs');
         if ((ours === undefined) !== (theirs === undefined)) throw new Refusal('needs-words', 'What the two worlds share has a name in each.', 'Give both, or neither.');
-        return this.contact(u, other, { ...(given('seam') === undefined ? {} : { seam: { name: need('seam') } }), ...(ours === undefined || theirs === undefined ? {} : { same: [[this.called1(view, ours), this.called1(this.view(other), theirs)]] }) });
+        return this.contact(u, other, { ...(given('seam') === undefined ? {} : { seam: { name: need('seam') } }), ...(ours === undefined || theirs === undefined ? {} : { same: [[this.named(view, ours), this.named(this.view(other), theirs)]] }) });
       }
       case 'vouch': { if (on === undefined || !on.startsWith('#')) return this.vouch(u, on ?? ''); const f = this.claim(view, on.slice(1)); return this.vouch(u, f.s, f.k); }
-      case 'unsay': return this.unsay(u, on?.startsWith('#') ? { fact: on.slice(1) } : { entity: on ?? '' });
+      case 'unsay': if (on?.startsWith('=')) return this.disagree(u, on.slice(1)); return this.unsay(u, on?.startsWith('#') ? { fact: on.slice(1) } : { entity: on ?? '' });
       case 'carry': return this.carry(u, need('to'), on ?? '');
       case 'settle': {
         const p = this.paradox(view, on ?? ''), about = view.fact(p.facts[a.side ?? 0] ?? '')?.p ?? '';
-        return this.settle(u, p.id, a.how ?? 'stand', { ...(a.side === undefined ? {} : { side: a.side }), ...(a.how === 'retcon' ? { o: this.value(view, about, need('o')) } : {}), ...(a.how === 'bridge' ? { scopes: p.facts.map((_, i) => need(`scope${i}`)) } : {}), ...(given('why') === undefined ? {} : { why: need('why') }) });
+        return this.settle(u, p.id, a.how ?? 'stand', { ...(a.side === undefined ? {} : { side: a.side }), ...(a.how === 'retcon' ? { o: this.value(view, about, need('o')) } : {}), ...(a.how === 'bridge' ? { scopes: p.facts.map((_, i) => need(`scope${i}`)) } : {}), ...(given('why') === undefined ? {} : { why: need('why') }), ...(a.how === 'braid' && given('name') !== undefined ? { name: need('name') } : {}) });
       }
       case 'propose': {
         const o = on?.startsWith('?') ? this.opening(u, on.slice(1)) : undefined, role = need('role'), found = await this.propose(u, role, undefined, o);
@@ -448,19 +510,22 @@ export class Pluriverse {
       case 'say': {
         if (on === undefined) { const { u: at, commit, forked } = this.add(u, { kind: need('kind'), name: need('name'), ...(given('says') === undefined ? {} : { says: need('says') }) }); return { u: at, commit, forked }; }
         if (on.startsWith('+')) return this.entry(u, on.slice(1), need('kind'), need('name'), given('says'));
+        if (on.startsWith('=')) return this.agree(u, on.slice(1));
         if (on.startsWith('#')) { const f = this.claim(view, on.slice(1)); return this.put(u, f.s, f.p, this.value(view, f.p, need('o')), { was: f.k }); }
         if (!on.startsWith('?')) return this.put(u, on, need('p'), this.value(view, need('p'), need('o')), given('in') === undefined ? {} : { in: need('in') });
         const o = this.opening(u, on.slice(1));
+        if (o.asks) return this.reply(u, o, need('says'), given('name'));
         if (!o.custom) return this.say(u, [{ op: 'same', a: o.about, b: need('with') }], { note: `${cap(inside(view).words.name(o.about))} and ${inside(view).words.name(need('with'))} are one.`.slice(0, LIMITS.text), cause: 'love' });
         const { deed, on: to } = o.custom, called = this.world(u).text(deed, 'name', OWN.find((d) => d.id === deed)?.name ?? deed);
         return this.say(u, [{ op: 'say', s: given('of') ?? o.about, p: 'custom', o: { deed, ...(to === null ? {} : { on: to }), says: given('says') ?? `Everybody here does it: ${called.slice(0, 1).toLowerCase()}${called.slice(1)}.` } }], { note: o.says, cause: 'love' });
       }
     }
   }
-  private opening(u: UniverseId, id: string): Opening { const o = this.openings(u).find((x) => x.id === id); if (!o) throw new Refusal('moved-on', 'Nobody is asking that here any more.', 'Look at what the world asks now.'); return o; }
+  /** Something this world leaves open, or something a seat of the council asks. */
+  opening(u: UniverseId, id: string): Opening { const o = this.openings(u).find((x) => x.id === id) ?? ROLES.map((r) => this.question(u, r.id)).find((x) => x?.id === id); if (!o) throw new Refusal('moved-on', 'Nobody is asking that here any more.', 'Look at what the world asks now.'); return o; }
   private claim(view: View, k: string): Fact { const f = view.fact(k); if (!f) throw new Refusal('moved-on', 'That is not said here any more.', 'Look at the world again, and choose from what stands.'); return f; }
   /** The entry somebody means by an id, or by a name only one entry has. */
-  private called1(view: View, text: string): Id {
+  named(view: View, text: string): Id {
     const said = text.replace(/^\[\[|(?:\|[^\]]*)?\]\]$/g, '').trim();
     if (view.of(said).length > 0) return said;
     const found = uniq(view.facts.filter((f) => (f.p === 'name' || f.p === 'called') && typeof f.o === 'string' && bare(f.o) === bare(said)).map((f) => f.s));
@@ -474,10 +539,12 @@ export class Pluriverse {
     switch (row?.type) {
       case 'number': { const n = Number(text); return text.trim() !== '' && Number.isFinite(n) ? n : bad('a number'); }
       case 'yes': return /^(?:yes|y|true|1)$/i.test(text) ? true : /^(?:no|n|false|0)$/i.test(text) ? false : bad('yes or no');
-      case 'ref': return { ref: this.called1(view, text) };
+      case 'ref': return { ref: this.named(view, text) };
       case 'point': return numbers(2);
       case 'size': return numbers(3);
-      case 'word': return /^\S+$/.test(text) ? text : bad('one word');
+      case 'word':
+        if (p === 'form' && !FORM.has(text.trim().toLowerCase())) throw new Refusal('no-such-form', `Nothing here can draw ${text.trim().slice(0, 40)}.`, `Give one of these forms, and say the rest in stuff, size and look: ${[...FORM.keys()].join(', ')}.`);
+        return p === 'form' ? text.trim().toLowerCase() : /^\S+$/.test(text) ? text : bad('one word');
       case 'json': {
         if (/^\s*[[{]/.test(text)) try { return JSON.parse(text) as Val; } catch { return bad('written as it has to be'); }
         return row.plain === undefined ? bad('a list or a set of named fields') : { [row.plain]: text };
@@ -488,25 +555,37 @@ export class Pluriverse {
 
   // ── saying ────────────────────────────────────────────────────────────────────────────
 
-  private label(): SayMeta { return { driver: this.opts.driver ?? 'person', ...(this.opts.director === undefined ? {} : { director: this.opts.director }) }; }
+  private label(): SayMeta { return { ...(this.opts.driver === null ? {} : { driver: this.opts.driver ?? 'person' }), ...(this.opts.director === undefined ? {} : { director: this.opts.director }) }; }
   /** `u` if you keep it, else the branch begun for you when you touched it, or null when none has been. */
-  private branch(u: UniverseId): UniverseId | null {
-    this.charter(u);
-    if (keeps(this.store, this.self.pub, u)) return u;
-    const salt = this.salt(u), far = (hs: readonly Hex[]): number => hs.reduce((n, h) => Math.max(n, this.store.commits.has(h) ? this.store.depth(h) : 0), 0);
-    return [...this.store.charters.values()].filter((c) => c.salt === salt && c.how === 'fork' && c.from?.[0]?.u === u && keeps(this.store, this.self.pub, c.id) && this.store.heads(c.id).length > 0)
+  private branch(u: UniverseId): UniverseId | null { this.charter(u); return keeps(this.store, this.self.pub, u) ? u : this.beside(u); }
+  /** Whether a world is one you wrote from nothing, and not a branch of anything. */
+  private founded(u: UniverseId): boolean { const c = this.charter(u); return c.how === 'root' && c.public !== true && keeps(this.store, this.self.pub, u); }
+  /** The one branch of `u` that is begun without asking and stands for good, or null: where you touched a world that is not yours, or walked one that is. */
+  beside(u: UniverseId): UniverseId | null {
+    const far = (hs: readonly Hex[]): number => hs.reduce((n, h) => Math.max(n, this.store.commits.has(h) ? this.store.depth(h) : 0), 0);
+    return [...this.store.charters.values()].filter((c) => this.stands(c, u) && this.store.heads(c.id).length > 0)
       .map((c) => ({ id: c.id, far: far(c.from?.[0]?.heads ?? []) })).sort((a, b) => a.far - b.far || by(a.id, b.id))[0]?.id ?? null;
   }
-  /** A branch begun because you touched something is known by this. One you fork on purpose has a salt nobody could guess. */
-  private salt(u: UniverseId): string { return short(['yours', this.self.pub, u]); }
+  /**
+   * A branch begun because you touched something is known by this. It is made of your private key, so it is the same wherever you hold that, and nobody else can work it out. One you fork on
+   * purpose has a salt that nobody could, you included.
+   */
+  private salt(u: UniverseId): string { return short(['yours', this.self.priv, u]); }
+  /** Whether a charter is the branch of `u` that was begun for you. Anybody can name you beside themselves as a keeper of theirs, so only one that you alone keep is. Some from before were known by your public key. */
+  private stands(c: Charter, u: UniverseId): boolean { return c.how === 'fork' && c.from?.[0]?.u === u && c.keepers.length === 1 && c.keepers[0] === this.self.pub && [this.salt(u), short(['yours', this.self.pub, u])].includes(c.salt); }
+  /** The world as you wrote it, where `u` is only what your walks there have made of it; else `u`. Give this to whoever is to find it as you did. */
+  written(u: UniverseId): UniverseId { const c = this.charter(u), from = c.how === 'fork' ? c.from?.[0]?.u : undefined; return from !== undefined && this.store.charters.has(from) && this.stands(c, from) && this.founded(from) && this.beside(from) === u ? from : u; }
   /** A name none of your universes has yet, so that a door that names one opens on one. */
   private free(name: string): string {
-    const had = new Set([...this.store.charters.values()].filter((c) => c.keepers.includes(this.self.pub)).map((c) => c.name)), cut = name.slice(0, LIMITS.id - 6);
+    const had = new Set([...this.store.charters.values()].filter((c) => this.store.took(c.id, this.self.pub)).map((c) => c.name)), cut = name.slice(0, LIMITS.id - 6);
     let n = 2, out = cut;
     while (had.has(out)) out = `${cut} (${n++})`;
     return out;
   }
-  private begun(s: Store, u: UniverseId): UniverseId { return fork(s, this.self, u, { name: this.free(`Your ${this.charter(u).name.replace(/^(?:your|the|an?) (?=\S)/i, '')}`), why: `Begun when you touched ${this.charter(u).name}.`.slice(0, LIMITS.text), salt: this.salt(u) }).id; }
+  private begun(s: Store, u: UniverseId): UniverseId {
+    const { name } = this.charter(u), own = this.founded(u);
+    return fork(s, this.self, u, { name: this.free(own ? `${name.slice(0, LIMITS.id - 20)}, as you walked it` : `Your ${name.replace(/^(?:your|the|an?) (?=\S)/i, '')}`), why: (own ? `What walking in ${name} has come to. ${name} itself stands as it was written.` : `Begun by touching ${name}.`).slice(0, LIMITS.text), salt: this.salt(u) }).id;
+  }
   /**
    * Your own universe here: `u` if you keep it; else the branch begun for you the first time you touched it (never one you forked on purpose); else a new one,
    * "Your <name>". To touch a world you do not keep is to begin another.
@@ -529,9 +608,9 @@ export class Pluriverse {
     if (refused) throw new Refusal('not-taken', refused.why, refused.next);
     return made;
   }
-  /** Does something in mine(u), beginning that only if it can be done. `make` gives null when there is nothing to do. */
-  private land(u: UniverseId, meta: SayMeta, make: (s: Store, to: UniverseId, meta: SayMeta) => Commit | null, others: readonly UniverseId[] = []): Landed {
-    const at = this.branch(u), full = (to: UniverseId): SayMeta => ({ ...this.label(), ...meta, also: [...(to === u ? [] : this.store.heads(u)), ...(meta.also ?? [])] });
+  /** Does something in mine(u), or in the branch beside it, beginning that only if it can be done. `make` gives null when there is nothing to do. */
+  private land(u: UniverseId, meta: SayMeta, make: (s: Store, to: UniverseId, meta: SayMeta) => Commit | null, others: readonly UniverseId[] = [], at: UniverseId | null = this.branch(u)): Landed {
+    const full = (to: UniverseId): SayMeta => ({ ...this.label(), ...meta, also: [...(to === u ? [] : this.store.heads(u)), ...(meta.also ?? [])] });
     return this.whole(() => {
       if (at !== null) { const commit = make(this.store, at, full(at)); if (commit === null) return { u, commit, forked: false }; this.changed(); return { u: at, commit, forked: at !== u }; }
       let commit: Commit | null = null;
@@ -542,8 +621,91 @@ export class Pluriverse {
       } catch (e) { if (e === nothing) return { u, commit: null, forked: false }; throw e; }
     });
   }
+  /**
+   * Keeps a run, and what else is done on foot. A walk never spends what its author wrote: in a world you founded it is kept beside it, in the one branch your walks there have. A walk that
+   * began from the world as it was written puts that branch back to that first, and the walk before it stays in the history.
+   */
+  private tread(u: UniverseId, make: (to: UniverseId) => Landed, begin: () => Landed, ops: readonly Op[] = []): Landed {
+    if (!this.founded(u)) return make(u);
+    return this.whole(() => {
+      const at = this.beside(u); if (at !== null) this.restore(at, new Set(ops.flatMap((o) => (o.op === 'say' || o.op === 'unsay' ? o.over ?? [] : []))));
+      const r = at === null ? begin() : make(at);
+      return r.commit === null ? { ...r, u } : { ...r, forked: true, beside: true };
+    });
+  }
+  private keeping(u: UniverseId, heads: readonly Hex[], ops: readonly Op[], note: string | undefined, play: NonNullable<Commit['play']>): Landed {
+    const meta: SayMeta = { ...(note === undefined ? {} : { note }), play, also: heads };
+    return this.tread(u, (to) => this.saying(to, ops, meta), () => this.land(u, meta, (s, to, m) => say(s, this.self, to, ops, m), [], null), ops);
+  }
+  /**
+   * Puts a branch back to how what it left was written, for whoever wants to walk it from the beginning. What came of being there is taken back: runs, moments held, and accounts settled
+   * between. What was built in it stays: in the branch beside a world of yours nothing is, since that went to the world itself. The history keeps all of it. `u` in what comes back is where to walk.
+   */
+  fresh(u: UniverseId): Landed { const at = this.founded(u) ? this.beside(u) : this.branch(u); return at === null ? { u, commit: null, forked: false } : this.restore(at); }
+  /** `spent`: sayings that whatever comes next replaces itself. */
+  private restore(at: UniverseId, spent: ReadonlySet<Dot> = new Set()): Landed {
+    const home = this.written(at), c = this.charter(at), from = c.how === 'fork' ? c.from?.[0] : undefined, still: Landed = { u: at, commit: null, forked: false };
+    if (!from) return still;
+    const of = home === at ? this.stands(c, from.u) && this.store.charters.has(from.u) ? from.u : null : home, begins = this.store.frontier([...from.heads, ...(of === null ? [] : this.store.heads(of))]), base = this.store.closure(begins);
+    const view = this.view(at), v = inside(view), was = viewOf(this.store, of ?? at, begins), before = inside(was), all = home !== at, one = new Set(was.laws.flatMap((l) => (l.k === 'one' ? [l.p] : [])));
+    const lived = [...this.store.closure(this.store.heads(at))].flatMap((id) => { const x = base.has(id) ? undefined : this.store.commits.get(id); return x && (all || this.lived(x, one)) ? [x] : []; }), ids = new Set(lived.map((x) => x.id)), theirs = (d: Dot): boolean => ids.has(d.slice(0, 64));
+    const over1 = new Set(lived.flatMap((x) => x.ops.flatMap((o) => (o.op === 'say' || o.op === 'unsay' ? o.over ?? [] : []))));
+    const next = (f: Fact): boolean => f.dots.some((d) => spent.has(d)), left = (f: Fact): boolean => { const x = was.fact(f.k); return x !== undefined && !next(x); };
+    const gone = view.facts.filter((f) => !left(f) && f.dots.some(theirs)), back = was.facts.filter((f) => !view.fact(f.k) && !next(f) && f.dots.some((d) => over1.has(d)) && !(one.has(f.p) && view.of(v.find(f.s), f.p).some((x) => x.in === f.in && x.m === f.m && overlap(x.t, f.t) && !x.dots.some(theirs))));
+    const founding = (f: Fact): { readonly ratify?: UniverseId } => (f.axiom ? { ratify: at } : {});
+    const ops: Op[] = [...back.map((f) => again(before, f)), ...gone.flatMap((f) => parts(f.dots.filter(theirs), LIMITS.over).map((d): Op => ({ op: 'unsay', over: d, ...founding(f) })))];
+    if (ops.length === 0) return still;
+    return this.whole(() => {
+      let commit: Commit | null = null;
+      for (const some of parts(ops, LIMITS.ops)) commit = say(this.store, this.self, at, some, { ...this.label(), note: 'From the beginning: as it was written.', also: of === null ? [] : this.store.heads(of) });
+      this.changed(); return { u: at, commit, forked: false };
+    });
+  }
+  /** Whether a commit says what came of being there, and not what somebody wrote: a run, a moment held, or a choice between accounts. */
+  private lived(c: Commit, one: ReadonlySet<string>): boolean {
+    const said = (d: Dot): Say | null => { const o = this.store.commits.get(d.slice(0, 64))?.ops[Number(d.slice(65))]; return o?.op === 'say' ? o : null; };
+    return c.play !== undefined || c.ops.some((o) => {
+      if (o.op === 'hold') return true;
+      if (o.op !== 'say') return false;
+      const old = (o.over ?? []).flatMap((d) => said(d) ?? []).filter((x) => x.p === o.p && x.in === o.in);
+      return o.p === 'leads-to' || (one.has(o.p) && new Set(old.map((x) => canonical(x.o))).size > 1);
+    });
+  }
+  /**
+   * What is built by hand or at the desk goes to the world as it was written, wherever it was done from, and shows at once in the branch beside it. What only the walk has is changed there.
+   */
+  private build<T extends Landed>(u: UniverseId, make: (u: UniverseId) => T): T {
+    const home = this.written(u), at = home === u ? this.founded(u) ? this.beside(u) : null : u;
+    if (at === null) return make(u);
+    return this.whole(() => {
+      let r: T | null = null;
+      try { r = make(home); } catch (e) { if (!(e instanceof Refusal) || home === u) throw e; }
+      if (r === null || (r.commit === null && home !== u)) return make(u);
+      if (r.commit) this.abreast(at, home);
+      return { ...r, u };
+    });
+  }
+  /** Brings what has been written in a world since into the branch beside it. Where the walk had changed the same thing, what was written goes before. */
+  private abreast(at: UniverseId, home: UniverseId): void {
+    const { store } = this, had = store.closure(store.heads(at)), news = [...store.closure(store.heads(home))].flatMap((id) => (had.has(id) ? [] : store.commits.get(id) ?? [])); if (news.length === 0) return;
+    const now = this.view(home), v = inside(now), all = viewOf(store, at, store.frontier([...store.heads(at), ...store.heads(home)])), w = inside(all), one = new Set(all.laws.flatMap((l) => (l.k === 'one' ? [l.p] : []))), slots = new Map<string, readonly [Id, string, Id | undefined]>();
+    const add = (o: Pick<Say, 's' | 'p' | 'in'>): void => { slots.set(canonical([o.s, o.p, o.in ?? null]), [o.s, o.p, o.in]); };
+    for (const c of news) for (const o of c.ops) { if (o.op === 'say') add(o); if (o.op === 'say' || o.op === 'unsay') for (const d of o.over ?? []) { const x = store.commits.get(d.slice(0, 64))?.ops[Number(d.slice(65))]; if (x?.op === 'say') add(x); } }
+    const ops: Op[] = [], done = new Set<string>();
+    for (const [s, p, scope] of slots.values()) {
+      const out = now.of(v.find(s)).length === 0, old = all.of(w.find(s), out ? undefined : p).filter((f) => f.m === 'Asserted' && (out || (f.in === scope && one.has(p))) && !now.fact(f.k) && !done.has(f.k)); if (old.length === 0) continue;
+      const kept = out ? undefined : now.of(v.find(s), p).find((f) => f.in === scope && f.m === 'Asserted'), dots = old.flatMap((f) => f.dots), founding = old.some((f) => f.axiom) ? { ratify: at } : {};
+      for (const f of old) done.add(f.k);
+      for (const d of parts(uniq(dots), LIMITS.over)) ops.push(kept ? { ...again(v, kept), over: d, ...founding } : { op: 'unsay', over: d, ...founding });
+    }
+    parts(ops, LIMITS.ops).concat(ops.length === 0 ? [[]] : []).forEach((some) => { say(store, this.self, at, some, { ...this.label(), note: `What has been written in ${this.charter(home).name} since.`.slice(0, LIMITS.text), also: store.heads(home) }); });
+    this.changed();
+  }
   /** Lands in mine(u). When that is a branch, its commit also has the heads of the universe that was read as parents, so what it names is in its past. */
   say(u: UniverseId, ops: readonly Op[], meta: SayMeta = {}): Landed {
+    return this.build(u, (at) => this.saying(at, at === u ? ops : ops.map((o) => ('ratify' in o && o.ratify === u ? { ...o, ratify: at } : o.op === 'ratify' && o.u === u ? { ...o, u: at } : o)), meta));
+  }
+  private saying(u: UniverseId, ops: readonly Op[], meta: SayMeta = {}): Landed {
     if (ops.length === 0 && meta.play === undefined && (meta.also ?? []).length === 0 && (meta.links ?? []).length === 0) throw new Refusal('nothing-said', 'That says nothing new.', 'Say something, or leave it.');
     return this.land(u, meta, (s, to, m) => say(s, this.self, to, [...ops, ...this.renamed(u, ops, meta)], m));
   }
@@ -561,7 +723,7 @@ export class Pluriverse {
   }
   /** Begins an entry. Its id is the plain letters of the name (or the kind, when there are none), then ~ and four hex of short([me, kind, name]), longer if taken: two people's Karrows are two places until someone says they are one. */
   add(u: UniverseId, e: { readonly kind: string; readonly name: string; readonly says?: string; readonly more?: readonly (readonly [p: string, o: Val])[] }): Landed & { readonly id: Id } {
-    const { view } = this.stand(u), id = this.idFor(e.kind.trim(), e.name.trim(), (x) => view.of(x).length > 0 || view.to(x).length > 0);
+    const near = this.stand(u).view, home = this.written(u), there = home === u ? near : this.view(home), id = this.idFor(e.kind.trim(), e.name.trim(), (x) => [near, there].some((v) => v.of(x).length > 0 || v.to(x).length > 0));
     return { ...this.entry(u, id, e.kind, e.name, e.says, e.more), id };
   }
   private entry(u: UniverseId, id: Id, kind: string, name: string, says?: string, more: readonly (readonly [p: string, o: Val])[] = []): Landed {
@@ -574,12 +736,13 @@ export class Pluriverse {
    * Says (s, p, o). With `was`: rewrites that fact and no other. Otherwise, for a one-valued p: replaces what was said in the same scope and modal where
    * the years overlap, and says again any part of an old span that sticks out. For a many-valued p: adds.
    */
-  put(u: UniverseId, s: Id, p: string, o: Val, slot: Slot = {}, meta: SayMeta = {}): Landed {
+  put(u: UniverseId, s: Id, p: string, o: Val, slot: Slot = {}, meta: SayMeta = {}): Landed { return this.build(u, (at) => this.putting(at, s, p, o, slot, meta)); }
+  private putting(u: UniverseId, s: Id, p: string, o: Val, slot: Slot = {}, meta: SayMeta = {}): Landed {
     const { view } = this.stand(u), v = inside(view), still: Landed = { u, commit: null, forked: false }, because = slot.because === undefined || slot.because.length === 0 ? {} : { because: uniq(slot.because) };
     const make = (t: Span | undefined, scope: Id | undefined, m: Modal, axiom: boolean): Say => ({ op: 'say', s, p, o, ...(t === undefined || always(t) ? {} : { t }), ...(scope === undefined ? {} : { in: scope }), ...(m === 'Asserted' ? {} : { m }), ...(axiom ? { axiom: true as const } : {}), ...because });
     const put = (new1: Say, old: readonly Fact[], rest: readonly Op[] = []): Landed => this.land(u, meta, (st, to, m) => {
       const ops = [...over(new1, uniq(old.flatMap((f) => f.dots)), foundingBy(old, to)), ...rest];
-      return say(st, this.self, to, [...ops, ...this.renamed(u, ops, meta)], { ...m, note: m.note ?? `${v.words.claim(new1)}.`.slice(0, LIMITS.text) });
+      return say(st, this.self, to, [...ops, ...this.renamed(u, ops, meta)], { ...m, note: m.note ?? `${v.words.claim(new1)}.`.replace(/([.!?]")\.$/, '$1').slice(0, LIMITS.text) });
     });
     if (slot.was !== undefined) {
       const was = this.claim(view, slot.was), now = make(slot.t ?? was.t, slot.in ?? was.in, slot.m ?? was.m, was.axiom);
@@ -598,7 +761,8 @@ export class Pluriverse {
    * Gives several answers in one commit, each in place of whatever was asserted before it of the same subject and predicate: a thing moved, turned and sized in
    * one go is one act, and one Undo. `here`: what is said of them for that place alone gives way as well, since it would be read first.
    */
-  rewrite(u: UniverseId, says: readonly { readonly s: Id; readonly p: string; readonly o: Val; readonly m?: Modal }[], here?: Id, meta: SayMeta = {}): Landed {
+  rewrite(u: UniverseId, says: readonly { readonly s: Id; readonly p: string; readonly o: Val; readonly m?: Modal }[], here?: Id, meta: SayMeta = {}): Landed { return this.build(u, (at) => this.rewriting(at, says, here, meta)); }
+  private rewriting(u: UniverseId, says: readonly { readonly s: Id; readonly p: string; readonly o: Val; readonly m?: Modal }[], here: Id | undefined, meta: SayMeta): Landed {
     const { view } = this.stand(u), v = inside(view);
     const all = says.map(({ s, p, o, m = 'Asserted' }) => ({ s, p, o, m, old: view.of(v.find(s), p).filter((f) => f.m === 'Asserted' && (f.in === undefined || f.in === here)) })).filter((x) => x.m !== 'Asserted' || x.old.length !== 1 || !sameVal((x.old[0] as Fact).o, x.o));
     if (all.length === 0) return { u, commit: null, forked: false };
@@ -608,12 +772,35 @@ export class Pluriverse {
     });
   }
   /** Takes back one fact, or everything said about an entity. The history keeps it. */
-  unsay(u: UniverseId, what: { readonly fact: string } | { readonly entity: Id }, meta: SayMeta = {}): Landed {
+  unsay(u: UniverseId, what: { readonly fact: string } | { readonly entity: Id }, meta: SayMeta = {}): Landed { return this.build(u, (at) => this.unsaying(at, what, meta)); }
+  private unsaying(u: UniverseId, what: { readonly fact: string } | { readonly entity: Id }, meta: SayMeta): Landed {
     const { view } = this.stand(u), w = inside(view).words;
     if ('entity' in what && what.entity === WORLD) throw new Refusal('the-world', 'A world cannot be taken out of itself.', 'Take back one thing said of it, or fork from before it was said.');
     const facts = 'fact' in what ? [this.claim(view, what.fact)] : view.of(what.entity);
     if (facts.length === 0) throw new Refusal('unknown-entry', 'Nothing is said of that here.', 'Look at the world again, and choose from what stands.');
     return this.land(u, meta, (s, to, m) => say(s, this.self, to, parts(uniq(facts.flatMap((f) => f.dots)), LIMITS.over).map((d): Op => ({ op: 'unsay', over: d, ...foundingBy(facts, to, d) })), { ...m, note: m.note ?? `Taken back: ${'fact' in what ? w.said(facts[0] as Fact) : w.name(what.entity)}.`.slice(0, LIMITS.text) }));
+  }
+  /** Says a claim again as it stands, in your own voice and resting on nobody else's. The thing comes that much more into focus. */
+  agree(u: UniverseId, facts: string | readonly string[], meta: SayMeta = {}): Landed {
+    return this.build(u, (at) => {
+      const { view } = this.stand(at), v = inside(view), all = (typeof facts === 'string' ? [facts] : facts).map((k) => this.claim(view, k)), fresh = all.filter((f) => !f.who.includes(this.self.pub));
+      if (fresh.length === 0) throw new Refusal('already-said', 'You have said so already.', 'Once is enough: a second time adds nothing. Now it wants somebody else.');
+      return this.saying(at, fresh.map((f) => again(v, f, { axiom: undefined, because: undefined })), { ...meta, note: meta.note ?? `Agreed: ${fresh.map((f) => v.words.claim(f)).join('. ')}.`.slice(0, LIMITS.text) });
+    });
+  }
+  /** Takes your own voice off a claim, and leaves it to whoever else says it. */
+  disagree(u: UniverseId, facts: string | readonly string[], meta: SayMeta = {}): Landed {
+    return this.build(u, (at) => {
+      const { view } = this.stand(at), w = inside(view).words, all = (typeof facts === 'string' ? [facts] : facts).map((k) => this.claim(view, k)), mine = all.flatMap((f) => f.dots.filter((d) => this.store.commits.get(d.slice(0, 64))?.author === this.self.pub));
+      if (mine.length === 0) throw new Refusal('never-said', 'You have not said that.', 'Say it otherwise, if it is not so.');
+      return this.land(at, meta, (s, to, m) => say(s, this.self, to, parts(uniq(mine), LIMITS.over).map((d): Op => ({ op: 'unsay', over: d, ...foundingBy(all, to, d) })), { ...m, note: m.note ?? `No longer said by me: ${all.map((f) => w.said(f)).join('; ')}.`.slice(0, LIMITS.text) }));
+    });
+  }
+  /** Writes into a world you keep who is writing it, by the name you go by now. Nothing where it is not yours, or says so already. */
+  signed(u: UniverseId): void {
+    const me = visitorId(this.self.pub), { view } = this.stand(u), mine = view.of(me, 'name').filter((f) => f.m === 'Asserted' && f.in === undefined && f.who.includes(this.self.pub));
+    if (!keeps(this.store, this.self.pub, u) || mine.some((f) => f.o === this.self.name)) return;
+    this.saying(u, [...(view.of(me).some((f) => f.p === 'kind') ? [] : [{ op: 'say', s: me, p: 'kind', o: 'person' } as const]), ...over({ op: 'say', s: me, p: 'name', o: this.self.name }, mine.flatMap((f) => f.dots))], { note: 'Who writes here.' });
   }
   /** Swears to an entity: says its claims again under your own key and that you vouch for it. `side`: the key of the account sworn to; its rivals are not said again, and your name rests on it alone. */
   vouch(u: UniverseId, entity: Id, side?: string): Landed {
@@ -627,13 +814,16 @@ export class Pluriverse {
     const ops: Op[] = view.of(me).some((f) => f.p === 'kind') ? [] : [{ op: 'say', s: me, p: 'kind', o: 'person' }, { op: 'say', s: me, p: 'name', o: this.self.name }];
     ops.push({ op: 'say', s: entity, p: 'vouched', o: { ref: me }, ...(sworn ? { because: sworn.dots.slice(0, LIMITS.over) } : {}) });
     for (const f of about) if (f.m === 'Asserted' && f.in === undefined && f.p !== 'vouched' && f.p !== 'worn' && holdsAt(f.t, world.year) && (f.k === now || (!against.has(f.k) && held.has(f.k)))) ops.push(again(v, f, { axiom: undefined, because: undefined }));
-    return this.say(u, ops, { note: `Stood behind ${v.words.name(entity)}.`.slice(0, LIMITS.text), cause: 'law' });
+    return this.saying(u, ops, { note: `Stood behind ${v.words.name(entity)}.`.slice(0, LIMITS.text), cause: 'law' });
   }
   /** A view read by its best reading: your branch and what it was begun from, when they are read together. */
   private standing(u: UniverseId, view: View): World { const c = canon(this.store, view, this.eyes); return worldOf(view, c, { reading: readings(view, c, this.charter(this.branch(u) ?? u).keepers).best }); }
   settle(u: UniverseId, paradox: Paradox['id'], how: Settling, arg: SettleArg = {}): Landed {
-    const { view } = this.stand(u), p = this.paradox(view, paradox);
-    return this.land(u, { note: `Settled: ${p.says}`.slice(0, LIMITS.text) }, (s, to, m) => say(s, this.self, to, settle(view, p, how, arg, to), m));
+    const { view } = this.stand(u), p = this.paradox(view, paradox, u), w = inside(view).words, one = view.fact(p.facts[arg.side ?? 0] ?? ''), rival = one !== undefined && ACCOUNTS.has(p.kind);
+    // Whoever reads the history is told how it was settled, and not only what there was to settle.
+    const note = rival && how === 'choose' ? `Settled: ${w.claim(one)}. What else was said of it stays in the history.` : rival && how === 'retcon' && arg.o !== undefined ? `Told anew: ${w.claim({ ...one, o: arg.o })}.`
+      : `${waysToSettle(view, p).find((x) => x.how === how && (x.side === undefined || arg.side === undefined || x.side === arg.side))?.label ?? 'Settled'}: ${p.says}`;
+    return this.land(u, { note: note.slice(0, LIMITS.text) }, (s, to, m) => say(s, this.self, to, settle(view, p, how, arg, to), m));
   }
   fork(u: UniverseId, o: { readonly name: string; readonly why?: string; readonly at?: readonly Hex[]; readonly ops?: readonly Op[] }): UniverseId {
     const { ops = [], ...rest } = o;
@@ -648,11 +838,20 @@ export class Pluriverse {
    * on this side from there. `u` in what comes back is where you go on; `held` is the moment. Bringing the two together closes the stone again.
    */
   hold(u: UniverseId, stone: Id, o: { readonly name?: string; readonly place?: Id } = {}): Landed & { readonly held: UniverseId } {
+    let held = '';
+    const go = (to: UniverseId): Landed => { const { held: h, ...r } = this.holding(to, stone, o); held = h; return r; };
+    return { ...this.tread(u, go, () => { this.standsWaiting(u, stone); return go(this.begun(this.store, u)); }), held };
+  }
+  private standsWaiting(u: UniverseId, stone: Id): void {
+    const { view } = this.stand(u), w = inside(view).words;
+    if (this.standing(u, view).get(stone, 'form') !== 'waystone') throw new Refusal('not-a-waystone', `${cap(w.name(stone))} cannot hold a moment.`, 'Find a waystone, or fork this universe under a name of its own.');
+  }
+  private holding(u: UniverseId, stone: Id, o: { readonly name?: string; readonly place?: Id }): Landed & { readonly held: UniverseId } {
+    this.standsWaiting(u, stone);
     const { view } = this.stand(u), world = this.standing(u, view), w = inside(view).words;
-    if (world.get(stone, 'form') !== 'waystone') throw new Refusal('not-a-waystone', `${cap(w.name(stone))} cannot hold a moment.`, 'Find a waystone, or fork this universe under a name of its own.');
     const name = this.free(o.name?.trim() || HELD), place = o.place ?? this.home(world, stone), to = (universe: string, more: Readonly<Record<string, Val>> = {}): Val => ({ universe, keeper: this.self.pub, ...(place === undefined ? {} : { place: { ref: place } }), ...more });
     return this.whole(() => {
-      const kept = this.put(u, stone, 'leads-to', to(name), {}, { note: `Held a moment at ${w.name(stone)}.`.slice(0, LIMITS.text) }), at = kept.commit as Commit;
+      const kept = this.putting(u, stone, 'leads-to', to(name), {}, { note: `Held a moment at ${w.name(stone)}.`.slice(0, LIMITS.text) }), at = kept.commit as Commit;
       const n = at.ops.findIndex((x) => x.op === 'say' && x.p === 'leads-to');
       const held = this.fork(kept.u, { name, why: `A moment held at ${w.name(stone)}, in ${this.charter(kept.u).name}.`.slice(0, LIMITS.text), ops: [{ op: 'say', s: stone, p: 'leads-to', o: to(this.charter(kept.u).name, { u: kept.u }), over: [`${at.id}/${n}`] }] });
       return { ...kept, held };
@@ -689,9 +888,9 @@ export class Pluriverse {
     }, [from]);
   }
   contact(u: UniverseId, other: UniverseId, o: { readonly same?: readonly (readonly [Id, Id])[]; readonly seam?: { readonly name: string } }): Landed {
-    return this.land(u, {}, (s, to, m) => contact(s, this.self, to, other, o, m), [other]);
+    return this.build(u, (at) => this.land(at, {}, (s, to, m) => contact(s, this.self, to, other, o, m), [other]));
   }
-  carry(from: UniverseId, to: UniverseId, entity: Id): Landed { return this.land(to, {}, (s, at, m) => carry(s, this.self, from, at, { entity }, m), [from]); }
+  carry(from: UniverseId, to: UniverseId, entity: Id): Landed { return this.build(to, (u) => this.land(u, {}, (s, at, m) => carry(s, this.self, from, at, { entity }, m), [from])); }
   clean(u: UniverseId, name: string): UniverseId { return this.whole(() => { const c = clean(this.store, this.self, u, name); this.changed(); return c.id; }); }
 
   // ── walking ───────────────────────────────────────────────────────────────────────────
@@ -700,22 +899,44 @@ export class Pluriverse {
     // Where the cast has somebody in it whom another key drove, as in a walk that is taken up again after the page was closed, only your own part is kept.
     // Whom you listen to can change which account you walk in, and that is written down. How far each thing has come into focus is yours alone, so the run does not read it.
     const heads = this.store.heads(u), view = this.view(u), look = this.world(u, o), even = worldOf(view, canon(this.store, view, EVEN), { reading: look.reading, year: look.year, ...(o.through === undefined ? {} : { through: o.through }) });
-    const place = this.compiled(even, view, o.place), me = visitorId(this.self.pub), cast = o.cast ?? [], who = o.as ?? cast.find((m) => m.driver !== 'rule')?.who ?? me, driver = this.opts.driver ?? 'person';
-    if (who !== me && !['person', 'creature'].includes(even.text(who, 'kind')) && !cast.some((m) => m.who === who && m.name !== undefined)) throw new Refusal('nobody', `Nobody here goes by ${who.slice(0, 60)}.`, 'Walk as yourself, or as somebody who lives in this world.');
+    const place = this.compiled(even, view, o.place), me = visitorId(this.self.pub), cast = o.cast ?? [], who = o.as ?? cast.find((m) => m.driver !== 'rule')?.who ?? me, driver = this.opts.driver === null ? undefined : this.opts.driver ?? 'person', by1 = driver === undefined ? {} : { driver };
+    if (who !== me && !who.startsWith(WALKER) && !['person', 'creature'].includes(even.text(who, 'kind'))) throw new Refusal('nobody', `Nobody here goes by ${who.slice(0, 60)}.`, 'Walk as yourself, or as somebody who lives in this world.');
     if (driver === 'rule') throw new Refusal('not-driven', 'Whoever goes by rule is moved by the world, and not from outside.', 'Say who decides here: a person, or a model. To let time go by with nobody there, pass it.');
-    const stood = cast.map((m): CastMember => ({ ...m, ...(m.who === who && m.driver === 'rule' ? { driver } : {}), ...(m.at === undefined ? {} : { at: ashore(place, m.at) }) }));
-    const all = stood.some((m) => m.who === who) ? stood : [...stood, { who, driver, ...(who === me ? { name: this.self.name } : {}) }];
+    const stood = cast.map((m): CastMember => ({ ...(m.who === who && m.driver === 'rule' ? { ...(({ driver: _, ...rest }) => rest)(m), ...by1 } : m), ...(m.at === undefined ? {} : { at: ashore(place, m.at) }) }));
+    const all = stood.some((m) => m.who === who) ? stood : [...stood, { who, ...by1, ...(who === me ? { name: this.self.name } : {}) }];
+    const other = all.find((m) => m.driver !== 'rule' && m.who.startsWith(WALKER) && m.who !== visitorId(m.by ?? this.self.pub));
+    if (other) throw new Refusal('not-yours', `${other.name ?? 'That walker'} walks with a key of their own, and this is not it.`, 'Walk as yourself, or as somebody who lives in this world.');
+    castable(place, even, all);
     const sim = createSim(place, even, { cast: all, clock: o.clock ?? 0 }), seen = look === even ? place : this.compiled(look, view, place.id);
-    return new Run(this, u, heads, seen.hash === place.hash ? seen : place, seen.hash === place.hash ? look : even, sim, who, keeps(this.store, this.self.pub, u), (ops, note, play) => this.say(u, ops, { ...(note === undefined ? {} : { note }), play, also: heads }), all.some((m) => m.by !== undefined && m.by !== this.self.pub) ? who : undefined);
+    return new Run(this, u, heads, seen.hash === place.hash ? seen : place, seen.hash === place.hash ? look : even, sim, who, keeps(this.store, this.self.pub, u) && !this.founded(u), (ops, note, play) => this.keeping(u, heads, ops, note, play), all.some((m) => m.by !== undefined && m.by !== this.self.pub) ? who : undefined);
   }
-  verify(commit: Hex): ReturnType<typeof verifyPlay> {
-    const had = this.checked.get(commit);
-    if (had) return had;
+  verify(commit: Hex): Verdict {
+    const c = this.verifying(commit);
+    for (;;) { const r = c.next(); if (r.done) return r.value; }
+  }
+  /** The same a little at a time: it yields how many ticks are done, and whoever has a page to draw goes on when there is time, or leaves it. */
+  *verifying(commit: Hex): Generator<number, Verdict> {
     const c = this.store.commits.get(commit);
     if (!c) throw new Refusal('unknown-commit', `Nobody here holds the commit ${commit.slice(0, 12)}.`, 'Take in the history it belongs to first.');
-    const r = verifyPlay(this.store, c);
-    if (r.result !== 'cannot-check') this.checked.set(commit, r);
+    // Somebody else's part of the same run may come later, and then there is less to take on trust.
+    const key = [commit, ...unsigned(this.store, c).map((m) => m.who)].join(), had = this.checked.get(key);
+    if (had) return had;
+    const r = yield* checking(this.store, c);
+    if (r.result !== 'cannot-check') this.checked.set(key, r);
     return r;
+  }
+  /**
+   * What a kept run made surer, in a line, or null. To use a thing somebody else spoke of is to stand on their word for it, so whoever walks somewhere settles what they walked among without
+   * having said a thing about it.
+   */
+  attested(u: UniverseId, commit: Hex): string | null {
+    const c = this.store.commits.get(commit); if (!c?.play) return null;
+    const world = (heads: readonly Hex[]): World => { const v = viewOf(this.store, u, heads), k = canon(this.store, v, this.eyes); return worldOf(v, k, { reading: readings(v, k, this.charter(u).keepers).best }); };
+    const was = world(c.parents), now = world([c.id]), { sites, beings } = this.place(u, c.play.place);
+    const up = uniq([...sites, ...beings].map((x) => x.id)).filter((s) => was.focusOf(s) > 0 && now.focusOf(s) >= was.focusOf(s) + 50);
+    if (up.length === 0) return null;
+    const names = uniq(up.map((s) => now.text(s, 'name', s))), last = names.map((n) => n.split(' ').pop() ?? n), one = up.length === 1, noun = !one && new Set(last).size === 1 && /^[a-z]+[^s]$/.test(last[0] ?? '') ? `${last[0]}s` : null, count = COUNT[up.length] ?? String(up.length);
+    return `${cap(one ? names[0] as string : noun !== null ? `${count} ${noun}` : up.length <= 3 && names.length === up.length ? listed(names) : `${count} things here`)} ${one ? 'is' : 'are'} better attested for your having used ${one ? 'it' : 'them'}.`;
   }
   private run(commit: Hex): NonNullable<Commit['play']> {
     const c = this.store.commits.get(commit);
@@ -729,9 +950,11 @@ export class Pluriverse {
     const c = this.store.commits.get(commit) as Commit, r = this.verify(commit);
     if (r.result !== 'same') throw new Refusal('not-the-same', r.why, r.result === 'cannot-check' ? 'Get what is missing, and check it again.' : 'Ask whoever made it how it came about. Nothing was said.');
     if (c.author === this.self.pub) throw new Refusal('your-own', 'That is your own run, and your word for it is in it already.', 'Ask somebody else to replay it.');
+    const absent = unsigned(this.store, c).map((m) => m.name ?? m.who);
+    if (absent.length > 0) throw new Refusal('not-signed', `It says ${absent.slice(0, 3).join(' and ')} walked in it, and ${absent.length === 1 ? 'that key has' : 'those keys have'} signed no part of it.`, 'Wait until they have kept their own part. Nothing was said.');
     const { to } = this.stand(u), had = [...this.past([...this.store.heads(u), ...(to === null ? [] : this.store.heads(to))])].some((id) => { const x = this.store.commits.get(id); return x?.author === this.self.pub && x.ops.length === 0 && (x.links ?? []).some((l) => l.rel === 'references' && l.to === commit); });
     if (had) throw new Refusal('already-said', 'You have said so already.', 'Once is enough: a second time adds nothing.');
-    return this.say(u, [], { note: `Replayed ${commit.slice(0, 12)}, and came to the same ending.`, links: [{ rel: 'references', to: commit }] });
+    return this.saying(u, [], { note: `Replayed ${commit.slice(0, 12)}, and came to the same ending.`, links: [{ rel: 'references', to: commit }] });
   }
   /**
    * Time passing with nobody here: the residents, stepped by rule. Two keepers who each pass the same ticks from the same heads say identical claims.
@@ -749,7 +972,7 @@ export class Pluriverse {
         if (kept) throw new Refusal('over', 'That time has been kept already.', 'Pass some more from where it left off.');
         const ops = project(sim, view);
         if (ops.length === 0) return { u, commit: null, forked: false };
-        const r = this.say(u, ops, { note: `Time passed in ${at.name}, with nobody there.`.slice(0, LIMITS.text), play: record(sim, u, heads), also: heads, driver: 'rule', cause: 'law' });
+        const r = this.saying(u, ops, { note: `Time passed in ${at.name}, with nobody there.`.slice(0, LIMITS.text), play: record(sim, u, heads), also: heads, driver: 'rule', cause: 'law' });
         kept = true; return r;
       },
     };
@@ -765,8 +988,38 @@ export class Pluriverse {
     if (!k) { const text = writeKeys({ ...this.self, name: role.name, priv: sha256(`pluriverse council: ${role.id} ${this.self.priv}`) }); this.agents.set(role.id, k = readKeys(text)); }
     return k;
   }
-  private table(u: UniverseId, role: Role): Table { return { store: this.store, u, view: this.view(u), world: this.world(u), canon: this.canon(u), director: this.opts.director ?? this.self.pub, keys: this.seat(role) }; }
+  private table(u: UniverseId, role: Role): Table {
+    const view = this.view(u), world = this.world(u);
+    return {
+      store: this.store, u, view, world, canon: this.canon(u), director: this.opts.director ?? this.self.pub, keys: this.seat(role),
+      // Dry at the highest tide, on open ground that no way goes over, and not so near the edge that part of it would be outside.
+      room: (place, x, z, wide) => {
+        let p: Place; try { p = this.compiled(world, view, place); } catch (e) { if (e instanceof Refusal) return true; throw e; }
+        const { ground: g, dials } = p, r = Math.round(wide * 500) + 700, high = seaAt(g, dials, dials.tidePeriod >> 1).y;
+        for (let dx = -r; dx <= r; dx += g.cell) for (let dz = -r; dz <= r; dz += g.cell) { const c = cellAt(g, Math.round(x * 1000) + dx, Math.round(z * 1000) + dz); if (c < 0 || (g.kind[c] ?? 2) !== 0 || (g.base[c] ?? 0) < high + 200) return false; }
+        return true;
+      },
+    };
+  }
   private byRule(u: UniverseId, r: Role): readonly Proposal[] { const { rules } = this.kept(this.world(u)); let ps = rules.get(r.id); if (!ps) rules.set(r.id, ps = byRule(r, this.table(u, r))); return ps; }
+  /** What a seat would ask, for when it has nothing to say: something that a few words answer. Where it has no such question left, the first of what this world leaves open that is its to ask about. */
+  question(u: UniverseId, role: string): Opening | undefined {
+    const r = this.role(role), { asks } = this.kept(this.world(u)); let q = asks.get(r.id);
+    if (q === undefined) asks.set(r.id, q = questionOf(r, this.table(u, r)));
+    return q ?? this.openings(u).find((o) => r.chapters.includes(o.chapter));
+  }
+  /** Writes down what somebody answers to such a question, as theirs: to an entry that is here, or as a new one of the name they give it. */
+  reply(u: UniverseId, o: Opening, said: string, name?: string): Landed {
+    const text = said.trim(), { asks } = o;
+    if (text === '') throw new Refusal('needs-words', 'There is no answer there yet.', 'Say something.');
+    if (!asks) throw new Refusal('not-an-answer', 'A few words do not settle that one.', 'Look at what can be done about it, and choose.');
+    if ('p' in asks) return this.put(u, asks.s, asks.p, this.value(this.view(u), asks.p, text));
+    if (name === undefined || name.trim() === '') throw new Refusal('needs-words', 'What it is called was left out.', 'Give it a name. It can be given another later.');
+    if (asks.s !== undefined) return this.build(u, (at) => this.entry(at, asks.s as Id, asks.kind, name, text));
+    return this.add(u, { kind: asks.kind, name, says: text, ...(asks.within === undefined ? {} : { more: [[asks.kind === 'species' || asks.kind === 'people' ? 'lives' : 'within', { ref: asks.within }]] }) });
+  }
+  /** What a proposal would say, in sentences. */
+  asSaid(u: UniverseId, p: Proposal): string[] { return asSaid(this.table(u, this.role(p.role)), p); }
   /** With `ask`, one proposal for an opening, or for the first that is this seat's to answer. Without, whatever the seat notices by rule, which may be nothing. */
   async propose(u: UniverseId, role: string, ask?: (prompt: string) => Promise<string>, opening?: Opening): Promise<Proposal[]> {
     const r = this.role(role), t = this.table(u, r);
@@ -775,7 +1028,7 @@ export class Pluriverse {
     if (!o) throw new Refusal('nothing-open', 'This world asks nothing at the moment.', 'Say something in it first, or put a question of your own.');
     return [await byModel(r, t, o, ask)];
   }
-  prompt(u: UniverseId, role: string, opening: Opening): string { const r = this.role(role); return promptFor(r, this.table(u, r), opening); }
+  prompt(u: UniverseId, role: string, opening: Opening, most?: number): string { const r = this.role(role); return promptFor(r, this.table(u, r), opening, most); }
   answer(u: UniverseId, role: string, opening: Opening, text: string): Proposal { const r = this.role(role); return readAnswer(r, this.table(u, r), opening, text); }
   /** The place stepped by its residents alone, with and without a proposal. */
   trial(u: UniverseId, p: Proposal, place?: Id): Trial {
@@ -784,7 +1037,8 @@ export class Pluriverse {
     return trial(this.store, u, p.ops, at, TRIAL);
   }
   /** Writes proposals in as what they are: said by the seat that made them, under its own key, as only possible. What is there already is not said twice. */
-  private offer(u: UniverseId, ps: readonly Proposal[]): Landed {
+  private offer(u: UniverseId, ps: readonly Proposal[]): Landed { return this.build(u, (at) => this.offering(at, ps)); }
+  private offering(u: UniverseId, ps: readonly Proposal[]): Landed {
     const { view } = this.stand(u), fresh = ps.map((p) => ({ p, ops: p.ops.filter((o) => !view.fact(factKey(o))) })).filter((x) => x.ops.length > 0);
     if (fresh.length === 0) return { u, commit: null, forked: false };
     return this.land(u, {}, (s, to, m) => {
@@ -797,14 +1051,16 @@ export class Pluriverse {
     if (refused) throw new Refusal('not-taken', refused.why, refused.next);
     return c;
   }
-  /** Takes up a proposal: says each claim again as Asserted, over the agent's Hypothetical and because of it. */
-  adopt(u: UniverseId, p: Proposal): Landed {
+  /** Takes up a proposal: says each claim again as Asserted, over the agent's Hypothetical and because of it. What a model takes up is written in as only possible, until a person takes it up. */
+  adopt(u: UniverseId, p: Proposal): Landed { return this.build(u, (at) => this.adopting(at, p)); }
+  private adopting(u: UniverseId, p: Proposal): Landed {
     const role = this.role(p.role), seat = this.seat(role), { view } = this.stand(u);
     if (p.by !== seat.pub) throw new Refusal('not-your-council', 'Another key made that proposal, so its words cannot be written in here as if that key had said them.', 'Ask for the universe it was offered in, and take it up there.');
     const dotOf = (o: Say): Dot | undefined => { const f = view.fact(factKey({ ...o, m: 'Hypothetical' })); return f?.dots.find((d) => this.store.commits.get(d.slice(0, 64))?.author === seat.pub); };
     const waiting = p.ops.map((o) => dotOf({ ...o, op: 'say' })), offered = waiting.every((d) => d !== undefined);
     // It is judged again as the world now is. What was judged before it was written in has passed already.
     if (!offered) { const fail = gate(p.ops, this.table(u, role), seat.pub).reasons.find((r) => !r.ok); if (fail) throw new Refusal('not-through-the-gate', fail.says, fail.next ?? 'Ask for another.'); }
+    if (this.opts.driver === 'model') return this.offer(u, [p]);
     return this.land(u, { note: `Taken up: ${p.title}`.slice(0, LIMITS.text), cause: 'love' }, (s, to, m) => {
       const said = offered ? null : this.byAgent(s, p, [...s.heads(to), ...(m.also ?? [])]);
       const ops = p.ops.map((o, i): Op => { const dot = said ? `${said.id}/${i}` : waiting[i] as Dot, { m: _, ...rest } = o; return { ...rest, over: uniq([...(o.over ?? []), dot]).slice(0, LIMITS.over), because: uniq([dot, ...(o.because ?? [])]).slice(0, LIMITS.over) }; });
@@ -835,29 +1091,67 @@ export class Pluriverse {
     return { commits: own.length, keys: new Set(own.map((c) => c.author)).size, universes: b.charters.map((c) => c.name).sort(by), takenBack: [...back], alarms: [...alarms], scans: this.leftBehind(us) };
   }
   /** Every scan something in these universes is drawn from. Left out: in those you share, which are the ones you may be asked for. */
-  scans(us: readonly UniverseId[] = this.shared()): readonly Claimed[] { return us.flatMap((u) => scansIn(this.view(u))); }
+  scans(us: readonly UniverseId[] = uniq([...this.shared(), ...[...this.walks.values()].flatMap((t) => t.lending() ?? [])])): readonly Claimed[] { return us.flatMap((u) => scansIn(this.view(u))); }
   private leftBehind(us: readonly UniverseId[]): { readonly files: number; readonly bytes: number; readonly says: string } {
     const all = this.scans(us), files = new Map(all.map((s) => [s.hash, s.bytes]));
     return { files: files.size, bytes: [...files.values()].reduce((a, b) => a + b, 0), says: apart(all) };
   }
+  /** Which of the three ways a world changes brought a commit, chance, law or love, and why that one, in a line. */
+  cause(id: Hex): string {
+    const c = this.store.commits.get(id); if (!c) return 'It has not reached this device.';
+    const k = causeOf(this.store, c), names = uniqInOrder((k.whose ?? []).map((x) => this.who(x).name)).filter((n) => n !== 'someone'), because = names.length > 0 && names.length <= 3 ? k.because.replace('somebody else', listed(names)) : k.because;
+    return `By ${k.cause}: ${because.slice(0, 1).toLowerCase()}${because.slice(1)}${k.declared ? ` Whoever wrote it calls it ${k.declared}.` : ''}`;
+  }
   export(us: readonly UniverseId[], runs?: readonly Hex[]): Bundle { return this.store.bundle(us, runs); }
+  /**
+   * The same, without what every page has already: the grammar, and the worlds that came with the page as far as this goes on from them. What it leans on is named in it, so whoever takes
+   * it in where that is not held is told what is missing. A world that came with the page is given whole, since there is nothing else to give of it.
+   */
+  exportShort(us: readonly UniverseId[]): Bundle {
+    const { store } = this, b = store.bundle(us), grammar = grammarCommit().id; if (us.some((u) => store.sealed(u))) return b;
+    const all = new Set(b.commits.map((c) => c.id)), from = new Set(b.charters.map((c) => c.id)), still = [...store.charters.values()].filter((c) => store.sealed(c.id) && (from.has(c.id) || store.heads(c.id).every((h) => all.has(h))));
+    const held = store.closure([...(store.commits.has(grammar) ? [grammar] : []), ...still.flatMap((c) => store.heads(c.id))]), gone = new Set(still.map((c) => c.id)), out = b.commits.filter((c) => held.has(c.id)).map((c) => c.id);
+    return { ...b, charters: b.charters.filter((c) => !gone.has(c.id)), commits: b.commits.filter((c) => !held.has(c.id)), leans: { on: [...store.frontier(out), ...[...gone].filter((u) => from.has(u)).sort(by)], of: still.map((c) => c.name).sort(by) } };
+  }
   copyText(us: readonly UniverseId[], runs?: readonly Hex[]): string { return writeBundle(this.export(us, runs)); }
   import(b: Partial<Bundle>, o?: { readonly max?: number }): IngestReport {
+    // Whoever takes something in by hand wants it, whatever they thought of it before.
+    if (Array.isArray(b?.charters)) for (const c of b.charters) this.store.forgotten.delete(c?.id);
     const r = this.store.ingest(b, o);
     if (r.added.charters + r.added.heads + r.added.commits > 0) this.changed();
     return r;
   }
+  /**
+   * Lets go of a universe, and of every branch of it that you do not keep. Only this device forgets: nobody on a channel can give it back, and whoever has it can still be asked for a copy.
+   * `here`: where somebody stands, which is not taken from under them. Returns all that went. store.forgotten names what was let go of, and a page that remembers it hands it back as `forgotten`.
+   */
+  forget(u: UniverseId, here?: UniverseId): readonly UniverseId[] {
+    const { store } = this, name = this.title(u), of = new Map<UniverseId, UniverseId[]>(), go = new Set([u]);
+    if (store.sealed(u)) throw new Refusal('sealed', `${name} came with the page, and would come back with it.`, 'Leave it be. It asks nothing of you.');
+    for (const c of store.charters.values()) for (const f of c.from ?? []) { const l = of.get(f.u); if (l) l.push(c.id); else of.set(f.u, [c.id]); }
+    for (const x of go) for (const c of of.get(x) ?? []) if (!keeps(store, this.self.pub, c)) go.add(c);
+    if (here !== undefined && go.has(here)) throw new Refusal('standing-there', `You are in ${this.title(here)} yourself.`, 'Walk in another universe first, and let go of it from there.');
+    const [needed] = store.forget([...go]);
+    if (needed !== undefined) throw new Refusal('rested-on', `Something else here rests on ${this.title(needed)}, and would not read the same without it.`, 'Let go of what came of it first, or keep both.');
+    for (const x of go) this.offered.delete(x);
+    this.called = null; this.checked.clear(); this.changed();
+    return [...go].sort(by);
+  }
   /** A universe out of pasted text: a copied one, or a published graph with one in it. */
-  takeIn(text: string): IngestReport {
-    try { return this.import(readBundle(text)); } catch (e) {
-      const b = e instanceof Refusal && e.reason === 'no-bundle' ? bundleIn(text) : null;
+  takeIn(text: string): IngestReport & { /** The worlds it leans on, where those are not here, or not in the printing it was written against. */ readonly lacks?: readonly string[] } {
+    let b: Bundle | null = null;
+    try { b = readBundle(text); } catch (e) {
+      b = e instanceof Refusal && e.reason === 'no-bundle' ? bundleIn(text) : null;
       if (!b) throw e;
-      return this.import(b);
     }
+    const { leans } = b, grammar = grammarCommit(), { store } = this;
+    if (leans?.on.includes(grammar.id) && !store.commits.has(grammar.id)) this.import({ commits: [grammar] });
+    const r = this.import(b);
+    return leans?.on.some((x) => !store.commits.has(x) && !store.charters.has(x)) ? { ...r, lacks: leans.of } : r;
   }
   /** Joins a channel. Announces every later change to what is shared. */
   company(channel: Channel): Peer {
-    const name = (): string => this.self.name, peer: Peer = new Peer(this.store, channel, { share: () => this.shared(), me: { pub: this.self.pub, get name() { return name(); } }, onChange: () => { this.changed(peer); } });
+    const name = (): string => this.self.name, peer: Peer = new Peer(this.store, channel, { share: () => { const u = this.walks.get(channel)?.lending(); return u == null ? this.shared() : [...this.shared(), u]; }, me: { pub: this.self.pub, priv: this.self.priv, get name() { return name(); } }, onChange: () => { this.changed(peer); } });
     this.peers.push(peer);
     return peer;
   }
@@ -868,18 +1162,22 @@ export class Pluriverse {
   together(channel: Channel): Together {
     const { store } = this, begin = (t: Ground & Partial<Pick<Terms, 'clock' | 'cast'>>, who?: Id): ReturnType<typeof stage>['sim'] => stage(store, { clock: 0, cast: [], ...t }, who).sim;
     let last: { readonly key: string; readonly place: Place } | null = null;
-    return new Together(channel, {
-      me: () => this.self, driver: this.opts.driver ?? 'person', shares: (u) => this.offered.has(u), lacks: (at) => lacking(store, at), ashore,
+    const t: Together = new Together(channel, {
+      me: () => this.self, driver: this.opts.driver === null ? undefined : this.opts.driver ?? 'person', shares: (u) => this.offered.has(u), lacks: (at) => lacking(store, at), ashore,
       place: (at) => { const key = canonical(at); return (last?.key === key ? last : last = { key, place: begin(at).place }).place; },
       begin: (t, who) => {
         const sim = begin(t, who);
-        return new Run(this, t.u, t.heads, sim.place, sim.world, sim, who, keeps(store, this.self.pub, t.u), (ops, note, play) => this.say(t.u, ops, { ...(note === undefined ? {} : { note }), play, also: t.heads }), who);
+        return new Run(this, t.u, t.heads, sim.place, sim.world, sim, who, keeps(store, this.self.pub, t.u) && !this.founded(t.u), (ops, note, play) => this.keeping(t.u, t.heads, ops, note, play), who);
       },
     });
+    this.walks.set(channel, t);
+    return t;
   }
   publishArgs(u: UniverseId): Record<string, unknown> { return publishArgs(this.store, u, this.self.pub); }
 }
 const HELD = 'The morning you waited';
+/** Deeds that leave nothing behind them. To turn to what is told two ways is not to have settled it, and what is chosen then has a commit of its own. */
+const PASSING: ReadonlySet<string> = new Set(['look', 'talk', 'settle', 'converge']);
 const ENTRY: Expects = [{ id: 'kind', label: 'What sort of thing is it?', required: true, options: uniq([...CHAPTER_OF_KIND.keys()]).map((k) => ({ value: k, label: k })) }, { id: 'name', label: 'What is it called?', required: true }, { id: 'says', label: 'What would you tell a newcomer about it?', required: false }];
 /** What may be said of a kind of thing in a line. Names given, trails and doors come of doing something, and not of saying it. */
 const askable = (kind: string): readonly { readonly p: string; readonly label: string }[] => CHAPTERS.flatMap((c) => c.predicates).filter((p) => (p.of.includes(kind) || (p.of.includes('*') && kind !== WORLD)) && !['vouched', 'worn', 'leads-to', 'carrying'].includes(p.p) && (p.type !== 'json' || p.plain !== undefined));
@@ -937,7 +1235,7 @@ class Run implements Session {
   }
   act(intent: Intent, who: Id = this.who): void {
     this.live(); this.body(who);
-    if (this.sim.cast.find((m) => m.who === who)?.driver === undefined || this.sim.cast.find((m) => m.who === who)?.driver === 'rule') throw new Refusal('not-driven', `${cap(this.sim.world.text(who, 'name', who))} is not driven from outside in this run.`, 'Begin a run in which it is, or act as whoever you do drive.');
+    if ((this.sim.cast.find((m) => m.who === who) ?? { driver: 'rule' }).driver === 'rule') throw new Refusal('not-driven', `${cap(this.sim.world.text(who, 'name', who))} is not driven from outside in this run.`, 'Begin a run in which it is, or act as whoever you do drive.');
     this.queue.set(who, intent);
   }
   tick(n = 1): SimEvent[] {
@@ -949,13 +1247,13 @@ class Run implements Session {
       this.queue.clear();
       for (const e of this.sim.step(now)) {
         out.push(e);
-        if (e.kind === 'did' && e.text !== undefined && e.deed !== undefined && e.deed !== 'look' && e.deed !== 'talk' && this.ours(e.who) && this.sim.cast.some((m) => m.who === e.who && m.driver !== 'rule')) this.did.push(e.text.replace(/^(?:Done: |You )/, '').replace(/\.(?: .*)?$/, ''));
+        if (e.kind === 'did' && e.deed !== undefined && !PASSING.has(e.deed) && this.ours(e.who) && this.sim.cast.some((m) => m.who === e.who && m.driver !== 'rule')) { const x = (e.what ?? e.text ?? '').replace(/^(?:Done: |You )/, '').replace(/\.(?: .*)?$/, ''); if (x !== '') this.did.push(x.slice(0, 1).toLowerCase() + x.slice(1)); }
       }
     }
     return out;
   }
-  /** Letters in the log so far, more or less. */
-  private weight(): number { const { log } = this.sim; for (; this.measured < log.length; this.measured++) this.size += JSON.stringify(log[this.measured]).length + 1; return this.size; }
+  /** Letters in the log so far, more or less. A deed is written twice: as what was wanted, and as what was done. */
+  private weight(): number { const { log } = this.sim; for (; this.measured < log.length; this.measured++) this.size += (JSON.stringify(log[this.measured]).length + 1) * (log[this.measured]?.[2].do === 'deed' ? 2 : 1); return this.size; }
   get full(): boolean { return this.sim.state.tick - this.sim.clock >= LIMITS.playTicks * 0.9 || this.sim.log.length >= LIMITS.logEntries * 0.9 || this.weight() >= LOG_BYTES * 0.9; }
   settleDown(max = 1200, who: Id = this.who): SimEvent[] {
     const out: SimEvent[] = [], still = (): boolean => { const b = this.body(who); return !this.queue.has(who) && b.act === 'still' && b.busy === 0 && b.path.length === 0 && b.push === null; };
@@ -996,7 +1294,7 @@ class Run implements Session {
   onward(): { readonly place: Id; readonly as: Id; readonly clock: number; readonly cast: readonly CastMember[] } {
     const { state } = this.sim, cast = state.beings.map((b): CastMember => {
       const m = this.sim.cast.find((x) => x.who === b.id), here = { who: b.id, at: [b.x, b.y, b.z] as const, carries: [...b.carries] };
-      return m && m.driver !== 'rule' ? { ...here, driver: m.driver, did: [...(state.did[b.id] ?? [])], ...(m.name === undefined ? {} : { name: m.name }), ...(m.wears === undefined ? {} : { wears: m.wears }) } : { ...here, driver: 'rule' };
+      return m && m.driver !== 'rule' ? { ...here, ...(m.driver === undefined ? {} : { driver: m.driver }), did: [...(state.did[b.id] ?? [])], ...(m.name === undefined ? {} : { name: m.name }), ...(m.wears === undefined ? {} : { wears: m.wears }) } : { ...here, driver: 'rule' };
     });
     return { place: this.place.id, as: this.who, clock: state.tick, cast };
   }

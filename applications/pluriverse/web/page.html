@@ -35,6 +35,8 @@
 
 *,*::before,*::after{box-sizing:border-box}
 [hidden]{display:none!important}
+/* For whoever listens and does not look. */
+.unseen{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none;background:var(--ground)}
 body{color:var(--ink);font:400 16px/1.5 var(--sans);-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent}
 h1,h2,h3,h4,p,ul,ol,dl,dd,figure,blockquote,fieldset{margin:0;padding:0;border:0;min-width:0}
@@ -45,11 +47,13 @@ button:disabled{cursor:default}
 a{color:inherit;text-underline-offset:.2em;text-decoration-thickness:1px}
 :focus{outline:none}
 :focus-visible{outline:2px solid var(--ink);outline-offset:3px;border-radius:3px}
+/* Over the world the ink is pale, whatever scheme the reader has. */
+#frame:is([data-surface=walk],[data-surface=loom]) :is(#over,#world):focus-visible,#frame:is([data-surface=walk],[data-surface=loom]) #over :focus-visible{outline-color:#e8e2d2}
 h2:focus-visible,.sheet-body:focus-visible{outline:none}
 ::selection{background:#3f9c8b66}
 
 /* ── the frame ── */
-#frame{position:fixed;inset:0;overflow:hidden}
+#frame{position:fixed;inset:0;overflow:hidden;overflow:clip}
 #world{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;background:#1a232c;outline-offset:-4px}
 #panes,#sheets,#over{position:absolute;inset:0;pointer-events:none}
 #panes>.reads,#sheets>*,#now>*,#news,#offer>*,#bar button,#corner button{pointer-events:auto}
@@ -73,42 +77,90 @@ h2:focus-visible,.sheet-body:focus-visible{outline:none}
 .soon.grave .soon-line::after{background:var(--pending)}
 .soon.grave .soon-text{color:#f0c27a}
 
-/* News: one strip of night, wherever it does not cover what is being read. */
-#news{position:absolute;left:0;top:calc(var(--now) + 12px);max-width:min(100% - var(--side) - 24px,34rem);padding:15px 34px 17px var(--l);display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 16px;
-  color:var(--ink);opacity:0;visibility:hidden;transform:translateX(-14px);transition:opacity .22s,transform .28s,visibility 0s .28s;isolation:isolate;pointer-events:none}
-#news::before{content:"";position:absolute;inset:0 0 0 -30px;z-index:-1;background:#0c1218ed;-webkit-mask:var(--brush) 0/100% 100%;mask:var(--brush) 0/100% 100%}
-#news.on{opacity:1;visibility:visible;transform:none;transition:opacity .22s,transform .28s;pointer-events:auto}
+/* Which universe this is: one small line in the corner, always there. */
+#here{position:absolute;z-index:1;top:0;left:0;width:min(100% - var(--side),30rem);display:flex;align-items:flex-end;pointer-events:auto;touch-action:none;-webkit-user-select:none;user-select:none}
+#here[hidden]{display:none}
+.here-button{position:relative;min-width:0;flex:0 1 auto;text-align:left;min-height:calc(var(--t) + 30px);padding:calc(var(--t) - 2px) 12px 4px var(--l);font-size:.8125rem;line-height:1.3;letter-spacing:.01em;color:#d3cfc1;text-shadow:0 0 10px #0c1218}
+.here-names{display:block;position:relative;overflow:hidden;max-width:100%}
+.here-name,.here-other{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
+.here-other{position:absolute;left:0;top:0;visibility:hidden;border-bottom:1px solid #e8e2d24d}
+.here-names.going{--a:0px;--b:0px;-webkit-mask:linear-gradient(90deg,#0000,#000 var(--a) calc(100% - var(--b)),#0000);mask:linear-gradient(90deg,#0000,#000 var(--a) calc(100% - var(--b)),#0000)}
+.here-names.going .here-name,.here-names.going .here-other{visibility:visible;max-width:none}
+.here-name{border-bottom:1px solid #e8e2d24d}.here-button:hover .here-name{border-bottom-color:currentColor;color:#fffaf0}
+#here:not([hidden])~#now{top:calc(var(--t) + 30px);padding-top:0}
+/* Its relatives: a dab of paint for each, and the one that is under one's feet is lit. */
+.kin{display:flex;align-items:flex-end;flex:none}.kin[hidden]{display:none}
+.kin-way,.ear{flex:none;display:flex;align-items:center;justify-content:center;gap:4px;min-width:44px;height:calc(var(--t) + 30px);padding:calc(var(--t) - 2px) 0 4px;color:#d3cfc1}
+.kin-way:hover,.ear:hover{color:#fffaf0}.kin-way svg,.ear svg{filter:drop-shadow(0 0 5px #0c1218)}
+.kin-way kbd{display:none;font:400 .75rem/1 var(--sans);opacity:.75;text-shadow:0 0 8px #0c1218}
+.kin-marks{display:flex;align-items:center;height:calc(var(--t) + 30px);padding:calc(var(--t) - 2px) 0 4px}
+.kin-marks i{--lit:0;width:12px;height:9px;background:color-mix(in srgb,#fff0cd calc(var(--lit)*100%),#d3cfc180);-webkit-mask:var(--dab) 0/100% 100%;mask:var(--dab) 0/100% 100%;transform:scale(calc(.72 + .5*var(--lit)))}
+.ear[aria-expanded=true]{color:#fff0cd}
+@media (max-width:640px){.turning .ear{display:none}}
+/* Whose word counts: it stands where the line at the top is, for as long as somebody asks. */
+#now.instead .now-button,#now.instead .soon{display:none}
+.ears{pointer-events:auto;max-width:26rem;text-shadow:0 0 12px #0c1218,0 0 4px #0c1218}
+.ears .now-text{min-height:2.64em}.ear-says{font-size:.9375rem;line-height:1.4;min-height:2.8em;text-wrap:pretty}
+.ear-dial{position:relative}.ear-stops{position:absolute;inset:0 7px;display:flex;justify-content:space-between;align-items:center;pointer-events:none}
+.ear-stops i{width:3px;height:9px;margin:0 -1.5px;border-radius:2px;background:#e8e2d266}.ear-stops i.on{height:15px;background:#fff0cd}
+.ears .gone{visibility:hidden}
+
+/* News: strips of night, one under the other, wherever they do not cover what is being read. */
+#news{position:absolute;left:0;top:calc(var(--now) + 12px);max-width:min(100% - var(--side) - 24px,34rem);display:flex;flex-direction:column;align-items:flex-start;gap:5px;color:var(--ink);visibility:hidden;pointer-events:none}
+#news.on{visibility:visible}
+.note-line{position:relative;isolation:isolate;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 16px;padding:15px 34px 17px var(--l);opacity:0;transform:translateX(-14px);transition:opacity .22s,transform .28s}
+.note-line::before{content:"";position:absolute;inset:0 0 0 -30px;z-index:-1;background:#0c1218ed;-webkit-mask:var(--brush) 0/100% 100%;mask:var(--brush) 0/100% 100%}
+.note-line.on{opacity:1;transform:none}#news.on .note-line.on{pointer-events:auto}
 #news p{font-size:.9375rem;line-height:1.42;text-wrap:pretty}
-#news[data-tone=good] p{color:#a9dccf}#news[data-tone=refused] p{color:#f2b39c}
+.note-line[data-tone=good] p{color:#a9dccf}.note-line[data-tone=refused] p{color:#f2b39c}
 #news .word{margin:-4px 0;color:var(--ink)}
+.note-line.read p{display:none}
+#frame:not([data-surface=walk]) .note-line.read,#frame.has-sheet .note-line.read{display:none}
 
 /* The world's own sentence. */
 #premise{position:absolute;z-index:1;left:var(--l);right:max(var(--r),var(--side));bottom:calc(var(--low) + 9vh);max-width:32rem;opacity:0;visibility:hidden;transition:opacity 1.1s,visibility 0s 1.1s;text-shadow:0 0 28px #0c1218,0 1px 12px #0c1218cc;pointer-events:none;isolation:isolate}
 #premise.on{opacity:1;visibility:visible;transition:opacity 1.6s}
 /* While a world says what it is, nothing else is said, and one thing can be done. */
-#now,#corner,#offer .more{transition:opacity .6s,visibility 0s}
-#premise.on~#now,#premise.on~#low #offer .more,#premise.on~#low #bar:empty+#corner{opacity:0;visibility:hidden}
+#now,#here,#corner .all,#offer .more{transition:opacity .6s,visibility 0s}
+#premise.on~#here,#premise.on~#now,#premise.on~#low #offer .more,#premise.on~#low #bar:empty+#corner .all{opacity:0;visibility:hidden}
 #premise::before{content:"";position:absolute;inset:-70px -90px -60px -60px;z-index:-1;background:radial-gradient(closest-side,#0c12188c,#0c121800)}
 #premise h1{font:400 .9375rem/1.4 var(--sans);color:var(--ink);margin-bottom:.5rem}
 #premise p{font:400 clamp(1.625rem,1.1rem + 2.1vw,2.5rem)/1.16 var(--serif);text-wrap:balance;letter-spacing:-.008em}
 
+/* Words that have the screen while they are read: somebody speaking to you, a wall that bears them, an oath, the end of a story. */
+#words{position:absolute;z-index:1;left:var(--l);right:max(var(--r),var(--side));bottom:calc(var(--low) + 18px);max-width:34rem;margin-inline:auto;opacity:0;visibility:hidden;transition:opacity .5s,visibility 0s .5s;text-shadow:0 0 18px #0c1218,0 1px 8px #0c1218cc;pointer-events:none;isolation:isolate}
+#words.on{opacity:1;visibility:visible;transition:opacity .7s}
+#words::before{content:"";position:absolute;inset:-64px -60vw calc(-34px - var(--low));z-index:-1;background:linear-gradient(#0c121800,#0c1218b3 64px,#0c1218d1 60%,#0c1218d1)}
+#frame.worded #over::before,#frame.walled #over::before{height:96px}
+@media(min-width:700px){#words::before{inset:-120px -21rem calc(-60px - var(--low));background:radial-gradient(50% 52% at 50% 56%,#0c1218d6,#0c1218c4 34%,#0c12187a 64%,#0c121826 86%,#0c121800)}}
+#words h1{font:400 .9375rem/1.4 var(--sans);color:var(--ink);margin-bottom:.35rem}
+#words p{font:400 clamp(1.4375rem,1.2rem + 1vw,1.875rem)/1.24 var(--serif);text-wrap:pretty;letter-spacing:-.004em}
+#words.long p{font-size:clamp(1.1875rem,1.05rem + .6vw,1.5rem);line-height:1.32}
+#words p.foot{font:400 .9375rem/1.4 var(--sans);letter-spacing:0;margin-top:.7rem;color:#d3cfc1}
+#frame.tight[data-surface=walk]:has(#news.on) #now,#frame.tight[data-surface=walk]:has(#news.on) #here{opacity:0;visibility:hidden}#frame.tight[data-surface=walk] #news{top:var(--t)}
+#frame.worded #now,#frame.walled #now,#frame.hushed #news,#frame.worded:not(.alone) #offer .more,#frame.walled #offer .more{opacity:0;visibility:hidden}
+#frame.alone #here,#frame.alone #bar-row,#frame.alone #news{opacity:0;visibility:hidden}
+
 /* The bottom: the one big stroke, then the bar. */
 #low{position:absolute;z-index:1;left:0;right:var(--side);bottom:0;padding:0 var(--r) var(--b) var(--l);display:flex;flex-direction:column;align-items:flex-end;gap:6px}
 #offer{display:flex;flex-direction:column;align-items:flex-end;max-width:min(100%,24rem);gap:0}
-.big{position:relative;isolation:isolate;display:flex;align-items:center;gap:12px;min-height:64px;padding:14px 38px 15px 28px;color:#10171d;transition:transform .12s}
+.big{position:relative;isolation:isolate;display:flex;align-items:center;gap:12px;min-height:64px;padding:17px 38px 17px 28px;color:#10171d;transition:transform .12s}
 .big::before{content:"";position:absolute;inset:0;z-index:-1;background:#ece6d6;-webkit-mask:var(--brush) 0/100% 100%;mask:var(--brush) 0/100% 100%}
 .big:hover::before{background:#fbf7ea}.big:active{transform:translateY(1px) scale(.985)}
 .big-words{display:block;min-width:0}
 .big-label{display:block;font:400 1.25rem/1.2 var(--serif);text-wrap:balance}
-.big-note{display:block;font-size:.8125rem;line-height:1.35;color:#3c4850;margin-top:2px;text-wrap:pretty}
+.big-note{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:.8125rem;line-height:1.35;color:#3c4850;margin-top:2px;text-wrap:pretty}
 .big.unready::before{background:#8d9498}.big.unready .big-note{color:#10171d}
 .big[aria-busy=true]::before,.btn[aria-busy=true]{opacity:.55}
 .big kbd{display:none;font:500 .75rem/1 var(--mono);border:1px solid #10171d80;border-radius:2px;padding:5px 7px}
-.word.more{position:relative;min-width:0;color:#e8e2d2;text-shadow:0 0 10px #0c1218}.word.more::after{content:"";position:absolute;inset:0 -10px}
-#bar-row{display:flex;align-items:center;justify-content:space-between;align-self:stretch;gap:8px;min-height:44px;margin:0 -8px}
-#bar,#corner{display:flex;align-items:center}
+.word.more{position:relative;isolation:isolate;min-width:0;margin-right:10px;color:#e8e2d2;text-shadow:0 0 10px #0c1218}.word.more::after{content:"";position:absolute;inset:0 -10px}.word.more.gone{visibility:hidden}
+.word.more::before,.tag.lit::before{content:"";position:absolute;inset:8px -20px;z-index:-1;pointer-events:none;background:#0c1218b0;filter:blur(3px);-webkit-mask:var(--brush) 0/100% 100%;mask:var(--brush) 0/100% 100%}
+/* What does not fit in one row takes another, and no word is cut: letters may be twice as large as here, and a phone narrower than most. */
+#bar-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;align-self:stretch;gap:0 4px;min-height:44px;margin:0 -8px}
+#bar,#corner{display:flex;flex-wrap:wrap;align-items:center;min-width:0}
+#corner{justify-content:flex-end}#corner svg{display:block;margin:auto}#corner .unsaved{color:#f2b39c}
 #corner{margin-left:auto}
-#bar button,#corner button{position:relative;min-height:44px;min-width:44px;padding:0 9px;font-size:.9375rem;text-align:center;color:#e8e2d2;text-shadow:0 0 10px #0c1218;white-space:nowrap}
+#bar button,#corner button{position:relative;min-height:44px;min-width:44px;padding:0 7px;font-size:.9375rem;text-align:center;color:#e8e2d2;text-shadow:0 0 10px #0c1218;white-space:nowrap}
 #bar button{opacity:.8}#bar button:hover,#corner button:hover{opacity:1;color:#fffaf0}
 #bar button[aria-current]{opacity:1}
 #bar button[aria-current]::after{content:"";position:absolute;left:5px;right:3px;bottom:6px;height:4px;background:#e8e2d2;-webkit-mask:var(--dab) 0/100% 100%;mask:var(--dab) 0/100% 100%}
@@ -155,10 +207,10 @@ h2:focus-visible,.sheet-body:focus-visible{outline:none}
 .sheet:not(:has(.sheet-foot)) .sheet-body{padding-bottom:max(24px,env(safe-area-inset-bottom))}
 /* While a sheet is up on a phone it stands where the bar and the big button were, and news goes to the top of whatever is left. */
 @media (max-width:699px) and (min-height:501px){
-  #frame.has-sheet #low{visibility:hidden}
+  #frame.has-sheet #low,#frame.has-sheet #words,#frame.has-sheet #premise{visibility:hidden}
   #frame.has-sheet #news,#frame.has-sheet:not([data-surface=walk]) #news{bottom:auto;top:var(--t)}
-  #frame.has-sheet:has(#news.on) #now{opacity:0}
-  #frame.has-sheet:has(#news.on) .sheet{max-height:min(100% - var(--news) - var(--t) - 6px,82%)}
+  #frame.has-sheet:has(#news.on .note-line:not(.read)) #now,#frame.has-sheet:has(#news.on .note-line:not(.read)) #here{opacity:0;visibility:hidden}
+  #frame.has-sheet:has(#news.on .note-line:not(.read)) .sheet{max-height:min(100% - var(--news) - var(--t) - 6px,82%)}
   #frame.has-sheet[data-surface=codex] #sheets,#frame.has-sheet[data-surface=council] #sheets{background:#0c121873}
 }
 @media (min-width:700px),(max-height:500px){
@@ -176,7 +228,7 @@ h2:focus-visible,.sheet-body:focus-visible{outline:none}
 .field{display:grid;gap:2px}
 .field>label,.field>legend{font-size:.9375rem;font-weight:600;padding:0}
 .hint{font-size:.875rem;line-height:1.4;color:var(--soft)}
-input[type=text],input[type=number],input[type=search],input:not([type]),textarea,select{width:100%;min-height:44px;background:transparent;border:0;border-bottom:1px solid var(--soft);border-radius:0;padding:8px 2px;font:400 1.0625rem/1.45 var(--serif);color:var(--ink)}
+input[type=text],input[type=password],input[type=number],input[type=search],input:not([type]),textarea,select{width:100%;min-height:44px;background:transparent;border:0;border-bottom:1px solid var(--soft);border-radius:0;padding:8px 2px;font:400 1.0625rem/1.45 var(--serif);color:var(--ink)}
 input::placeholder,textarea::placeholder{color:var(--soft);opacity:1}
 textarea{display:block;resize:vertical;min-height:7rem;line-height:28px;padding:0 2px;background:repeating-linear-gradient(transparent 0 27px,var(--line) 27px 28px) local;border-bottom-color:var(--line)}
 textarea.raw{font:400 .8125rem/20px var(--mono);background:none;border:1px solid var(--line);padding:10px;word-break:break-all}
@@ -227,6 +279,7 @@ details[open]>summary::after{content:"Hide"}
 .list>li{border-bottom:1px solid var(--line);padding-block:11px}
 .list>li:first-child{border-top:1px solid var(--line)}
 .list>li>*+*{margin-top:4px}.list>li>.row:not(:first-child){margin-top:9px}.list h3{margin:0}
+.way{display:grid;width:100%;min-height:44px;gap:1px}.way[aria-current] .says::after{content:", where you are";color:var(--soft)}
 .spread{display:flex;align-items:baseline;justify-content:space-between;gap:16px}
 .pair{display:grid;gap:14px}
 .pair .side{border-left:2px solid var(--pending);padding-left:14px}
@@ -246,6 +299,15 @@ details[open]>summary::after{content:"Hide"}
 .tag{position:absolute;left:0;top:0;padding:4px 10px;font:400 1rem/1.25 var(--serif);color:#e8e2d2;text-shadow:0 0 4px #0c1218,0 0 12px #0c1218,0 0 20px #0c1218;white-space:nowrap;text-align:center}
 .tag small{display:block;font:400 .8125rem/1.3 var(--sans);color:#d3cfc1}
 button.tag{min-height:44px;min-width:44px}
+/* Over the world a name has a soft dark stroke behind it, whatever is painted there. */
+.tag.lit{isolation:isolate;padding:5px 12px}.tag.lit::before{inset:-3px -9px -4px}button.tag.lit::before{inset:4px -7px}
+/* What stands written on the face of a thing: pale letters in the soot of their own burning. */
+.borne{position:absolute;left:0;top:0;transform-origin:0 0;display:grid;place-items:center;isolation:isolate;color:#efe6d3;pointer-events:none}
+.borne::before{content:"";position:absolute;inset:-9% -11%;z-index:-1;background:radial-gradient(closest-side,#0d0b0ae6 45%,#0d0b0ab3 72%,#0d0b0a00)}
+.borne p{font-family:var(--serif);line-height:1.18;text-align:center;text-wrap:balance;max-width:86%;text-shadow:0 0 7px #e8b27a66,0 1px 1px #000}
+@media (prefers-reduced-motion:no-preference){.borne p{animation:burnt 1.6s ease-out}@keyframes burnt{from{opacity:0;filter:blur(5px);color:#ffb45e}45%{color:#ffc988}}}
+.tag.lit.said{padding:9px 16px}.tag.lit.said::before{inset:-5px -8px -6px}
+.tag.said{white-space:normal;width:max-content;max-width:min(17rem,calc(100vw - 48px));font-size:.9375rem;line-height:1.34;text-wrap:pretty}.tag.said small{margin-bottom:1px}
 button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-decoration-thickness:1px}
 
 /* ── pages ──
@@ -273,6 +335,12 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
   .page.with-chapters{max-width:62rem;display:grid;grid-template-columns:13rem minmax(0,1fr);gap:0 56px}
   .page .chapters{position:sticky;top:26px;align-self:start}
 }
+@media (min-width:1180px){
+  /* Beside what is read, and not over it. */
+  #frame[data-surface=codex]:not(.has-sheet) #news,#frame[data-surface=council]:not(.has-sheet) #news{left:auto;right:0;align-items:flex-end;max-width:calc(50% - 25rem)}
+  #frame[data-surface=codex]:not(.has-sheet) .note-line,#frame[data-surface=council]:not(.has-sheet) .note-line{padding:15px 20px 17px 32px}
+  #frame[data-surface=codex]:not(.has-sheet) .note-line::before,#frame[data-surface=council]:not(.has-sheet) .note-line::before{inset:0 -30px 0 0;transform:scaleX(-1)}
+}
 .chapters button{display:block;min-height:36px;color:var(--soft);font-size:.9375rem}.chapters button:hover,.chapters button[aria-current]{color:var(--ink)}
 @media (max-width:1079px){.chapters{display:flex;gap:0 18px;overflow-x:auto;scrollbar-width:none;margin:0 0 10px}.page.with-chapters{padding-top:var(--t)}.chapters button{flex:none;min-height:44px}}
 
@@ -284,17 +352,17 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
 }
 /* Held sideways there is little height: the big stroke sits in the row of the bar. */
 @media (max-height:500px){
-  /* A sheet at the side leaves the offer a narrow place: it keeps to its first line. */
-  #frame.has-sheet .big-note,#frame.has-sheet .more{display:none}
+  /* A sheet at the side leaves the offer no room that is worth having. */
+  #frame.has-sheet #offer .more{display:none}#frame.has-sheet #offer{visibility:hidden}
   .sheet-foot{gap:4px 10px;padding-block:6px max(8px,env(safe-area-inset-bottom))}.sheet-foot .btn:not(.quiet){padding-inline:16px 21px}
   #low{flex-direction:row;align-items:flex-end;justify-content:space-between}
   #bar-row{align-self:flex-end;order:-1;flex:0 0 auto;margin:0 0 0 -8px}
   .now-text{font-size:1.0625rem}
   .big{min-height:56px;padding-block:7px 8px}.big-label{font-size:1.125rem}
-  #premise{bottom:calc(var(--low) + 14px)}
+  #premise{bottom:calc(var(--low) + 14px)}#words{bottom:calc(var(--low) + 8px)}#words p{font-size:1.25rem}#words.long p{font-size:1.0625rem}
 }
-@media (hover:hover) and (pointer:fine){.big kbd{display:block}}
-@media (max-width:359px){#bar button,#corner button{padding:0 6px;font-size:.875rem}#bar-row{gap:0}}
+@media (hover:hover) and (pointer:fine){.big kbd,.kin-way kbd{display:block}}
+@media (max-width:379px){#bar button,#corner button{padding:0 4px;font-size:.875rem}#bar-row{gap:0}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition:none!important}}
 @media (forced-colors:active){.btn,.big{border:1px solid}}
 </style>
@@ -306,6 +374,8 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
   <div id="over">
     <div id="stick"></div>
     <div id="premise"></div>
+    <div id="words" role="status"></div>
+    <div id="here" role="region" aria-label="Which universe this is" hidden></div>
     <div id="now" role="region" aria-label="What to do next" hidden></div>
     <div id="low" class="reads">
       <div id="offer" role="region" aria-label="What you can do here" hidden></div>
