@@ -10,7 +10,7 @@ import { cellAt } from 'PLV/src/ground.js';
 import { FORM } from 'PLV/src/vocab.js';
 import { solidOf } from 'PLV/web/eye.js';
 import { between } from 'PLV/web/turn.js';
-import { Paper, develop, noiseFrom, paint as lay, png } from './paper.js';
+import { Surface, develop, noiseFrom, paint as lay, png } from './paper.js';
 import { add, along, clamp, cross, dot, mix, smooth, spread, sub, sway, unit, value } from './path.js';
 import type { Ease, Key, Point, V } from './path.js';
 import { STEP, TAU, Told, isSite, met, sameBody, walkerOf } from './world.js';
@@ -59,9 +59,9 @@ export const EACH = 19;
 const BOARDS = 1.1;
 
 /** Something to draw on, and the engine's renderer in front of it. */
-export interface Sheet { paper: Paper; R: SplatRenderer }
+export interface Sheet { paper: Surface; R: SplatRenderer }
 export function sheet(o: Options): Sheet {
-  let tile: Uint8Array | null = null; const paper = new Paper(o.width, o.height), gl = paper.canvas.getContext('webgl2')!, canvas = paper.canvas as unknown as { getContext: () => unknown };
+  let tile: Uint8Array | null = null; const paper = new Surface(o.width, o.height), gl = paper.canvas.getContext('webgl2')!, canvas = paper.canvas as unknown as { getContext: () => unknown };
   canvas.getContext = () => new Proxy(gl as object, { get: (t, k) => (k === 'texImage2D' ? (...a: unknown[]): void => { if (a[2] === 'R8') tile = a[8] as Uint8Array; } : (t as never)[k as never]) });
   const R = new SplatRenderer(paper.canvas, { half: true }); noiseFrom(tile!);
   const changed = paper.changed(); if (changed.length > 0 && process.env.PLV_ANYWAY !== '1') throw new Error(`The engine's shaders have changed since native/film.ispc was written from them: ${changed.map((k) => `${k} is now ${paper.found[k]}`).join(', ')}. Carry the change over and write the new sign in src/paper.ts, or set PLV_ANYWAY=1.`);
@@ -71,7 +71,7 @@ export function sheet(o: Options): Sheet {
 /** What every shot has, whatever it is of: a camera, bodies whose every pose is known before the first picture, and a picture that is made of many. */
 export abstract class Rig {
   /** For looking about only (scout.mjs): the light of another hour, without waiting for it. */ peek: number | null = null;
-  readonly R: SplatRenderer; readonly paper: Paper; protected readonly sum: Float32Array; private readonly out16: Uint16Array; protected readonly fps: number; readonly frames: number; readonly notes: string[] = [];
+  readonly R: SplatRenderer; readonly paper: Surface; protected readonly sum: Float32Array; private readonly out16: Uint16Array; protected readonly fps: number; readonly frames: number; readonly notes: string[] = [];
   protected lively: { obj: number }[] = []; protected steps: Float32Array = new Float32Array(0); protected n = 0; protected total = 0;
   protected constructor(readonly shot: Shot, readonly cloud: Painting['cloud'], readonly o: Options, on: Sheet) {
     this.R = on.R; this.paper = on.paper; this.fps = shot.fps ?? 24; this.frames = Math.round(shot.seconds * this.fps); this.sum = new Float32Array(o.width * o.height * 3); this.out16 = new Uint16Array(o.width * o.height * 3);

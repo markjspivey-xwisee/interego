@@ -1,5 +1,5 @@
 /**
- * Paper: what the engine's own SplatRenderer draws on when there is no graphics card.
+ * Surface: what the engine's own SplatRenderer draws on when there is no graphics card.
  *
  * The renderer is the engine's, unchanged. It is handed something that answers like WebGL2 and writes down what it is asked to draw: with which program, and with
  * which numbers. film.node then does what the shaders do, sixteen pixels at a time. The shaders were carried over by hand (native/film.ispc), so their text is
@@ -31,7 +31,7 @@ function shown(text: string): string {
 }
 const kindOf = (t: string): string => { const doors = /^#define DOORS\s*$/m.test(t); if (/^#define PICK\s*$/m.test(t)) return 'pick'; if (t.includes('uSplat')) return /^#define HALVES\s*$/m.test(t) ? 'halves' : doors ? 'doors' : 'paint'; if (t.includes('uRay')) return 'sky'; if (t.includes('uShift')) return doors ? 'airDoors' : 'air'; if (t.includes('uFoot')) return 'mark'; return 'other'; };
 
-export class Paper {
+export class Surface {
   readonly canvas: HTMLCanvasElement;
   calls: Call[] = [];
   readonly found: Record<string, string> = {};

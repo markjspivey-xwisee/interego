@@ -195,12 +195,13 @@ if __name__ == '__main__':
     for i in range(job['frames']):
         raw = src.stdout.read(size)
         if len(raw) < size:
-            if last is None: sys.exit('no pictures came in for ' + job['name'])
-            raw = last                               # one frame short: the last one stands
+            if last is None or i < job['frames'] - 1: src.kill(); sys.exit(f"{job['name']}: only {i} of {job['frames']} pictures came in")
+            raw = last                               # one frame short, at the end: the last one stands
         last = raw
         if still is not None and i != still: continue
         p = frame(job, words, raw, job['at'] + i)
         if still is not None: Image.fromarray((p * 255 + .5).astype(np.uint8)).save(sys.argv[4]); break
         out.stdin.write((p * 65535 + .5).astype(np.uint16).tobytes())
-    src.stdout.close(); src.wait() if still is None else src.kill()
-    if out: out.stdin.close(); sys.exit(out.wait())
+    if still is not None: src.kill(); sys.exit(0)
+    src.stdout.close(); out.stdin.close(); wrote, read = out.wait(), src.wait()
+    sys.exit(f"{job['name']}: the pictures did not come in to the end ({read})" if read else wrote)
