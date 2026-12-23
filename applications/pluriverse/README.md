@@ -12,7 +12,7 @@ Three worlds come with it. In **Vouchsafe** a thing is as solid as the people wh
 
 **On the page.** Open `docs/applications/pluriverse/index.html` from a checkout, or where it is published: https://markjspivey-xwisee.github.io/interego/applications/pluriverse/. It is one file and needs nothing else. You stand on a shingle bank in Vouchsafe. Arrow keys or WASD walk, `E` does what is offered, and one button always says what to do next. Swipe the name at the top, or press `Q` or `R`, and the place turns into what it is in the next universe that has it; let go halfway and both stand there. The other pages of the world open as you go, or all at once: the *Loom* (every universe, and the threads between them), the *Codex* (the world as a book you can write in) and the *Council* (agents that propose). Your key and your worlds stay in the browser.
 
-**On the command line**, from the root of the repository after `npm ci`:
+**On the command line**, from the root of the repository after `npm ci && npm run build` (the build is what the commands below import, and takes a few minutes):
 
 ```bash
 npx tsx applications/pluriverse/tools/cli.ts list
