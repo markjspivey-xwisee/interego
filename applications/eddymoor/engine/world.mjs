@@ -15,7 +15,7 @@ import { brew } from './cauldron.mjs';
 export const KINDS = ['wickerwight', 'lull', 'thrumble', 'quillet', 'cairnback', 'mirrel'];
 export const MARVELS = ['lantern', 'pool', 'bell', 'well', 'cairn', 'gate'];
 export const L = {
-  rain: 3, cap: 32, start: 20, eat: 3, feed: 11, niche: 1, fill: 1, castCost: 30, tire: 24000, harm: 0.16, birth: 0.06, rite: 0.94, long: 18, rest: 900, quiet: 120,
+  rain: 3, seep: 300, cap: 32, start: 20, eat: 3, feed: 11, niche: 1, fill: 1, castCost: 30, tire: 24000, harm: 0.16, birth: 0.06, rite: 0.94, long: 18, rest: 900, quiet: 120,
   sour: 1, folds: [0.065, 0.258], hear: 6, listen: 7,
   attention: 6, attEvery: 60, marvelCap: 18, reach: 5,
   omenLife: 900, hold: 43200, foretell: 900, unisonOn: 0.42, unisonOff: 0.3, unisonAfter: 600, unisonMax: 10800,
@@ -145,7 +145,8 @@ export const tight = S => 5 + Math.min(5, Math.floor((S.tick - S.unison.since) /
 // ── surge: the ground is a sandpile that keeps itself at the edge ─────────────────────────────
 function surge(S, land, sink, thr, fx) {
   const g = S.grain, start = [];
-  const drops = L.rain + S.tide; S.tide = 0;
+  // What the river brings seeps in over about five minutes. Let in all at once, it set off a great surge nearly every time.
+  const seep = Math.ceil(S.tide / L.seep), drops = L.rain + seep; S.tide -= seep;
   for (let k = 0; k < drops; k++) {
     const i = pick(S.r, N);
     if (sink[i]) continue;
