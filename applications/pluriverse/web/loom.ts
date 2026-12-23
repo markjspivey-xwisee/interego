@@ -10,7 +10,7 @@ import type { Act, Dot, Fact, Hex, Id, Place, PlayRecord, Preview, Pubkey, Unive
 import type { Pluriverse } from '../src/engine.js';
 import { TICKS, WORLD, scanOf } from '../src/vocab.js';
 import { Refusal, uniq } from '../src/bytes.js';
-import { gist, sentence } from '../src/codex.js';
+import { gist, sentence, whole } from '../src/codex.js';
 import { bringsAbout, changes } from '../src/deeds.js';
 import { twoWays } from '../src/multiverse.js';
 import { astray, outright } from '../src/replay.js';
@@ -19,6 +19,8 @@ import { writeBundle } from '../src/fed.js';
 import { bundleIn } from '../src/pod.js';
 import { nowhere } from '../src/next.js';
 import { beginsAt, losing, lostBySettling } from '../src/quests.js';
+import { again } from '../src/settle.js';
+import { inside } from '../src/view.js';
 import { PACKS } from '../packs/index.js';
 import { weight } from '../src/scans.js';
 import { Cloud, KIND, coarser, dice, facing, fbm3, litCopy, mix3, mulQ, quatM, unit } from '../splat/cloud.js';
@@ -28,7 +30,7 @@ import type { Painting } from '../splat/paint.js';
 import { condense } from '../splat/renderer.js';
 import type { Light, ObjectState } from '../splat/renderer.js';
 import type { App, Pane, Quality, Road } from './app.js';
-import { beginWorld } from './codexpane.js';
+import { beginWorld, landed } from './codexpane.js';
 import { takeAway } from './hands.js';
 import type { Child, Ui } from './ui.js';
 
@@ -311,9 +313,16 @@ export const placesNow = (plv: Pluriverse): ReadonlyMap<UniverseId, readonly Id[
  */
 export const begun = (plv: Pluriverse, had: ReturnType<typeof placesNow>, u: UniverseId, at: UniverseId): { readonly id: Id; readonly name: string } | undefined => { const old = [...had.get(u) ?? [], ...had.get(at) ?? []]; return plv.card(at).places.find((p) => !old.includes(p.id)); };
 /** What it would come to if one universe came into another. It is told in the same words on the Loom and at a stone in the place. `yes` does it, with whatever was allowed. */
-export function bringing(app: App, u: UniverseId, v: UniverseId): { readonly title: string; readonly body: readonly Child[]; /** What there is to say once it is done. */ readonly after: string; yes(): Landed } {
-  const { plv, ui } = app, { h } = ui, p: Preview = plv.preview(u, v), a = plv.card(u), b = plv.card(v), wa = plv.words(u), wb = plv.words(v), physics = p.turns.filter((f) => PHYSICS.has(f.p)), other = p.turns.filter((f) => !PHYSICS.has(f.p)), allowed = new Set<Dot>(), turns = new Set(p.turns.map((f) => f.k));
-  const [more, gone] = [gist(plv.view(v), p.gained.filter((f) => !turns.has(f.k))), gist(plv.view(u), p.lost.map((x) => x.fact))], gained = [...other, ...more.told], lost = gone.told, smaller = (n: number): Child => (n > 0 ? h('p', { class: 'meta' }, `And ${many(n, 'smaller thing')}: where things stand, what people are dressed in, how it all works.`) : null);
+export function bringing(app: App, u: UniverseId, v: UniverseId): { readonly title: string; readonly body: readonly Child[]; yes(): Landed; /** Goes where it landed and says what has become of the two, and of whatever went by it, with a way to say that again. */ land(r: Landed): void } {
+  // What is not one's own goes on in the branch one has of it, and is held against that.
+  const { plv, ui } = app, { h } = ui, p: Preview = plv.preview(u, v), a = plv.card(u), b = plv.card(v), own = a.mine ? u : plv.beside(u) ?? u, here = plv.view(own), wa = plv.words(own), wb = plv.words(v), physics = p.turns.filter((f) => PHYSICS.has(f.p)), other = p.turns.filter((f) => !PHYSICS.has(f.p)), allowed = new Set<Dot>(), turns = new Set(p.turns.map((f) => f.k));
+  const [more, gone] = [gist(plv.view(v), p.gained.filter((f) => !turns.has(f.k))), gist(here, p.lost.map((x) => x.fact))], gained = [...other, ...more.told], lost = gone.told, smaller = (n: number): Child => (n > 0 ? h('p', { class: 'meta' }, `And ${many(n, 'smaller thing')}: where things stand, what people are dressed in, how it all works.`) : null);
+  // Whatever comes or goes whole is named, though nothing was ever written about it, with who put it there and who took it out.
+  const off = new Map(p.lost.map((x) => [x.fact.k, x.by])), goes = whole(p.lost.map((x) => x.fact), [...here.facts.filter((f) => !off.has(f.k)), ...p.gained]), comes = whole(p.gained, here.facts).filter((f) => f.o !== 'law' && f.o !== 'thread');
+  const by1 = (ks: readonly Pubkey[]): string => { const ns = uniq(ks.map((k) => { const x = plv.who(k); return x.kind === 'you' ? 'you' : x.name; })); return listed(ns.length > 3 ? [...ns.slice(0, 2), 'others'] : ns); }, out = (f: Fact): string => { const d = off.get(f.k), c = d ? plv.store.commits.get(d.slice(0, 64)) : undefined; return c ? `, taken out by ${by1([c.author])}` : ''; };
+  const went = goes.map((f) => `${wa.capital(wa.name(f.s))}: put here by ${by1(f.who)}${out(f)}.`), came = comes.map((f) => `${wb.capital(wb.name(f.s))}: put there by ${by1(f.who)}.`);
+  /** All that comes or goes is counted, and how much of it is told one by one. */
+  const count = (all: number, told: number, becomes: string): string => (told === 0 ? `${many(all, 'smaller claim')} ${becomes}` : `${many(all, 'claim')} ${becomes}${told < all ? `, ${told} of them worth reading` : ''}`);
   // What speaks only of things this world has no word of is one line, and is let in unless somebody would rather not.
   const hush = new Set(p.quiet), box0 = h('input', { type: 'checkbox', checked: true }), n0 = p.quiet.length;
   const asks = p.asks.filter((x) => !hush.has(x.dot)).map((x) => { const box = h('input', { type: 'checkbox', onchange: () => { if (box.checked) allowed.add(x.dot); else allowed.delete(x.dot); tally(); } }); return { x, box }; }), told = h('p', { class: 'meta', role: 'status' }), tally = (): void => { told.textContent = allowed.size === 0 ? 'All of it is left out unless you allow it.' : `${allowed.size} of ${asks.length} allowed.`; }; tally();
@@ -323,7 +332,7 @@ export function bringing(app: App, u: UniverseId, v: UniverseId): { readonly tit
   // What a law does is news, and its name alone does not tell it.
   const laws = p.gained.flatMap((f) => { if (f.p !== 'does' || f.m !== 'Asserted' || !plv.world(v).kind('law').includes(f.s)) return []; const s = sentence(plv.world(v), plv.view(v), plv.canon(v), f).text; return s.startsWith('Then ') ? [`“${wb.capital(wb.name(f.s))}”: ${s}`] : s.includes('Then ') ? [s] : []; });
   const tales = p.gained.flatMap((f) => (f.p === 'kind' && f.o === 'thread' && f.m === 'Asserted' ? [`“${wb.capital(wb.name(f.s))}”`] : []));
-  const quiet = gained.length + lost.length + laws.length + tales.length + p.opened.length + p.healed.length === 0, rest = Math.max(0, more.smaller - laws.length - tales.length), small = rest + gone.smaller;
+  const quiet = gained.length + lost.length + goes.length + comes.length + laws.length + tales.length + p.opened.length + p.healed.length === 0, rest = Math.max(0, more.smaller - laws.length - tales.length), small = rest + gone.smaller;
   // The days and the tides stay as they are only where nothing that comes, goes or is disputed speaks of them. What one of its people says of them is theirs, and turns nothing.
   const spots = new Set(plv.world(u).kind('place')), dial = (f: Fact): boolean => PHYSICS.has(f.p) && f.m !== 'Hypothetical', moved = [...p.gained, ...p.lost.map((x) => x.fact)].filter((f) => dial(f) && f.in === undefined && !turns.has(f.k)), torn = new Set(p.opened.flatMap((x) => x.facts)), wide = moved.filter((f) => f.s === WORLD), two = new Set(wide.filter((f) => torn.has(f.k)).map((f) => f.p)), all1 = [...two].map((q) => `the ${wa.label(q)}`), spot = moved.filter((f) => spots.has(f.s)), some1 = uniq(spot.map((f) => wa.name(f.s))), does = p.gained.some((f) => changes(bringsAbout(f.p, f.o)).some((q) => PHYSICS.has(q)));
   // One value in another's place is no dispute.
@@ -338,19 +347,25 @@ export function bringing(app: App, u: UniverseId, v: UniverseId): { readonly tit
         .flatMap((x, i) => [h('p', { class: 'lede' }, x), i === 0 && p.way ? h('p', { class: 'lede' }, `A way will open from ${wa.name(p.way.from)} to ${wb.name(p.way.to)}, and you can walk from the one world into the other.`) : null]),
       h('p', { class: 'note' }, a.mine ? `Both histories become one in ${a.name}. ${b.name} stays as it is.` : `You do not keep ${a.name}, so this happens in a branch of your own. Both of these stay as they are.`),
       quiet ? h('p', { class: 'note' }, small > 0 ? `${news.length > 0 ? 'Nothing else changes but' : 'They say the same things but for'} ${many(small, 'small thing')}, such as where something stands.` : news.length > 0 ? 'Nothing else changes.' : 'They say the same things. What comes over is who said them.') : null,
+      went.length > 0 ? part(ui, `${many(went.length, 'entry', 'entries')} would be gone from here`, true, some(ui, went, 'loss')) : null,
+      came.length > 0 ? part(ui, `${many(came.length, 'entry', 'entries')} would be new here`, came.length <= 6, some(ui, came, 'gain')) : null,
       differ.length > 0 ? part(ui, `${many(differ.length, 'thing')} would be told two ways`, true, h('p', { class: 'note' }, 'Both accounts are kept, side by side, until somebody settles them.'), some(ui, differ.map((x) => x.says), 'opens', 4)) : null,
       stopped.length > 0 ? part(ui, `${many(stopped.length, 'thing')} one side has stopped saying`, false, h('p', { class: 'note' }, 'The other side still says so. Both stand until somebody settles them.'), some(ui, stopped, 'opens', 4)) : null,
       p.healed.length > 0 ? part(ui, `${many(p.healed.length, 'dispute')} would be over`, true, some(ui, p.healed.map((x) => x.says), 'heals', 4), ...ends.map((x) => h('p', { class: 'note wait' }, x))) : null,
       asks.length > 0 ? h('div', { class: 'part' }, h('h3', {}, `What ${b.name} asks to change about how things are read`), told, h('div', { class: 'pick' }, ...asks.slice(0, 40).map(({ x, box }) => h('label', {}, box, h('span', {}, x.says.replace(/^Asks (for|that|to) /, (_, w: string) => (w === 'to' ? 'Allow it to ' : w === 'for' ? 'Allow: ' : 'Allow: that ')), x.bears === undefined ? null : h('span', { class: 'meta', style: 'display:block' }, x.bears))))), all) : null,
       n0 > 0 ? h('div', { class: 'pick' }, h('label', {}, box0, h('span', {}, `${n0 === 1 ? 'One rule' : many(n0, 'rule')} about things only ${b.name} speaks of ${n0 === 1 ? 'comes' : 'come'} with it. ${n0 === 1 ? 'It changes' : 'They change'} nothing that is said here.`))) : null,
-      gained.length > 0 ? part(ui, `${many(gained.length, 'claim')} would be gained`, p.opened.length === 0, some(ui, gained.map((f) => ended(wb.claim(f))), 'gain'), smaller(rest)) : null,
+      !quiet && gained.length + rest > 0 ? part(ui, count(p.gained.length, gained.length, 'would be gained'), p.opened.length === 0, some(ui, gained.map((f) => ended(wb.claim(f))), 'gain'), smaller(rest)) : null,
       tales.length > 0 ? part(ui, `${tales.length === 1 ? 'A story' : many(tales.length, 'story', 'stories')} would come with it`, tales.length < 4, h('p', { class: 'note' }, `${tales.length === 1 ? 'It' : 'They'} can be followed here, and what comes about at the end of ${tales.length === 1 ? 'it' : 'one'} comes about here.`), some(ui, tales, 'gain')) : null,
       laws.length > 0 ? part(ui, `${many(laws.length, 'law')} would come with it`, laws.length < 4, some(ui, laws, 'gain')) : null,
-      lost.length > 0 ? part(ui, `${many(lost.length, 'claim')} would no longer stand`, false, some(ui, lost.map((f) => ended(wa.claim(f))), 'loss'), smaller(gone.smaller)) : null,
+      !quiet && p.lost.length > 0 ? part(ui, count(p.lost.length, lost.length, 'would no longer stand'), false, some(ui, lost.map((f) => ended(wa.claim(f))), 'loss'), smaller(gone.smaller)) : null,
       p.newKeys.length > 0 ? h('p', { class: 'meta' }, `${many(p.newKeys.length, 'new voice')} would be heard: ${p.newKeys.length > 8 ? `${p.newKeys.slice(0, 8).map((k) => plv.who(k).name).join(', ')} and others` : listed(p.newKeys.map((k) => plv.who(k).name))}.`) : null,
     ],
-    after: `The two are one now. ${p.opened.length > 0 ? 'What they disagree about stands side by side.' : p.held.length > 0 ? 'What was told two ways in both of them still is.' : 'They agree about everything.'}`,
     yes: () => plv.converge(u, v, { ratify: [...(box0.checked ? p.quiet : []), ...allowed] }),
+    land: (r) => {
+      const said = `The two are one now. ${p.opened.length > 0 ? 'What they disagree about stands side by side.' : p.held.length > 0 ? 'What was told two ways in both of them still is.' : 'They agree about everything.'}`; if (goes.length === 0) { app.land(r, said); return; }
+      const gone1 = new Set(goes.map((f) => f.s)), names = goes.map((f) => wa.name(f.s)), v0 = inside(here), back = p.lost.filter((x) => gone1.has(x.fact.s)).map((x) => again(v0, x.fact, { axiom: undefined, because: undefined }));
+      app.land(r); ui.tell(`${said} Gone from here: ${names.length > 3 ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more` : listed(names)}.`, { tone: 'good', act: { label: 'Put back what went', run: () => { try { landed(app, plv.say(r.u, back), 'What went is said again, under your name.'); } catch (e) { ui.wrong(e); } } } });
+    },
   };
 }
 
@@ -361,6 +376,8 @@ export interface LoomPane extends Pane {
   company(): void;
   /** Tells again of what has come and has not been looked at, for whoever loaded the page before they could answer. */
   arrivals(): void;
+  /** Tells of universes that have come from somebody, or of one that more has come of. `yours`: the one of your own to hold the last of them against. */
+  came(us: readonly UniverseId[], more: boolean, yours: UniverseId | null): void;
 }
 /** What has come from somebody and has not been looked at, by id. True: the word of it was put away, and only the Loom still says so. */
 const CAME = 'came';
@@ -374,6 +391,11 @@ export function makeLoom(app: App): LoomPane {
   const looked = (u: UniverseId): void => { const all = came(); if (all[u] !== undefined) cameAre(Object.fromEntries(Object.entries(all).filter(([x]) => x !== u))); };
   /** It stands until somebody has answered it. */
   const tellOf = (u: UniverseId, says: string): void => { ui.tell(says, { tone: 'good', stay: true, brief: `${plv.card(u).name} has come.`, seen: () => { cameAre(Object.fromEntries(Object.entries(came()).map(([x]) => [x, true]))); }, act: { label: 'See it on the Loom', run: () => { app.go('loom'); choose(u); } } }); };
+  const cameOver = (us: readonly UniverseId[], more: boolean, yours: UniverseId | null): void => {
+    const u = us[us.length - 1]; if (u === undefined) return; cameAre({ ...came(), ...Object.fromEntries(us.map((x) => [x, false])) }); app.reveal('loom');
+    const who = `${listed(us.slice(-3).map((x) => plv.card(x).name))}${us.length > 3 ? ' and others' : ''}`, says = more && us.length === 1 ? `More has come of ${who}.` : `${who} ${us.length === 1 ? 'has' : 'have'} come.`; if (yours === null) { tellOf(u, says); return; }
+    ui.tell(says, { tone: 'good', stay: true, brief: says, seen: () => { cameAre(Object.fromEntries(Object.entries(came()).map(([x]) => [x, true]))); }, act: { label: us.length === 1 ? `Compare it with ${plv.card(yours).name}` : `Compare the last with ${plv.card(yours).name}`, run: () => { try { app.go('loom'); refresh(); looked(u); openPair(yours, u); } catch (e) { refused(e); } } } });
+  };
   /** What a newcomer wants to know of all this first: how many worlds there are to go to, and which. */
   const worlds = h('p', { class: 'meta loom-head', style: 'color:#e8e2d2;margin:-2px 0 0' });
   const key = h('p', { class: 'meta loom-key', style: 'color:#c9c5b8;margin:2px 0 0' }, h('span', { style: 'color:#f5a21c' }, 'amber'), ' where one parted, ', h('span', { style: 'color:#949eff' }, 'blue'), ' where two became one. Tap a knot to read why.');
@@ -595,7 +617,7 @@ export function makeLoom(app: App): LoomPane {
     const what = !j ? `${c ? cap1(plv.who(c.author).name) : 'Someone'}, in ${here}: ${c?.note ? `“${brief(c.note, 150)}”` : 'nothing about why.'}`
       : j.kind === 'fork' ? `${here} parted from ${there} here.${from?.why ? ` ${ended(brief(from.why, 150))}` : ''}` : j.kind === 'converge' ? (from?.how === 'converge' && first1 ? `${listed((from.from ?? []).map((x) => nameOf(x.u)))} became one here, as ${here}.` : `What ${there} says came into ${here} here.`)
       : j.kind === 'contact' ? `${there} and ${here} touched here.` : `Something of ${there} was carried into ${here} here.`;
-    const text = `${what} ${plv.cause(commit)}`; marked = { bead: { at, u, commit, join: j }, until: now() + 6000 + text.length * 55 };
+    const text = j?.kind === 'fork' && from?.why ? what : `${what} ${plv.cause(commit)}`; marked = { bead: { at, u, commit, join: j }, until: now() + 6000 + text.length * 55 };
     ui.tell(text, { act: { label: `Open ${here}`, run: () => choose(u) } });
   };
   /** Nearer by a factor, toward what is under the fingers. Close enough over an island, you come down in it. */
@@ -752,7 +774,7 @@ export function makeLoom(app: App): LoomPane {
     const history = [...(s?.knots ?? [])].reverse(), view = c.mine && c.asks > 0 ? plv.view(u) : null, elsewhere = c.mine && share ? share : null;
     lay(c.name, [u], [
       c.how === 'root' && c.inversion && c.inversion !== c.why ? h('p', { class: 'says' }, c.inversion) : null, c.why ? h('p', { class: 'says' }, c.why) : null,
-      h('p', { class: 'note' }, ...how, parting ? ` ${plv.cause(parting.into)}` : '', ' ', ...keepers),
+      h('p', { class: 'note' }, ...how, parting && !c.why ? ` ${plv.cause(parting.into)}` : '', ' ', ...keepers),
       c.sealed ? h('p', { class: 'note' }, 'The keys of its voices are public phrases, so this page holds it still. Change anything in it and a branch of your own begins.') : c.public ? h('p', { class: 'note' }, 'Its keys are public. Anyone can change it.') : null,
       h('p', { class: 'meta' }, u === app.u ? 'You are here. ' : '', `${counts.join(', ')}.`),
       (s?.tips.length ?? 0) > 1 ? h('p', { class: 'note' }, `It has been spoken from ${s!.tips.length} places at once and is not tied together yet. The next thing its keeper says here ties it.`) : null,
@@ -838,7 +860,7 @@ export function makeLoom(app: App): LoomPane {
   // ── two universes ──
   function openPair(u: UniverseId, v: UniverseId): void {
     const acts = plv.acts(u).filter((a) => a.on === v), touch = acts.find((a) => a.act === 'contact'), bring = acts.find((a) => a.act === 'converge'), a = plv.card(u), b = plv.card(v), d = plv.compare(u, v), wa = plv.words(u), wb = plv.words(v);
-    const only = (w: typeof wa, of: UniverseId, facts: readonly Fact[], cls: string): readonly Child[] => { const g = gist(plv.view(of), facts); return facts.length === 0 ? [h('p', { class: 'note' }, 'Nothing.')] : [g.told.length > 0 ? some(ui, g.told.map((f) => ended(w.claim(f))), cls) : null, g.smaller > 0 ? h('p', { class: 'meta' }, `${g.told.length > 0 ? 'And ' : ''}${many(g.smaller, 'smaller thing')}: where things stand, what people are dressed in, how it all works.`) : null]; };
+    const only = (w: typeof wa, of: UniverseId, facts: readonly Fact[], cls: string): readonly Child[] => { const g = gist(plv.view(of), facts), met = whole(facts, plv.view(of === u ? v : u).facts).map((f) => w.name(f.s)); return facts.length === 0 ? [h('p', { class: 'note' }, 'Nothing.')] : [met.length > 0 ? h('p', { class: 'says' }, `Told of in this one and not in the other: ${met.length > 12 ? `${met.slice(0, 12).join(', ')} and ${met.length - 12} more` : listed(met)}.`) : null, g.told.length > 0 ? some(ui, g.told.map((f) => ended(w.claim(f))), cls) : null, g.smaller > 0 ? h('p', { class: 'meta' }, `${g.told.length > 0 ? 'And ' : ''}${many(g.smaller, 'smaller thing')}: where things stand, what people are dressed in, how it all works.`) : null]; };
     lay(`${a.name} and ${b.name}`, [u, v], [
       h('p', { class: 'lede' }, touch ? 'They share no past, only the grammar both began from.' : d.same ? 'They have come to say the same thing.' : `They say ${many(d.shared, 'thing')} in common. ${many(d.onlyA.length, 'claim')} only in ${a.name}, ${d.onlyB.length.toLocaleString('en')} only in ${b.name}.`),
       touch ? h('p', { class: 'note' }, touch.means) : null,
@@ -861,7 +883,7 @@ export function makeLoom(app: App): LoomPane {
   function openPreview(u: UniverseId, v: UniverseId): void {
     const x = bringing(app, u, v);
     lay(x.title, [u, v], x.body, [
-      ui.button('Bring them together', () => { const r = x.yes(); app.land(r, x.after); refresh(); if (shown) choose(r.u); }, { kind: 'main' }),
+      ui.button('Bring them together', () => { const r = x.yes(); x.land(r); refresh(); if (shown) choose(r.u); }, { kind: 'main' }),
       ui.button('Leave them apart', () => openPair(u, v), { kind: 'quiet' }),
     ]);
   }
@@ -927,15 +949,17 @@ export function makeLoom(app: App): LoomPane {
   const packsRead = async (): Promise<void> => { const till = now() + 12_000; while (now() < till && !PACKS.every((p) => plv.cards().some((c) => c.name === p.title && c.sealed))) await new Promise((ok) => setTimeout(ok, 200)); };
   async function takeIn(given: string): Promise<void> {
     if (/"leans"\s*:/.test(given)) await packsRead();
-    const had = new Set(plv.cards().map((c) => c.u)), r = plv.takeIn(given), fresh = plv.cards().filter((c) => !had.has(c.u)), n = r.added.commits, trouble = [r.parked.length ? `${many(r.parked.length, 'commit')} ${r.parked.length === 1 ? 'waits' : 'wait'} for a past that did not come with ${r.parked.length === 1 ? 'it' : 'them'}` : '', r.refused.length ? `${r.refused.length} refused: ${r.refused[0]!.why}` : ''].filter(Boolean).join('. ').replace(/\.$/, '');
+    const had = new Map(plv.cards().map((c) => [c.u, plv.store.heads(c.u).join()])), r = plv.takeIn(given), now1 = plv.cards(), fresh = now1.filter((c) => !had.has(c.u)), n = r.added.commits, trouble = [r.parked.length ? `${many(r.parked.length, 'commit')} ${r.parked.length === 1 ? 'waits' : 'wait'} for a past that did not come with ${r.parked.length === 1 ? 'it' : 'them'}` : '', r.refused.length ? `${r.refused.length} refused: ${r.refused[0]!.why}` : ''].filter(Boolean).join('. ').replace(/\.$/, '');
     if (r.lacks) { refresh(); throw new Refusal('leans', `It goes on from ${listed(r.lacks)} as another copy of this page has ${r.lacks.length === 1 ? 'it' : 'them'}, and that is not what is here.`, 'Ask whoever sent it to save it as a file: a file leaves out nothing.'); }
     refresh();
     if (n + r.added.heads + r.added.charters === 0) { ui.tell(trouble || 'You have all of that already.', trouble ? { tone: 'refused' } : {}); return; }
     const past = n === 0 ? 'You had all of its past already.' : `${many(n, 'new commit')}, every one checked.`;
-    if (fresh.length > 0) cameAre({ ...came(), ...Object.fromEntries(fresh.map((c) => [c.u, false])) }); const newest = fresh[fresh.length - 1], says = `${fresh.length > 0 ? `${listed(fresh.slice(0, 3).map((c) => c.name))}${fresh.length > 3 ? ' and others' : ''}. ` : ''}${past}${trouble ? ` ${trouble}.` : ''}`;
+    // What was here already and has grown by it is named as well.
+    const grown = fresh.length > 0 ? [] : now1.filter((c) => had.get(c.u) !== plv.store.heads(c.u).join()), met = [...fresh, ...grown];
+    if (fresh.length > 0) cameAre({ ...came(), ...Object.fromEntries(fresh.map((c) => [c.u, false])) }); const newest = fresh[fresh.length - 1], shows = met[met.length - 1], says = `${met.length > 0 ? `${listed(met.slice(0, 3).map((c) => c.name))}${met.length > 3 ? ' and others' : ''}. ` : ''}${past}${trouble ? ` ${trouble}.` : ''}`;
     if (newest && !shown && !trouble) tellOf(newest.u, says); else { ui.tell(says, { tone: trouble ? 'refused' : 'good' }); if (newest && !shown) tellOf(newest.u, `${newest.name} has come.`); }
     if (fresh.length > 0) app.reveal('loom'); if (shown) measure();
-    if (newest && shown) { ui.closeSheet(); chosen = [newest.u]; aim(true); setTimeout(() => { if (shown && chosen?.[0] === newest.u) choose(newest.u); }, ui.reducedMotion ? 0 : 3600); }
+    if (shows && shown) { ui.closeSheet(); chosen = [shows.u]; aim(true); setTimeout(() => { if (shown && chosen?.[0] === shows.u) choose(shows.u); }, ui.reducedMotion || !newest ? 0 : 3600); }
   }
   /** Where an asking stands, in words. The universe may still be on its way here. */
   const whereIs = (u: UniverseId, place: string): string => { const c = plv.cards().find((x) => x.u === u), p = c?.places.find((x) => x.id === place); return c ? `${p ? `${p.name}, in ` : ''}${c.name}` : 'a universe that is on its way to you'; };
@@ -1033,6 +1057,7 @@ export function makeLoom(app: App): LoomPane {
   let said = '';
   return {
     el, refresh, frame, preview(into, from) { refresh(); openPreview(into, from); }, company() { refresh(); openCompany(); },
+    came: cameOver,
     arrivals() { const us = Object.entries(came()).filter(([u, told]) => !told && u !== app.u && plv.store.charters.has(u)).map(([u]) => u), u = us[us.length - 1]; if (u !== undefined) tellOf(u, `${listed(us.slice(-3).map((x) => plv.card(x).name))}${us.length > 3 ? ' and others' : ''} ${us.length === 1 ? 'has' : 'have'} come, and you have not looked at ${us.length === 1 ? 'it' : 'them'} yet.`); },
     show() {
       if (shown) return; shown = true; said = canvas.getAttribute('aria-label') ?? ''; canvas.setAttribute('aria-label', 'Every universe as an island on a thread. Arrow keys turn it, plus and minus come nearer; the List has them all in words.');

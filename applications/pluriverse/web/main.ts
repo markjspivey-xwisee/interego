@@ -552,6 +552,8 @@ async function boot(): Promise<void> {
   let lead = '', later: UniverseId | null = null;
   const walkedWith = (w: Walk, u: UniverseId, kept: boolean): void => {
     const names = listed(w.walkers.filter((x) => !x.you).map((x) => x.name)), says = lead; lead = '';
+    // What was put down or said on the way stands in a branch that was begun for it, and one goes on there.
+    if (!kept && later !== null) { const u1 = later, given = plv.shared().includes(u1); ui.tell(`${says} What you added on the way is in ${plv.card(u1).name}, where you stand now.${given ? ` ${names} can have it.` : ''}`.trim(), { tone: 'good', ...(given ? {} : { act: { label: 'Give it out', run: () => { void give(u1).catch(ui.wrong); } } }) }); return; }
     if (!kept) { if (says) ui.tell(`${says} You changed nothing there, so there is nothing for you to keep. What ${names} did is theirs to give you.`); return; }
     const given = plv.shared().includes(u);
     ui.tell(`${says} Your part is kept in ${plv.card(u).name}${given ? `, which ${names} can have` : ''}.`.trim(), { tone: 'good', ...(given ? {} : { act: { label: 'Give it out', run: () => { void give(u).catch(ui.wrong); } } }) });
@@ -592,7 +594,27 @@ async function boot(): Promise<void> {
     if (a.yours || a.joined || heard.has(a.id)) return; heard.add(a.id); if (reading()) return; if (now - (called.get(a.by) ?? -1e9) < 20_000) return; called.set(a.by, now);
     if (a.cannot !== null) { ui.tell(`${cap(a.name)} asks who will walk with them, and you cannot. ${a.cannot}`); return; }
     const c = a.need === null ? plv.card(a.u) : null, at = c?.places.find((p) => p.id === a.place)?.name;
-    ui.tell(`${cap(a.name)} asks who will walk with them${at && c ? ` in ${at}, in ${c.name}` : ', in a universe that is on its way to you'}.`, { act: { label: 'Go with them', run: () => { void app.come(r, a.id).then(() => { if (r.together.asks().some((x) => x.id === a.id && x.joined)) ui.tell('You have said you will come. It begins as soon as everything is here.'); }).catch(ui.wrong); } } });
+    const off = ui.tell(`${cap(a.name)} asks who will walk with them${at && c ? ` in ${at}, in ${c.name}` : ', in a universe that is on its way to you'}.`, { stay: true, brief: `${cap(a.name)} asks who will walk with them.`, seen: () => { open.delete(a.id); }, act: { label: 'Go with them', run: () => { void app.come(r, a.id).then(() => { if (r.together.asks().some((x) => x.id === a.id && x.joined)) ui.tell('You have said you will come. It begins as soon as everything is here.'); }).catch(ui.wrong); } } }); open.set(a.id, { off, name: cap(a.name) });
+  };
+  /** What stands on the screen of an asking goes when nobody asks it any more, and that is said. */
+  const open = new Map<string, { readonly off: () => void; readonly name: string }>();
+  const unasked = (): void => { if (open.size === 0) return; const now = new Map(company.flatMap((r) => r.together.asks().map((a) => [a.id, a] as const))); for (const [id, x] of [...open]) if (now.get(id)?.joined !== false) { open.delete(id); x.off(); if (!now.has(id) && !app.along) ui.tell(`${x.name} asks no longer. You can ask them yourself, under Company in the Loom.`); } };
+  /** What somebody gives out comes by itself. How each universe stood when it was last told of, and when that was. */
+  const stood0 = new Map<UniverseId, { key: string; next: string; at: number }>(); let toldAt = -1e9;
+  /** Tells once of a universe that has come from somebody, and again when more has come of it, though not each time that they say something. */
+  const comes = (now: number): void => {
+    const given = new Set(company.flatMap((r) => r.peer.stats().here.flatMap((x) => x.universes.map((y) => y.u)))), asked = new Set(company.flatMap((r) => r.together.asks().map((a) => a.u))), fresh: { readonly u: UniverseId; readonly more: boolean }[] = [];
+    for (const u of plv.store.charters.keys()) {
+      const key = plv.store.heads(u).join(), had = stood0.get(u); if (!given.has(u)) { if (had?.key !== key) stood0.set(u, { key, next: key, at: had?.at ?? -1e9 }); continue; }
+      if (had?.key === key) continue; const c = plv.card(u);
+      if (c.mine || c.sealed || u === state.u) { stood0.set(u, { key, next: key, at: now }); continue; }
+      // It is told of when all of it is here, and nothing has come for half a second.
+      if (had?.next !== key || c.missing > 0 || key === '') { stood0.set(u, { key: had?.key ?? '', next: key, at: had?.at ?? -1e9 }); continue; }
+      if (app.along || asked.has(u) || now - toldAt < 20_000 || (had.key !== '' && now - had.at < 180_000)) continue;
+      fresh.push({ u, more: had.key !== '' }); had.key = key; had.at = now;
+    }
+    const x = fresh[fresh.length - 1]; if (!x) return; toldAt = now;
+    const own = [state.u, ...plv.cards().filter((c) => c.mine).map((c) => c.u)].find((y) => plv.card(y).mine && !plv.strangers(y, x.u)); loom?.came(fresh.map((y) => y.u), x.more, own ?? null);
   };
   /** Twenty turns to a second, whatever the picture does: a page that draws slowly, or is not looked at, must not hold the others up. */
   const turn = (): void => {
@@ -607,10 +629,12 @@ async function boot(): Promise<void> {
       invited(r, a, now);
       if (a.yours && s && (s.u !== a.u || s.place.id !== a.place)) { r.together.withdraw(); ui.tell('You have gone on from where you asked them to come, so nobody is asked any more. You can ask again from here.'); }
     }
+    unasked();
     if (!app.along) for (const p of parts()) if (!heard.has(p.commit)) {
-      heard.add(p.commit); if (reading()) continue; const at = state.u;
+      const key = plv.store.heads(p.u).join(); stood0.set(p.u, { key, next: key, at: now }); heard.add(p.commit); if (reading()) continue; const at = state.u;
       ui.tell(`${cap(p.name)}’s part of your walk has come.`, { tone: 'good', act: { label: 'See the two together', run: () => { try { app.go('loom'); loom?.preview(at, p.u); } catch (e) { ui.wrong(e); } } } }); break;
     }
+    comes(now);
   };
   let broken = 0; const turned = (): void => { if (walk) try { turn(); broken = 0; } catch (e) { if (++broken < 3) { note(e); ui.wrong(e); } } };
   setInterval(turned, 25);

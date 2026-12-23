@@ -9,7 +9,7 @@ import type { Bind, Field, Scene } from './deeds.js';
 import { dawns, ended } from './settle.js';
 import { pronounOf, readable, severalOf } from './view.js';
 
-export interface Step { readonly text: string; /** Null: read, and not waited for. */ readonly done: readonly Cond[] | null; /** When what was done no longer stands, and has to be done again. */ readonly undone: readonly Cond[] | null; /** What is said when it no longer stands, the first whose condition holds: a race that was lost, and what was lost by it. */ readonly gone?: readonly { readonly when: readonly Cond[] | null; readonly text: string }[]; readonly at?: Val }
+export interface Step { readonly text: string; /** Null: read, and not waited for. */ readonly done: readonly Cond[] | null; /** When what was done no longer stands, and has to be done again. */ readonly undone: readonly Cond[] | null; /** What is said when it no longer stands, the first whose condition holds: a race that was lost, and what was lost by it. */ readonly gone?: readonly Line[]; /** What is said in place of the text for as long as one of these holds. */ readonly instead?: readonly Line[]; readonly at?: Val }
 export interface Thread {
   readonly id: Id; readonly name: string; readonly first: boolean; readonly why: string;
   readonly steps: readonly Step[];
@@ -18,6 +18,11 @@ export interface Thread {
 }
 const read = new WeakMap<World, readonly Thread[]>();
 const mapOf = (v: Val | undefined): Readonly<Record<string, Val>> => (typeof v === 'object' && v !== null && !Array.isArray(v) ? v as Readonly<Record<string, Val>> : {});
+/** Something said for each case. */
+interface Line { readonly when: readonly Cond[] | null; readonly text: string }
+const lines = (v: Val | undefined): readonly Line[] => (Array.isArray(v) ? v as readonly Val[] : v === undefined ? [] : [v]).flatMap((x) => { const g = mapOf(x), text = typeof x === 'string' ? x : g['text']; return typeof text === 'string' ? [{ when: g['when'] === undefined ? null : readConds(g['when']) ?? [], text }] : []; });
+/** The first of them whose condition holds. */
+const lineFor = (ls: readonly Line[] | undefined, bind: Bind, scene: Scene): string | undefined => ls?.find((g) => g.when === null || (g.when.length > 0 && 'bind' in satisfy(g.when, bind, scene)))?.text;
 /** The threads of a world, the one a newcomer begins with in front. */
 export function threads(world: World): readonly Thread[] {
   const had = read.get(world);
@@ -28,7 +33,7 @@ export function threads(world: World): readonly Thread[] {
       id, name: world.text(id, 'name', readable(id)), first: world.get(id, 'first') === true, why: world.text(id, 'stakes', world.text(id, 'says', '')),
       steps: list.map((v): Step => {
         const m = mapOf(v), conds = (k: string): readonly Cond[] | null => { const c = m[k] === undefined ? null : readConds(m[k]); return c && c.length > 0 ? c : null; };
-        return { text: typeof v === 'string' ? v : typeof m['text'] === 'string' ? m['text'] : '', done: conds('done'), undone: conds('undone'), ...(m['gone'] === undefined ? {} : { gone: (Array.isArray(m['gone']) ? m['gone'] as readonly Val[] : [m['gone']]).flatMap((x) => { const g = mapOf(x), text = typeof x === 'string' ? x : g['text']; return typeof text === 'string' ? [{ when: g['when'] === undefined ? null : readConds(g['when']) ?? [], text }] : []; }) }), ...(m['at'] === undefined ? {} : { at: m['at'] }) };
+        return { text: typeof v === 'string' ? v : typeof m['text'] === 'string' ? m['text'] : '', done: conds('done'), undone: conds('undone'), ...(m['gone'] === undefined ? {} : { gone: lines(m['gone']) }), ...(m['instead'] === undefined ? {} : { instead: lines(m['instead']) }), ...(m['at'] === undefined ? {} : { at: m['at'] }) };
       }),
       after: readEffects(world.get(id, 'after')) ?? [],
       lost: when && when.length > 0 ? { when, then: readEffects(lost['then']) ?? [], says: typeof lost['says'] === 'string' ? lost['says'] : '' } : null,
@@ -110,7 +115,7 @@ export function awaits(s: Step, scene: Pick<Scene, 'values'>): readonly Id[] {
 }
 /** What is said when something that had been done for a step no longer stands. */
 export function undoneSays(s: Step, bind: Bind, scene: Scene): string {
-  return s.gone?.find((g) => g.when === null || (g.when.length > 0 && 'bind' in satisfy(g.when, bind, scene)))?.text ?? 'What you had done for this no longer stands, and it has to be done again.';
+  return lineFor(s.gone, bind, scene) ?? 'What you had done for this no longer stands, and it has to be done again.';
 }
 const parts = (c: Cond): readonly Cond[] => ('any' in c ? c.any.flatMap(parts) : 'not' in c ? parts(c.not) : [c]);
 /** What a condition is about: whose, which question, and for a number the first value at which it is no longer so. */
@@ -352,7 +357,7 @@ export function questsFor(who: Id, scene: Scene, place: Place, open: readonly Pa
       const far = there !== null && there !== place.id ? wayTo(place, world, there) ?? null : undefined;
       const about = far === undefined ? s.done?.flatMap(named).find((id) => spot(id) !== undefined && id !== who) : undefined, ok = done || (s.done ? did.includes(mark(t, i + 1)) : !waiting);
       if (!ok) { if (!waiting && (far === null || far?.by !== undefined)) apart.add(t.id); waiting = true; }
-      return { text: `${far ? `${goBy(far, world)}. ` : ''}${plain(s.text, scene)}`, done: ok, ...placed(far === undefined ? where(s.at) ?? (about === undefined ? undefined : spot(about)) : far?.at), about: found(s.at) ?? about };
+      return { text: `${far ? `${goBy(far, world)}. ` : ''}${plain((ok ? undefined : lineFor(s.instead, bindOf(who, place.id), scene)) ?? s.text, scene)}`, done: ok, ...placed(far === undefined ? where(s.at) ?? (about === undefined ? undefined : spot(about)) : far?.at), about: found(s.at) ?? about };
     });
     const next = steps.find((s) => !s.done);
     if (done || lost) for (const s of t.steps) for (const id of [...(s.done?.flatMap(named) ?? []), ...(isRef(s.at) ? [s.at.ref] : [])]) met.add(id);

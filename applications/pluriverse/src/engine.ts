@@ -12,7 +12,7 @@ import { loadPack, loading, through } from './pack.js';
 import type { LoadedPack } from './pack.js';
 import { carry, causeOf, clean, compare, contact, converge, fork, found, frontOf, keeps, loom, preview, quietly, say, wayBetween } from './multiverse.js';
 import type { SayMeta, Strand } from './multiverse.js';
-import { book, codex, kin, readBook, reading, timeline, why } from './codex.js';
+import { book, codex, firstSaid, kin, readBook, reading, timeline, why } from './codex.js';
 import type { Changes, CodexChapter, Why } from './codex.js';
 import { openings } from './openings.js';
 import { apart, scansIn } from './scans.js';
@@ -336,8 +336,12 @@ export class Pluriverse {
   tellings(u: UniverseId): readonly { readonly id: Id; readonly name: string }[] { const view = this.view(u), w = inside(view).words; return scopesOf(view).map((id) => ({ id, name: cap(w.name(id)) })); }
   /** The book that can be changed and given back: every claim, with its marks. */
   book(u: UniverseId): string { return book(this.world(u), this.view(u), this.canon(u), this.charter(u).name); }
-  /** The book people read: prose in chapter order, with whoever said it named, no working parts, and no endings. */
-  reading(u: UniverseId): string { return reading(this.world(u), this.view(u), this.canon(u), this.title(u), (pub) => { const { name, kind } = this.who(pub); return kind === 'you' || name === 'someone' ? '' : name; }); }
+  /** The book people read: prose in chapter order, with whoever said it named, yourself too, no working parts, and no endings. Whoever keeps the world is named under its title, and the day where `day` gives one. */
+  reading(u: UniverseId, day?: string): string {
+    const called = (pub: Pubkey): string => { const { name } = this.who(pub); return name === 'someone' ? '' : name; }, c = this.charter(u), kept = c.public ? [] : c.keepers.map(called).filter((n) => n !== '');
+    const from = [...(kept.length > 0 ? [`Kept by ${kept.length < 2 ? kept.join('') : `${kept.slice(0, -1).join(', ')} and ${kept[kept.length - 1] as string}`}`] : []), ...(day === undefined ? [] : [`${kept.length > 0 ? 'written' : 'Written'} out on ${day}`])].join(', ');
+    return reading(this.world(u), this.view(u), this.canon(u), this.title(u), called, from === '' ? '' : `${from}.`);
+  }
   /** What a book, written in and handed back, would change. */
   readBook(u: UniverseId, text: string): Changes { return readBook(text, this.view(u), (kind, name, taken) => this.idFor(kind, name, taken)); }
   coin(u: UniverseId, tongue: Id, sense: string, kind?: 'word' | 'person' | 'place'): string {
@@ -416,7 +420,7 @@ export class Pluriverse {
     for (const s of loom(this.store).strands) if (s.u !== u) {
       if (walked === s.u) { out.push(begins(u, s.u)); continue; }
       const there = this.store.heads(s.u).length > 0, strange = here && there && this.strangers(u, s.u);
-      out.push(this.act({ act: 'converge', u, on: s.u, label: `Bring in ${s.name}`, means: `Both histories become one here. Whatever ${c.name} and ${s.name} disagree about stands side by side until somebody settles it.` }, empty ?? this.nothingNew(u, s.u, to)));
+      out.push(this.act({ act: 'converge', u, on: s.u, label: `Bring in ${s.name}`, means: `Both histories become one here. What only one side has changed since they parted is changed. Where both have spoken since, what ${c.name} and ${s.name} disagree about stands side by side until somebody settles it.` }, empty ?? this.nothingNew(u, s.u, to)));
       if (strange) out.push(this.contacting(u, s.u, c.name, s.name, places.length > 0));
     }
     const on = this.offered.has(u);
@@ -447,7 +451,7 @@ export class Pluriverse {
     } else { const at = this.home(world, id); if (at !== undefined) out.push(this.act({ act: 'walk', u, on: at, label: at === id ? `Walk ${w.at(at) === 'on' ? 'on' : 'in'} ${name}` : `Go to where ${name} is`, means: `You stand ${w.at(at) ?? 'in'} ${w.name(at)}.` })); }
     if (stone) {
       out.push(this.act({ act: 'fork', u, on: id, label: 'Hold a moment', means: `This moment is kept as a universe of its own, and ${name} opens on it.`, expects: [{ id: 'name', label: `What is it called? ${HELD}, unless you say.`, required: false }] }));
-      if (door?.to != null) out.push(this.act({ act: 'converge', u, on: door.to, label: 'Bring the two together', means: `${this.title(u)} and ${door.name} become one history. Whatever they disagree about stands side by side.` }, this.nothingNew(u, door.to)));
+      if (door?.to != null) out.push(this.act({ act: 'converge', u, on: door.to, label: 'Bring the two together', means: `${this.title(u)} and ${door.name} become one history. What only one side has changed since they parted is changed. Where both have spoken since, both stay, side by side.` }, this.nothingNew(u, door.to)));
     }
     for (const x of this.oaths(u, view, world, w, id)) out.push(this.act({ act: 'vouch', u, on: x.side === null ? id : `#${x.side}`, label: x.label, means: x.means }, x.need));
     const asks = askable(id === WORLD ? WORLD : kind), scopes = scopesOf(view);
@@ -458,6 +462,8 @@ export class Pluriverse {
     if (id !== WORLD) {
       out.push(this.act({ act: 'unsay', u, on: id, label: `Take ${name} out`, means: `Nothing is said of ${name} any more. The history keeps it, and it can be said again.` }));
       const to = loom(this.store).strands.filter((s) => s.u !== u && s.tips.length > 0 && this.toCarry(u, s.u, id) > 0);
+      // The first of a list is chosen already: so what this one parted from comes first, then what is one's own.
+      const near = (x: UniverseId): number => (this.charter(u).from?.some((f) => f.u === x) ? 0 : keeps(this.store, this.self.pub, x) ? 1 : 2); to.sort((a, b) => near(a.u) - near(b.u));
       out.push(this.act({ act: 'carry', u, on: id, label: `Carry ${name} to another universe`, means: `It is said there again, under your name, with where it came from.`, expects: [{ id: 'to', label: 'To which?', required: true, options: to.map((s) => ({ value: s.u, label: s.name })) }] },
         to.length > 0 ? null : this.store.charters.size < 2 ? 'There is no other universe here. Fork this one, or take one in.' : `Every other universe here already says all of that of ${name}. Say something new of it first.`));
     }
@@ -494,10 +500,10 @@ export class Pluriverse {
     return [...used, ...rest].map((s) => ({ value: s, label: cap(w.scope(s)) }));
   }
   private actsOnClaim(u: UniverseId, view: View, w: Words, f: Fact): Act[] {
-    const mine = f.who.includes(this.self.pub), others = f.who.filter((k) => k !== this.self.pub).length;
+    const mine = f.who.includes(this.self.pub), others = f.who.filter((k) => k !== this.self.pub).length, first = !mine && firstSaid(view, f).some((x) => x.by === this.self.pub);
     // Yes comes first: a world takes shape by people agreeing about it.
     const out: Act[] = [mine && others > 0 ? this.act({ act: 'unsay', u, on: `=${f.k}`, label: 'Take my word back', means: `You no longer say so. ${others === 1 ? 'One other does' : `${others} others do`}, and it stands.` })
-      : this.act({ act: 'say', u, on: `=${f.k}`, label: 'I say so too', means: `${w.claim(f)}. You say it as well, in your own voice, and it is that much surer.` }, mine ? 'You have said so already. Now it wants somebody else.' : null),
+      : this.act({ act: 'say', u, on: `=${f.k}`, label: 'I say so too', means: `${w.claim(f)}. You say it as well, in your own voice, and it is that much surer.` }, mine ? 'You have said so already. Now it wants somebody else.' : first ? 'These are your own words, from when the two went by one name. Now it wants somebody else.' : null),
       this.act({ act: 'say', u, on: `#${f.k}`, label: 'Say it otherwise', means: `Yours stands in place of: ${w.claim(f)}. That stays in the history.`, expects: [{ id: 'o', label: cap(w.label(f.p)), required: true, ...this.shapes(f.p) }] }),
       this.act({ act: 'unsay', u, on: `#${f.k}`, label: 'Take it back', means: `No longer: ${w.claim(f)}. ${others > 0 ? 'Nobody says it here any more, whoever said it. ' : ''}The history keeps it.` })];
     for (const x of this.oaths(u, view, this.world(u), w, f.s)) if (x.side === f.k) out.push(this.act({ act: 'vouch', u, on: `#${f.k}`, label: x.label, means: x.means }, x.need));
@@ -1232,7 +1238,11 @@ export class Pluriverse {
     const text = said.trim(), { asks } = o;
     if (text === '') throw new Refusal('needs-words', 'There is no answer there yet.', 'Say something.');
     if (!asks) throw new Refusal('not-an-answer', 'A few words do not settle that one.', 'Look at what can be done about it, and choose.');
-    if ('p' in asks) return this.put(u, asks.s, asks.p, this.value(this.view(u), asks.p, text));
+    if ('p' in asks) {
+      // What those who live there call it is told as theirs, where one people is said to live there. The question is kept with the answer, since that says how it was meant.
+      const { view } = this.stand(u), homes = asks.p === 'called' ? uniq(view.to(asks.s).filter((f) => f.p === 'lives' && f.m === 'Asserted' && f.in === undefined && view.of(f.s, 'kind').some((k) => k.o === 'people')).map((f) => f.s)) : [], whose = homes.length === 1 && view.of(asks.s, 'kind').some((k) => k.o === 'place') ? { in: homes[0] as Id } : {};
+      return this.put(u, asks.s, asks.p, this.value(view, asks.p, text), whose, { note: `${o.says} ${text}`.slice(0, LIMITS.text) });
+    }
     if (name === undefined || name.trim() === '') throw new Refusal('needs-words', 'What it is called was left out.', 'Give it a name. It can be given another later.');
     if (asks.s !== undefined) return this.build(u, (at) => this.entry(at, asks.s as Id, asks.kind, name, text));
     return this.add(u, { kind: asks.kind, name, says: text, ...(asks.within === undefined ? {} : { more: [[asks.kind === 'species' || asks.kind === 'people' ? 'lives' : 'within', { ref: asks.within }]] }) });
@@ -1389,6 +1399,8 @@ export class Pluriverse {
   cause(id: Hex): string {
     const c = this.store.commits.get(id); if (!c) return 'It has not reached this device.';
     const k = causeOf(this.store, c), names = uniqInOrder((k.whose ?? []).map((x) => this.who(x).name)).filter((n) => n !== 'someone'), because = names.length > 0 && names.length <= 3 ? k.because.replace('somebody else', listed(names)) : k.because;
+    // That nobody gave a reason is no chance. The word is for what is said to be its work.
+    if (k.cause === 'chance' && !because.startsWith('All of it')) return `No reason was given for it.${k.declared ? ` Whoever wrote it calls it ${k.declared}.` : ''}`;
     return `By ${k.cause}: ${because.slice(0, 1).toLowerCase()}${because.slice(1)}${k.declared ? ` Whoever wrote it calls it ${k.declared}.` : ''}`;
   }
   export(us: readonly UniverseId[], runs?: readonly Hex[]): Bundle { return this.signedNames(this.store.bundle(us, runs)); }

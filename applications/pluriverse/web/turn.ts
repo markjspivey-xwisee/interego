@@ -18,6 +18,7 @@ import type { App } from './app.js';
 import { clamp, off, smooth } from './eye.js';
 import { blend, colourWord, isSite, litBy, rgb, risen, sightOf, thinOf, unlike, washes } from './sight.js';
 import type { Sight, Stood } from './sight.js';
+import { plain } from './ui.js';
 
 const m = (v: number): number => v / 1000;
 const listed = (xs: readonly string[]): string => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1] ?? ''}`);
@@ -110,9 +111,16 @@ export function otherwise(a: Side, b: Side, at: readonly [number, number, number
   for (const s of a.stood) of(s.w.id).a.push(s); for (const s of b.stood) of(s.w.id).b.push(s);
   const inA = sightOf(a.place, a.stood, view.cam, view.aspect), inB = sightOf(b.place, b.stood, view.cam, view.aspect), yaw = Math.atan2(view.cam.at[0] - view.cam.eye[0], view.cam.eye[2] - view.cam.at[2]), half = Math.atan(Math.tan(view.cam.fov / 2) * view.aspect), lit0 = over(a), lit1 = over(b);
   interface Found extends Otherwise { /** What several of a kind have in common, when the same has become of all of them. */ readonly group: string; readonly many: ((n: string) => string) | null; readonly across: number }
+  // What is told two ways of one thing here may have been told apart there, and stand in the same spots under a name each. The other of the two is no news then.
+  const parted = new Set<Id>(), twins = new Set<Id>();
+  for (const [id, x] of ids) {
+    if (x.a.length === 0 || x.b.length === 0 || x.a.length === x.b.length) continue; const [more, fewer, over1] = x.a.length > x.b.length ? [x.a, x.b, b] : [x.b, x.a, a];
+    const alone = more.filter((s) => !fewer.some((q) => Math.hypot(s.at[0] - q.at[0], s.at[2] - q.at[2]) <= 2500)), mates = alone.flatMap((s) => over1.stood.find((q) => q.w.id !== id && !twins.has(q.w.id) && thing(q.w) && isSite(q.w) && q.w.m === 'Asserted' && q.w.form === s.w.form && (ids.get(q.w.id)?.[over1 === a ? 'b' : 'a'].length ?? 0) === 0 && Math.hypot(s.at[0] - q.at[0], s.at[2] - q.at[2]) <= 2500) ?? []);
+    if (alone.length > 0 && mates.length === alone.length) { parted.add(id); for (const s of mates) twins.add(s.w.id); }
+  }
   const out: Found[] = [], main = (xs: readonly Stood[]): Stood | undefined => xs.find((s) => !isSite(s.w) || !s.w.side?.out) ?? xs[0];
   for (const [id, x] of ids) {
-    const p = main(x.a), q = main(x.b), one = q ?? p; if (!one || (isSite(one.w) && one.w.params['mark-of'] !== undefined)) continue;
+    const p = main(x.a), q = main(x.b), one = q ?? p; if (!one || twins.has(id) || (isSite(one.w) && one.w.params['mark-of'] !== undefined)) continue;
     const { w } = one, looks = LOOKS[w.form], full = midway(w.name), mute = awkward(full.replace(/,$/, '')), unreal = isSite(w) && w.m !== 'Asserted', name = mute ? looks?.[0] ?? 'something' : full, plural = !mute && several(name, thing(w)), are = plural ? 'are' : 'is', alive = !thing(w), hangs = !alive && /curtain|banner|flag|washing/i.test(w.name), none = /^an? /.test(name), bare = name.replace(/^(?:the|an?) /, '').replace(/,/g, '');
     const pa = inA.bodies.get(id), pb = inB.bodies.get(id), sa = pa?.share ?? 0, sb = pb?.share ?? 0, across = sb > 0 ? pb?.across ?? 0 : pa?.across ?? 0, where = sideways(across);
     let lost: Otherwise['lost'], from1 = one.at, says = '', shown = '', much = 0, size = 1, soft = false, group = '', all: Found['many'] = null;
@@ -140,6 +148,7 @@ export function otherwise(a: Side, b: Side, at: readonly [number, number, number
       // It has another colour where the thing itself has one, and not only the light. What the colour is called is what the eye makes of it in that light.
       const colours = !paints || unlike(...paints) <= 0.16 ? null : GLOWS.has(w.form) ? paints : [litBy(paints[0], lit0), litBy(paints[1], lit1)] as const, tint = colours ? unlike(...colours) : 0, hue = colours ? colourWord(colours[1]) : '';
       if (isSite(w) && isSite(v) && w.m !== v.m && (w.m !== 'Asserted' || v.m !== 'Asserted')) { says = w.m === 'Counterfactual' ? `${name} ${are} said never to have been` : w.m === 'Hypothetical' ? `${name} ${are} only a guess` : v.m === 'Hypothetical' ? `${name} ${are} more than a guess` : `${name} ${are} really there`; much = most * 0.7; }
+      else if (parted.has(id)) { const n = NUMBERS[more.length] ?? 'several', them = looks && !plural ? `the ${n} ${looks[1]}` : `the ${n} that were ${name}`; says = x.b.length > 1 ? `${them} go by one name` : `${them} have a name each`; much = most * 0.3; size = 0.8; }
       // Where it is told two ways of one spot, what it is and what colour it has are seen before that.
       else if (x.a.length !== x.b.length && (apart || ((w.form === v.form || !LOOKS[w.form]) && tint <= 0.16))) {
         const n = NUMBERS[more.length] ?? 'several', fewer = more === x.b ? x.a : x.b, seen = more === x.b ? inB : inA;
@@ -209,7 +218,7 @@ const metres = (far: number): string => (Math.round(far) <= 1 ? 'a metre' : `${M
  */
 export function inOneLine(apart: Apart, sight: number, where: string, other: string): string {
   // Nobody says "there" twice running.
-  const said = lineOf(apart, sight, other); return where === 'There' && /^there (?:is|are) /.test(said) ? cap(said) : `${where} ${said}`;
+  const said = lineOf(apart, sight, other); return where !== 'There' ? `${where} ${said}` : /^there (?:is|are) /.test(said) ? cap(said) : `There, ${said}`;
 }
 /** The same without the word it begins with. */
 function lineOf({ things, wash }: Apart, sight: number, other: string): string {
@@ -482,7 +491,7 @@ export function makeTurn(app: App, g: Stage): Turn {
     // The one that made the difference is the last to come, or the first to go.
     const up = n > was, by = up ? last : names[n] ?? '', then = readBy(up ? Math.max(0, n - 1) : n + 1), old = new Map([...(then?.sites ?? []), ...(then?.beings ?? [])].map((w) => [w.id, w.focus] as const)); let most: { readonly w: Site | Being; readonly by: number; readonly worth: number } | null = null, many = 0;
     for (const w of [...now.sites, ...now.beings]) { if (isSite(w) && w.params['mark-of'] !== undefined) continue; const d = (w.focus - (old.get(w.id) ?? w.focus)) * (up ? 1 : -1), far = m(Math.hypot(w.at[0] - s.at[0], w.at[2] - s.at[2])); if (d < 25 || far > sightIn(s.place)) continue; many++; const worth = (d * (awkward(midway(w.name)) || w.name === by ? 0.05 : 1)) / (far + 12); if (!most || worth > most.worth) most = { w, by: d, worth }; }
-    const lead = `${up ? 'With' : 'Without'} ${most?.w.name === by ? 'their own word' : by}`; gains.textContent = most ? `${lead}, ${midway(most.w.name)} ${several(midway(most.w.name), thing(most.w)) ? (up ? 'come' : 'grow') : up ? 'comes' : 'grows'} ${up ? 'clearer' : 'fainter'}${many > 1 ? `, and ${many === 2 ? 'one other thing' : `${many - 1} other things`}` : ''}.` : `${lead}, nothing within sight changes.`;
+    const lead = `${up ? 'With' : 'Without'} ${most?.w.name === by ? 'their own word' : by}`; gains.textContent = plain(most ? `${lead}, ${midway(most.w.name)} ${several(midway(most.w.name), thing(most.w)) ? (up ? 'come' : 'grow') : up ? 'comes' : 'grows'} ${up ? 'clearer' : 'fainter'}${many > 1 ? `, and ${many === 2 ? 'one other thing' : `${many - 1} other things`}` : ''}.` : `${lead}, nothing within sight changes.`);
   }
   /** Lets it be so: in this reader's copy and in no other. */
   function count(): void { const e = ears; if (!e) return; const l = lensOf(e.voices, e.n); if (JSON.stringify(l) !== JSON.stringify(plv.lens)) plv.setLens(l); }

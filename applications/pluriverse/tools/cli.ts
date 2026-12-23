@@ -146,7 +146,7 @@ async function carryOut(argv: readonly string[], desk: Desk): Promise<number> {
     if (ch) { head(ch.title); const also = ch.entries.filter((e) => e.bare), hushed = ch.entries.filter((e) => e.hushed); for (const e of ch.entries.filter((x) => !x.bare && !x.hushed)) { say(`${e.name}${e.disputed > 0 ? ' (disputed)' : ''}`, 2); if (e.lead) aside(e.lead.text, 4); } if (hushed.length > 0) say(kept(hushed), 2); if (also.length > 0) say(`Also here: ${[...new Set(also.map((e) => e.name))].join(', ')}.`, 2); return 0; }
     if (!entry) { const within = every.filter((e) => what.length > 2 && plainly(e.name).includes(plainly(what))).slice(0, 6), one = within.length > 0 ? null : likeliest(what, every.map((e) => e.name)), near = one === null ? within : every.filter((e) => e.name === one).slice(0, 1); throw new Refusal('unknown-entry', `There is no chapter or entry ${what} in ${name(u)}.`, near.length > 0 ? `There is ${near.map((e) => e.name).join(', ')}.` : 'Leave it out to see the chapters.'); }
     head(entry.name);
-    if (entry.lead) { say(entry.lead.text, 2); if (entry.by.length > 0) aside(entry.by.map((k) => plv.who(k).name).join(' and '), 2); }
+    if (entry.lead) { say(entry.lead.text, 2); if (entry.by.length > 0) aside(`${entry.first ? `${entry.first.map((k) => plv.who(k).name).join(' and ')}, told apart by ` : ''}${entry.by.map((k) => plv.who(k).name).join(' and ')}`, 2); }
     if (entry.body.length > 0) say(entry.body.map((x) => x.text).join(' '), 2);
     if (entry.spoken.length > 0) { say(); aside('Elsewhere:', 2); for (const x of entry.spoken) say(x.text, 2); }
     const more = (title: string, xs: readonly { readonly text: string }[]): void => { if (xs.length > 0) { say(); aside(title, 2); for (const x of xs) say(x.text, 2); } };
@@ -169,7 +169,8 @@ async function carryOut(argv: readonly string[], desk: Desk): Promise<number> {
   };
   const converge = (): number => {
     const into = universe(rest[0]), from = universe(rest[1]), p = plv.preview(into, from), w = plv.words(from), here = plv.words(into);
-    const turns = new Set(p.turns.map((f) => f.k)), ways = twoWays(p.opened);
+    const turns = new Set(p.turns.map((f) => f.k)), ways = twoWays(p.opened), own = plv.card(into).mine ? null : plv.beside(into);
+    if (own !== null && own !== into) aside(`This is held against ${name(own)}, which is your branch of ${name(into)}, and that is where it would go.`);
     if (p.years) say(`It is the year ${p.years.here} in ${name(into)}, and ${p.years.there} in ${name(from)}. Everything stays in the year of the world it came from, until somebody settles which year it is.`);
     if (p.way) say(`A way would open from ${here.name(p.way.from)} to ${w.name(p.way.to)}, and one could walk from the one world into the other.`);
     claims('What would hold here from then on', p.turns.map((f) => w.claim(f))); claims('Where your name would stand', p.names.map((x) => x.says)); claims('What would be told two ways', ways.differ.map((x) => x.says)); claims('Disputes that would be over', p.healed.map((x) => x.says)); if (!flags.has('yes')) claims('Unsettled already, and still so', p.held.filter((x) => !x.held).map((x) => x.says));
@@ -210,7 +211,7 @@ async function carryOut(argv: readonly string[], desk: Desk): Promise<number> {
     if (r.parked.length > 0) say(`${some(r.parked.length, 'commit')} ${r.parked.length === 1 ? 'waits' : 'wait'} for something that was left out or never came. Ask for the text again from whoever made it.`);
     return 0;
   };
-  const book = (): number => { const u = universe(rest[0]), t = flags.has('change') ? plv.book(u) : plv.reading(u); if (flags.has('out')) { putIn(file(), t); say(`Written: ${file()}`); elsewhere(u); } else desk.out(`${clean(t)}\n`); return 0; };
+  const book = (): number => { const u = universe(rest[0]), t = flags.has('change') ? plv.book(u) : plv.reading(u, new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })); if (flags.has('out')) { putIn(file(), t); say(`Written: ${file()}`); elsewhere(u); } else desk.out(`${clean(t)}\n`); return 0; };
 
   const splats = async (): Promise<number> => {
     const u = universe(rest[0]), to = file(), as = (['spz', 'ply', 'splat'] as const).find((x) => to.toLowerCase().endsWith(`.${x}`)), places = plv.card(u).places, place = rest[1] === undefined ? places[0] : places.find((p) => p.id === rest[1] || p.name.toLowerCase() === rest[1]?.toLowerCase()), dense = Number(flags.get('density') ?? 1);

@@ -151,7 +151,7 @@ h2:focus-visible,.sheet-body:focus-visible{outline:none}
 /* The bottom: the one big stroke, then the bar. */
 #low{position:absolute;z-index:1;left:0;right:var(--side);bottom:0;padding:0 var(--r) var(--b) var(--l);display:flex;flex-direction:column;align-items:flex-end;gap:6px}
 #offer{display:flex;flex-direction:column;align-items:flex-end;max-width:min(100%,24rem);gap:0}
-.big{position:relative;isolation:isolate;display:flex;align-items:center;gap:12px;min-height:64px;padding:17px 38px 17px 28px;color:#10171d;transition:transform .12s}
+.big{position:relative;isolation:isolate;display:flex;align-items:center;gap:12px;min-height:64px;padding:17px 38px 17px 28px;color:#10171d;touch-action:none;transition:transform .12s}
 /* The higher it is, the more of it the rough edge takes, so the paint grows out past the words. */
 .big::before{content:"";position:absolute;inset:min(0px,7px - 11%) 0;z-index:-1;background:#ece6d6;-webkit-mask:var(--brush) 0/100% 100%;mask:var(--brush) 0/100% 100%}
 .big:hover::before{background:#fbf7ea}.big:active{transform:translateY(1px) scale(.985)}

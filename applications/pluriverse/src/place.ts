@@ -533,15 +533,17 @@ export function compile(world: World, placeId: Id, view: View): Place {
   return { ...place, hash: hashOf(place) };
 }
 
+/** How many other sides of its things a place draws, and how many stones for what has no body. Past the one a dispute is tied to its thing alone, and past the other the last stone stands for the rest. */
+const SIDES = 120, STONES = 24;
 /** Adds a body for each other side of a dispute about shape, the first by id where there are several, ties every other paradox to a body that has none, and returns stones for those left over. */
 function disputes(world: World, view: View, place: Id, drawing: Drawing, drafts: ReadonlyMap<Id, Draft>, units: ReadonlyMap<Id, Draft[]>, seen: Draft[]): { readonly d: Draft; readonly near: Id | null }[] {
   const { lore } = drawing, rest: Paradox[] = [];
   /** Claims that have a body, and bodies that are in a dispute already. */
-  const shown = new Set<string>(), torn = new Set<Id>();
+  const shown = new Set<string>(), torn = new Set<Id>(); let room = SIDES;
   const sideOf = (paradox: string, i: number, of: number, f: Fact): NonNullable<Site['side']> => { const says = drawing.words(f); return { paradox, i, of, ...(says === undefined ? {} : { says }) }; };
   const other = (d: Draft, f: Fact, paradox: string, i: number, of: number): void => {
-    if (shown.has(f.k)) return;
-    shown.add(f.k);
+    if (shown.has(f.k) || room <= 0) return;
+    shown.add(f.k); room--;
     const o = drawing.body(d.id, lore.homes.get(d.id) as Home, livingOf(world.get(d.id, 'kind')), f);
     if (o.turn === UNTURNED) o.turn = d.turn;
     o.side = { ...sideOf(paradox, i, of, f), out: true };
@@ -550,16 +552,16 @@ function disputes(world: World, view: View, place: Id, drawing: Drawing, drafts:
   for (const p of [...world.paradoxes].sort((a, b) => by(a.id, b.id))) {
     if (p.soft) continue;
     const facts = p.facts.map((k) => view.fact(k)), one = facts[0], d = one ? drafts.get(one.s) : undefined;
-    if (p.kind !== 'clash' || !one || !d || facts.length < 2 || d.m !== 'Asserted' || !SHAPE.includes(one.p) || !facts.every((f) => f?.s === one.s && f.p === one.p) || torn.has(d.id)) { rest.push(p); continue; }
+    if (p.kind !== 'clash' || !one || !d || facts.length < 2 || d.m !== 'Asserted' || !SHAPE.includes(one.p) || !facts.every((f) => f?.s === one.s && f.p === one.p) || torn.has(d.id) || room <= 0) { rest.push(p); continue; }
     torn.add(d.id);
     // The side the body is on is the one it is drawn as. In a dispute within somebody else's telling it may be on neither.
     const now = facts.findIndex((f) => f !== undefined && lore.keys.has(f.k) && drawing.has(f));
-    facts.forEach((f, i) => { if (f && i === now) { d.side = sideOf(p.id, i, facts.length, f); shown.add(f.k); } else if (f && holdsAt(f.t, world.yearOf(f.s))) other(d, f, p.id, i, facts.length); });
+    facts.forEach((f, i) => { if (f && i === now) { d.side = sideOf(p.id, i, facts.length, f); shown.add(f.k); } else if (f && i <= LIMITS.rivals && holdsAt(f.t, world.yearOf(f.s))) other(d, f, p.id, i, facts.length); });
   }
   // Another telling's account is seen too, though nobody disputes it here.
   for (const [id, d] of [...drafts].sort((a, b) => by(a[0], b[0]))) for (const p of d.m === 'Asserted' ? SHAPE : []) {
     const said = world.passed(id, p), passed = said.filter((f, i) => said.findIndex((x) => canonical(x.o) === canonical(f.o)) === i);
-    passed.forEach((f, i) => other(d, f, `passed:${f.k}`, i + 1, passed.length + 1));
+    passed.slice(0, LIMITS.rivals).forEach((f, i) => other(d, f, `passed:${f.k}`, i + 1, passed.length + 1));
   }
   const stones: { readonly d: Draft; readonly near: Id | null }[] = [];
   for (const p of rest) {
@@ -573,7 +575,11 @@ function disputes(world: World, view: View, place: Id, drawing: Drawing, drafts:
       m: 'Asserted', side: { paradox: p.id, i: 0, of: 1 }, names: [], facts: [...p.facts].sort(by), params: { mark: 'paradox', 'mark-of': p.id },
     } });
   }
-  return stones;
+  if (stones.length <= STONES) return stones;
+  // Whatever is about something here comes first, and each is still there to be settled once those before it are.
+  const kept = [...stones.filter((x) => x.near !== null), ...stones.filter((x) => x.near === null)].slice(0, STONES), last = kept[STONES - 1];
+  if (last) last.d.name = `${last.d.name} And ${stones.length - STONES} more that nobody has settled: the Codex has them all.`;
+  return kept;
 }
 
 /**

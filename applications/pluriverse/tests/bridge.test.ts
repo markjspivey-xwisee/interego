@@ -477,6 +477,10 @@ describe('the first thread of each world', () => {
   it('vouchsafe: whoever falls is not told to do what the story asks them not to', () => {
     const w = new Somebody('vouchsafe'); w.s.act({ do: 'go', to: [14_000, 21_000] }); const fell = [...w.s.tick(1), ...w.s.settleDown(4000)].find((e) => e.kind === 'fell'); expect(fell?.text).toContain('has 1 name of 2'); expect(fell?.text).toContain('see what “One name short” asks of you'); expect(fell?.text).not.toContain('Stand behind it yourself');
   });
+  it('vouchsafe: whoever has sworn already is told to take it back, and not that they have a name to give', () => {
+    const w = new Somebody('vouchsafe'), now = (): string => w.quest().steps.find((x) => !x.done)?.text ?? ''; byTheLine(w, 20, ticked(3)); expect(now()).toMatch(/^It is short of a name, and you have one on you/);
+    w.go([17.5, 21]); expect(w.try('vouch', 'sworn-bridge')).toBe(true); w.wait(1); expect(now()).toMatch(/^It holds, and it has the only name you have\. Take that back first\./);
+  });
   it('latterlight: only what somebody did something with is called used, and not what the world saw to while they were there', () => {
     const w = new Somebody('latterlight'); byTheButton(w, 40, ticked(6)); const k = keep(w.plv, w.s), used = commit(k).play?.did.map(([, , on]) => on) ?? [];
     expect(used).toContain('red-lamp'); expect(used).not.toContain('gate-lamp'); expect(w.plv.attested(k.u, commit(k).id)).toBe('The red lamp is easier to make out, now that you have used it.');
@@ -695,6 +699,21 @@ describe('two that stand behind different bridges', () => {
     plv.settle(r.u, p.id, 'braid'); const v = plv.view(r.u), two = v.facts.filter((f) => f.p === 'at' && f.s.startsWith('sworn-bridge')).map((f) => f.s); expect(two).toHaveLength(2);
     expect(v.open.some((x) => two.includes(x.about ?? ''))).toBe(false); const stand = plv.place(r.u, 'hard').sites.filter((s) => two.includes(s.id)); expect(stand.map((s) => [s.side, s.focus])).toEqual([[undefined, stand[0]?.focus], [undefined, stand[0]?.focus]]);
     expect(two.map((id) => v.of(id, 'vouched').filter((f) => f.m === 'Asserted').length)).toEqual([3, 3]);
+  });
+});
+
+describe('words said again of one of two that went by one name', () => {
+  it('go on being whose they were: in the Codex, in the reason for a claim, in the book to read and over the bridge', async () => {
+    const ann = new Pluriverse(newKeys('Ann')), ben = new Pluriverse(newKeys('Ben')), u = ann.begin({ name: 'H', inversion: 'All of it.', place: 'P', now: 100 }), at = ann.card(u).places[0]?.id ?? '', { id: t } = ann.add(u, { kind: 'site', name: 'the Tower', more: [['within', { ref: at }]] });
+    ben.import(ann.export([u])); const his = ben.fork(u, { name: 'Bens', why: 'He heard otherwise.' }); ann.put(u, t, 'says', 'It counts whoever climbs it.'); ben.put(his, t, 'says', 'It counts nobody at all.'); ann.import(ben.export([his])); ann.converge(u, his);
+    const p = ann.view(u).open[0]; ann.settle(u, p?.id ?? '', 'braid', { side: p?.facts.findIndex((k) => ann.view(u).fact(k)?.o === 'It counts whoever climbs it.') ?? 0, name: 'The Empty Tower' }); const e = ann.codex(u).flatMap((c) => c.entries).filter((x) => /tower/i.test(x.name)), names = (ks: readonly string[] = []): readonly string[] => ks.map((k) => ann.who(k).name);
+    expect(e.map((x) => [x.lead?.text, names(x.by), names(x.first)]).sort()).toEqual([['It counts nobody at all.', ['Ann'], ['Ben']], ['It counts whoever climbs it.', ['Ann'], []]]);
+    const f = ann.view(u).facts.find((x) => x.p === 'says' && x.o === 'It counts nobody at all.') as Fact; expect(ann.why(u, { fact: f.k })[0]?.first.map((x) => x.of)).toEqual([t]);
+    // Whose book it is stands under its title, and whoever took it is named in it like anybody else.
+    const book = ann.reading(u, '1 May 2026'); expect(book).toContain('# H\n\n*Kept by Ann, written out on 1 May 2026.*\n'); expect(book).toContain('It counts nobody at all.\n\n*Ben, told apart by Ann*'); expect(book).toContain('It counts whoever climbs it.\n\n*Ann*');
+    // His own words are not offered to him as somebody else's.
+    ben.import(ann.export([u])); const own1 = ben.acts(u, { fact: f.k }).find((a) => a.label === 'I say so too'); expect([own1?.ready, own1?.need]).toEqual([false, 'These are your own words, from when the two went by one name. Now it wants somebody else.']);
+    const h = createPluriverseHandlers(ann), got = JSON.stringify(await h['plv.codex']?.({ universe: u, entry: f.s })); expect(got).toMatch(/"firstSaidBy":\["Ben/);
   });
 });
 

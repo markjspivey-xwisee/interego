@@ -6,12 +6,13 @@ import { idOf } from '../src/deeds.js';
 import type { Landed } from '../src/engine.js';
 import { placeOf, threads } from '../src/quests.js';
 import type { Act, Commit, Fact, Id, Modal, Op, Opening, Place, Pubkey, Span, UniverseId, Val, View } from '../src/types.js';
+import { sameVal } from '../src/view.js';
 import { BODY_KINDS, CHAPTERS, CHAPTER_OF_KIND, FORMS, LIMITS, PREDICATES, STUFF, WORLD, asOf, filed, isRef } from '../src/vocab.js';
 import type { Predicate } from '../src/vocab.js';
 import type { App, Pane } from './app.js';
 import { PARTS as RULES, beginsWith, deskIs, doneWith, makeDesk } from './rules.js';
 import type { Desk, Kind, Rule, Wanted } from './rules.js';
-import { clarity, under } from './ui.js';
+import { clarity, plain, under } from './ui.js';
 import type { Child } from './ui.js';
 
 export interface CodexPane extends Pane {
@@ -41,6 +42,8 @@ export const BOOK = `
 .book .lede{font-style:italic;font-size:1.25rem;line-height:1.45;color:var(--soft)}
 .book .text{font:400 1.1875rem/1.62 var(--serif);text-wrap:pretty;overflow-wrap:break-word;hyphens:auto;hanging-punctuation:first}
 .book .text .claim,.book .lede .claim{font:inherit}
+/* A song keeps its lines, and its verses the space between them. */
+.book .text .claim,.sheet .said,.sheet .says,.sheet .list .claim{white-space:pre-line}
 .book .text+.text{margin-top:0;text-indent:1.35em}
 .book .drop::first-letter{float:left;font-size:3.5em;line-height:.76;padding:.075em .09em 0 0;margin-left:-.03em}
 /* Two accounts of one thing: a hairline in the margin, as an editor would draw it. */
@@ -245,8 +248,9 @@ export function makeCodex(app: App): CodexPane {
   };
   /** Whose words an account is in, unless the heading has said so. */
   const speaker = (e: Entry): HTMLElement | null => {
-    const names = uniq(e.by.map((k) => plv.who(k).name)).filter((n) => n !== 'someone' && bare(n) !== bare(e.name)); if (names.length === 0 || !e.lead) return null;
-    return h('span', { class: 'by' }, ...names.flatMap((n, i) => { const id = meant(n); return [i === 0 ? '' : i === names.length - 1 ? ' and ' : ', ', id === undefined || id === e.id ? n : link(id, n)]; }));
+    const called = (ks: readonly Pubkey[]): string[] => uniq(ks.map((k) => plv.who(k).name)).filter((n) => n !== 'someone' && bare(n) !== bare(e.name)), names = called(e.by), first = called(e.first ?? []); if (names.length + first.length === 0 || !e.lead) return null;
+    const all = (ns: readonly string[]): Child[] => ns.flatMap((n, i): Child[] => { const id = meant(n); return [i === 0 ? '' : i === ns.length - 1 ? ' and ' : ', ', id === undefined || id === e.id ? n : link(id, n)]; });
+    return h('span', { class: 'by' }, ...all(first), first.length > 0 && names.length > 0 ? ', told apart by ' : '', ...all(names));
   };
   const account = (e: Entry, first = false): HTMLElement | null => { if (!e.lead) return null; const p = first ? opening(e.lead, e.id) : prose([e.lead], e.id)[0]!, by = speaker(e); if (by) p.append(' ', by); return p; };
   /** The steps of a story that are behind whoever reads, and the next. What comes after them waits until it is asked for. */
@@ -297,6 +301,8 @@ export function makeCodex(app: App): CodexPane {
     };
     const agreeing = (of: typeof all): HTMLElement | null => {
       const ks = of.map((x) => x.fact.k), mine = of.filter((x) => x.said.some((y) => plv.who(y.by).kind === 'you')), rest = of.filter((x) => !mine.includes(x)), others = mine.filter((x) => x.said.some((y) => plv.who(y.by).kind !== 'you'));
+      // Words of your own, said again by whoever told two things apart, are not offered to you as somebody else's.
+      if (of.some((x) => !mine.includes(x) && x.first.some((y) => plv.who(y.by).kind === 'you'))) return h('p', { class: 'meta' }, 'You said so first, when the two went by one name.');
       return h('div', { class: 'row' }, rest.length > 0 ? ui.button('I say so too', async () => {
         await signed(app); const r = plv.agree(app.u, ks), now = Math.min(...ks.map((k) => plv.canon(r.u).get(k)?.focus ?? 0)), voices = Math.min(...ks.map((k) => plv.canon(r.u).get(k)?.who.length ?? 1));
         again1(r, `You say so too. ${cap(many(voices, 'voice'))} now, ${clarity(now)}.`);
@@ -308,17 +314,18 @@ export function makeCodex(app: App): CodexPane {
       const f = x.fact, by = uniq(x.said.map((y) => y.by)), first = x.said[0], quiet = f.p === 'worn' || (PREDICATES.get(f.p) === undefined && typeof f.o === 'object' && !isRef(f.o));
       return h('section', { class: all.length > 1 ? 'part' : '' },
         all.length > 1 ? h('p', { class: 'says' }, `${told(f)}`) : null,
-        h('div', { class: 'meta' }, h('span', {}, 'Said by '), ...by.map(who)),
+        x.first.length > 0 ? h('div', { class: 'meta' }, h('span', {}, 'Said by '), ...uniq(x.first.map((y) => y.by)).map(who), h('span', {}, `of ${w.name((x.first[0] as (typeof x.first)[number]).of)}.`)) : null,
+        h('div', { class: 'meta' }, h('span', {}, x.first.length > 0 ? 'Told apart by ' : 'Said by '), ...by.map(who)),
         first?.commit.note ? h('p', { class: 'meta' }, first.commit.note.startsWith(w.claim(f).slice(0, 60)) ? `Said of ${w.name(f.s)}, by itself. ` : `${x.said.length > 1 ? 'First written' : 'Written'} in “${cut(first.commit.note.replace(/\.$/, ''), 110)}”. `, plv.cause(first.commit.id)) : null,
         whole ? ui.focus(x.focus, count.get(f.k)?.who.length ?? by.length) : null,
         x.used.length > 0 ? h('p', { class: 'meta' }, `${cap(many(x.used.length, 'more voice'))} ${x.used.length === 1 ? 'relies' : 'rely'} on it.`) : null,
         x.strangers > 0 ? h('p', { class: 'meta' }, `${cap(many(x.strangers, 'of these voices', 'of these voices'))} ${x.strangers === 1 ? 'is' : 'are'} heard nowhere else here.`) : null,
         x.was.length > 0 ? h('p', { class: 'meta' }, 'Before that: ', ...x.was.slice(-3).flatMap((o, i) => [i > 0 ? ', then ' : '', h('span', { class: 'struck' }, cut(o.o, 160))])) : null,
         all.length > 1 && s.disputed === true ? agreeing([x]) : null,
-        h('div', { class: 'row' }, quiet ? null : ui.button('Say it otherwise', () => edit(f.s, f.p, f), { kind: 'quiet' }), ui.button('Take it back', () => { ui.closeSheet(); landed(app, plv.unsay(app.u, { fact: f.k }), 'Taken back. The history keeps it.'); }, { kind: 'quiet' })));
+        h('div', { class: 'row' }, quiet ? null : ui.button('Say it otherwise', () => edit(f.s, f.p, f), { kind: 'quiet' }), quiet || f.in !== undefined || f.p === 'name' || PREDICATES.get(f.p)?.one !== true || PREDICATES.get(f.p)?.type !== 'text' ? null : ui.button('Say how somebody else tells it', () => edit(f.s, f.p, undefined, true), { kind: 'quiet' }), ui.button('Take it back', () => { ui.closeSheet(); landed(app, plv.unsay(app.u, { fact: f.k }), 'Taken back. The history keeps it.'); }, { kind: 'quiet' })));
     });
     const about = uniq(all.map((x) => x.fact.s)).filter((id) => id !== self && id !== WORLD && view.of(id).length > 0);
-    const habit = !explained; explained = true;
+    const habit = !explained && all.some((x) => { const c = x.said[0]?.commit; return c?.note && !plv.cause(c.id).startsWith('No reason'); }); if (habit) explained = true;
     ui.sheet('Why this is said', [
       h('p', { class: 'said' }, setType(s.text)),
       s.disputed === true && all.length > 1 ? null : agreeing(all),
@@ -490,21 +497,25 @@ export function makeCodex(app: App): CodexPane {
     add(make(u)); ui.closeSheet(); landed(app, { u, commit: commits[commits.length - 1] ?? null, forked }, typeof said === 'string' ? said : said(), commits); then?.();
   };
 
-  const edit = (s: Id, p: string, was?: Fact): void => {
+  /** `beside`: it is somebody's own telling of what is said already, which stays as it is. */
+  const edit = (s: Id, p: string, was?: Fact, beside = false): void => {
     const rule = ruleKind(s); if (rule && !WORDY.has(p) && RULES[rule].includes(p)) { lay({ id: s }); return; }
-    const d = draft(p, was?.o, s === WORLD ? WORLD : plv.world(app.u).text(s, 'kind')), sl = slots(was), name = s === WORLD ? 'this world' : words().name(s), open = !!was && (was.t !== undefined || was.in !== undefined || was.m !== 'Asserted');
+    const d = draft(p, was?.o, s === WORLD ? WORLD : plv.world(app.u).text(s, 'kind')), sl = slots(was), name = s === WORLD ? 'this world' : words().name(s), open = beside || (!!was && (was.t !== undefined || was.in !== undefined || was.m !== 'Asserted'));
     ui.sheet(was ? cap(PREDICATES.get(p)?.label ?? p) : cap(name), [
       h('div', { class: 'form' }, d.el),
       h('details', { class: 'part', open }, h('summary', {}, 'When, and who says so'), sl.el),
-    ], { writes: under(`${cap(PREDICATES.get(p)?.label ?? p)}: ${name}`, `${app.u} ${s} ${p}`), foot: [
-      ui.button(was ? 'Let it stand so' : 'Say it', () => write(`Said of ${name}.`, (pen) => {
+    ], { writes: under(`${cap(PREDICATES.get(p)?.label ?? p)}: ${name}`, `${app.u} ${s} ${p}${beside ? ' beside' : ''}`), foot: [
+      ui.button(was ? 'Let it stand so' : 'Say it', () => { let kept0 = beside; return write(() => (kept0 ? `Said of ${name}, beside what stood there.` : `Said of ${name}.`), (pen) => {
         const o = d.read(pen), { t, in: scope, m } = sl.read(pen);
         if (o === undefined) throw new Refusal('needs-words', 'Nothing is written there.', was ? 'Write what is so, or take it back.' : 'Write something, or close this.');
-        if (!was) return (u) => plv.put(u, s, p, o, { ...(t[0] === null && t[1] === null ? {} : { t }), ...(scope === undefined ? {} : { in: scope }), m });
+        if (beside && scope === undefined) throw new Refusal('needs-words', 'Nobody is named who tells it so.', 'Say according to whom. To change what is said by everybody, tap the sentence and say it otherwise.');
+        // Another account with a teller of its own goes beside the one that nobody in particular tells, and takes nothing from it. The same words with a teller are only told by somebody now.
+        if (was && was.in === undefined && scope !== undefined && !sameVal(was.o, o)) kept0 = true;
+        if (!was || (kept0 && was.in === undefined)) return (u) => plv.put(u, s, p, o, { ...(t[0] === null && t[1] === null ? {} : { t }), ...(scope === undefined ? {} : { in: scope }), m });
         if (was.in === undefined || scope !== undefined) return (u) => plv.put(u, s, p, o, { was: was.k, t, ...(scope === undefined ? {} : { in: scope }), m });
         // Said in somebody's telling until now, and from here on simply so.
         return (u) => { const to = was.axiom ? plv.mine(u).u : u; return plv.say(to, [{ op: 'say', s: was.s, p, o, ...(t[0] === null && t[1] === null ? {} : { t }), ...(m === 'Asserted' ? {} : { m }), ...(was.axiom ? { axiom: true, ratify: to } : {}), over: was.dots.slice(0, LIMITS.over) }]); };
-      }), { kind: 'main' }),
+      }); }, { kind: 'main' }),
       was ? ui.button('Take it back', () => { ui.closeSheet(); landed(app, plv.unsay(app.u, { fact: was.k }), 'Taken back. The history keeps it.'); }, { kind: 'quiet' }) : null,
     ] });
   };
@@ -557,11 +568,14 @@ export function makeCodex(app: App): CodexPane {
   const ask = (s: Id): void => {
     const view = plv.view(app.u), world = plv.world(app.u), kind = s === WORLD ? WORLD : world.text(s, 'kind'), rule = ruleKind(s), home = CHAPTER_OF_KIND.get(kind), all = questionsOf(kind).filter((p) => (!p.one || view.of(s, p.p).length === 0) && !(rule && !WORDY.has(p.p) && RULES[rule].includes(p.p))).sort((a, b) => Number(b.chapter === home) - Number(a.chapter === home));
     const row = (p: Predicate): HTMLElement => h('button', { type: 'button', class: 'question', onclick: () => edit(s, p.p) }, asked(p, kind)[0], h('small', {}, cap(p.label), view.of(s, p.p).length > 0 ? ', and one more' : ''));
+    // What has one answer can have another besides, from somebody who tells it otherwise.
+    const other = rule || s === WORLD ? [] : questionsOf(kind).filter((p) => p.one && p.type === 'text' && p.p !== 'name' && view.of(s, p.p).some((f) => f.in === undefined));
     const mine = all.filter((p) => !marks(p)), engine = all.filter(marks), first = mine.slice(0, 8);
     ui.sheet(s === WORLD ? 'What is so of this world?' : `What is so of ${words().name(s)}?`, [
       mine.length === 0 ? h('p', { class: 'note' }, 'Every question asked of a thing like this has its answer. Tap a sentence to change one.') : null,
       h('div', {}, rule ? h('button', { type: 'button', class: 'question', onclick: () => lay({ id: s }) }, rule === 'thread' ? 'What has to be done, and in what order?' : 'What does it take, and what comes of it?', h('small', {}, 'Open it on the desk')) : null, ...first.map(row)),
       mine.length > first.length ? h('details', { class: 'part' }, h('summary', {}, `${cap(many(mine.length - first.length, 'more question'))}`), ...mine.slice(first.length).map(row)) : null,
+      other.length > 0 ? h('details', { class: 'part' }, h('summary', {}, 'As somebody else tells it'), ...other.map((p) => h('button', { type: 'button', class: 'question', onclick: () => edit(s, p.p, undefined, true) }, asked(p, kind)[0], h('small', {}, cap(p.label), ', beside what is said already')))) : null,
       engine.length > 0 ? h('details', { class: 'part' }, h('summary', {}, 'Written in marks, for whoever makes laws'), ...engine.map(row)) : null,
     ]);
   };
@@ -610,7 +624,7 @@ export function makeCodex(app: App): CodexPane {
       h('details', {}, h('summary', {}, 'The text itself'), h('textarea', { class: 'raw', readonly: true, rows: '9', 'aria-label': title, value: text })));
     const stem = slug(c.name) || 'world';
     ui.sheet('Take the book', [
-      one('To read', `${c.name} as somebody would read it: every account, chapter by chapter, with whoever gave it named. It does not say how any of it ends.`, plv.reading(app.u), `${stem}.md`),
+      one('To read', `${c.name} as somebody would read it: every account, chapter by chapter, with whoever gave it named. It does not say how any of it ends.`, plv.reading(app.u, new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })), `${stem}.md`),
       one('To change and give back', 'The same world with its workings showing. Change a line, add one, or begin a heading of your own under any chapter. Then give it back here, and only what you changed is taken.', plv.book(app.u), `${stem}-to-change.md`),
     ]);
   };
@@ -896,20 +910,26 @@ export function makeCodex(app: App): CodexPane {
   };
   const indexPage = (): HTMLElement[] => {
     const all = named().all, out = h('div', {}), find = h('input', { type: 'search', autocomplete: 'off', 'aria-label': 'Find a name' }), draw1 = (): void => {
-      const t = find.value.trim(), some = t === '' ? all : like(t, [], 40), letters = new Map<string, Named[]>();
+      const t = find.value.trim(), k0 = bare(t), some = t === '' ? all : [...new Set([...like(t, [], 40), ...[...named().by].flatMap(([k, ids]) => (k0 !== '' && k.includes(k0) ? all.filter((n) => ids.includes(n.id)) : []))])].slice(0, 60), letters = new Map<string, Named[]>();
       for (const n of some) { const k = t === '' ? bare(n.name).slice(0, 1) : ''; const l = letters.get(k); if (l) l.push(n); else letters.set(k, [n]); }
-      out.replaceChildren(...[...letters].flatMap(([k, ns]) => [...(k ? [h('h3', { class: 'sc', style: 'margin-top:22px' }, k)] : []), h('div', { class: 'names' }, ...ns.map((n) => h('button', { type: 'button', onclick: () => entryAt(n.id) }, n.name, h('small', {}, n.kind))))]), ...(some.length === 0 ? [h('p', { class: 'text' }, `Nothing here goes by ${t}.`)] : []));
+      // What is written of an entry is looked through as well, but not what is only found out later.
+      const word = setType(t).toLowerCase(), spoken = t.length < 3 ? [] : plv.codex(app.u, telling).flatMap((c) => c.entries).filter((e) => e.id !== WORLD && !e.hushed && !some.some((n) => n.id === e.id) && [...(e.lead ? [e.lead] : []), ...e.body].some((x) => setType(x.text).toLowerCase().includes(word))).slice(0, 60).flatMap((e) => all.find((n) => n.id === e.id) ?? []);
+      out.replaceChildren(...[...letters].flatMap(([k, ns]) => [...(k ? [h('h3', { class: 'sc', style: 'margin-top:22px' }, k)] : []), h('div', { class: 'names' }, ...ns.map((n) => h('button', { type: 'button', onclick: () => entryAt(n.id) }, n.name, h('small', {}, n.kind))))]), ...(some.length === 0 ? [h('p', { class: 'text' }, `Nothing here goes by ${t}.`)] : []),
+        ...(spoken.length > 0 ? [h('h3', { class: 'sc', style: 'margin-top:22px' }, 'Where it is written of'), h('div', { class: 'names' }, ...spoken.map((n) => h('button', { type: 'button', onclick: () => entryAt(n.id) }, n.name, h('small', {}, n.kind))))] : []));
     };
     find.addEventListener('input', draw1); draw1();
-    return [h('h1', {}, 'Index'), h('div', { class: 'field' }, h('span', { class: 'hint' }, 'Any part of a name'), find), out];
+    return [h('h1', {}, 'Index'), h('div', { class: 'field' }, h('span', { class: 'hint' }, 'Any part of a name, or a word that is written of it'), find), out];
   };
 
   /** The years as one line with a mark for everything dated, and a hand to move along it. */
   const yearsPage = (year?: number): HTMLElement[] => {
-    const u = app.u, w = words(), all = plv.timeline(u); if (all.length === 0) return front();
+    const u = app.u, w = words(), all = plv.timeline(u);
+    if (all.length === 0) return [h('p', { class: 'sc' }, plv.card(u).name), h('h1', {}, 'The years'), h('p', { class: 'lede' }, 'Nothing here has a year yet.'), h('div', { class: 'row', style: 'margin-top:18px' }, ui.button('Begin an event', () => begin(['event'])), ui.button('Say which year it is now', () => edit(WORLD, 'now', plv.view(u).of(WORLD, 'now').find((f) => f.m === 'Asserted' && f.in === undefined)), { kind: 'quiet' }))];
     const first = Math.min(...all.map((x) => x.year)), now1 = plv.world(u).year, last = Math.max(now1, ...all.map((x) => x.year)), width = W(), x = (n: number): number => round(7 + ((n - first) / Math.max(1, last - first)) * (width - 14)), many1 = new Map<number, number>();
     for (const e of all) { const k = Math.round(x(e.year) / 3); many1.set(k, (many1.get(k) ?? 0) + 1); }
     const most = Math.max(...many1.values()), needle = svg('path', { class: 'k', d: 'M0 0V34' }), big = h('span', {}, ''), then = h('p', { class: 'text' }), slider = h('input', { type: 'range', min: String(first), max: String(last), step: '1', 'aria-label': 'The year' }), row = new Map<number, HTMLElement>();
+    // Of whoever has no year of birth nobody can say from when they live.
+    const people = plv.world(u), undated = people.kind('person').some((id) => people.get(id, 'born') === undefined);
     let at = year ?? now1, wait = 0;
     const items = all.map((e) => { const li = h('li', {}, h('span', { class: 'y' }, `${e.about ? 'c. ' : ''}${e.year}`), h('p', { class: `text ${e.disputed ? 'two' : ''}` }, ui.claim(setType(e.text), () => why(e), e.disputed ? 'disputed' : undefined))); if (!row.has(e.year)) row.set(e.year, li); return { e, li }; });
     const where = plv.card(u).places.find((p) => p.id === app.place) ?? plv.card(u).places[0], go1 = h('div', { class: 'row' });
@@ -920,7 +940,7 @@ export function makeCodex(app: App): CodexPane {
       clearTimeout(wait); wait = window.setTimeout(() => {
         const world = plv.world(u, { year: at }), rule = new Map<Id, string[]>(), alive = world.facts.filter((f) => f.p === 'born' && typeof f.o === 'number' && f.o <= at && (world.get(f.s, 'died') === undefined || world.num(f.s, 'died') > at)).length;
         for (const f of world.facts) if (f.p === 'ruler' && isRef(f.o)) rule.set(f.o.ref, uniq([...(rule.get(f.o.ref) ?? []), w.name(f.s)]));
-        then.textContent = `${[...rule].slice(0, 2).map(([id, over]) => `${cap(w.name(id))} rules ${listed(over)}. `).join('')}${alive > 0 ? `${cap(many(alive, 'person', 'people'))} in this book ${alive === 1 ? 'is' : 'are'} alive.` : ''}`;
+        then.textContent = plain(`${[...rule].slice(0, 2).map(([id, over]) => `${cap(w.name(id))} rules ${listed(over)}. `).join('')}${alive > 0 ? `${cap(many(alive, 'person', 'people'))} in this book${undated ? ` whose ${alive === 1 ? 'year of birth is' : 'years of birth are'} given` : ''} ${alive === 1 ? 'is' : 'are'} alive.` : ''}`);
         go1.replaceChildren(...(where && blind === null ? [ui.button(at === now1 ? `Walk ${w.at(where.id) === 'on' ? 'on' : 'in'} ${w.name(where.id)} as it is` : `Walk ${w.at(where.id) === 'on' ? 'on' : 'in'} ${w.name(where.id)} as it was in ${at}`, () => app.enter(u, where.id, at === now1 ? {} : { year: at }), { kind: 'quiet' })] : []));
       }, 90);
     };
@@ -929,7 +949,7 @@ export function makeCodex(app: App): CodexPane {
     onScroll = () => { if (!byHand) return; const line1 = el.getBoundingClientRect().top + (el.querySelector<HTMLElement>('.dial')?.offsetHeight ?? 190) + 60, hit = items.find(({ li }) => li.getBoundingClientRect().bottom > line1); if (hit && hit.e.year !== at) set(hit.e.year, false); };
     // It opens at the year that is now there, with that year's line under the dial: the first line of the list would otherwise answer for it, being the first in sight.
     byHand = false; const begin1 = at; setTimeout(() => set(begin1, true), 0);
-    return [h('h1', {}, 'The years'), h('p', { class: 'lede' }, `${cap(many(all.length, 'thing'))} with a year to them, from ${first} to ${last}.`),
+    return [h('h1', {}, 'The years'), h('p', { class: 'lede' }, `${cap(many(all.length, 'thing'))} with a year to ${all.length === 1 ? 'it' : 'them'}, ${first === last ? `in ${first}` : `from ${first} to ${last}`}.`),
       h('div', { class: 'dial' }, h('div', { class: 'big-year' }, big, then), plate(width, 34, 'Everything dated', svg('path', { class: 'h', d: `M7 30H${width - 7}` }), ...[...many1].map(([k, n]) => svg('path', { d: `M${k * 3} 30v${-round(5 + (n / most) * 19)}`, stroke: 'var(--soft)', 'stroke-width': 1.4, 'stroke-linecap': 'round' })), needle), slider, go1),
       h('ul', { class: 'list years' }, ...items.map((i) => i.li))];
   };

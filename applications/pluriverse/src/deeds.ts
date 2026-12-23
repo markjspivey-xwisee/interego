@@ -292,7 +292,7 @@ const KIND: Cond = ['?it', 'kind', '?kind'], PERSON: Cond = ['?it', 'kind', 'per
 export const OWN: readonly Deed[] = [
   own('ask', 'Ask for their word', 'They come to want it too. You owe them for it.', 3, 20, 'love', [PERSON, ['?what', 'vouched', '?me']],
     [{ also: ['?it', 'wants', { that: ['?what', 'vouched', '?it'], says: 'I said I would stand behind it.', strength: 8 }] }], [{ also: ['?me', 'owes', '?it'] }]),
-  own('converge', 'Bring the two together', 'Both histories become one, and whatever they disagree about stands side by side.', 3, 20, 'love', [['?it', 'form', 'waystone'], ['?it', 'leads-to', '?there']], [{ world: 'converge', on: '?it' }]),
+  own('converge', 'Bring the two together', 'Both histories become one. What only one side has changed since they parted is changed. Where both have spoken since, both stay, side by side.', 3, 20, 'love', [['?it', 'form', 'waystone'], ['?it', 'leads-to', '?there']], [{ world: 'converge', on: '?it' }]),
   own('cross', 'Cross', 'What you have done here is kept, and you go on.', 3, 10, 'chance', [['?it', 'leads-to', '?there']], [{ world: 'cross', on: '?it' }]),
   own('give', 'Give it', 'It leaves your hands for theirs.', 2, 10, 'love', [PERSON, ['?me', 'carrying', '?what']], [{ give: ['?what', '?it'] }]),
   own('hold', 'Hold a moment', 'This moment is kept as a universe of its own, and you can come back to it.', 3, 20, 'chance', [['?it', 'form', 'waystone']], [{ world: 'branch', on: '?it' }]),

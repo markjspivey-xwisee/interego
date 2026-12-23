@@ -1477,7 +1477,7 @@ export function makeWalk(app: App): WalkPane {
         ui.button('Read it', () => { close(); app.go('codex'); }, { kind: 'quiet' }), h('p', { class: 'need' }, 'Everything that is said in this one, and who says so.')),
     ]);
     // Each is read when there is time for it, and the sheet stands there meanwhile.
-    const read1 = (i: number): void => { const r = rows1[i]; if (!r || !r.says.isConnected) return; r.says.textContent = unlikeHere(s, r.x); setTimeout(() => { read1(i + 1); }, 30); }; setTimeout(() => { read1(0); }, 60);
+    const read1 = (i: number): void => { const r = rows1[i]; if (!r || !r.says.isConnected) return; r.says.textContent = plain(unlikeHere(s, r.x)); setTimeout(() => { read1(i + 1); }, 30); }; setTimeout(() => { read1(0); }, 60);
   }
   /** What is otherwise in a relative of this universe, in one line, from where whoever walks stands: what it would be if one turned to it now. */
   function unlikeHere(s: Session, x: Relative): string {
@@ -1794,7 +1794,7 @@ export function makeWalk(app: App): WalkPane {
     app.keep(); const s = live(), d = plv.door(s.u, stone);
     if (!d?.to) throw new Refusal('not-met', d ? `This page has not met ${d.name}.` : 'The stone opens on nothing yet.', d ? `Ask ${plv.who(d.keeper).name} (${plv.who(d.keeper).mark}) for a copy of it first.` : 'Hold a moment here first.');
     const from = d.to, x = bringing(app, s.u, from);
-    const sheet = ui.sheet(x.title, x.body, { foot: [ui.button('Bring them together', () => { sheet.close(); const r = x.yes(); remember(r.u, s.onward()); before = s; sound.play('settle'); app.land(r, x.after); before = null; }, { kind: 'main' }), ui.button('Not yet', () => sheet.close(), { kind: 'quiet' })] });
+    const sheet = ui.sheet(x.title, x.body, { foot: [ui.button('Bring them together', () => { sheet.close(); const r = x.yes(); remember(r.u, s.onward()); before = s; sound.play('settle'); x.land(r); before = null; }, { kind: 'main' }), ui.button('Not yet', () => sheet.close(), { kind: 'quiet' })] });
   }
 
   // ── hands ──
@@ -1820,7 +1820,7 @@ export function makeWalk(app: App): WalkPane {
   }
   const letGo = (): void => { for (const c of touches.values()) if (canvas.hasPointerCapture(c.id)) canvas.releasePointerCapture(c.id); touches.clear(); keys.clear(); for (const k of ['KeyQ', 'KeyR']) turn.key(k, false); pair = null; if (grab || twist) { grab = null; twist = null; grip?.rest(); } ui.stick(null); };
   const points = new Set<(p: Pointed) => void>(), rows = new Set<() => Child | null>(), more = new Set<(id: Id) => Child | null>();
-  let grip: Grip | null = null, twist: { readonly a: number; readonly b: number; readonly turn: number; readonly far: number } | null = null, grab: { readonly from: readonly [number, number]; readonly at: V3 } | null = null;
+  let grip: Grip | null = null, twist: { readonly a: number; readonly b: number; readonly turn: number; readonly far: number } | null = null, grab: { readonly from: readonly [number, number]; readonly at: V3; /** From the finger to the foot of what is held, where it was taken hold of so high up that the ground behind it is far off, or there is none. */ readonly by: readonly [number, number] } | null = null;
   /** The ground under a spot of the picture, mm, whatever stands in front of it. Null for the sky. */
   function groundUnder(x: number, y: number): readonly [number, number] | null {
     const s = session, c = cam; if (!s || !c) return null;
@@ -1837,8 +1837,14 @@ export function makeWalk(app: App): WalkPane {
   /** Whether a finger that comes down here has come down on what is held: on it, or within a thumb's width. */
   function onHeld(x: number, y: number): boolean {
     const b = scene?.bodies.get(HELD), drawn = b && scene?.painting.bodies.get(HELD); if (!b || !drawn) return false;
-    const w = isSite(b.w) ? m(Math.max(b.w.size[0], b.w.size[2])) / 2 : 0.4, lo = renderer.project([b.x, b.y, b.z]), hi = renderer.project([b.x, b.y + drawn.height, b.z]), side = renderer.project([b.x + Math.cos(eye.yaw) * w, b.y, b.z + Math.sin(eye.yaw) * w]); if (!lo.shown) return false;
+    const w = isSite(b.w) ? /* As wide as the ring round it. */ m(Math.max(b.w.size[0], b.w.size[2])) / 2 + 0.5 : 0.4, lo = renderer.project([b.x, b.y, b.z]), hi = renderer.project([b.x, b.y + drawn.height, b.z]), side = renderer.project([b.x + Math.cos(eye.yaw) * w, b.y, b.z + Math.sin(eye.yaw) * w]); if (!lo.shown) return false;
     const reach = Math.max(34, Math.min(Math.abs(side.x - lo.x), canvas.clientWidth * 0.4) + 12), top = hi.shown ? Math.min(hi.y, lo.y - 20) : 0; return Math.abs(x - lo.x) < reach && y > top - 22 && y < lo.y + Math.max(30, reach * 0.5);
+  }
+  /** Takes hold of it: by the ground under the finger, or by its own foot where a finger high up on it has only the sky behind it, or ground a long way off. */
+  function takenAt(x: number, y: number): typeof grab {
+    const b = grip && onHeld(x, y) ? scene?.bodies.get(HELD) : undefined; if (!grip || !b) return null; const at = grip.what().at, here = groundUnder(x, y), wide = isSite(b.w) ? Math.max(b.w.size[0], b.w.size[2]) : 800;
+    if (here && Math.hypot(here[0] - at[0], here[1] - at[2]) < wide + 3000) return { from: here, at, by: [0, 0] };
+    const foot = renderer.project([b.x, b.y, b.z]), from = foot.shown ? groundUnder(foot.x, foot.y) : null; return from ? { from, at, by: [foot.x - x, foot.y - y] } : here && { from: here, at, by: [0, 0] };
   }
   /** Two fingers have it: what they do from here on turns it and sizes it. */
   function grasp2(a: Touch, b: Touch): void { a.kind = 'twist'; b.kind = 'twist'; pair = null; grab = null; ui.stick(null); twist = { a: a.id, b: b.id, turn: Math.atan2(b.y - a.y, b.x - a.x), far: Math.max(20, Math.hypot(b.x - a.x, b.y - a.y)) }; grip?.grasp(); }
@@ -1897,7 +1903,7 @@ export function makeWalk(app: App): WalkPane {
     if (!grip || twist) return;
     // On the thing that is held, a finger drags it. A second one beside it, or two that come down together, have it between them.
     const had = [...touches.values()].find((t) => t !== c && (t.kind === 'grab' || (pair !== null && t.id === pair.a))); if (had) { grasp2(had, c); return; }
-    const from = onHeld(c.x, c.y) ? groundUnder(c.x, c.y) : null; if (from) { c.kind = 'grab'; grab = { from, at: grip.what().at }; grip.grasp(); }
+    const held = takenAt(c.x, c.y); if (held) { c.kind = 'grab'; grab = held; grip.grasp(); }
   });
   canvas.addEventListener('pointermove', (e) => {
     const c = touches.get(e.pointerId); if (!c) return;
@@ -1906,7 +1912,7 @@ export function makeWalk(app: App): WalkPane {
       const a = twist && touches.get(twist.a), b = twist && touches.get(twist.b); if (!twist || !a || !b) return;
       grip?.twist((off(Math.atan2(b.y - a.y, b.x - a.x), twist.turn) / ROUND) * 1024, Math.hypot(b.x - a.x, b.y - a.y) / twist.far); return;
     }
-    if (c.kind === 'grab') { const to = grab && c.far > 3 ? groundUnder(c.x, c.y) : null; if (grab && to) grip?.drag(grab.at[0] + to[0] - grab.from[0], grab.at[2] + to[1] - grab.from[1]); return; }
+    if (c.kind === 'grab') { const to = grab && c.far > 3 ? groundUnder(c.x + grab.by[0], c.y + grab.by[1]) : null; if (grab && to) grip?.drag(grab.at[0] + to[0] - grab.from[0], grab.at[2] + to[1] - grab.from[1]); return; }
     if (pair) {
       const a = touches.get(pair.a), b = touches.get(pair.b);
       if (!a || !b) pair = null;
@@ -1936,6 +1942,17 @@ export function makeWalk(app: App): WalkPane {
   // A second finger must not zoom the page, nor a long press select it.
   for (const e of ['touchstart', 'touchmove']) canvas.addEventListener(e, (x) => { if (app.surface === 'walk') x.preventDefault(); }, { passive: false });
   const low = document.getElementById('offer');
+  // The big button lies where a thumb rests. One that begins on it and moves off is walking or looking like any other, and only a still tap presses it.
+  let rests: { readonly id: number; readonly x: number; readonly y: number; readonly at: number } | null = null, slid = false;
+  low?.addEventListener('pointerdown', (e) => { slid = false; rests = e.pointerType !== 'mouse' && !asleep && app.surface === 'walk' && !moment && e.target instanceof Element && e.target.closest('.big') ? { id: e.pointerId, x: e.clientX, y: e.clientY, at: e.timeStamp } : null; });
+  low?.addEventListener('pointermove', (e) => {
+    const r = rests; if (!r || e.pointerId !== r.id || Math.hypot(e.clientX - r.x, e.clientY - r.y) < NUDGE) return; rests = null; slid = true; holding = false;
+    const box = canvas.getBoundingClientRect(), x0 = r.x - box.left, y0 = r.y - box.top, x = e.clientX - box.left, y = e.clientY - box.top, left = x0 < canvas.clientWidth / 2 && ![...touches.values()].some((c) => c.kind === 'stick');
+    touches.set(e.pointerId, { id: e.pointerId, x0, y0, x, y, at: r.at, far: Math.hypot(x - x0, y - y0), still: 0, kind: left ? 'stick' : 'look' }); try { canvas.setPointerCapture(e.pointerId); } catch { touches.delete(e.pointerId); }
+  });
+  // A finger that is up again, or taken away by the browser, before the picture has it, tells the button and not the picture.
+  low?.addEventListener('pointerup', lift); low?.addEventListener('pointercancel', lift);
+  low?.addEventListener('click', (e) => { if (!slid || e.detail === 0) return; slid = false; e.preventDefault(); e.stopImmediatePropagation(); }, { capture: true });
   low?.addEventListener('pointerdown', () => { holding = true; }); for (const e of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(e, () => { setTimeout(() => { holding = false; }, 30); });
   window.addEventListener('blur', letGo);
   window.addEventListener('keydown', (e) => {
@@ -1973,7 +1990,7 @@ export function makeWalk(app: App): WalkPane {
     const w = plv.words(u), by = uniqueOf(y.said.map((x) => x.by)), acts = plv.acts(u, { fact: y.fact.k }).filter((a) => a.act !== 'vouch' && a.act !== 'settle');
     return h('li', {},
       h('details', {}, h('summary', { class: y.disputes.length > 0 ? 'claim disputed' : y.fact.m === 'Hypothetical' ? 'claim perhaps' : 'claim' }, w.claim(y.fact)),
-        h('p', { class: 'meta' }, 'Said by ', ...voices(by), '.', y.used.length > 0 ? ' Relied on by ' : null, ...(y.used.length > 0 ? [...voices(y.used), '.'] : [])),
+        h('p', { class: 'meta' }, 'Said by ', ...(y.first.length > 0 ? [...voices(uniqueOf(y.first.map((x) => x.by))), `, of ${w.name((y.first[0] as (typeof y.first)[number]).of)}, and told apart by `] : []), ...voices(by), '.', y.used.length > 0 ? ' Relied on by ' : null, ...(y.used.length > 0 ? [...voices(y.used), '.'] : [])),
         y.because.length > 0 ? h('p', { class: 'meta' }, 'It rests on: ', y.because.slice(0, 4).map((f) => w.claim(f)).join('. '), '.') : null,
         y.was.length > 0 ? h('p', { class: 'meta' }, 'Before it: ', ...y.was.slice(-3).flatMap((x, i): Child[] => [i > 0 ? ', ' : null, h('span', { class: 'struck' }, x.o), ' (', ...voice(x.by), ')']), '.') : null,
         one ? null : ui.focus(y.focus, by.length),

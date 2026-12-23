@@ -22,7 +22,7 @@ import { addGround, graft, hangScan, landApart, lightOf, paintPlace, pose, poseA
 import type { Painting } from '../splat/paint.js';
 import { Pluriverse } from '../src/engine.js';
 import { coin, drift, etymology, tongueOf } from '../src/tongue.js';
-import { book, codex, gist, kin, readBook, reading as readingBook, sentence, timeline, why } from '../src/codex.js';
+import { book, codex, gist, kin, readBook, reading as readingBook, sentence, timeline, whole, why } from '../src/codex.js';
 import type { Entry, Sentence } from '../src/codex.js';
 import { openings } from '../src/openings.js';
 import { notHere } from '../src/quests.js';
@@ -706,6 +706,16 @@ describe('a world as something to read', () => {
       // Names that no chapter claims, with nothing written of them, are no chapter to end a book with.
       const bare = told('a | kind "person" | name "Ann" | says "She sings."\n    b | name "Hanna"'); expect(entry(bare, 'b').bare).toBe(true); expect(readingBook(bare.world, bare.view, bare.canon, 'A book', () => '')).not.toMatch(/Unfiled|Hanna/);
     });
+    it('says nothing in its first line that is still in dispute, and of very many accounts writes a dozen and counts the rest', () => {
+      const r = told('b | kind "site" | name "the Beam" | form "bridge" | stuff "iron" | stuff "timber"'), said = text(entry(r, 'b')); expect(r.view.open).toHaveLength(1);
+      expect(said).not.toMatch(/It is made of iron\.|It is an iron|It is a timber/); expect(said).toMatch(/iron/); expect(said).toMatch(/timber/);
+      const n = 40, many1 = told(`c | kind "person" | name "Cass" | ${Array.from({ length: n }, (_, i) => `born ${i + 1}`).join(' | ')}`), all1 = text(entry(many1, 'c')); expect(all1).toMatch(/There are twenty-eight more accounts of it/); expect(all1.length).toBeLessThan(2000);
+    });
+    it('lets a calendar have a year 0, and does not call its first year one before the count', () => {
+      const year = (zero: number, built: number): string => text(entry(told(`@world | now 50 | counts-by >c\n    c | kind "calendar" | name "the Wall years" | zero ${zero}\n    t | kind "site" | name "the Tower" | built ${built}`), 't'));
+      expect(year(0, 0)).toContain('built in the year 0'); expect(year(0, 0)).not.toContain('before the count'); expect(year(0, 1)).toContain('the year 1');
+      expect(year(0, -1)).toContain('the last year before the count'); expect(year(0, -2)).toContain('the year 2 before the count'); expect(year(1, 0)).toContain('the last year before the count'); expect(year(40, 40)).toContain('the year 1');
+    });
     it('says where, when and how far as anybody there would', () => {
       const r = told('@world | now 50 | counts-by >c\n    c | kind "calendar" | name "Years of the Pact" | zero 40\n    o | kind "faction" | name "the Order" | counts-by >d\n    d | kind "calendar" | name "The long count" | zero 10\n    u | kind "region" | name "Ume"\n    h | kind "place" | name "the Hard" | preposition "on" | within >u | lies [0,0] | leads {"to":{"ref":"k"},"name":"Up the hill, a morning on foot","days":0.4} | leads {"to":{"ref":"k"},"name":"Along the sands","days":0.4} | leads {"to":{"ref":"u"},"name":"West to Ume","days":2}\n    k | kind "place" | name "Karrow" | within >u | lies [0,9]\n    a | kind "person" | name "Ann" | pronoun "she" | lives >h | lives >k | born 12 | calling "Being by the post."\n    s | kind "site" | name "the pump" | says "It leaks." | built 39 | within >h | owner >a | vouched >a');
       expect(text(entry(r, 'a'))).toBe('Ann\'s work is being by the post. She was born in the year 28 before the count. She lives on the Hard and in Karrow.');
@@ -860,6 +870,15 @@ describe('a world as something to read', () => {
       // A page torn out of the book is not a wish to be rid of the rest.
       const page = /## Aldous I \{[\s\S]*?(?=\n## )/.exec(b)?.[0] ?? '';
       expect(readBook(page, novel.view)).toEqual(only([]));
+    });
+    it('takes a bare name for whose telling it is, and says so where the name is nobody\'s or several\'s', () => {
+      const b = bookOf(novel), line = '- died: 511 (according to [The Roll of Vigil](#roll))', was = has('ysolt', 'died', 511).k, give = (note: string): ReturnType<typeof readBook> => changed(line, `- died: 512 (${note})`);
+      expect(give('according to The Roll of Vigil')).toEqual(only([{ s: 'ysolt', p: 'died', o: 512, in: 'roll', was }])); expect(give('according to the roll of vigil; perhaps').says).toMatchObject([{ o: 512, in: 'roll', m: 'Hypothetical' }]);
+      const none = give('according to Nobody Known'); expect(none.says).toEqual([]); expect(none.unread[0]).toMatch(/nothing here is called Nobody Known, so nobody can say whose telling it is: begin that entry first, or take the brackets off/);
+      // The head says how, and one printed before it did is still the head.
+      expect(b).toContain('like (from 455 until 489; according to a name; perhaps)'); expect(readBook(b.replace(/^\*This is the book.*$/m, '*This is the book that can be changed and given back. As it was once.*'), novel.view)).toEqual(only([]));
+      // What was said with such brackets in its words comes back as it was.
+      const r = told('a | kind "person" | name "Ann" | says "She sings." | called "the Weir (according to Bo)"\n    b | kind "person" | name "Bo"'); expect(readBook(bookOf(r), r.view)).toEqual(only([]));
     });
   });
 
@@ -1199,6 +1218,21 @@ describe('the eye', () => {
   });
 });
 
+describe('what is added to a world', () => {
+  it('carries first to what a world parted from, calls nothing chance for want of a reason, and tells what those who live there call it as theirs', () => {
+    const plv = new Pluriverse(voice('whoever adds to it')); loadPack(plv.store, PACKS.find((p) => p.id === 'vouchsafe')?.load() as Pack); const u = plv.cards()[0]?.u as UniverseId, other = plv.begin({ name: 'Another', inversion: 'Nobody sleeps.' }), mine = plv.fork(u, { name: 'Aaa' }), side = plv.fork(mine, { name: 'Side', why: 'To see.' });
+    const put1 = plv.add(side, { kind: 'person', name: 'Ede Marl', says: 'She came in off the ice.' }), id = put1.id;
+    const to = plv.acts(side, { entity: id }).find((x) => x.act === 'carry')?.expects?.[0]?.options?.map((x) => x.value) ?? []; expect(to[0]).toBe(mine); expect(to).toContain(other); expect(to.indexOf(other)).toBeLessThan(to.indexOf(u));
+    expect(plv.cause(plv.store.heads(side)[0] as Hex)).toBe('No reason was given for it.');
+    // Who comes and who goes whole is told of by name, and not one who only has something else said of them.
+    const [f0, f1] = [plv.view(mine).facts, plv.view(side).facts], new1 = f1.filter((f) => !f0.some((x) => x.k === f.k)); expect(whole(new1, f0).map((f) => f.s)).toEqual([id]); expect(whole(new1.filter((f) => f.p !== 'kind'), f0)).toEqual([]); expect(whole(new1, f1)).toEqual([]);
+    const home = plv.add(side, { kind: 'place', name: 'The Slip', says: 'Where the boats lie.' }), at = home.id, o: Opening = { id: 'x', kind: 'question', chapter: 'tongues', says: 'What do those who live there call it?', about: at, asks: { s: at, p: 'called' } } as unknown as Opening;
+    plv.reply(side, o, 'Skarn'); expect(plv.view(side).of(at, 'called').map((f) => [f.o, f.in])).toEqual([['Skarn', undefined]]);
+    const them = plv.add(side, { kind: 'people', name: 'The Slippers', says: 'They mend boats.', more: [['lives', { ref: at }]] }).id;
+    plv.reply(side, o, 'Oumrael'); expect(plv.view(side).of(at, 'called').find((f) => f.o === 'Oumrael')?.in).toBe(them);
+  });
+});
+
 describe('turning the world', () => {
   const read = (p: Pack): Pluriverse => { const plv = new Pluriverse(voice('whoever turns it')); loadPack(plv.store, p); return plv; }, stood = (p: Place): Stood[] => [...p.sites, ...p.beings].map((w) => ({ w, state: '', at: w.at, held: null }));
   /** The eye behind whoever stands at the start of a place, on a phone, or on a screen as wide as one likes. */
@@ -1220,7 +1254,7 @@ describe('turning the world', () => {
           for (const x of apart.things) if (x.says.startsWith('nobody has heard of')) expect(b.knows?.(x.id), `${next.name}: ${x.says}`).toBe(false);
           // Weather is over all of the picture.
           if (a.place.dials.weather !== b.place.dials.weather) expect(line, `${name} to ${next.name}`).toMatch(/^Here (?:the sky is clear|the snow is gone|it is (?:a clear night|misty|raining|snowing)|mist |ash |embers |there is snow on the ground)/);
-          expect(inOneLine(apart, sightIn(a.place), 'There', name)).not.toMatch(/^There there/);
+          expect(inOneLine(apart, sightIn(a.place), 'There', name)).toMatch(/^There(?:,| is| are) (?!there\b)/);
         } }
       }
     }
@@ -1236,6 +1270,15 @@ describe('turning the world', () => {
     // What somebody only asks for is not said to stand there, nor to have gone, and it is far less to the eye than what does.
     const wish: Side = { ...a, stood: [...a.stood, { w: { ...one, m: 'Counterfactual' }, state: '', at: one.at, held: null }] }, come = otherwise(a, wish, at, eyed(at, Math.PI)).things, gone = otherwise(wish, a, at, eyed(at, Math.PI)).things;
     expect(come[0]?.says).toBe('the new shed is only spoken of'); expect(gone[0]?.says).toBe('nobody speaks of the new shed'); expect(gone[0]?.lost).toBeUndefined(); expect((come[0]?.drawn ?? 1) * 10).toBeLessThan(round.things[0]?.drawn ?? 0);
+  });
+  it('does not say of a bridge told apart into two that there is only one of them', () => {
+    const plv = read(PACKS.find((p) => p.id === 'vouchsafe')?.load() as Pack), u = plv.cards()[0]?.u as UniverseId, mine = plv.fork(u, { name: 'Told apart' }), p = plv.view(mine).open.find((x) => x.about === 'sworn-bridge');
+    const { u: v } = plv.settle(mine, p?.id ?? '', 'braid'), a = sideOf(plv, u, 'hard'), b = sideOf(plv, v, 'hard'), at = a.place.start, eye = eyed(at, 0); expect(b.stood.filter((s) => s.w.id.startsWith('sworn-bridge'))).toHaveLength(2);
+    for (const [from, to, says] of [[a, b, 'the two bridges have a name each'], [b, a, 'the two bridges go by one name']] as const) {
+      const { things } = otherwise(from, to, at, eye), told = things.filter((x) => x.id.startsWith('sworn-bridge')); expect(told.map((x) => x.says)).toEqual([says]); expect(things.map((x) => x.says).join('\n')).not.toMatch(/and not (?:one|two)|bridge (?:is gone|stands|was never built)/);
+    }
+    // Where the other is really taken away, there is one.
+    const one: Side = { ...b, stood: b.stood.filter((s) => !s.w.id.startsWith('sworn-bridge~')) }; expect(otherwise(a, one, at, eye).things.find((x) => x.id === 'sworn-bridge')?.says).toBe('there is one bridge, and not two'); expect(otherwise(one, a, at, eye).things.find((x) => x.id === 'sworn-bridge')?.says).toBe('there are two bridges, and not one');
   });
   it('tells of the land itself, and in one breath of what has gone together', () => {
     const plv = read(PACKS[0]?.load() as Pack), u = (plv.cards()[0] as { u: UniverseId }).u, id = plv.card(u).places[0]?.id as Id, p = plv.place(u, id), [x, y, z] = p.start, at = [x, y, z] as const, { n, cell } = p.ground, half = (n * cell) / 2, none: Side = { place: p, stood: [] };
@@ -1402,14 +1445,23 @@ describe('a painter', () => {
       if (cut === 'cloak') { expect(hem, who).toBeGreaterThan(Math.max(0.1, trails)); trails = hem; }
     } }
   });
-  it('keeps the arms of whoever only stands under a poncho, and a long skirt out of the ground', () => {
-    const f = FORMS.find((x) => x.name === 'person')!, worn = (more: Record<string, Val>, act: 'still' | 'walk' | 'deed', speed: number, each: (c: Cloud, part: (i: number) => string, at: (i: number) => readonly number[], mid: (i: number) => Vec3) => void): void => {
+  it('keeps the arms of whoever only stands under a poncho, a long skirt out of the ground, and the knees behind it', () => {
+    const f = FORMS.find((x) => x.name === 'person')!, worn = (more: Record<string, Val>, act: 'still' | 'walk' | 'deed', speed: number, each: (c: Cloud, part: (i: number) => string, at: (i: number) => readonly number[], mid: (i: number) => Vec3) => void, as = (name: string): string => name): void => {
       const params = { ...more, hat: 'none', carries: 'none' }, c = new Cloud(2048); let n = 0; const b = makeBrush({ cloud: c, size: f.size, seed: 7, density: 1, sun: [0.4, 0.8, 0.45], stuff: f.stuff, colours: STUFF, params, state: '', next: () => n++ }); BODIES['person']!(b); b.done(); const names = new Map(b.parts.map((x) => [x.obj, x.name])), mover = moverOf('person', 7, f.size, params, '')!, part = (i: number): string => names.get(c.obj[i]!)!;
-      for (let t = 0; t < 2.4; t += 0.1) { const m = new Map<string, readonly number[]>(); mover.move({ x: 0, y: 0, z: 0, turn: 0, act, t, speed, focus: 1000 }, (name, x) => { m.set(name, x); }); const at = (i: number): readonly number[] => m.get(part(i))!; each(c, part, at, (i) => { const q = at(i), p = c.pos.subarray(i * 3, i * 3 + 3); return [0, 4, 8].map((r) => q[r]! * p[0]! + q[r + 1]! * p[1]! + q[r + 2]! * p[2]! + q[r + 3]!) as unknown as Vec3; }); }
+      for (let t = 0; t < 2.4; t += 0.1) { const m = new Map<string, readonly number[]>(); mover.move({ x: 0, y: 0, z: 0, turn: 0, act, t, speed, focus: 1000 }, (name, x) => { m.set(name, x); }); const at = (i: number): readonly number[] => m.get(as(part(i)))!; each(c, part, at, (i) => { const q = at(i), p = c.pos.subarray(i * 3, i * 3 + 3); return [0, 4, 8].map((r) => q[r]! * p[0]! + q[r + 1]! * p[1]! + q[r + 2]! * p[2]! + q[r + 3]!) as unknown as Vec3; }); }
     };
     for (const age of [30, 78]) { let bare = 0, arms = 0; worn({ cut: 'poncho', age, build: 0.4 }, 'still', 0, (c, part, at, mid) => { const all = Array.from({ length: c.n }, (_, i) => i), cloth = all.filter((i) => part(i) === 'cloak'); for (const s of all) if (/^(arm|fore)/.test(part(s))) { const p = mid(s); arms++; if (!cloth.some((i) => covers(c, i, at(i), p))) bare++; } }); expect(bare / arms, `poncho, ${age} years`).toBeLessThan(0.15); }
     for (const params of [{ cut: 'robe' }, { cut: 'cape', skirt: 'wool' }, { cut: 'coat' }] as Record<string, Val>[]) for (const [act, speed] of [['walk', 1.4], ['walk', 3], ['walk', 5], ['deed', 0]] as const) {
       let low = 9; worn(params, act, speed, (c, part, _, mid) => { for (let i = 0; i < c.n; i++) if (part(i) === 'skirt') low = Math.min(low, mid(i)[1]); }); expect(low, `${params.cut}, ${act} ${speed}`).toBeGreaterThan(0);
+    }
+    // How much of the legs shows through the front of it above the hem. As a check of the check: with knees that nothing holds back it is a good deal.
+    const through = (params: Record<string, Val>, speed: number, as?: (name: string) => string): number => { let bare = 0, legs = 0; worn(params, 'walk', speed, (c, part, at, mid) => {
+      const all = Array.from({ length: c.n }, (_, i) => i), cloth = all.filter((i) => part(i) === 'skirt'), hem = Math.min(...cloth.map((i) => mid(i)[1]));
+      for (const i of all) { if (!/^(lap|calf)/.test(part(i))) continue; const p = mid(i); if (p[1] < hem + 0.06) continue; legs++; if (!cloth.some((k) => covers(c, k, at(k), p))) bare++; }
+    }, as); return bare / legs; };
+    for (const params of [{ cut: 'robe', age: 30, build: 0.4 }, { cut: 'cape', skirt: 'wool', age: 30, build: 0.4 }] as Record<string, Val>[]) for (const speed of [1.4, 3, 5]) {
+      const held = through(params, speed), loose = through(params, speed, (name) => name.replace('lap', 'thigh').replace('calf', 'shin')), who = `${params.cut}, walk ${speed}`;
+      expect(held, who).toBeLessThan(0.07); expect(loose, who).toBeGreaterThan(held * 2);
     }
   });
   it('draws a deck as wide as the ground that holds on it, at any sharpness', () => {

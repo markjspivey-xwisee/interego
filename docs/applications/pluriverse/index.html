@@ -151,7 +151,7 @@ h2:focus-visible,.sheet-body:focus-visible{outline:none}
 /* The bottom: the one big stroke, then the bar. */
 #low{position:absolute;z-index:1;left:0;right:var(--side);bottom:0;padding:0 var(--r) var(--b) var(--l);display:flex;flex-direction:column;align-items:flex-end;gap:6px}
 #offer{display:flex;flex-direction:column;align-items:flex-end;max-width:min(100%,24rem);gap:0}
-.big{position:relative;isolation:isolate;display:flex;align-items:center;gap:12px;min-height:64px;padding:17px 38px 17px 28px;color:#10171d;transition:transform .12s}
+.big{position:relative;isolation:isolate;display:flex;align-items:center;gap:12px;min-height:64px;padding:17px 38px 17px 28px;color:#10171d;touch-action:none;transition:transform .12s}
 /* The higher it is, the more of it the rough edge takes, so the paint grows out past the words. */
 .big::before{content:"";position:absolute;inset:min(0px,7px - 11%) 0;z-index:-1;background:#ece6d6;-webkit-mask:var(--brush) 0/100% 100%;mask:var(--brush) 0/100% 100%}
 .big:hover::before{background:#fbf7ea}.big:active{transform:translateY(1px) scale(.985)}
@@ -5170,7 +5170,7 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
               { tag: "one-word.who.2", s: "one-word", p: "who", o: { ref: "marrable", as: "the low name" } },
               { tag: "one-word.who.3", s: "one-word", p: "who", o: { ref: "isott", as: "the high name" } },
               { tag: "one-word.stakes", s: "one-word", p: "stakes", o: "At high water the bridge that is a name short loses even the one it had. Whoever was counting on it finds out by walking." },
-              { tag: "one-word.step", s: "one-word", p: "step", o: [{ text: "There is a woman by the post, up the path from the landing. Go and stand where she can see you.", done: { near: ["?me", "wren", 4] }, at: { ref: "wren" } }, { text: "Past the post the ground stops and a bridge begins. Look closely at the bridge. It wants two names before it will hold anybody. There is a morning next to this one where they have only the one bridge, and are very pleased with it.", done: ["?me", "did", "look:sworn-bridge"], at: { ref: "sworn-bridge" } }, { text: "Set foot on the bridge. You have been told, and now you should be shown. You will only get wet.", done: { any: [["?me", "did", "fell:sworn-bridge"], { atLeast: ["sworn-bridge", "vouched", 2] }] }, at: { to: { ref: "sworn-bridge" }, in: 3 } }, { text: "It is short of a name, and you have one on you. You only have the one, so do not give it yet, and if you have, take it off. Go up the path to the waystone, put your hand on it, and hold this moment. You may want it back.", done: [["?me", "did", "hold:hard-stone"], { not: ["?me", "did", "held-sworn:sworn-bridge"] }, { not: ["?me", "did", "settled-elsewhere:sworn-bridge"] }, ["hard-stone", "leads-to", "?moment"]], undone: [{ not: ["?me", "did", "vouch-both:sworn-bridge"] }, { any: [["?me", "did", "held-sworn:sworn-bridge"], { not: ["hard-stone", "leads-to", "?moment"] }, ["?me", "did", "settled-elsewhere:sworn-bridge"]] }], gone: "There is no morning any more where you did not choose. Take your name off, if a bridge has it, and hold another.", at: { it: { ref: "sworn-bridge" }, that: [["sworn-bridge", "vouched", "?me"]], else: { ref: "hard-stone" } } }, { text: "Now stand behind one bridge: the low one, by the post, or the high one, up past the waystone. It gets your name, and the other goes without.", done: ["?me", "did", "vouch-one:sworn-bridge"], undone: [{ not: ["?me", "did", "one-word/8"] }, { not: ["?me", "did", "vouch-one:sworn-bridge"] }], gone: "You have your name back, and the bridge has noticed. Stand behind one of them again.", at: { ref: "sworn-bridge" } }, { text: "The waystone opens on the other morning now. Put your hand on it and cross.", done: { any: [["?me", "did", "vouch-elsewhere:sworn-bridge"], ["?me", "did", "vouch-both:sworn-bridge"]] }, undone: [{ not: ["?me", "did", "one-word/8"] }, { not: ["?me", "did", "vouch-elsewhere:sworn-bridge"] }, { not: ["?me", "did", "vouch-both:sworn-bridge"] }], at: { ref: "hard-stone" } }, { text: "In this morning, stand behind the other bridge, the one that went without. If your name is on a bridge here already, take it off first.", done: ["?me", "did", "vouch-both:sworn-bridge"], undone: [{ not: ["?me", "did", "one-word/8"] }, { not: ["?me", "did", "vouch-both:sworn-bridge"] }], gone: "One of the two bridges has gone back to being a name short. It is the one that you took yours off.", at: { to: { ref: "sworn-bridge" }, other: true } }, { text: "Go back to the waystone and bring the two mornings together. Your name comes over with the morning it was given in.", done: [["?me", "did", "vouch-both:sworn-bridge"], { any: [["?me", "did", "vouch-together:sworn-bridge"], ["?me", "did", "converge:hard-stone"]] }, { any: [["?me", "did", "vouch-together:sworn-bridge"], { not: ["hard-stone", "leads-to", "?moment"] }] }], at: { ref: "hard-stone" } }, { text: "People swear to a low bridge and to a high one, and now so do you, to both. Go to the bridge, settle it, and say it out loud: there were always two.", done: [["?me", "did", "settled:sworn-bridge"], ["sworn-bridge", "name", "?name"], ["?other", "called", "?name"], ["?other", "form", "bridge"], { not: { same: ["?other", "sworn-bridge"] } }], at: { ref: "sworn-bridge" } }] },
+              { tag: "one-word.step", s: "one-word", p: "step", o: [{ text: "There is a woman by the post, up the path from the landing. Go and stand where she can see you.", done: { near: ["?me", "wren", 4] }, at: { ref: "wren" } }, { text: "Past the post the ground stops and a bridge begins. Look closely at the bridge. It wants two names before it will hold anybody. There is a morning next to this one where they have only the one bridge, and are very pleased with it.", done: ["?me", "did", "look:sworn-bridge"], at: { ref: "sworn-bridge" } }, { text: "Set foot on the bridge. You have been told, and now you should be shown. You will only get wet.", done: { any: [["?me", "did", "fell:sworn-bridge"], { atLeast: ["sworn-bridge", "vouched", 2] }] }, at: { to: { ref: "sworn-bridge" }, in: 3 } }, { text: "It is short of a name, and you have one on you. You only have the one, so do not give it yet, and if you have, take it off. Go up the path to the waystone, put your hand on it, and hold this moment. You may want it back.", instead: { when: [["sworn-bridge", "vouched", "?me"], { atLeast: ["sworn-bridge", "vouched", 2] }], text: "It holds, and it has the only name you have. Take that back first. Then go up the path to the waystone, put your hand on it, and hold this moment, before you spend it for good." }, done: [["?me", "did", "hold:hard-stone"], { not: ["?me", "did", "held-sworn:sworn-bridge"] }, { not: ["?me", "did", "settled-elsewhere:sworn-bridge"] }, ["hard-stone", "leads-to", "?moment"]], undone: [{ not: ["?me", "did", "vouch-both:sworn-bridge"] }, { any: [["?me", "did", "held-sworn:sworn-bridge"], { not: ["hard-stone", "leads-to", "?moment"] }, ["?me", "did", "settled-elsewhere:sworn-bridge"]] }], gone: "There is no morning any more where you did not choose. Take your name off, if a bridge has it, and hold another.", at: { it: { ref: "sworn-bridge" }, that: [["sworn-bridge", "vouched", "?me"]], else: { ref: "hard-stone" } } }, { text: "Now stand behind one bridge: the low one, by the post, or the high one, up past the waystone. It gets your name, and the other goes without.", done: ["?me", "did", "vouch-one:sworn-bridge"], undone: [{ not: ["?me", "did", "one-word/8"] }, { not: ["?me", "did", "vouch-one:sworn-bridge"] }], gone: "You have your name back, and the bridge has noticed. Stand behind one of them again.", at: { ref: "sworn-bridge" } }, { text: "The waystone opens on the other morning now. Put your hand on it and cross.", done: { any: [["?me", "did", "vouch-elsewhere:sworn-bridge"], ["?me", "did", "vouch-both:sworn-bridge"]] }, undone: [{ not: ["?me", "did", "one-word/8"] }, { not: ["?me", "did", "vouch-elsewhere:sworn-bridge"] }, { not: ["?me", "did", "vouch-both:sworn-bridge"] }], at: { ref: "hard-stone" } }, { text: "In this morning, stand behind the other bridge, the one that went without. If your name is on a bridge here already, take it off first.", done: ["?me", "did", "vouch-both:sworn-bridge"], undone: [{ not: ["?me", "did", "one-word/8"] }, { not: ["?me", "did", "vouch-both:sworn-bridge"] }], gone: "One of the two bridges has gone back to being a name short. It is the one that you took yours off.", at: { to: { ref: "sworn-bridge" }, other: true } }, { text: "Go back to the waystone and bring the two mornings together. Your name comes over with the morning it was given in.", done: [["?me", "did", "vouch-both:sworn-bridge"], { any: [["?me", "did", "vouch-together:sworn-bridge"], ["?me", "did", "converge:hard-stone"]] }, { any: [["?me", "did", "vouch-together:sworn-bridge"], { not: ["hard-stone", "leads-to", "?moment"] }] }], at: { ref: "hard-stone" } }, { text: "People swear to a low bridge and to a high one, and now so do you, to both. Go to the bridge, settle it, and say it out loud: there were always two.", done: [["?me", "did", "settled:sworn-bridge"], ["sworn-bridge", "name", "?name"], ["?other", "called", "?name"], ["?other", "form", "bridge"], { not: { same: ["?other", "sworn-bridge"] } }], at: { ref: "sworn-bridge" } }] },
               { tag: "one-word.after", s: "one-word", p: "after", o: [{ set: ["two-bridges", "state", "said"] }, { set: ["?me", "word", 3] }, { also: ["marrable", "tells", { text: "Two. Well. I shall have to be polite to twice as many people." }] }, { also: ["isott", "tells", { text: "I could hear her on the other one. I said good morning. I did not plan to." }] }, { say: "There were always two bridges. All along the Gut, people who knew that all their lives look at their hands. Your name goes further than it did." }] },
               { tag: "one-word.lost", s: "one-word", p: "lost", o: { when: ["?me", "did", "settled:sworn-bridge"], says: "It is settled, and something was left out of it: nobody had stood behind both. Wren says that it was a good try, and looks at the water." } },
               { tag: "two-bridges.kind", s: "two-bridges", p: "kind", o: "event", m: "Hypothetical" },
@@ -16697,8 +16697,8 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
   }
   function scanOf(v) {
     if (typeof v !== "object" || v === null || Array.isArray(v)) return null;
-    const { hash, splats, bytes } = v, whole3 = (n, most) => typeof n === "number" && Number.isSafeInteger(n) && n > 0 && n <= most;
-    return typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash) && whole3(splats, LIMITS.scanSplats) && whole3(bytes, LIMITS.scanBytes) ? { hash, splats, bytes } : null;
+    const { hash, splats, bytes } = v, whole4 = (n, most) => typeof n === "number" && Number.isSafeInteger(n) && n > 0 && n <= most;
+    return typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash) && whole4(splats, LIMITS.scanSplats) && whole4(bytes, LIMITS.scanBytes) ? { hash, splats, bytes } : null;
   }
   var filed = (table2, word2) => Object.hasOwn(table2, word2) ? table2[word2] : void 0;
   var isRef = (v) => typeof v === "object" && v !== null && !Array.isArray(v) && typeof v.ref === "string";
@@ -16830,8 +16830,8 @@ check: ${proofOf(k.name, k.priv)}
 `;
   }
   function readKeys(text3) {
-    const lines = text3.split("\n").map((l) => l.replace(/^[\s>]+/, "")), first = (shape2) => {
-      for (const l of lines) {
+    const lines2 = text3.split("\n").map((l) => l.replace(/^[\s>]+/, "")), first = (shape2) => {
+      for (const l of lines2) {
         const m3 = shape2.exec(l);
         if (m3) return m3[1];
       }
@@ -20286,21 +20286,21 @@ ${canonical({ by: c.by, n: c.n, name: c.name })}`);
   function glyph(k, f, at, n, size, said3, c, lit) {
     let q = 7;
     for (const ch of said3) q = q * 31 + ch.charCodeAt(0) | 0;
-    const r = dice(q), u = unit(cross(n, UP)), v = cross(u, n), lines = [[0, -0.5, 0, 0.5]];
+    const r = dice(q), u = unit(cross(n, UP)), v = cross(u, n), lines2 = [[0, -0.5, 0, 0.5]];
     const arms = 2 + floor(r() * 3);
     for (let i = 0; i < arms; i++) {
       const y = -0.35 + 0.75 * r(), e = r() < 0.5 ? -1 : 1, t = 0.32 * (r() - 0.35);
-      lines.push([0, y, e * 0.33, y + t]);
-      if (r() < 0.45) lines.push([0, y, -e * 0.33, y + t]);
-      if (r() < 0.35) lines.push([e * 0.33, y + t, e * 0.33, y + t - 0.24]);
+      lines2.push([0, y, e * 0.33, y + t]);
+      if (r() < 0.45) lines2.push([0, y, -e * 0.33, y + t]);
+      if (r() < 0.35) lines2.push([e * 0.33, y + t, e * 0.33, y + t - 0.24]);
     }
     const ry = r() < 0.5 ? 0.62 : -0.1;
     if (r() < 0.65) for (let i = 0; i < 10; i++) {
       const a = i / 10 * TAU, z = (i + 1) / 10 * TAU;
-      lines.push([cos(a) * 0.2, ry + sin(a) * 0.2, cos(z) * 0.2, ry + sin(z) * 0.2]);
+      lines2.push([cos(a) * 0.2, ry + sin(a) * 0.2, cos(z) * 0.2, ry + sin(z) * 0.2]);
     }
     const dabs = [], gap = 0.085;
-    for (const [x0, y0, x1, y1] of lines) {
+    for (const [x0, y0, x1, y1] of lines2) {
       const m3 = max2(1, round(hypot(x1 - x0, y1 - y0) / gap)), d = plus(times(u, x1 - x0), v, y1 - y0);
       for (let i = 0; i < m3; i++) {
         const t = (i + 0.5) / m3;
@@ -20501,14 +20501,14 @@ ${canonical({ by: c.by, n: c.n, name: c.name })}`);
         mark(k, put2(0, e * hy, 0.012), n, [1, 0, 0], pw * 1.05, 0.032, mix3(c, [1, 0.9, 0.62], 0.6), { hard: 13 });
         for (const q of [-1, 1]) lump(k, put2(e * pw * 0.9, q * hy * 0.86, 0.02), [0.03, 0.03, 0.03], times(c, 0.7), { n: 4 });
       }
-      const words2 = said3.split(/\s+/).slice(0, 14), lines = min2(4, max2(2, Math.ceil(words2.length / 3)));
-      for (let j = 0; j < lines; j++) {
-        const row = words2.slice(Math.floor(j * words2.length / lines), Math.floor((j + 1) * words2.length / lines)), len = row.reduce((a, x2) => a + x2.length + 1, -1), step2 = min2(0.105, pw * 1.62 / max2(1, len));
+      const words2 = said3.split(/\s+/).slice(0, 14), lines2 = min2(4, max2(2, Math.ceil(words2.length / 3)));
+      for (let j = 0; j < lines2; j++) {
+        const row = words2.slice(Math.floor(j * words2.length / lines2), Math.floor((j + 1) * words2.length / lines2)), len = row.reduce((a, x2) => a + x2.length + 1, -1), step2 = min2(0.105, pw * 1.62 / max2(1, len));
         let x = -((len - 1) * step2) / 2;
         for (const word2 of row) {
           for (let i = 0; i < word2.length; i++) {
-            const p = put2(x, hy * (0.62 - 1.24 * (j + 0.5) / lines + 0.02), 0.016);
-            mark(k, p, n, plus(up, [1, 0, 0], 0.5 * (r() - 0.5)), hy / lines * 0.4, 0.012, ink, { hard: 13 });
+            const p = put2(x, hy * (0.62 - 1.24 * (j + 0.5) / lines2 + 0.02), 0.016);
+            mark(k, p, n, plus(up, [1, 0, 0], 0.5 * (r() - 0.5)), hy / lines2 * 0.4, 0.012, ink, { hard: 13 });
             if (r() < 0.7) mark(k, plus(p, up, (r() - 0.5) * 0.05), n, [1, 0, 0], step2 * 0.4, 0.01, ink, { hard: 13 });
             x += step2;
           }
@@ -20521,12 +20521,12 @@ ${canonical({ by: c.by, n: c.n, name: c.name })}`);
     pole(k, [0, -0.2, 0], [lean, h * (kind === 2 ? 1.02 : 0.98), 0], 0.055, grey, 0.048);
     rubble(b2, [0, 0, 0], 0.22, 9, 0.12, b2.stuff("stone"));
     tufts(k, [0, 0, 0], [0.22, 0, 0.16], 12, 0.22);
-    const write2 = (p, n, u, wide, tall, lines, col) => {
-      for (let j = 0; j < lines; j++) {
-        const m3 = 5 + floor(r() * 3), y = tall * (0.5 - (j + 0.5) / lines);
-        for (let i = 0; i < m3 - (j === lines - 1 ? 2 : 0); i++) {
+    const write2 = (p, n, u, wide, tall, lines2, col) => {
+      for (let j = 0; j < lines2; j++) {
+        const m3 = 5 + floor(r() * 3), y = tall * (0.5 - (j + 0.5) / lines2);
+        for (let i = 0; i < m3 - (j === lines2 - 1 ? 2 : 0); i++) {
           const x = ((i + 0.5) / m3 - 0.5) * wide, q = plus(plus(p, u, x), UP, y);
-          mark(k, plus(q, n, 0.03), n, r() < 0.5 ? UP : plus(u, UP, r() - 0.5), tall / lines * 0.33, 0.011, col, { hard: 13 });
+          mark(k, plus(q, n, 0.03), n, r() < 0.5 ? UP : plus(u, UP, r() - 0.5), tall / lines2 * 0.33, 0.011, col, { hard: 13 });
           if (r() < 0.75) mark(k, plus(plus(q, n, 0.032), u, 0.012), n, plus(u, UP, r() - 0.5), wide / m3 * 0.36, 0.01, col, { hard: 13 });
         }
       }
@@ -22894,9 +22894,9 @@ ${canonical({ by: c.by, n: c.n, name: c.name })}`);
       gap = max3(gap, (1.9 + (q - half) * 0.088) / d);
       yield;
     }
-    const lines = t.high > t.sea ? LINES : 1, g = place2.ground, cell = g.cell / 1e3, step2 = 1.15 / d, foam = mix3([0.95, 0.97, 0.95], shoal, 0.16);
-    for (let k = 0; k < lines; k++) {
-      const h = t.sea + (lines > 1 ? (t.high - t.sea) * k / (lines - 1) : 0), taken3 = /* @__PURE__ */ new Set();
+    const lines2 = t.high > t.sea ? LINES : 1, g = place2.ground, cell = g.cell / 1e3, step2 = 1.15 / d, foam = mix3([0.95, 0.97, 0.95], shoal, 0.16);
+    for (let k = 0; k < lines2; k++) {
+      const h = t.sea + (lines2 > 1 ? (t.high - t.sea) * k / (lines2 - 1) : 0), taken3 = /* @__PURE__ */ new Set();
       b2.part("foam" + k);
       for (let j = 1; j < g.n - 1; j++) for (let i = 1; i < g.n - 1; i++) {
         if (i === 1 && j % 8 === 0) yield;
@@ -23196,8 +23196,8 @@ ${canonical({ by: c.by, n: c.n, name: c.name })}`);
       return;
     }
     crown(b2, masses, leaf, 0.17, room3 * 0.56, r, 50);
-    const lines = round2(room3 * 0.52 / 8);
-    for (let i = 0; i < lines; i++) {
+    const lines2 = round2(room3 * 0.52 / 8);
+    for (let i = 0; i < lines2; i++) {
       const a = i * 2.399963, w = W / 2 * (0.5 + 0.56 * sqrt3(r())), y0 = H3 * (0.88 - 0.2 * (w / (W / 2)) ** 2), y1 = lerp2(H3 * 0.07, H3 * 0.42, r() ** 1.5), sun = clamp3((cos2(a) * b2.sun[0] + sin2(a) * b2.sun[2]) * 0.55 + 0.45 + 0.3 * (r() - 0.5)), c0 = mix3(leaf.mid, leaf.high, sun), c1 = mix3(leaf.high, leaf.rim, sun * 0.8);
       for (let k = 0; k < 8; k++) {
         const t = (k + r()) / 8, q = w * (1 + 0.13 * sin2(t * 2.4));
@@ -23729,11 +23729,12 @@ ${canonical({ by: c.by, n: c.n, name: c.name })}`);
     const knee = f.ankle + f.leg, clad = (y, under4, u = 0.5) => long || y > hem ? shade(abs4(u - 0.5) < 0.24 ? over4 : behind, 0.94) : under4;
     for (const s of [-1, 1]) {
       const n = s < 0 ? "L" : "R", x = s * f.hipX;
-      b2.part("thigh" + n, [x, hip, 0]);
+      b2.part((long ? "lap" : "thigh") + n, [x, hip, 0]);
       if (!long) limb2(b2, [x, hip - 0.02, 0], [x, knee - 0.015, 0], 0.074 * w, 0.052 * w, (u, v) => clad(mix2(hip, knee, v), legs, u), 8, 3);
       else strand(b2, [[x, hip, 0], [x, knee, 0]], { r: 0.05 * w, colour: clad(knee, legs), n: 2 });
-      b2.part("shin" + n, [x, knee, 0]);
+      b2.part((long ? "calf" : "shin") + n, [x, knee, 0]);
       limb2(b2, [x, knee + 0.02, 0], [x, f.ankle, 6e-3], 0.052 * w, 0.038 * w, (u, v) => clad(mix2(knee, f.ankle, v), v > 0.38 ? shade(boot2, 1.06 - 0.2 * v) : legs, u), 8, 3);
+      if (long) b2.part("foot" + n, [x, f.ankle, 0]);
       mass(b2, [x, 0.042 * k, -0.035 * k], [0.044 * k, 0.04 * k, 0.12 * k], boot2, { dark: 0.45 });
       for (const a of [-1, 1]) dab(b2, [x + a * 0.034 * k, 0.034 * k, -0.045 * k], [a, 0.25, -0.1], [0, 0, -1], 0.075 * k, 0.027 * k, boot2, { ao: 190 });
       for (let i = 0; i < 8; i++) {
@@ -24581,9 +24582,9 @@ ${canonical({ by: c.by, n: c.n, name: c.name })}`);
       for (const q of feet) if (q.g.down || on < 0.5) height = min4(height, f.ankle + sqrt4(max4(0.01, cap14 * cap14 - q.at[2] ** 2)));
       height = mix2(f.hip - 6e-3 - 4e-3 * breath2, height - 0.012 * k, on) + on * fast * k * (-0.05 + 0.05 * cos3((phase2 * 2 - d) * TAU3)) - 0.19 * f.h * up;
       const yaw = 0.13 * cos3(phase2 * TAU3) * on * mix2(1, 1.5, fast), sway = on * 0.022 * k * -sin3(phase2 * TAU3) * (1 - fast * 0.6) + (1 - on) * 0.014 * k * sin3(t * 0.23), hips = [sway, height, 0.08 * f.h * up + 0.02 * k * (f.old ? 1 : 0)];
-      const lean = (f.old ? 0.17 : 0.02) + on * (0.035 * v + 0.12 * fast) + BOW * up * (f.old ? 0.8 : 1) + (1 - on) * 8e-3 * breath2, chest = about(hip0, turns(swing(-yaw * 0.8), roll(sway * 1.1), tilt(-lean)), hips), whole3 = times2(W, chest);
-      put2("body", times2(whole3, about([0, f.shoulder, 0], [1, 0, 0, 0, 1 + 4e-3 * breath2, 0, 0, 0, 1 + 0.02 * breath2])));
-      for (const { s, g, at } of feet) {
+      const lean = (f.old ? 0.17 : 0.02) + on * (0.035 * v + 0.12 * fast) + BOW * up * (f.old ? 0.8 : 1) + (1 - on) * 8e-3 * breath2, chest = about(hip0, turns(swing(-yaw * 0.8), roll(sway * 1.1), tilt(-lean)), hips), whole4 = times2(W, chest);
+      put2("body", times2(whole4, about([0, f.shoulder, 0], [1, 0, 0, 0, 1 + 4e-3 * breath2, 0, 0, 0, 1 + 0.02 * breath2])));
+      const legs = feet.map(({ s, g, at }) => {
         const n = s < 0 ? "L" : "R", S = apply(about(hip0, swing(yaw), hips), [s * f.hipX, f.hip, 0]);
         if (fall > 0.01) {
           at[2] = mix2(at[2], 0.02, fall);
@@ -24594,21 +24595,34 @@ ${canonical({ by: c.by, n: c.n, name: c.name })}`);
         const pitch = Math.atan2(q.joint[2] - q.end[2], q.joint[1] - q.end[1]), lift2 = pitch < 0 ? -sin3(pitch) * 0.13 * k : sin3(pitch) * 0.05 * k;
         if (g.down || on < 0.5) q = bend(S, [at[0], at[1] + lift2 * 0.8 * (1 - fall), at[2]], f.leg, f.leg, [s * 0.06, 0.1, -1]);
         put2("thigh" + n, times2(W, about([s * f.hipX, f.hip, 0], q.upper, S)));
-        put2("shin" + n, times2(W, about([s * f.hipX, f.ankle + f.leg, 0], q.lower, q.joint)));
-      }
+        const low3 = times2(W, about([s * f.hipX, f.ankle + f.leg, 0], q.lower, q.joint));
+        put2("shin" + n, low3);
+        put2("foot" + n, low3);
+        return { n, s, S, q };
+      });
       const wide = max4(...feet.map((q) => abs4(q.at[2]))), lead = feet[0].at[2] + feet[1].at[2];
       const back2 = -lean * 0.35 + 0.05 * v * on + lead * 0.18, deep2 = 1 + (robed || f.cut === "coat" ? 0.95 : f.cut === "cloak" ? 0.45 : 0.8) * max4(0, wide / l - 0.06) * on + 0.45 * up, short2 = clamp4((height - 0.02 * k - abs4(sin3(back2)) * 0.24 * f.wide * deep2) / (cos3(back2) * (f.hip - (f.cut === "coat" ? 0.44 * f.hip : 0.13 * k))), 0.5);
-      put2("skirt", times2(W, about(hip0, turns(swing(yaw), tilt(back2), [1 + 0.02 * on, 0, 0, 0, short2, 0, 0, 0, deep2]), hips)));
+      const hung2 = turns(swing(yaw), tilt(back2));
+      put2("skirt", times2(W, about(hip0, turns(hung2, [1 + 0.02 * on, 0, 0, 0, short2, 0, 0, 0, deep2]), hips)));
+      for (const { n, s, S, q } of legs) {
+        const J = [q.joint[0] - hips[0], q.joint[1] - hips[1], q.joint[2] - hips[2]], own7 = [0, 1, 2].map((i) => hung2[i] * J[0] + hung2[i + 3] * J[1] + hung2[i + 6] * J[2]), front = -(0.125 * f.wide + 0.1 * (f.cut === "cloak" ? 0.36 : 0.75) * f.wide * clamp4(-own7[1] / (f.hip * short2))) * deep2 + 0.075 * f.wide;
+        const held = [own7[0], own7[1], max4(own7[2], front)], K = [0, 1, 2].map((i) => hips[i] + hung2[i * 3] * held[0] + hung2[i * 3 + 1] * held[1] + hung2[i * 3 + 2] * held[2]), along2 = (a, z) => {
+          const d2 = [z[0] - a[0], z[1] - a[1], z[2] - a[2]];
+          return turns(hang(d2), [1, 0, 0, 0, clamp4(Math.hypot(...d2) / f.leg, 0.5), 0, 0, 0, 1]);
+        };
+        put2("lap" + n, times2(W, about([s * f.hipX, f.hip, 0], along2(S, K), S)));
+        put2("calf" + n, times2(W, about([s * f.hipX, f.ankle, 0], along2(K, q.end), q.end)));
+      }
       const neck = [0, f.shoulder + 0.03 * k, 0.02], shawl = f.cut === "poncho" ? min4(lean, 0.3) * (1 - up) * (1 - fall) : 0, full = (1 + on * (0.1 + 0.2 * fast)) * (1 - 0.25 * fall) * (1 + 1.5 * shawl), flap = 0.028 * on * sin3(phase2 * 2 * TAU3), cape = times2(chest, about(neck, turns(swing(yaw * 0.4), roll(0.05 * on * sin3(phase2 * TAU3 + 0.8)), tilt(flap * 0.5 - 0.035 * on * fast + 0.4 * shawl * (1 - 0.6 * fast)), [1, 0, 0, 0, 1, 0, 0, 0, full])));
       put2("cloak", times2(W, cape));
       if (f.cut === "cloak") {
         const at = apply(cape, f.bend), trail = on * (0.1 + 0.02 * v + 0.1 * fast) + 0.42 * up + (f.old ? 0.1 : 0) - flap;
         put2("train", times2(W, about(f.bend, turns(swing(-yaw * 0.4), roll(0.05 * on * sin3(phase2 * TAU3 + 0.3)), tilt(-trail), [1, 0, 0, 0, clamp4((at[1] - 0.08 * k) / (f.bend[1] - 0.1 * k), 0.5), 0, 0, 0, full]), at)));
       }
-      const seek = (1 - on) * (1 - up) * (0.5 * ease3(sin3(t * 0.21 + mood[3] * 6) * 2 - 0.6) - 0.5 * ease3(-sin3(t * 0.17 + mood[5] * 6) * 2 - 0.6)), nod = lean * mix2(0.86, 0.25, up) - 0.02 * on * sin3(phase2 * 2 * TAU3) - 0.012 * breath2 - 0.25 * fall, head = times2(whole3, about([0, f.chin, 4e-3], turns(swing(yaw * 0.7 + seek), tilt(nod))));
+      const seek = (1 - on) * (1 - up) * (0.5 * ease3(sin3(t * 0.21 + mood[3] * 6) * 2 - 0.6) - 0.5 * ease3(-sin3(t * 0.17 + mood[5] * 6) * 2 - 0.6)), nod = lean * mix2(0.86, 0.25, up) - 0.02 * on * sin3(phase2 * 2 * TAU3) - 0.012 * breath2 - 0.25 * fall, head = times2(whole4, about([0, f.chin, 4e-3], turns(swing(yaw * 0.7 + seek), tilt(nod))));
       put2("head", head);
       out.over = apply(W, [0, mix2(f.h + 0.25, 0.7, fall), 0]);
-      let handed = whole3;
+      let handed = whole4;
       for (const s of [-1, 1]) {
         const n = s < 0 ? "L" : "R", S0 = [s * f.across, f.shoulder - 0.045 * k, 0], S = apply(chest, S0), forward = -feet[s < 0 ? 1 : 0].at[2] / max4(0.2, l * 0.5), cloaked = f.cut === "cloak" || f.cut === "cape" || f.cut === "poncho" ? mix2(0.34, 0.6, fast) : 1;
         const A = on * (forward * mix2(0.62, 0.72, fast) * cloaked - 0.22 * fast) + 0.03 + (1 - on) * 0.03 * breath2 * s, B = 0.16 + 0.22 * on * max4(0, forward) + 1.35 * fast, inward = s * (0.05 + 0.03 * on) * k;
@@ -24636,7 +24650,7 @@ ${canonical({ by: c.by, n: c.n, name: c.name })}`);
         if (s < 0) out.left = hand;
         else {
           out.right = hand;
-          handed = about([0, 0, 0], grip === "hang" || grip === "beside" ? turns([W[0], W[1], W[2], W[4], W[5], W[6], W[8], W[9], W[10]], tilt((grip === "hang" ? 0.16 * sin3(phase2 * TAU3 + 0.6) : 0.12 * forward) * on + (grip === "beside" ? 0.05 : 0)), grip === "hang" ? roll(0.05 * sin3(t * 1.3)) : STILL) : [whole3[0], whole3[1], whole3[2], whole3[4], whole3[5], whole3[6], whole3[8], whole3[9], whole3[10]], hand);
+          handed = about([0, 0, 0], grip === "hang" || grip === "beside" ? turns([W[0], W[1], W[2], W[4], W[5], W[6], W[8], W[9], W[10]], tilt((grip === "hang" ? 0.16 * sin3(phase2 * TAU3 + 0.6) : 0.12 * forward) * on + (grip === "beside" ? 0.05 : 0)), grip === "hang" ? roll(0.05 * sin3(t * 1.3)) : STILL) : [whole4[0], whole4[1], whole4[2], whole4[4], whole4[5], whole4[6], whole4[8], whole4[9], whole4[10]], hand);
         }
       }
       put2("held", handed);
@@ -24653,8 +24667,8 @@ ${canonical({ by: c.by, n: c.n, name: c.name })}`);
       if (fall > 2e-3) W = times2(W, about([0, 0, 0], roll(PI3 * 0.47 * ease3(fall)), [f.tall * 0.3 * fall, f.girth * 0.75 * ease3(fall), 0]));
       const beat = { HL: 0, FL: mix2(mix2(0.25, 0.5, a), 0.52, g), HR: mix2(mix2(0.5, 0.5, a), 0.12, g), FR: mix2(mix2(0.75, 1, a), 0.64, g) };
       const bob = on * f.tall * mix2(0.012 * sin3(phase2 * 2 * TAU3), 0.03 * sin3(phase2 * 2 * TAU3 + 1), a), rock2 = on * g * 0.11 * sin3(phase2 * TAU3 + 0.5), drop = (reach2 * on) ** 2 / (2 * l) + 0.02 * l * (0.6 + on), y = -drop + bob + 3e-3 * breath2;
-      const trunk = about([0, f.tall - f.girth, 0], turns(swing(0.03 * on * sin3(phase2 * TAU3)), roll(0.018 * on * cos3(phase2 * TAU3)), tilt(rock2)), [0, f.tall - f.girth + y, 0]), whole3 = times2(W, trunk);
-      put2("body", times2(whole3, about([0, f.tall - f.girth, 0], [1 + 0.016 * breath2, 0, 0, 0, 1 + 8e-3 * breath2, 0, 0, 0, 1])));
+      const trunk = about([0, f.tall - f.girth, 0], turns(swing(0.03 * on * sin3(phase2 * TAU3)), roll(0.018 * on * cos3(phase2 * TAU3)), tilt(rock2)), [0, f.tall - f.girth + y, 0]), whole4 = times2(W, trunk);
+      put2("body", times2(whole4, about([0, f.tall - f.girth, 0], [1 + 0.016 * breath2, 0, 0, 0, 1 + 8e-3 * breath2, 0, 0, 0, 1])));
       for (const n of ["FL", "FR", "HL", "HR"]) {
         const x = n[1] === "L" ? -s.x : s.x, z = n[0] === "F" ? -s.z : s.z, hind = n[0] === "H", q = step(phase2 + beat[n], duty), S = apply(trunk, [x, s.top, z]), T = [mix2(x * 1.02, x * 0.82, on), s.foot + on * q.up * f.tall * mix2(0.07, 0.15, a), z - on * q.at * reach2 + (1 - on) * (hind ? 0.02 : -0.01) * f.tall];
         if (fall > 0.01) {
@@ -24666,8 +24680,8 @@ ${canonical({ by: c.by, n: c.n, name: c.name })}`);
         put2("low" + n, times2(W, about([x, s.top - (s.top - s.foot) / 2, z], e.lower, e.joint)));
       }
       const down = f.grazes ? ease3(sin3(t * 0.16 + mood[2] * 6) * 2.2 + 0.5) * (1 - on) * (1 - fall) : 0, low3 = max4(down, deed), to = low3 * (f.rise + 0.86 + (f.kind === "ox" ? -0.2 : 0)) + on * (0.05 * sin3(phase2 * 2 * TAU3) + 0.16 * a + 0.12 * g) + 0.03 * low3 * sin3(t * 6), look = (1 - low3) * (1 - on) * 0.55 * sin3(t * 0.31 + mood[3] * 6) ** 3;
-      put2("head", times2(whole3, about(s.root, turns(swing(look), tilt(-to)), [s.root[0], s.root[1] - 0.05 * low3 * f.tall, s.root[2]])));
-      put2("tail", times2(whole3, about([0, f.tall - f.girth * 0.45, f.long * 0.52], turns(swing((f.kind === "hound" ? 0.4 * sin3(t * 7) : 0.22 * sin3(t * 1.7 + 2 * sin3(t * 0.4))) * (1 - 0.4 * on)), tilt(on * (0.1 + 0.35 * g))))));
+      put2("head", times2(whole4, about(s.root, turns(swing(look), tilt(-to)), [s.root[0], s.root[1] - 0.05 * low3 * f.tall, s.root[2]])));
+      put2("tail", times2(whole4, about([0, f.tall - f.girth * 0.45, f.long * 0.52], turns(swing((f.kind === "hound" ? 0.4 * sin3(t * 7) : 0.22 * sin3(t * 1.7 + 2 * sin3(t * 0.4))) * (1 - 0.4 * on)), tilt(on * (0.1 + 0.35 * g))))));
       const head = apply(W, [0, f.tall + f.neck * sin3(f.rise) * (1 - low3), -f.long * 0.6]);
       out.over = apply(W, [0, f.tall + f.neck * sin3(f.rise) + 0.35, 0]);
       out.left = head;
@@ -25772,11 +25786,11 @@ ${canonical({ by: c.by, n: c.n, name: c.name })}`);
       if (++steps > LIMITS.bindSteps) return null;
       if (isTriple(c)) {
         const [s, p, o] = c, id2 = slot(s, b2);
-        const open2 = id2 === null, among = open2 ? scene.subjects(p) : [id2], whole3 = isVar(o) && b2[o] !== void 0 ? b2[o] : o;
+        const open2 = id2 === null, among = open2 ? scene.subjects(p) : [id2], whole4 = isVar(o) && b2[o] !== void 0 ? b2[o] : o;
         for (const x of among) {
           for (const v of scene.values(x, p)) {
             if (++steps > LIMITS.bindSteps) return null;
-            const m3 = match(whole3, v, open2 ? { ...b2, [s]: { ref: x } } : b2), got2 = m3 && next2(m3);
+            const m3 = match(whole4, v, open2 ? { ...b2, [s]: { ref: x } } : b2), got2 = m3 && next2(m3);
             if (got2) return got2;
           }
         }
@@ -26024,7 +26038,7 @@ ${canonical({ by: c.by, n: c.n, name: c.name })}`);
       [{ also: ["?it", "wants", { that: ["?what", "vouched", "?it"], says: "I said I would stand behind it.", strength: 8 }] }],
       [{ also: ["?me", "owes", "?it"] }]
     ),
-    own2("converge", "Bring the two together", "Both histories become one, and whatever they disagree about stands side by side.", 3, 20, "love", [["?it", "form", "waystone"], ["?it", "leads-to", "?there"]], [{ world: "converge", on: "?it" }]),
+    own2("converge", "Bring the two together", "Both histories become one. What only one side has changed since they parted is changed. Where both have spoken since, both stay, side by side.", 3, 20, "love", [["?it", "form", "waystone"], ["?it", "leads-to", "?there"]], [{ world: "converge", on: "?it" }]),
     own2("cross", "Cross", "What you have done here is kept, and you go on.", 3, 10, "chance", [["?it", "leads-to", "?there"]], [{ world: "cross", on: "?it" }]),
     own2("give", "Give it", "It leaves your hands for theirs.", 2, 10, "love", [PERSON, ["?me", "carrying", "?what"]], [{ give: ["?what", "?it"] }]),
     own2("hold", "Hold a moment", "This moment is kept as a universe of its own, and you can come back to it.", 3, 20, "chance", [["?it", "form", "waystone"]], [{ world: "branch", on: "?it" }]),
@@ -26619,13 +26633,13 @@ ${p}`, vs);
   var CLAIMS = 6e4;
   function view(store, heads, opts = {}) {
     const u = opts.u ?? "*", charter = u === "*" ? void 0 : store.charters.get(u);
-    const keepers = uniq(opts.keepers ?? charter?.keepers ?? []), quorum = opts.quorum ?? charter?.quorum ?? 1, at = store.frontier(heads), lineage = opts.lineage ?? [], whole3 = opts.public ?? charter?.public === true;
-    const unmet = lineage.flatMap((l) => [...l.heads, ...l.since ?? []]).filter((h) => !store.commits.has(h)), key2 = canonical([u, at, u === "*" ? null : [keepers, quorum, lineage, unmet, whole3], ...opts.vote ? [[opts.vote.by, opts.vote.dots]] : []]);
+    const keepers = uniq(opts.keepers ?? charter?.keepers ?? []), quorum = opts.quorum ?? charter?.quorum ?? 1, at = store.frontier(heads), lineage = opts.lineage ?? [], whole4 = opts.public ?? charter?.public === true;
+    const unmet = lineage.flatMap((l) => [...l.heads, ...l.since ?? []]).filter((h) => !store.commits.has(h)), key2 = canonical([u, at, u === "*" ? null : [keepers, quorum, lineage, unmet, whole4], ...opts.vote ? [[opts.vote.by, opts.vote.dots]] : []]);
     let had = views.get(store);
     if (!had) views.set(store, had = /* @__PURE__ */ new Map());
     let v = had.get(key2);
     if (v) had.delete(key2);
-    else v = read(store, at, u, keepers, quorum, lineage, whole3, opts.vote);
+    else v = read(store, at, u, keepers, quorum, lineage, whole4, opts.vote);
     had.set(key2, v);
     let claims = 0;
     for (const x of had.values()) claims += x.facts.length;
@@ -26636,7 +26650,7 @@ ${p}`, vs);
     }
     return v;
   }
-  function read(store, heads, u, keepers, quorum, lineage, whole3, vote) {
+  function read(store, heads, u, keepers, quorum, lineage, whole4, vote) {
     const free = u === "*", here = store.closure(heads), ids2 = [...here].sort(by), grammar2 = grammarCommit().id;
     const pastOf = (hs) => store.closure(hs.filter((h) => store.commits.has(h)));
     const realms = [];
@@ -26647,7 +26661,7 @@ ${p}`, vs);
         for (const x of within6) before2.add(x);
         realms.push({ u: l.u, keepers: new Set(l.keepers), quorum: l.quorum, within: within6, since: l.since ? pastOf(l.since) : EVERYONE, whole: l.public === true });
       }
-      realms.push({ u, keepers: new Set(keepers), quorum, within: null, since: before2, whole: whole3 });
+      realms.push({ u, keepers: new Set(keepers), quorum, within: null, since: before2, whole: whole4 });
     }
     let apartBy = taken.get(store);
     if (!apartBy) taken.set(store, apartBy = /* @__PURE__ */ new Map());
@@ -27143,8 +27157,8 @@ ${canonical(plain2(o))}`);
         const before2 = since3.every(here) && f.heads.every(here) ? store.closure(since3) : null;
         if (!before2 || !f.heads.every((h) => before2.has(h))) line2.set(k, { u: f.u, heads: f.heads, keepers: p.keepers, quorum: p.quorum, since: since3, ...p.public ? { public: true } : {} });
       });
-      const whole3 = c !== void 0 && met && ups.every((y) => y.whole);
-      (whole3 ? had : now).set(x, { all: met ? store.frontier(named6) : named6, line: line2, whole: whole3 });
+      const whole4 = c !== void 0 && met && ups.every((y) => y.whole);
+      (whole4 ? had : now).set(x, { all: met ? store.frontier(named6) : named6, line: line2, whole: whole4 });
     }
     return of(u);
   }
@@ -27772,8 +27786,8 @@ ${f.in ?? ""}`, x = sides.get(k);
   }
   function circlesIn(tangle, apart4 = false) {
     const starts = [...new Set(tangle.map((f) => from(f.t)))].sort((a, b2) => a - b2), seen2 = /* @__PURE__ */ new Set(), out = [];
-    const whole3 = starts.length === 1 || starts.length * tangle.length * Math.min(tangle.length, CIRCLE) > 4e6;
-    for (const y of whole3 ? starts.slice(0, 1) : starts) for (const k of knots(whole3 ? tangle : tangle.filter((f) => from(f.t) <= y && y < until(f.t)))) for (const c of k.length > CIRCLE && !apart4 ? [k] : rounds(k)) {
+    const whole4 = starts.length === 1 || starts.length * tangle.length * Math.min(tangle.length, CIRCLE) > 4e6;
+    for (const y of whole4 ? starts.slice(0, 1) : starts) for (const k of knots(whole4 ? tangle : tangle.filter((f) => from(f.t) <= y && y < until(f.t)))) for (const c of k.length > CIRCLE && !apart4 ? [k] : rounds(k)) {
       const id2 = c.map((f) => f.k).sort(by).join(" ");
       if (!seen2.has(id2)) {
         seen2.add(id2);
@@ -28252,7 +28266,7 @@ ${f.in ?? ""}`, x = sides.get(k);
         stand(AGAINST);
         out.push(retcon);
       }
-      if (p.kind !== "denial" && p.about !== WORLD && seen2.size <= LIMITS.rivals) keeps2.push({ how: "braid", label: "There were always two", means: `${w.capital(about3)} was ${new Set(fs.map((f) => v.valueOf(f))).size === 2 ? "two things" : "several things"} under one name. Each account gets its own, whole, with whoever swore to it. What is told of ${about3} elsewhere goes on meaning ${accountOf(view2, fs[0], [...loyal[0] ?? [], ...sides[0] ?? []].slice(0, 1)).replace(/,$/, "")}.` });
+      if (p.kind !== "denial" && p.about !== WORLD && seen2.size <= LIMITS.rivals) keeps2.push({ how: "braid", label: "There were always two", means: `${w.capital(about3)} was ${new Set(fs.map((f) => v.valueOf(f))).size === 2 ? "two things" : "several things"} under one name. Each account gets its own, whole, and goes on saying whose words it was first. What is told of ${about3} elsewhere goes on meaning ${accountOf(view2, fs[0], [...loyal[0] ?? [], ...sides[0] ?? []].slice(0, 1)).replace(/,$/, "")}.` });
       if (fs.length <= LIMITS.rivals && !ofYears) keeps2.push({ how: "bridge", label: "Each is true somewhere", means: "Each account holds in the telling of one person, or in one place. None of them holds everywhere." });
       out.push(...keeps2);
       if (both3) {
@@ -29218,16 +29232,20 @@ ${f.in ?? ""}`, x = sides.get(k);
     };
     return { ...place2, hash: hashOf(place2) };
   }
+  var SIDES = 120;
+  var STONES = 24;
   function disputes(world, view2, place2, drawing, drafts, units, seen2) {
     const { lore } = drawing, rest2 = [];
     const shown2 = /* @__PURE__ */ new Set(), torn = /* @__PURE__ */ new Set();
+    let room3 = SIDES;
     const sideOf = (paradox, i, of, f) => {
       const says = drawing.words(f);
       return { paradox, i, of, ...says === void 0 ? {} : { says } };
     };
     const other = (d, f, paradox, i, of) => {
-      if (shown2.has(f.k)) return;
+      if (shown2.has(f.k) || room3 <= 0) return;
       shown2.add(f.k);
+      room3--;
       const o = drawing.body(d.id, lore.homes.get(d.id), livingOf(world.get(d.id, "kind")), f);
       if (o.turn === UNTURNED) o.turn = d.turn;
       o.side = { ...sideOf(paradox, i, of, f), out: true };
@@ -29236,7 +29254,7 @@ ${f.in ?? ""}`, x = sides.get(k);
     for (const p of [...world.paradoxes].sort((a, b2) => by(a.id, b2.id))) {
       if (p.soft) continue;
       const facts = p.facts.map((k) => view2.fact(k)), one2 = facts[0], d = one2 ? drafts.get(one2.s) : void 0;
-      if (p.kind !== "clash" || !one2 || !d || facts.length < 2 || d.m !== "Asserted" || !SHAPE.includes(one2.p) || !facts.every((f) => f?.s === one2.s && f.p === one2.p) || torn.has(d.id)) {
+      if (p.kind !== "clash" || !one2 || !d || facts.length < 2 || d.m !== "Asserted" || !SHAPE.includes(one2.p) || !facts.every((f) => f?.s === one2.s && f.p === one2.p) || torn.has(d.id) || room3 <= 0) {
         rest2.push(p);
         continue;
       }
@@ -29246,12 +29264,12 @@ ${f.in ?? ""}`, x = sides.get(k);
         if (f && i === now) {
           d.side = sideOf(p.id, i, facts.length, f);
           shown2.add(f.k);
-        } else if (f && holdsAt(f.t, world.yearOf(f.s))) other(d, f, p.id, i, facts.length);
+        } else if (f && i <= LIMITS.rivals && holdsAt(f.t, world.yearOf(f.s))) other(d, f, p.id, i, facts.length);
       });
     }
     for (const [id2, d] of [...drafts].sort((a, b2) => by(a[0], b2[0]))) for (const p of d.m === "Asserted" ? SHAPE : []) {
       const said3 = world.passed(id2, p), passed = said3.filter((f, i) => said3.findIndex((x) => canonical(x.o) === canonical(f.o)) === i);
-      passed.forEach((f, i) => other(d, f, `passed:${f.k}`, i + 1, passed.length + 1));
+      passed.slice(0, LIMITS.rivals).forEach((f, i) => other(d, f, `passed:${f.k}`, i + 1, passed.length + 1));
     }
     const stones2 = [];
     for (const p of rest2) {
@@ -29280,7 +29298,10 @@ ${f.in ?? ""}`, x = sides.get(k);
         params: { mark: "paradox", "mark-of": p.id }
       } });
     }
-    return stones2;
+    if (stones2.length <= STONES) return stones2;
+    const kept2 = [...stones2.filter((x) => x.near !== null), ...stones2.filter((x) => x.near === null)].slice(0, STONES), last2 = kept2[STONES - 1];
+    if (last2) last2.d.name = `${last2.d.name} And ${stones2.length - STONES} more that nobody has settled: the Codex has them all.`;
+    return kept2;
   }
   function standing4(own7, names2, need2) {
     return need2 === 0 ? { focus: own7 } : names2 >= need2 ? { focus: Math.max(750, own7) } : { focus: Math.max(620, own7), thin: names2 === 0 ? 600 : 460 };
@@ -29405,6 +29426,11 @@ ${f.in ?? ""}`, x = sides.get(k);
   // applications/pluriverse/src/quests.ts
   var read4 = /* @__PURE__ */ new WeakMap();
   var mapOf2 = (v) => typeof v === "object" && v !== null && !Array.isArray(v) ? v : {};
+  var lines = (v) => (Array.isArray(v) ? v : v === void 0 ? [] : [v]).flatMap((x) => {
+    const g = mapOf2(x), text3 = typeof x === "string" ? x : g["text"];
+    return typeof text3 === "string" ? [{ when: g["when"] === void 0 ? null : readConds(g["when"]) ?? [], text: text3 }] : [];
+  });
+  var lineFor = (ls, bind, scene) => ls?.find((g) => g.when === null || g.when.length > 0 && "bind" in satisfy(g.when, bind, scene))?.text;
   function threads(world) {
     const had = read4.get(world);
     if (had) return had;
@@ -29420,10 +29446,7 @@ ${f.in ?? ""}`, x = sides.get(k);
             const c = m3[k] === void 0 ? null : readConds(m3[k]);
             return c && c.length > 0 ? c : null;
           };
-          return { text: typeof v === "string" ? v : typeof m3["text"] === "string" ? m3["text"] : "", done: conds("done"), undone: conds("undone"), ...m3["gone"] === void 0 ? {} : { gone: (Array.isArray(m3["gone"]) ? m3["gone"] : [m3["gone"]]).flatMap((x) => {
-            const g = mapOf2(x), text3 = typeof x === "string" ? x : g["text"];
-            return typeof text3 === "string" ? [{ when: g["when"] === void 0 ? null : readConds(g["when"]) ?? [], text: text3 }] : [];
-          }) }, ...m3["at"] === void 0 ? {} : { at: m3["at"] } };
+          return { text: typeof v === "string" ? v : typeof m3["text"] === "string" ? m3["text"] : "", done: conds("done"), undone: conds("undone"), ...m3["gone"] === void 0 ? {} : { gone: lines(m3["gone"]) }, ...m3["instead"] === void 0 ? {} : { instead: lines(m3["instead"]) }, ...m3["at"] === void 0 ? {} : { at: m3["at"] } };
         }),
         after: readEffects(world.get(id2, "after")) ?? [],
         lost: when && when.length > 0 ? { when, then: readEffects(lost["then"]) ?? [], says: typeof lost["says"] === "string" ? lost["says"] : "" } : null
@@ -29506,7 +29529,7 @@ ${f.in ?? ""}`, x = sides.get(k);
     return [.../* @__PURE__ */ new Set([toMeet(s, scene), at, ...whom])].filter((x) => x !== null && !x.startsWith("?") && scene.values(x, "kind").includes("person")).sort(by);
   }
   function undoneSays(s, bind, scene) {
-    return s.gone?.find((g) => g.when === null || g.when.length > 0 && "bind" in satisfy(g.when, bind, scene))?.text ?? "What you had done for this no longer stands, and it has to be done again.";
+    return lineFor(s.gone, bind, scene) ?? "What you had done for this no longer stands, and it has to be done again.";
   }
   var parts2 = (c) => "any" in c ? c.any.flatMap(parts2) : "not" in c ? parts2(c.not) : [c];
   var slotIn = (c) => isTriple(c) ? [String(c[0]), c[1], null] : "atLeast" in c ? [c.atLeast[0], c.atLeast[1], c.atLeast[2] - 1] : "atMost" in c ? [c.atMost[0], c.atMost[1], c.atMost[2]] : null;
@@ -29745,7 +29768,7 @@ ${f.in ?? ""}`, x = sides.get(k);
           if (!waiting && (far2 === null || far2?.by !== void 0)) apart4.add(t.id);
           waiting = true;
         }
-        return { text: `${far2 ? `${goBy(far2, world)}. ` : ""}${plain(s.text, scene)}`, done: ok, ...placed(far2 === void 0 ? where2(s.at) ?? (about3 === void 0 ? void 0 : spot3(about3)) : far2?.at), about: found2(s.at) ?? about3 };
+        return { text: `${far2 ? `${goBy(far2, world)}. ` : ""}${plain((ok ? void 0 : lineFor(s.instead, bindOf(who, place2.id), scene)) ?? s.text, scene)}`, done: ok, ...placed(far2 === void 0 ? where2(s.at) ?? (about3 === void 0 ? void 0 : spot3(about3)) : far2?.at), about: found2(s.at) ?? about3 };
       });
       const next2 = steps.find((s) => !s.done);
       if (done || lost) for (const s of t.steps) for (const id2 of [...s.done?.flatMap(named) ?? [], ...isRef(s.at) ? [s.at.ref] : []]) met.add(id2);
@@ -32745,7 +32768,7 @@ ${canonical(x)}`).join()}]` : ""}}
       this.found = new Set(view2.facts.flatMap((f) => f.m === "Asserted" && isRef(f.o) && this.phrases.get(f.p)?.later === true ? [f.o.ref] : []));
       this.counted = new Set(view2.facts.filter((f) => typeof f.o === "number").map((f) => f.p));
       this.eyes = telling === void 0 ? [] : this.chain(inside(view2).find(telling));
-      const clash = /* @__PURE__ */ new Map(), all = /* @__PURE__ */ new Map(), put2 = (m3, k, x) => {
+      const all = /* @__PURE__ */ new Map(), put2 = (m3, k, x) => {
         const s = m3.get(k);
         if (s) s.add(x);
         else m3.set(k, /* @__PURE__ */ new Set([x]));
@@ -32755,10 +32778,9 @@ ${canonical(x)}`).join()}]` : ""}}
         const fs = p.facts.flatMap((k) => view2.fact(k) ?? []);
         for (const f of fs) put2(all, f.k, p.id);
         if (p.kind !== "time" && p.kind !== "cycle") {
-          for (const f of fs) for (const g of fs) if (f !== g && f.s === g.s && f.p === g.p && f.in === g.in && f.m === "Asserted" && g.m === "Asserted" && world.functional.has(f.p) && overlap(f.t, g.t) && !sameVal2(f.o, g.o)) put2(clash, f.k, g.k);
+          for (const f of fs) if (f.m === "Asserted" && world.functional.has(f.p) && fs.some((g) => f !== g && f.s === g.s && f.p === g.p && f.in === g.in && g.m === "Asserted" && overlap(f.t, g.t) && !sameVal2(f.o, g.o))) this.rivals.add(f.k);
         }
       }
-      for (const [k, s] of clash) this.rivals.set(k, [...s].sort(by));
       for (const [k, s] of all) this.quarrels.set(k, [...s].sort(by));
       this.years = this.calendar(this.eyes) ?? this.calendar([WORLD]);
     }
@@ -32769,7 +32791,8 @@ ${canonical(x)}`).join()}]` : ""}}
     now;
     /** In whose telling: theirs, then that of what they are one of, then of where they live and what that is within. Empty: nobody's in particular. */
     eyes;
-    rivals = /* @__PURE__ */ new Map();
+    /** Claims that something else is told instead of. */
+    rivals = /* @__PURE__ */ new Set();
     quarrels = /* @__PURE__ */ new Map();
     /** Questions that somebody somewhere has answered with a number. */
     counted;
@@ -32933,21 +32956,21 @@ ${canonical(x)}`).join()}]` : ""}}
     ref(v) {
       return isRef(v) ? [this.name(v.ref)] : this.value(v);
     }
-    // Years. A calendar says which year of the world is its year one; one that begins at nought counts as the world does.
+    // Years. A calendar says which year of the world is its year one; one that begins at nought counts as the world does, and has a year 0.
     calendar(of) {
       for (const s of of) {
         const f = this.top(this.view.of(s, "counts-by").filter((x) => x.m === "Asserted" && x.in === void 0));
         if (!f || !isRef(f.o)) continue;
         const z = this.top(this.view.of(f.o.ref, "zero").filter((x) => x.m === "Asserted" && typeof x.o === "number"))?.o;
-        return { id: f.o.ref, zero: typeof z === "number" && z !== 0 ? z : 1 };
+        return { id: f.o.ref, zero: typeof z === "number" && z !== 0 ? z : 1, nought: z === 0 };
       }
       return null;
     }
     /** A year in the calendar this book is written by, or in that of whoever is speaking, named. */
     year(y, speaker) {
-      const theirs2 = speaker === void 0 || this.eyes.includes(speaker) ? null : this.calendar([speaker]), c = theirs2 && theirs2.id !== this.years?.id ? theirs2 : null, n = y - ((c ?? this.years)?.zero ?? 1) + 1;
+      const theirs2 = speaker === void 0 || this.eyes.includes(speaker) ? null : this.calendar([speaker]), c = theirs2 && theirs2.id !== this.years?.id ? theirs2 : null, by1 = c ?? this.years, n = y - (by1?.zero ?? 1) + 1, before2 = by1?.nought ? -n : 1 - n;
       if (n < 1 && !c && !this.years) return `the year ${y}`;
-      return `${n === 0 ? "the last year before the count" : n < 0 ? `the year ${1 - n} before the count` : n < 100 && Number.isInteger(n) ? `the year ${n}` : String(n)}${c ? ` by ${/^the /i.test(this.title(c.id)) ? "" : "the count called "}${flat2([this.name(c.id)])}` : ""}`;
+      return `${before2 === 1 ? "the last year before the count" : before2 > 1 ? `the year ${before2} before the count` : n < 100 && Number.isInteger(n) ? `the year ${n}` : String(n)}${c ? ` by ${/^the /i.test(this.title(c.id)) ? "" : "the count called "}${flat2([this.name(c.id)])}` : ""}`;
     }
     get countedBy() {
       return this.years?.id ?? null;
@@ -33473,7 +33496,7 @@ ${canonical(x)}`).join()}]` : ""}}
     "died": (x, f, q) => b(x.s, amount3(f) > q.nowOf(f.s) ? " will die in " : " died in ", q.year(amount3(f), f.in)),
     "built": (x, f, q) => b(x.s, amount3(f) > q.nowOf(f.s) ? ` ${toBegin(q.kind(f.s), x.many)} until ${q.year(amount3(f), f.in)}` : ` ${filed(BEGAN, q.kind(f.s)) ?? "began"} in ${q.year(amount3(f), f.in)}`.replace("was", x.many ? "were" : "was")),
     "fell": (x, f, q) => b(x.s, amount3(f) > q.nowOf(f.s) ? " ends in " : q.kind(f.s) === "tongue" ? " fell silent in " : " came to an end in ", q.year(amount3(f), f.in)),
-    "zero": (x, f, q) => q.countedBy === f.s ? b("The years in this book are counted by ", x.them) : b("Year one of ", x.them, " is ", q.year(amount3(f))),
+    "zero": (x, f, q) => q.countedBy === f.s ? b("The years in this book are counted by ", x.them) : f.o === 0 ? b("Years by ", x.them, " begin with a year 0") : b("Year one of ", x.them, " is ", q.year(amount3(f))),
     "counts-by": (x, _f, q, all) => b(x.s, ` ${verb(x, "counts", "count", "counted")} the years by `, objs(all, q), x.years),
     "holds": plainly2("holds", "hold", "held"),
     "rival": (x, _f, q, all) => asides(b(x.s, ` ${is(x)} at odds with `), all, q, x.years),
@@ -33588,7 +33611,10 @@ ${canonical(x)}`).join()}]` : ""}}
   var said1 = (title, word2) => new RegExp(`(?:^|[^a-z])${word2.replace(/[^a-z]/g, "").replace(/s$/, "")}`, "i").test(title);
   var ALSO = { table: ["bench", "desk", "counter", "stall", "altar"], house: ["hut", "home", "cottage", "hall", "inn", "mill"], mill: ["pump"], crystal: ["tooth"], pool: ["pan", "bath", "brine", "pond", "well"], bed: ["cot"] };
   function glance(q, id2) {
-    const f = q.said(id2, "form")?.o, s = q.said(id2, "stuff")?.o, title = q.title(id2), known5 = typeof f === "string" ? FORM.get(f) : void 0;
+    const sure = (p) => {
+      const x = q.said(id2, p);
+      return x && !q.rivals.has(x.k) ? x.o : void 0;
+    }, f = sure("form"), s = sure("stuff"), title = q.title(id2), known5 = typeof f === "string" ? FORM.get(f) : void 0;
     if (typeof f !== "string" || f === "person" || f === "unformed") return [];
     const of = typeof s === "string" && STUFFS2.has(s) && known5?.group !== "grown" && known5?.group !== "body" && !(known5?.group === "sign" && known5.stuff === s) && !["stone", "stones", "cairn"].includes(f) && !said1(title, s) ? s : "", named6 = said1(title, f) || (filed(ALSO, f) ?? []).some((x) => said1(title, x));
     if (f === "cairn" && typeof s === "string" && s !== "stone") return said1(title, s) ? [] : [`a heap of ${s}`];
@@ -33822,8 +33848,8 @@ ${canonical(x)}`).join()}]` : ""}}
       if (wears[0] && look) this.tell(wears, (x) => b(x.s, ` ${is(x)} `, look));
       else this.back(wears);
       if (form2.length > 0) this.tell(form2, (x) => clauseOf(form2[0])(x, form2[0], q, form2, 0), void 0, "works");
-      const lines = this.take("tells").filter((f) => own4(f, "text") !== null), open2 = lines.filter((f) => (readConds(mapOf3(f.o)?.["when"]) ?? []).length === 0);
-      this.back(lines.filter((f) => f !== open2[0]));
+      const lines2 = this.take("tells").filter((f) => own4(f, "text") !== null), open2 = lines2.filter((f) => (readConds(mapOf3(f.o)?.["when"]) ?? []).length === 0);
+      this.back(lines2.filter((f) => f !== open2[0]));
       if (open2[0]) {
         const f = open2[0];
         this.spoke = true;
@@ -33916,9 +33942,9 @@ ${canonical(x)}`).join()}]` : ""}}
         this.back(of, sense, root2, spelt);
         return;
       }
-      const t = str(s), whole3 = t === "" || /^[A-Z]/.test(t) || ended2(t);
+      const t = str(s), whole4 = t === "" || /^[A-Z]/.test(t) || ended2(t);
       this.since.body = 9;
-      this.tell([...of, ...sense], (x) => whole3 ? b("In ", objs(of, q), ", ", x.s, " means this: ", q.value(s.o)) : b(x.s, " is ", objs(of, q), " for \u201C", q.prose(t), "\u201D"));
+      this.tell([...of, ...sense], (x) => whole4 ? b("In ", objs(of, q), ", ", x.s, " means this: ", q.value(s.o)) : b(x.s, " is ", objs(of, q), " for \u201C", q.prose(t), "\u201D"));
       this.breath([{ facts: root2, say: () => b("is made from ", and(root2.map((f) => {
         const from3 = isRef(f.o) ? q.said(f.o.ref, "of-tongue")?.o : void 0, same4 = isRef(from3) && of.some((o) => isRef(o.o) && o.o.ref === from3.ref);
         return b(isRef(from3) && !same4 ? b("the ", q.name(from3.ref), " ") : "", q.ref(f.o));
@@ -33998,9 +34024,11 @@ ${canonical(x)}`).join()}]` : ""}}
           continue;
         }
         const together2 = how !== 1 && !EACH.has(f.p) && !q.world.functional.has(f.p) ? [fs] : fs.map((g) => [g]);
-        together2.forEach((gs, i) => {
+        const few2 = how === 1 ? LIMITS.rivals : together2.length;
+        together2.slice(0, few2).forEach((gs, i) => {
           this.apart(gs, how, outside4, how === 1 ? i === 0 ? "By one account" : "By another" : "", part2);
         });
+        if (together2.length > few2) this.put([together2.length - few2 === 1 ? "There is one more account of it, and it is not one of these" : `There are ${tale(together2.length - few2)} more accounts of it, and none of them is one of these`], together2.slice(few2).flat(), about2(f), part2);
       }
       for (const h of this.held.splice(0)) this.put(h.bits, h.facts, {}, WORKS.has(h.p) ? "works" : "body");
     }
@@ -34108,7 +34136,7 @@ ${canonical(x)}`).join()}]` : ""}}
         const first = body[0], keys = head.map((f) => f.k), [, , them] = q.pronoun(id2);
         body = first ? [{ ...first, facts: [...first.facts, ...keys], told: first.told ?? first.facts, disputed: first.disputed || keys.some((k) => q.quarrels.has(k)) }, ...body.slice(1)] : [q.line([`Nothing has been written of ${them} yet`], head, { told: [], ...about2(head[0]) })];
       }
-      return { id: id2, name: q.title(id2), kind, lead, by: account?.who ?? [], body, spoken: said3.heard, works: [...w.works, ...said3.used], later: secret && read5 ? [read5, ...w.later] : w.later, quiet: w.quiet, hushed: secret && read5 !== null && !mine.some((f) => f !== account && tells2(f)), bare: id2 !== WORLD && !lead && !written && PLENTY.has(kind), denied: false, partOf, madeOf: madeOf2, disputed: uniq(mine.flatMap((f) => q.quarrels.get(f.k) ?? [])).length };
+      return { id: id2, name: q.title(id2), kind, lead, by: account?.who ?? [], ...((first) => first.length > 0 ? { first } : {})(account ? uniq(firstSaid(q.view, account).map((x) => x.by)) : []), body, spoken: said3.heard, works: [...w.works, ...said3.used], later: secret && read5 ? [read5, ...w.later] : w.later, quiet: w.quiet, hushed: secret && read5 !== null && !mine.some((f) => f !== account && tells2(f)), bare: id2 !== WORLD && !lead && !written && PLENTY.has(kind), denied: false, partOf, madeOf: madeOf2, disputed: uniq(mine.flatMap((f) => q.quarrels.get(f.k) ?? [])).length };
     }
     /** What is said of it elsewhere, each in the words of the entry it comes from; and where several say the same, once. `used`: the deeds and laws it is part of the working of. */
     spoken(id2, from3) {
@@ -34213,14 +34241,14 @@ ${canonical(x)}`).join()}]` : ""}}
     return `${n === 1 ? "One thing here is" : `${cap3(tale(n))} things here are`} only found out later: ${flat2(names([...few2.map((x) => [`\u201C${x}\u201D`]), ...few2.length < called2.length ? [[`${tale(called2.length - few2.length)} more like them`]] : []]))}.`;
   }
   var UNREAD = /* @__PURE__ */ new Set(["leads", "refuses", "step", "hour", "fade", "wind", "weather", "first"]);
-  function reading(world, view2, canon2, title, who) {
-    const out = [`# ${squash(title)}`], q = new Scribe(world, view2, canon2, world.through ?? void 0);
+  function reading(world, view2, canon2, title, who, from3 = "") {
+    const out = [`# ${squash(title)}`, ...from3 === "" ? [] : [`*${squash(from3)}*`]], q = new Scribe(world, view2, canon2, world.through ?? void 0);
     const told3 = (e, deep2, own7 = e.body, more = "") => {
-      const by1 = e.by.map(who).filter((n) => n !== ""), body = [...own7.filter((s) => {
+      const called2 = (ks) => flat2(and(ks.map(who).filter((n) => n !== "").map((n) => [n]))), now = called2(e.by), was = called2(e.first ?? []), by1 = was === "" ? now : now === "" ? was : `${was}, told apart by ${now}`, body = [...own7.filter((s) => {
         const fs = spokenOf(view2, s);
         return fs.length === 0 || fs.some((f) => !UNREAD.has(f.p));
       }).map((s) => s.text), ...more === "" ? [] : [more]];
-      return [...e.id === WORLD ? [] : [`${deep2} ${cap3(squash(e.name))}`], ...e.lead ? [e.lead.text, ...by1.length > 0 ? [`*${flat2(and(by1.map((n) => [n])))}*`] : []] : [], ...body.length > 0 ? [body.join(" ")] : []];
+      return [...e.id === WORLD ? [] : [`${deep2} ${cap3(squash(e.name))}`], ...e.lead ? [e.lead.text, ...by1 !== "" ? [`*${by1}*`] : []] : [], ...body.length > 0 ? [body.join(" ")] : []];
     };
     const print = (told1) => {
       const n = /* @__PURE__ */ new Map();
@@ -34298,6 +34326,27 @@ There are ${tale(many6)} of these.`);
     const told3 = facts.map((f, i) => [f, i]).filter(([f]) => !dull(f)).sort(([x, i], [y, j]) => at(x) - at(y) || i - j).map(([f]) => f);
     return { told: told3, smaller: facts.length - told3.length };
   }
+  function whole2(facts, stays) {
+    const is2 = (f) => f.p === "kind" && f.m === "Asserted" && f.in === void 0 && typeof f.o === "string" && CHAPTER_OF_KIND.has(f.o), still2 = new Set(stays.filter(is2).map((f) => f.s)), met = /* @__PURE__ */ new Set();
+    return facts.filter((f) => {
+      if (!is2(f) || still2.has(f.s) || met.has(f.s)) return false;
+      met.add(f.s);
+      return true;
+    });
+  }
+  function firstSaid(view2, f) {
+    const v = inside(view2), out = /* @__PURE__ */ new Map(), met = /* @__PURE__ */ new Set(), todo = v.voices(f.k).flatMap((x) => x.op.over ?? []);
+    for (let d = todo.pop(); d !== void 0; d = todo.pop()) {
+      const c = v.store.commits.get(d.slice(0, 64)), op2 = c?.ops[Number(d.slice(65))];
+      if (met.has(d) || !c || op2?.op !== "say") continue;
+      met.add(d);
+      const of = v.find(op2.s), same4 = (op2.p === f.p || f.p === "name" && op2.p === "called") && sameVal2(op2.o, f.o);
+      if (of !== f.s && !same4) continue;
+      if (same4) todo.push(...op2.over ?? []);
+      if (of !== f.s && !f.who.includes(c.author)) out.set(`${c.author} ${of}`, { by: c.author, of });
+    }
+    return [...out].sort((x, y) => by(x[0], y[0])).map((x) => x[1]);
+  }
   function why(store, view2, canon2, about3) {
     const v = inside(view2), one2 = "fact" in about3 ? view2.fact(about3.fact) : void 0, facts = "fact" in about3 ? one2 ? [one2] : [] : [...view2.of(about3.entity)].sort((x, y) => rank2(x.p) - rank2(y.p) || by(x.p, y.p) || by(x.k, y.k));
     const unique = (ks, but) => uniq([...ks].filter((k) => k !== void 0 && k !== but)).flatMap((k) => view2.fact(k) ?? []);
@@ -34334,6 +34383,7 @@ There are ${tale(many6)} of these.`);
         fact: f,
         focus: s?.focus ?? 0,
         said: said3,
+        first: firstSaid(view2, f),
         used: s?.used ?? [],
         strangers: s?.strangers ?? 0,
         because: unique(f.because.flat().map((d) => v.keyOf(d)), f.k),
@@ -34395,9 +34445,9 @@ There are ${tale(many6)} of these.`);
   };
   var alike1 = (p, x, y) => canonical(unwrapped(p, x)) === canonical(unwrapped(p, y));
   function readValue(p, s, named6) {
-    const row = PREDICATES.get(p), whole3 = /^`(.*)`$/.exec(s), at = POINTER.exec(s), n = /^-?\d+(?:\.\d+)?$/.test(s) ? Number(s) : void 0, yes = /^yes$/i.test(s) ? true : /^no$/i.test(s) ? false : void 0;
-    if (whole3) {
-      const v = uncode(whole3[1]);
+    const row = PREDICATES.get(p), whole4 = /^`(.*)`$/.exec(s), at = POINTER.exec(s), n = /^-?\d+(?:\.\d+)?$/.test(s) ? Number(s) : void 0, yes = /^yes$/i.test(s) ? true : /^no$/i.test(s) ? false : void 0;
+    if (whole4) {
+      const v = uncode(whole4[1]);
       if (v !== void 0) return { ok: v };
     }
     if (s === "") return { why: "nothing is written after it" };
@@ -34440,6 +34490,15 @@ There are ${tale(many6)} of these.`);
     const s = m3[2], from3 = /(?:^|; )from (-?[\d.]+)/.exec(s), to = /until (-?[\d.]+)/.exec(s), scope = /(?:according to|in) \[[^\]]*\]\(#([^)\s]+)\)/.exec(s);
     return { body: m3[1], note: { ...from3 || to ? { t: [from3 ? Number(from3[1]) : null, to ? Number(to[1]) : null] } : {}, ...scope ? { in: scope[1] } : {}, .../(?:^|; )perhaps/.test(s) ? { m: "Hypothetical" } : /(?:^|; )not so/.test(s) ? { m: "Counterfactual" } : {} } };
   }
+  var TELLER = /^(.*\((?:[^()]*; ?)?according to )([^()[\]#;]+)((?:;[^()]*)?\))$/i;
+  function marked(line2, named6) {
+    const m3 = TELLER.exec(line2);
+    if (!m3) return { ok: line2 };
+    const who = m3[2].trim(), ids2 = named6(who), ok = `${m3[1].replace(/according to $/i, "according to ")}[${who}](#${ids2[0] ?? ""})${m3[3].replace(/; ?/g, "; ")}`;
+    if (ids2.length > 1) return { why: `${num2(ids2.length)} things here are called ${who}: write according to [${who}](#its-mark)` };
+    if (ids2.length === 0) return { why: `nothing here is called ${who}, so nobody can say whose telling it is: begin that entry first, or take the brackets off if they belong to the sentence` };
+    return readNote(ok).note.in === void 0 ? { why: "the brackets at its end cannot be read: write them like (from 455 until 489; according to a name; perhaps)" } : { ok };
+  }
   function writeRow(f, title, place2) {
     const link = (id2) => `[${title(id2).replace(/[[\]\n]/g, " ")}](#${id2})`, row = PREDICATES.get(f.p), notes = [...f.t ? [[f.t[0] === null ? "" : `from ${f.t[0]}`, f.t[1] === null ? "" : `until ${f.t[1]}`].filter((x) => x !== "").join(" ")] : [], ...f.in !== void 0 ? [`${place2(f.in) ? "in" : "according to"} ${link(f.in)}`] : [], ...f.m === "Hypothetical" ? ["perhaps"] : f.m === "Counterfactual" ? ["not so"] : []];
     const note2 = notes.length > 0 ? ` (${notes.join("; ")})` : "", head = `- ${NAMED.get(f.p) ?? f.p}:`;
@@ -34457,7 +34516,7 @@ There are ${tale(many6)} of these.`);
           s = Object.keys(rest2).length === 0 ? t : `${t} ${code(rest2)}`;
         }
       }
-      const back2 = s === squash(s) && Object.keys(readNote(s).note).length === 0 ? readValue(f.p, s, () => []) : { why: "" };
+      const back2 = s === squash(s) && !TELLER.test(s) && Object.keys(readNote(s).note).length === 0 ? readValue(f.p, s, () => []) : { why: "" };
       return "ok" in back2 && alike1(f.p, back2.ok, v) ? s : code(v);
     };
     if (row?.plain !== void 0 && Array.isArray(f.o) && f.o.length > 0 && f.o.every((v) => typeof v === "string" || typeof mapOf3(v)?.[row.plain] === "string")) return [`${head}${note2}`, ...f.o.map((v, i) => `  ${i + 1}. ${plain4(v)}`)].join("\n");
@@ -34471,7 +34530,8 @@ There are ${tale(many6)} of these.`);
     const line2 = (f) => f !== void 0 && typeof f.o === "string" && f.o === f.o.trim() && f.o !== "";
     return { ...line2(name) && !/[\n{}]/.test(name.o) ? { name } : {}, ...line2(says) && !/^\s*(?:[-*#]|\d+\. )/m.test(says.o) && !/\n\s*\n\s*\n|[ \t]+\n|\n[ \t]+/.test(says.o) ? { says } : {} };
   }
-  var CHANGING = "*This is the book that can be changed and given back. Change a line, add one, or begin a heading of your own under the chapter it belongs in. What stands in `marks` is for the world to read. Paths that feet have worn and doors to other universes are left out.*";
+  var CHANGING = "*This is the book that can be changed and given back. Change a line, add one, or begin a heading of your own under the chapter it belongs in. After what a line says may come brackets with its years, whose telling it is and how sure, like (from 455 until 489; according to a name; perhaps). What stands in `marks` is for the world to read. Paths that feet have worn and doors to other universes are left out.*";
+  var CHANGED = CHANGING.slice(0, 53);
   var booked = (f) => !TRACES.has(f.p);
   function book(world, view2, canon2, title) {
     const q = new Scribe(world, view2, canon2), name = (id2) => q.title(id2), place2 = (id2) => ["place", "region"].includes(q.kind(id2)), out = [`# ${squash(title)}`, CHANGING];
@@ -34494,14 +34554,14 @@ There are ${tale(many6)} of these.`);
       if (!l) called2.set(k, [f.s]);
       else if (!l.includes(f.s)) l.push(f.s);
     }
-    const named6 = (s) => called2.get(bare4(s)) ?? [], sections = /* @__PURE__ */ new Map(), abouts = /* @__PURE__ */ new Set([CHANGING, ...[...CHAPTERS, UNFILED].map((c) => `*${c.about}*`)]), lines = text3.replace(/\r\n?/g, "\n").split("\n");
+    const named6 = (s) => called2.get(bare4(s)) ?? [], sections = /* @__PURE__ */ new Map(), abouts = /* @__PURE__ */ new Set([CHANGING, ...[...CHAPTERS, UNFILED].map((c) => `*${c.about}*`)]), lines2 = text3.replace(/\r\n?/g, "\n").split("\n");
     const HEADING = /^##\s+(.*?)\s*(?:\{#([^}]*)\})?$/, chapterOf = (line2) => CHAPTERS.find((c) => c.title.toLowerCase() === line2.replace(/^#\s*/, "").trim().toLowerCase())?.kinds ?? [], fresh3 = /* @__PURE__ */ new Map();
     const here = (name, of) => {
       const ids2 = named6(name), own1 = ids2.filter((id2) => fresh3.get(id2)?.kinds.join() === of.join() || view2.of(id2, "kind").some((f) => typeof f.o === "string" && of.includes(f.o)));
       return of.length === 0 || ids2.length === 0 ? ids2 : own1.length > 0 ? own1 : ids2.filter((id2) => !fresh3.has(id2) && view2.of(id2, "kind").length === 0);
     };
     let kinds = [];
-    for (const raw3 of lines) {
+    for (const raw3 of lines2) {
       const line2 = raw3.trim(), heading = HEADING.exec(line2), name = squash(heading?.[1] ?? "");
       if (/^#(?:\s|$)/.test(line2)) kinds = chapterOf(line2);
       if (!heading || name === "") continue;
@@ -34519,7 +34579,7 @@ There are ${tale(many6)} of these.`);
       }
       list5 = null;
     };
-    for (const raw3 of lines) {
+    for (const raw3 of lines2) {
       const line2 = raw3.trim(), heading = HEADING.exec(line2), item = /^\s+\d+[.)]\s+(.*)$/.exec(raw3);
       if (list5 && item) {
         const r = readValue(list5.p, squash(item[1]), named6);
@@ -34544,7 +34604,7 @@ There are ${tale(many6)} of these.`);
         at = null;
         lost = false;
         kinds = chapterOf(line2);
-      } else if (abouts.has(line2)) continue;
+      } else if (abouts.has(line2) || line2.startsWith(CHANGED)) continue;
       else if (at === null) {
         if (line2 !== "" && !lost) unread.push(`"${short30(line2)}": it stands under no entry. Put it under the heading of whatever it is about.`);
       } else {
@@ -34554,9 +34614,13 @@ There are ${tale(many6)} of these.`);
           else if (line2 !== "" || s.prose.length > 0) s.prose.push(line2);
           continue;
         }
-        const said3 = row[1].toLowerCase(), p = ASKS.get(said3) ?? (P_SHAPE.test(said3) ? said3 : void 0), { body, note: note2 } = readNote(squash(row[2]));
+        const said3 = row[1].toLowerCase(), p = ASKS.get(said3) ?? (P_SHAPE.test(said3) ? said3 : void 0), whole5 = marked(squash(row[2]), named6), { body, note: note2 } = readNote("ok" in whole5 ? whole5.ok : "");
         if (p === void 0) {
           unread.push(`"${short30(line2)}" under ${s.heads[0] ?? at}: nothing is asked under the label "${row[1]}".`);
+          continue;
+        }
+        if ("why" in whole5) {
+          unread.push(`"${short30(line2)}" under ${s.heads[0] ?? at}: ${whole5.why}.`);
           continue;
         }
         if (body === "" && PREDICATES.get(p)?.plain !== void 0) {
@@ -34579,7 +34643,7 @@ There are ${tale(many6)} of these.`);
         says.push({ s, ...row, ...was ? { o: wrap(row, was), was: was.k } : {} });
       };
       if (fresh1 && fresh1.kinds[0] !== void 0 && !sec.rows.some((r) => r.row.p === "kind")) say2({ p: "kind", o: fresh1.kinds[0] });
-      const whole4 = s !== WORLD || sec.heads.length > 1;
+      const whole5 = s !== WORLD || sec.heads.length > 1;
       if (front.name) {
         left.delete(front.name.k);
         if (head !== "" && head !== squash(front.name.o)) say2({ p: "name", o: head }, front.name);
@@ -34587,7 +34651,7 @@ There are ${tale(many6)} of these.`);
       if (front.says) {
         left.delete(front.says.k);
         if (prose !== "" && squash(prose) !== squash(front.says.o)) say2({ p: "says", o: prose }, front.says);
-        else if (prose === "" && whole4) unread.push(`${head}: its account is not in this book. Nothing was taken back: take it back in the world if that is what you want.`);
+        else if (prose === "" && whole5) unread.push(`${head}: its account is not in this book. Nothing was taken back: take it back in the world if that is what you want.`);
       } else if (prose !== "") {
         if (facts.some((f) => f.p === "says" && f.m === "Asserted" && f.in === void 0)) unread.push(`"${short30(prose)}" under ${head}: it has more than one account already. Change one of the lines that begin "- account".`);
         else say2({ p: "says", o: prose });
@@ -34607,11 +34671,11 @@ There are ${tale(many6)} of these.`);
         say2(r.row, was);
       }
       for (const r of spare) say2(r.row);
-      const missing = [...left.values()].filter((f) => whole4 || isDial2(f) === sec.rows.some((r) => PREDICATES.get(r.row.p)?.chapter === "physics"));
+      const missing = [...left.values()].filter((f) => whole5 || isDial2(f) === sec.rows.some((r) => PREDICATES.get(r.row.p)?.chapter === "physics"));
       for (const f of missing.sort((x, y) => rank2(x.p) - rank2(y.p) || by(x.k, y.k))) unread.push(`${head}: "${squash(writeRow(f, (id2) => v.words.name(id2), () => false)).slice(2, 90)}" is not in this book. Nothing was taken back: take it back in the world if that is what you want.`);
     }
-    const whole3 = uniq(view2.facts.filter((f) => f.s !== WORLD && booked(f)).map((f) => f.s)).filter((s) => !passing(view2, s)), gone = whole3.filter((s) => !sections.has(s)), few2 = gone.slice(0, 12).map((s) => cap3(v.words.name(s)));
-    if (gone.length > 0 && gone.length * 2 < whole3.length) unread.push(`${flat2(and([...few2, ...gone.length > few2.length ? [`${tale(gone.length - few2.length)} more`] : []].map((s) => [s])))}: ${gone.length === 1 ? "that whole entry is" : "those whole entries are"} not in this book. Nothing was taken back: take it back in the world if that is what you want.`);
+    const whole4 = uniq(view2.facts.filter((f) => f.s !== WORLD && booked(f)).map((f) => f.s)).filter((s) => !passing(view2, s)), gone = whole4.filter((s) => !sections.has(s)), few2 = gone.slice(0, 12).map((s) => cap3(v.words.name(s)));
+    if (gone.length > 0 && gone.length * 2 < whole4.length) unread.push(`${flat2(and([...few2, ...gone.length > few2.length ? [`${tale(gone.length - few2.length)} more`] : []].map((s) => [s])))}: ${gone.length === 1 ? "that whole entry is" : "those whole entries are"} not in this book. Nothing was taken back: take it back in the world if that is what you want.`);
     const begins = [...fresh3].filter(([s]) => sections.has(s)).map(([s, x]) => {
       const k = says.find((c) => c.s === s && c.p === "kind")?.o;
       return { s, name: x.name, kind: typeof k === "string" ? k : "", kinds: x.kinds };
@@ -34727,9 +34791,15 @@ There are ${tale(many6)} of these.`);
     saying(d) {
       return this.store.commits.get(d.slice(0, 64))?.ops[Number(d.slice(65))];
     }
-    /** Everything that will not hold together and that nobody has let stand. */
+    /** Everything that will not hold together and that nobody has let stand. Each is put in words only where it is asked for them: there may be thousands, and a dozen are ever asked about. */
     paradoxes() {
-      return this.view.open.filter((p) => !this.marks(p)).map((p) => ({ kind: "paradox", about: p.about ?? this.view.fact(p.facts[0] ?? "")?.s ?? WORLD, says: this.quarrel(p), press: p.facts.reduce((n, k) => n + (this.canon.get(k)?.w ?? 0), 0) }));
+      return this.view.open.filter((p) => !this.marks(p)).map((p) => {
+        let said3;
+        const quarrel = () => said3 ??= this.quarrel(p);
+        return { kind: "paradox", about: p.about ?? this.view.fact(p.facts[0] ?? "")?.s ?? WORLD, get says() {
+          return quarrel();
+        }, press: p.facts.reduce((n, k) => n + (this.canon.get(k)?.w ?? 0), 0) };
+      });
     }
     /** Whether all that is at odds is a mark a deed leaves, yes or no, under a word of this world's own: something the simulation keeps count by, and nobody's account of anything. */
     marks(p) {
@@ -36360,13 +36430,13 @@ ${p}`) ? place2.id : void 0;
     const at = m3.at ?? place2.start;
     return { id: m3.who, form: "person", at, turn: m3.at === void 0 && place2.facing !== void 0 ? place2.facing : bearing(-at[0], -at[2]), name: m3.name ?? "a walker", focus: 333, look: m3.wears ?? {}, facts: [], pace: RUN };
   }
-  var whole2 = (n, most) => typeof n === "number" && Number.isFinite(n) ? Math.min(most, Math.max(-most, Math.trunc(n))) : 0;
+  var whole3 = (n, most) => typeof n === "number" && Number.isFinite(n) ? Math.min(most, Math.max(-most, Math.trunc(n))) : 0;
   function tidy(i) {
     switch (i.do) {
       case "walk":
-        return { do: "walk", x: whole2(i.x, 100), z: whole2(i.z, 100) };
+        return { do: "walk", x: whole3(i.x, 100), z: whole3(i.z, 100) };
       case "go":
-        return { do: "go", to: typeof i.to === "string" ? i.to : [whole2(i.to[0], 1e6), whole2(i.to[1], 1e6)] };
+        return { do: "go", to: typeof i.to === "string" ? i.to : [whole3(i.to[0], 1e6), whole3(i.to[1], 1e6)] };
       case "look":
         return { do: "look", on: i.on };
       case "deed":
@@ -36379,7 +36449,7 @@ ${p}`) ? place2.id : void 0;
   var cap6 = (s) => s.charAt(0).toUpperCase() + s.slice(1);
   var metres3 = (mm) => Math.round(mm / 100) / 10;
   function createSim(place2, world, opts = {}) {
-    return new Run(place2, world, opts.cast ?? [], Math.max(0, whole2(opts.clock ?? 0, Number.MAX_SAFE_INTEGER)), opts.ear);
+    return new Run(place2, world, opts.cast ?? [], Math.max(0, whole3(opts.clock ?? 0, Number.MAX_SAFE_INTEGER)), opts.ear);
   }
   var Run = class {
     constructor(place2, world, cast, clock4, ear) {
@@ -36440,7 +36510,7 @@ ${p}`) ? place2.id : void 0;
         seed: place2.seed,
         beings: [...this.bodyOf.values()].sort((a, b2) => by(a.id, b2.id)).map((b2) => {
           const at = roles.get(b2.id)?.at ?? b2.at;
-          return { id: b2.id, x: whole2(at[0], 1e6), y: whole2(at[1], 1e6), z: whole2(at[2], 1e6), turn: b2.turn, act: "still", busy: 0, deed: null, on: null, path: [], vx: 0, vz: 0, push: null, carries: [...hands].filter(([, h]) => h === b2.id).map(([x]) => x).sort(by) };
+          return { id: b2.id, x: whole3(at[0], 1e6), y: whole3(at[1], 1e6), z: whole3(at[2], 1e6), turn: b2.turn, act: "still", busy: 0, deed: null, on: null, path: [], vx: 0, vz: 0, push: null, carries: [...hands].filter(([, h]) => h === b2.id).map(([x]) => x).sort(by) };
         }),
         things,
         facts: /* @__PURE__ */ Object.create(null),
@@ -36859,7 +36929,7 @@ ${p}`) ? place2.id : void 0;
         return null;
       };
       if (i.do === "walk") {
-        const x = whole2(i.x, 100), z = whole2(i.z, 100);
+        const x = whole3(i.x, 100), z = whole3(i.z, 100);
         if (x === 0 && z === 0) return this.heed(b2, { do: "stop" }, mind);
         if (b2.push && b2.push[0] === x && b2.push[1] === z) return null;
         b2.push = [x, z];
@@ -36901,7 +36971,7 @@ ${p}`) ? place2.id : void 0;
       }
       if (b2.act === "fallen") return no("You are down. In a moment you will be on your feet.");
       if (i.do === "go") {
-        const to = i.to, point = typeof to === "string" ? null : [whole2(to[0], 1e6), whole2(to[1], 1e6)], end = b2.path[b2.path.length - 1];
+        const to = i.to, point = typeof to === "string" ? null : [whole3(to[0], 1e6), whole3(to[1], 1e6)], end = b2.path[b2.path.length - 1];
         if (b2.act === "walk" && b2.push === null && b2.deed === null && (point ? end !== void 0 && b2.on === null && end[0] === point[0] && end[1] === point[1] : b2.on === to)) return null;
         const found2 = point ? this.way(b2, point) : this.toBody(b2, to, null, 1500);
         if (typeof found2 === "string") {
@@ -37586,8 +37656,8 @@ ${p}`) ? place2.id : void 0;
       const bind = { "?me": { ref: me }, "?it": { ref: it }, "?place": { ref: this.place.id } }, { tried } = this.state, key2 = (i) => `${me}|line:${i}|${it}`;
       const tells2 = this.values(it, "tells").map((v, i) => ({ t: readTell(v), k: key2(String(i)) })).filter((x) => x.t !== null && "bind" in satisfy(x.t.when, bind, this.scene));
       const wants = this.wants(it).map((w) => ({ w, k: key2(lineOf(w)) })).filter(({ w }) => w.says !== void 0 && (!w.that || progress([w.that], { ...bind, "?me": { ref: it } }, this.scene) < 1e3));
-      const lines = [...tells2.filter((x) => x.t.when.length > 0), ...tells2.filter((x) => x.t.when.length === 0)].map((x) => ({ text: x.t.text, k: x.k, once: x.t.once, wish: false }));
-      const all = [...lines, ...wants.map(({ w, k }) => ({ text: w.says ?? "", k, once: false, wish: true }))], unsaid = all.find((x) => tried[x.k] === void 0);
+      const lines2 = [...tells2.filter((x) => x.t.when.length > 0), ...tells2.filter((x) => x.t.when.length === 0)].map((x) => ({ text: x.t.text, k: x.k, once: x.t.once, wish: false }));
+      const all = [...lines2, ...wants.map(({ w, k }) => ({ text: w.says ?? "", k, once: false, wish: true }))], unsaid = all.find((x) => tried[x.k] === void 0);
       if (unsaid) return { text: unsaid.text, key: unsaid.k, fresh: true, wish: unsaid.wish };
       const again2 = all.filter((x) => !x.once).sort((a, b2) => (tried[a.k] ?? 0) - (tried[b2.k] ?? 0))[0];
       return again2 ? { text: again2.text, key: again2.k, fresh: false, wish: again2.wish } : null;
@@ -38891,7 +38961,7 @@ ${b2}`);
 ${word2}
 ${letter}`).slice(0, 16);
   var TAIL = ',"m":"0123456789abcdef"}'.length;
-  var marked = (word2, text3) => {
+  var marked2 = (word2, text3) => {
     const at = text3.length - TAIL;
     return at > START && markAt(text3) === at && markOf(word2, text3.slice(0, at)) === text3.slice(at + 6, at + 22);
   };
@@ -39024,7 +39094,7 @@ ${letter}`).slice(0, 16);
       if (!a.alike) throw new Refusal("another-version", `You cannot walk with ${a.name}. ${OTHERWISE[0]}`, OTHERWISE[1]);
       if (this.walk && !this.walk.over && !this.walk.alone) throw new Refusal("already-there", "You are walking with somebody.", "Come to an end together first, or leave them.");
       this.withdraw();
-      this.coming = { id: id2, mark: fresh(), bring, box: generateKeyPair(), ready: false };
+      this.coming = { id: id2, mark: fresh(), bring, box: generateKeyPair(), ready: false, told: null };
       this.beat();
     }
     /** Takes back an asking of yours, or a word that you would come. */
@@ -39125,7 +39195,10 @@ ${letter}`).slice(0, 16);
           }
         }
         const { as, wears, did } = c.bring;
-        if (c.ready) this.post(sealed(me, { k: "come", z: this.beats, by: me.pub, name: me.name, id: c.id, m: c.mark, x: c.box.publicKey, ...this.home.driver === void 0 ? {} : { driver: this.home.driver }, ...as === void 0 ? {} : { as }, ...wears === void 0 ? {} : { wears }, ...did === void 0 ? {} : { did } }));
+        if (c.ready) {
+          c.told ??= { name: me.name, ...this.home.driver === void 0 ? {} : { driver: this.home.driver }, ...as === void 0 ? {} : { as }, ...wears === void 0 ? {} : { wears }, ...did === void 0 ? {} : { did } };
+          this.post(sealed(me, { k: "come", z: this.beats, by: me.pub, id: c.id, m: c.mark, x: c.box.publicKey, ...c.told }));
+        }
       }
     }
     pulse() {
@@ -39177,7 +39250,7 @@ ${letter}`).slice(0, 16);
       }
       if (this.seen.has(text3)) return;
       const w = this.walk;
-      if (w?.word && !w.over && text3.length <= NEAR && marked(w.word, text3)) {
+      if (w?.word && !w.over && text3.length <= NEAR && marked2(w.word, text3)) {
         const l = opened2(text3), from3 = l?.body["w"], line2 = typeof from3 === "number" ? this.lines.get(from3) ?? [] : [];
         if (l && typeof from3 === "number" && from3 >= 0 && from3 < COMPANY && !w.stale(l.body) && !line2.some((x) => x.b === l.b)) {
           if (line2.length >= LINE) line2.shift();
@@ -39339,6 +39412,12 @@ ${letter}`).slice(0, 16);
         this.coming = null;
         return;
       }
+      if (!asTold(mine, mine.who === visitorId(me), c.told ?? {}) || marks.find((m3) => m3[0] === me)?.[2] !== nameIn(c.told?.["name"])) {
+        this.coming = null;
+        this.tally.add("malformed", { name: a.name, by: from3 }, "Wrote down of you what you did not say.");
+        this.tell({ kind: "unready", text: `You have not set out with ${a.name}. What they wrote down of you is not what you said of yourself. Go with somebody else, or ask others along yourself.` });
+        return;
+      }
       const mineIn = Array.isArray(b2["words"]) ? b2["words"].find((x) => Array.isArray(x) && x[0] === me && raw2(x[1])) : void 0;
       let word2 = null;
       try {
@@ -39357,6 +39436,7 @@ ${letter}`).slice(0, 16);
   };
   var OTHERWISE = ["They walk by another version of the engine than you, and from the same steps the two of you would come to different worlds.", "Whoever has the older one opens the page afresh, or fetches the newest copy. Then ask again."];
   var theirs = (who, key2) => !who.startsWith(WALKER) || who === visitorId(key2);
+  var asTold = (m3, self2, told3) => canonical([m3.driver ?? null, m3.did ?? null, m3.name ?? null, m3.wears ?? null, self2 ? m3.carries ?? null : null]) === canonical([told3["driver"] ?? null, told3["did"] ?? null, self2 ? nameIn(told3["name"]) : null, self2 ? told3["wears"] ?? null : null, null]);
   var playOf = (t) => raw2(t) ? { engine: ENGINE, clock: 0, cast: [], ...t, ticks: 0, log: [], did: [], to: t["from"] } : null;
   var groundOf = (t) => ({ u: t["u"], heads: t["heads"], place: t["place"], year: t["year"], ...t["through"] === void 0 ? {} : { through: t["through"] }, out: t["out"], from: t["from"] });
   var listed3 = (xs) => xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1] ?? ""}`;
@@ -42447,7 +42527,7 @@ That was the material. Now, from your seat, answer its first entry with the one 
     return r;
   };
   var words = (s) => `"${escapeTurtleLiteral(s.replace(/\p{Surrogate}/gu, "\uFFFD"))}"`;
-  var node = (s, type, lines) => `${iri(s)} a ${type}${lines.filter((l) => l.length > 1).map(([p, ...o]) => ` ;
+  var node = (s, type, lines2) => `${iri(s)} a ${type}${lines2.filter((l) => l.length > 1).map(([p, ...o]) => ` ;
   ${p} ${o.join(", ")}`).join("")} .
 `;
   var some3 = (p, v) => v === void 0 || v === "" ? [p] : [p, words(v)];
@@ -42580,7 +42660,7 @@ ${iri(String(args["graph_iri"]))} iep:supersedes ${urls.map(iri).join(", ")} .
   var faces = (s) => uniq([like(s), like(s.replace(/[!|\uff01\uff5c\u01c3]+(?![\p{L}\p{N}])/gu, ""))]);
   var seenIn = (names2, s) => faces(s).some((x) => names2.has(x));
   var alikeTo = (a, b2) => seenIn(new Set(faces(b2)), a);
-  var marked2 = (s) => /[0-9a-fols]{2,}\s*(?:\.{2,}|[·•⋯‧]+)\s*[0-9a-fols]{2,}|[([{<]\s*[0-9a-fols]{3,}[^\p{L}\p{N}]{0,5}[0-9a-fols]{3,}\s*[)\]}>]/u.test(drawn2(s));
+  var marked3 = (s) => /[0-9a-fols]{2,}\s*(?:\.{2,}|[·•⋯‧]+)\s*[0-9a-fols]{2,}|[([{<]\s*[0-9a-fols]{3,}[^\p{L}\p{N}]{0,5}[0-9a-fols]{3,}\s*[)\]}>]/u.test(drawn2(s));
   var YOURS = new Set(["your", "yours", "my", "mine"].map(like));
   var unowned = (s) => {
     const words2 = tidy2(s, LIMITS.id).replace(/\s*\([^)]*\)\s*$/, "").split(/[\s,]+/), left = words2.filter((w) => !seenIn(YOURS, w));
@@ -42688,7 +42768,7 @@ ${iri(String(args["graph_iri"]))} iep:supersedes ${urls.map(iri).join(", ")} .
       if (mine) return { name: tidy2(mine.name), mark: mark6, kind: "named by you" };
       if (!theirs2) this.hear();
       const name = tidy2(theirs2?.name ?? this.store.names.get(pub)?.name ?? this.walked.get(pub) ?? this.met.get(pub) ?? "");
-      return { name: name === "" ? "someone" : alikeTo(name, this.self.name) || seenIn(this.voices, name) || seenIn(TAKEN, name.replace(/(\S)\s*[([{].*$/, "$1")) || marked2(name) || ROLES.some((r) => alikeTo(name, r.name)) ? `${name} (${mark6})` : name, mark: mark6, kind: "says so" };
+      return { name: name === "" ? "someone" : alikeTo(name, this.self.name) || seenIn(this.voices, name) || seenIn(TAKEN, name.replace(/(\S)\s*[([{].*$/, "$1")) || marked3(name) || ROLES.some((r) => alikeTo(name, r.name)) ? `${name} (${mark6})` : name, mark: mark6, kind: "says so" };
     }
     /** What those who are or were on a channel with you call themselves. It names a key only until somebody has written a name for it. */
     met = /* @__PURE__ */ new Map();
@@ -42705,10 +42785,10 @@ ${iri(String(args["graph_iri"]))} iep:supersedes ${urls.map(iri).join(", ")} .
     voices = /* @__PURE__ */ new Set();
     /** What a universe is called here. A branch begun without a name is yours only to whoever began it, and goes by their key while nobody has a name for them. */
     title(u) {
-      const { name: said3, by: k, public: whole3 } = this.charter(u), called2 = tidy2(said3, LIMITS.id) || "A world without a name", first = /^(\S+)\s+(?=\S)/.exec(called2);
-      if (whole3 && this.store.sealed(u) || k === this.self.pub) return called2;
+      const { name: said3, by: k, public: whole4 } = this.charter(u), called2 = tidy2(said3, LIMITS.id) || "A world without a name", first = /^(\S+)\s+(?=\S)/.exec(called2);
+      if (whole4 && this.store.sealed(u) || k === this.self.pub) return called2;
       const w = this.who(k), known5 = w.name !== "someone" && !this.shipped().keys.has(k), walked2 = walkedName(called2), name = walked2 ? `${walked2.of}, as ${known5 ? w.name : "somebody else"} walked it${walked2.nth}` : called2;
-      const yours = first && alikeTo(first[1] ?? "", "your") ? first[0] : void 0, whose = (/^(.{1,60}?)['’]s?\s/.exec(name) ?? /,\s*by\s+(.{1,60})$/i.exec(name))?.[1], odd = marked2(called2);
+      const yours = first && alikeTo(first[1] ?? "", "your") ? first[0] : void 0, whose = (/^(.{1,60}?)['’]s?\s/.exec(name) ?? /,\s*by\s+(.{1,60})$/i.exec(name))?.[1], odd = marked3(called2);
       if (yours === void 0 && whose === void 0 && !odd && (walked2 !== null || !seenIn(this.shipped().names, unowned(called2)))) return name;
       if (yours === void 0) return known5 && !odd && whose !== void 0 && alikeTo(whose, w.name) ? name : `${name}, by ${known5 ? w.name : w.mark}`;
       return known5 ? `${cap8(w.name)}\u2019s ${name.slice(yours.length)}` : `${name.slice(yours.length)}, by ${w.mark}`;
@@ -42791,7 +42871,7 @@ ${iri(String(args["graph_iri"]))} iep:supersedes ${urls.map(iri).join(", ")} .
       if (had) return had;
       const c = this.charter(u), { store } = this, by1 = store.headsBy(u);
       let full = null;
-      const whole3 = () => (full ??= store.charters.has(u) ? this.card(u) : null) ?? { inversion: "", commits: 0, facts: 0, open: 0, held: 0, asks: 0, hash: "", places: [] };
+      const whole4 = () => (full ??= store.charters.has(u) ? this.card(u) : null) ?? { inversion: "", commits: 0, facts: 0, open: 0, held: 0, asks: 0, hash: "", places: [] };
       return {
         u,
         name: this.title(u),
@@ -42805,28 +42885,28 @@ ${iri(String(args["graph_iri"]))} iep:supersedes ${urls.map(iri).join(", ")} .
         shared: this.offered.has(u),
         missing: store.missing(u).length,
         get inversion() {
-          return whole3().inversion;
+          return whole4().inversion;
         },
         get commits() {
-          return whole3().commits;
+          return whole4().commits;
         },
         get facts() {
-          return whole3().facts;
+          return whole4().facts;
         },
         get open() {
-          return whole3().open;
+          return whole4().open;
         },
         get held() {
-          return whole3().held;
+          return whole4().held;
         },
         get asks() {
-          return whole3().asks;
+          return whole4().asks;
         },
         get hash() {
-          return whole3().hash;
+          return whole4().hash;
         },
         get places() {
-          return whole3().places;
+          return whole4().places;
         }
       };
     }
@@ -42935,12 +43015,14 @@ ${iri(String(args["graph_iri"]))} iep:supersedes ${urls.map(iri).join(", ")} .
     book(u) {
       return book(this.world(u), this.view(u), this.canon(u), this.charter(u).name);
     }
-    /** The book people read: prose in chapter order, with whoever said it named, no working parts, and no endings. */
-    reading(u) {
-      return reading(this.world(u), this.view(u), this.canon(u), this.title(u), (pub) => {
-        const { name, kind } = this.who(pub);
-        return kind === "you" || name === "someone" ? "" : name;
-      });
+    /** The book people read: prose in chapter order, with whoever said it named, yourself too, no working parts, and no endings. Whoever keeps the world is named under its title, and the day where `day` gives one. */
+    reading(u, day) {
+      const called2 = (pub) => {
+        const { name } = this.who(pub);
+        return name === "someone" ? "" : name;
+      }, c = this.charter(u), kept2 = c.public ? [] : c.keepers.map(called2).filter((n) => n !== "");
+      const from3 = [...kept2.length > 0 ? [`Kept by ${kept2.length < 2 ? kept2.join("") : `${kept2.slice(0, -1).join(", ")} and ${kept2[kept2.length - 1]}`}`] : [], ...day === void 0 ? [] : [`${kept2.length > 0 ? "written" : "Written"} out on ${day}`]].join(", ");
+      return reading(this.world(u), this.view(u), this.canon(u), this.title(u), called2, from3 === "" ? "" : `${from3}.`);
     }
     /** What a book, written in and handed back, would change. */
     readBook(u, text3) {
@@ -43045,7 +43127,7 @@ ${iri(String(args["graph_iri"]))} iep:supersedes ${urls.map(iri).join(", ")} .
           continue;
         }
         const there = this.store.heads(s.u).length > 0, strange = here && there && this.strangers(u, s.u);
-        out.push(this.act({ act: "converge", u, on: s.u, label: `Bring in ${s.name}`, means: `Both histories become one here. Whatever ${c.name} and ${s.name} disagree about stands side by side until somebody settles it.` }, empty ?? this.nothingNew(u, s.u, to)));
+        out.push(this.act({ act: "converge", u, on: s.u, label: `Bring in ${s.name}`, means: `Both histories become one here. What only one side has changed since they parted is changed. Where both have spoken since, what ${c.name} and ${s.name} disagree about stands side by side until somebody settles it.` }, empty ?? this.nothingNew(u, s.u, to)));
         if (strange) out.push(this.contacting(u, s.u, c.name, s.name, places.length > 0));
       }
       const on = this.offered.has(u);
@@ -43096,7 +43178,7 @@ ${iri(String(args["graph_iri"]))} iep:supersedes ${urls.map(iri).join(", ")} .
       }
       if (stone2) {
         out.push(this.act({ act: "fork", u, on: id2, label: "Hold a moment", means: `This moment is kept as a universe of its own, and ${name} opens on it.`, expects: [{ id: "name", label: `What is it called? ${HELD3}, unless you say.`, required: false }] }));
-        if (door2?.to != null) out.push(this.act({ act: "converge", u, on: door2.to, label: "Bring the two together", means: `${this.title(u)} and ${door2.name} become one history. Whatever they disagree about stands side by side.` }, this.nothingNew(u, door2.to)));
+        if (door2?.to != null) out.push(this.act({ act: "converge", u, on: door2.to, label: "Bring the two together", means: `${this.title(u)} and ${door2.name} become one history. What only one side has changed since they parted is changed. Where both have spoken since, both stay, side by side.` }, this.nothingNew(u, door2.to)));
       }
       for (const x of this.oaths(u, view2, world, w, id2)) out.push(this.act({ act: "vouch", u, on: x.side === null ? id2 : `#${x.side}`, label: x.label, means: x.means }, x.need));
       const asks = askable(id2 === WORLD ? WORLD : kind), scopes = scopesOf(view2);
@@ -43108,6 +43190,8 @@ ${iri(String(args["graph_iri"]))} iep:supersedes ${urls.map(iri).join(", ")} .
       if (id2 !== WORLD) {
         out.push(this.act({ act: "unsay", u, on: id2, label: `Take ${name} out`, means: `Nothing is said of ${name} any more. The history keeps it, and it can be said again.` }));
         const to = loom2(this.store).strands.filter((s) => s.u !== u && s.tips.length > 0 && this.toCarry(u, s.u, id2) > 0);
+        const near3 = (x) => this.charter(u).from?.some((f) => f.u === x) ? 0 : keeps(this.store, this.self.pub, x) ? 1 : 2;
+        to.sort((a, b2) => near3(a.u) - near3(b2.u));
         out.push(this.act(
           { act: "carry", u, on: id2, label: `Carry ${name} to another universe`, means: `It is said there again, under your name, with where it came from.`, expects: [{ id: "to", label: "To which?", required: true, options: to.map((s) => ({ value: s.u, label: s.name })) }] },
           to.length > 0 ? null : this.store.charters.size < 2 ? "There is no other universe here. Fork this one, or take one in." : `Every other universe here already says all of that of ${name}. Say something new of it first.`
@@ -43164,9 +43248,9 @@ ${iri(String(args["graph_iri"]))} iep:supersedes ${urls.map(iri).join(", ")} .
       return [...used, ...rest2].map((s) => ({ value: s, label: cap8(w.scope(s)) }));
     }
     actsOnClaim(u, view2, w, f) {
-      const mine = f.who.includes(this.self.pub), others = f.who.filter((k) => k !== this.self.pub).length;
+      const mine = f.who.includes(this.self.pub), others = f.who.filter((k) => k !== this.self.pub).length, first = !mine && firstSaid(view2, f).some((x) => x.by === this.self.pub);
       const out = [
-        mine && others > 0 ? this.act({ act: "unsay", u, on: `=${f.k}`, label: "Take my word back", means: `You no longer say so. ${others === 1 ? "One other does" : `${others} others do`}, and it stands.` }) : this.act({ act: "say", u, on: `=${f.k}`, label: "I say so too", means: `${w.claim(f)}. You say it as well, in your own voice, and it is that much surer.` }, mine ? "You have said so already. Now it wants somebody else." : null),
+        mine && others > 0 ? this.act({ act: "unsay", u, on: `=${f.k}`, label: "Take my word back", means: `You no longer say so. ${others === 1 ? "One other does" : `${others} others do`}, and it stands.` }) : this.act({ act: "say", u, on: `=${f.k}`, label: "I say so too", means: `${w.claim(f)}. You say it as well, in your own voice, and it is that much surer.` }, mine ? "You have said so already. Now it wants somebody else." : first ? "These are your own words, from when the two went by one name. Now it wants somebody else." : null),
         this.act({ act: "say", u, on: `#${f.k}`, label: "Say it otherwise", means: `Yours stands in place of: ${w.claim(f)}. That stays in the history.`, expects: [{ id: "o", label: cap8(w.label(f.p)), required: true, ...this.shapes(f.p) }] }),
         this.act({ act: "unsay", u, on: `#${f.k}`, label: "Take it back", means: `No longer: ${w.claim(f)}. ${others > 0 ? "Nobody says it here any more, whoever said it. " : ""}The history keeps it.` })
       ];
@@ -44147,7 +44231,10 @@ ${iri(String(args["graph_iri"]))} iep:supersedes ${urls.map(iri).join(", ")} .
       const text3 = said3.trim(), { asks } = o;
       if (text3 === "") throw new Refusal("needs-words", "There is no answer there yet.", "Say something.");
       if (!asks) throw new Refusal("not-an-answer", "A few words do not settle that one.", "Look at what can be done about it, and choose.");
-      if ("p" in asks) return this.put(u, asks.s, asks.p, this.value(this.view(u), asks.p, text3));
+      if ("p" in asks) {
+        const { view: view2 } = this.stand(u), homes = asks.p === "called" ? uniq(view2.to(asks.s).filter((f) => f.p === "lives" && f.m === "Asserted" && f.in === void 0 && view2.of(f.s, "kind").some((k) => k.o === "people")).map((f) => f.s)) : [], whose = homes.length === 1 && view2.of(asks.s, "kind").some((k) => k.o === "place") ? { in: homes[0] } : {};
+        return this.put(u, asks.s, asks.p, this.value(view2, asks.p, text3), whose, { note: `${o.says} ${text3}`.slice(0, LIMITS.text) });
+      }
       if (name === void 0 || name.trim() === "") throw new Refusal("needs-words", "What it is called was left out.", "Give it a name. It can be given another later.");
       if (asks.s !== void 0) return this.build(u, (at) => this.entry(at, asks.s, asks.kind, name, text3));
       return this.add(u, { kind: asks.kind, name, says: text3, ...asks.within === void 0 ? {} : { more: [[asks.kind === "species" || asks.kind === "people" ? "lives" : "within", { ref: asks.within }]] } });
@@ -44367,6 +44454,7 @@ ${iri(String(args["graph_iri"]))} iep:supersedes ${urls.map(iri).join(", ")} .
       const c = this.store.commits.get(id2);
       if (!c) return "It has not reached this device.";
       const k = causeOf(this.store, c), names2 = uniqInOrder((k.whose ?? []).map((x) => this.who(x).name)).filter((n) => n !== "someone"), because = names2.length > 0 && names2.length <= 3 ? k.because.replace("somebody else", listed4(names2)) : k.because;
+      if (k.cause === "chance" && !because.startsWith("All of it")) return `No reason was given for it.${k.declared ? ` Whoever wrote it calls it ${k.declared}.` : ""}`;
       return `By ${k.cause}: ${because.slice(0, 1).toLowerCase()}${because.slice(1)}${k.declared ? ` Whoever wrote it calls it ${k.declared}.` : ""}`;
     }
     export(us, runs) {
@@ -45016,13 +45104,13 @@ ${iri(String(args["graph_iri"]))} iep:supersedes ${urls.map(iri).join(", ")} .
   function readList(v, end) {
     const l = listOf2(v), bare4 = !l || !end && three(v) !== null;
     if (bare4) return mapOf5(v) || !end && three(v) ? { lines: [readLine(v, void 0, end).line], bare: true } : null;
-    const lines = [];
+    const lines2 = [];
     for (let i = 0; i < l.length; ) {
       const { line: line2, took } = readLine(l[i], l[i + 1], end);
-      lines.push(line2);
+      lines2.push(line2);
       i += took;
     }
-    return { lines };
+    return { lines: lines2 };
   }
   function writeList(l) {
     const out = l.lines.flatMap(writeLine);
@@ -46224,11 +46312,14 @@ ${about3}`;
   var SVG = "http://www.w3.org/2000/svg";
   var LEANED = /\*([^\s*](?:[^*\n]*[^\s*])?)\*(?!\w)/g;
   var RAW = /* @__PURE__ */ new Set(["TEXTAREA", "STYLE", "SCRIPT", "OPTION", "TITLE"]);
-  var plain3 = (s) => s.replace(LEANED, "$1");
+  var TURNERS = /[\u202a-\u202e\u2066-\u2069]/g;
+  var plain3 = (s) => s.replace(TURNERS, "").replace(LEANED, "$1");
   var leaned = (el, s) => {
-    if (!s.includes("*") || RAW.has(el.tagName)) return [s];
-    if (el.namespaceURI === SVG) return [plain3(s)];
-    return s.split(LEANED).map((x, i) => {
+    if (RAW.has(el.tagName) && el.tagName !== "OPTION") return [s];
+    const t = s.replace(TURNERS, "");
+    if (!t.includes("*") || el.tagName === "OPTION") return [t];
+    if (el.namespaceURI === SVG) return [plain3(t)];
+    return t.split(LEANED).map((x, i) => {
       if (i % 2 === 0) return x;
       const e = el.ownerDocument.createElement("em");
       e.textContent = x;
@@ -46756,7 +46847,7 @@ ${about3}`;
     };
     sizes.observe(big);
     cuts = isCut;
-    const whole3 = (o) => {
+    const whole4 = (o) => {
       const s = sheet2(o.label, [h("p", { class: "says" }, o.note ?? "")], { foot: [button(o.label, () => {
         s.close();
         return o.run();
@@ -46771,7 +46862,7 @@ ${about3}`;
       const o = offered;
       if (!o || early(e, turned3)) return;
       if (o.ready === false) tell(o.note ?? "Not yet.", { tone: "refused" });
-      else if (isCut()) whole3(o);
+      else if (isCut()) whole4(o);
       else press(big, o.run);
     });
     more.addEventListener("click", (e) => {
@@ -46901,6 +46992,8 @@ ${about3}`;
 .book .lede{font-style:italic;font-size:1.25rem;line-height:1.45;color:var(--soft)}
 .book .text{font:400 1.1875rem/1.62 var(--serif);text-wrap:pretty;overflow-wrap:break-word;hyphens:auto;hanging-punctuation:first}
 .book .text .claim,.book .lede .claim{font:inherit}
+/* A song keeps its lines, and its verses the space between them. */
+.book .text .claim,.sheet .said,.sheet .says,.sheet .list .claim{white-space:pre-line}
 .book .text+.text{margin-top:0;text-indent:1.35em}
 .book .drop::first-letter{float:left;font-size:3.5em;line-height:.76;padding:.075em .09em 0 0;margin-left:-.03em}
 /* Two accounts of one thing: a hairline in the margin, as an editor would draw it. */
@@ -47163,12 +47256,13 @@ ${about3}`;
       return out;
     };
     const speaker = (e) => {
-      const names2 = uniq(e.by.map((k) => plv.who(k).name)).filter((n) => n !== "someone" && bare3(n) !== bare3(e.name));
-      if (names2.length === 0 || !e.lead) return null;
-      return h("span", { class: "by" }, ...names2.flatMap((n, i) => {
+      const called2 = (ks) => uniq(ks.map((k) => plv.who(k).name)).filter((n) => n !== "someone" && bare3(n) !== bare3(e.name)), names2 = called2(e.by), first = called2(e.first ?? []);
+      if (names2.length + first.length === 0 || !e.lead) return null;
+      const all = (ns) => ns.flatMap((n, i) => {
         const id2 = meant(n);
-        return [i === 0 ? "" : i === names2.length - 1 ? " and " : ", ", id2 === void 0 || id2 === e.id ? n : link(id2, n)];
-      }));
+        return [i === 0 ? "" : i === ns.length - 1 ? " and " : ", ", id2 === void 0 || id2 === e.id ? n : link(id2, n)];
+      });
+      return h("span", { class: "by" }, ...all(first), first.length > 0 && names2.length > 0 ? ", told apart by " : "", ...all(names2));
     };
     const account = (e, first = false) => {
       if (!e.lead) return null;
@@ -47217,7 +47311,7 @@ ${about3}`;
       return b2;
     };
     const why2 = (s, self2) => {
-      const u = app.u, view2 = plv.view(u), w = words2(), whole3 = voicesIn(view2) > 1, all = s.facts.flatMap((k) => [...plv.why(u, { fact: k })]), disputes2 = uniq(all.flatMap((x) => x.disputes)), world = plv.world(u), count6 = plv.canon(u);
+      const u = app.u, view2 = plv.view(u), w = words2(), whole4 = voicesIn(view2) > 1, all = s.facts.flatMap((k) => [...plv.why(u, { fact: k })]), disputes2 = uniq(all.flatMap((x) => x.disputes)), world = plv.world(u), count6 = plv.canon(u);
       app.reveal("codex");
       const told3 = (f) => sentence(world, view2, count6, f).text.trim() || `${w.claim(f)}.`, turn = (f) => h("li", {}, ui2.claim(told3(f), () => why2({ text: told3(f), facts: [f.k] }, f.s)));
       const who = (pub) => {
@@ -47225,7 +47319,7 @@ ${about3}`;
         if (x.kind === "you") return h("span", { class: "row" }, h("button", { type: "button", class: "word", title: "Change what you are called", onclick: async () => {
           if (await app.callMe(true)) why2(s, self2);
         } }, `${x.name}, which is you`, h("span", { class: "mark" }, ` ${x.mark}`)));
-        return h("span", { class: "row" }, keyed3(x.name, x.mark), whole3 ? h("button", { type: "button", class: "word", onclick: () => {
+        return h("span", { class: "row" }, keyed3(x.name, x.mark), whole4 ? h("button", { type: "button", class: "word", onclick: () => {
           plv.setLens({ ...plv.lens, name: "yours", weights: { ...plv.lens.weights, [pub]: weight2 === 0 ? 1e3 : 0 } });
           ui2.tell(weight2 === 0 ? `${x.name} counts again. Only your copy changed.` : `${x.name} is muted, and counts for nothing in how settled a thing is. Only your copy changed.`);
           if (view2.fact(s.facts[0] ?? "")) why2(s, self2);
@@ -47238,6 +47332,7 @@ ${about3}`;
       };
       const agreeing = (of) => {
         const ks = of.map((x) => x.fact.k), mine = of.filter((x) => x.said.some((y) => plv.who(y.by).kind === "you")), rest2 = of.filter((x) => !mine.includes(x)), others = mine.filter((x) => x.said.some((y) => plv.who(y.by).kind !== "you"));
+        if (of.some((x) => !mine.includes(x) && x.first.some((y) => plv.who(y.by).kind === "you"))) return h("p", { class: "meta" }, "You said so first, when the two went by one name.");
         return h("div", { class: "row" }, rest2.length > 0 ? ui2.button("I say so too", async () => {
           await signed2(app);
           const r = plv.agree(app.u, ks), now = Math.min(...ks.map((k) => plv.canon(r.u).get(k)?.focus ?? 0)), voices3 = Math.min(...ks.map((k) => plv.canon(r.u).get(k)?.who.length ?? 1));
@@ -47251,22 +47346,26 @@ ${about3}`;
           "section",
           { class: all.length > 1 ? "part" : "" },
           all.length > 1 ? h("p", { class: "says" }, `${told3(f)}`) : null,
-          h("div", { class: "meta" }, h("span", {}, "Said by "), ...by2.map(who)),
+          x.first.length > 0 ? h("div", { class: "meta" }, h("span", {}, "Said by "), ...uniq(x.first.map((y) => y.by)).map(who), h("span", {}, `of ${w.name(x.first[0].of)}.`)) : null,
+          h("div", { class: "meta" }, h("span", {}, x.first.length > 0 ? "Told apart by " : "Said by "), ...by2.map(who)),
           first?.commit.note ? h("p", { class: "meta" }, first.commit.note.startsWith(w.claim(f).slice(0, 60)) ? `Said of ${w.name(f.s)}, by itself. ` : `${x.said.length > 1 ? "First written" : "Written"} in \u201C${cut2(first.commit.note.replace(/\.$/, ""), 110)}\u201D. `, plv.cause(first.commit.id)) : null,
-          whole3 ? ui2.focus(x.focus, count6.get(f.k)?.who.length ?? by2.length) : null,
+          whole4 ? ui2.focus(x.focus, count6.get(f.k)?.who.length ?? by2.length) : null,
           x.used.length > 0 ? h("p", { class: "meta" }, `${cap9(many3(x.used.length, "more voice"))} ${x.used.length === 1 ? "relies" : "rely"} on it.`) : null,
           x.strangers > 0 ? h("p", { class: "meta" }, `${cap9(many3(x.strangers, "of these voices", "of these voices"))} ${x.strangers === 1 ? "is" : "are"} heard nowhere else here.`) : null,
           x.was.length > 0 ? h("p", { class: "meta" }, "Before that: ", ...x.was.slice(-3).flatMap((o, i) => [i > 0 ? ", then " : "", h("span", { class: "struck" }, cut2(o.o, 160))])) : null,
           all.length > 1 && s.disputed === true ? agreeing([x]) : null,
-          h("div", { class: "row" }, quiet ? null : ui2.button("Say it otherwise", () => edit(f.s, f.p, f), { kind: "quiet" }), ui2.button("Take it back", () => {
+          h("div", { class: "row" }, quiet ? null : ui2.button("Say it otherwise", () => edit(f.s, f.p, f), { kind: "quiet" }), quiet || f.in !== void 0 || f.p === "name" || PREDICATES.get(f.p)?.one !== true || PREDICATES.get(f.p)?.type !== "text" ? null : ui2.button("Say how somebody else tells it", () => edit(f.s, f.p, void 0, true), { kind: "quiet" }), ui2.button("Take it back", () => {
             ui2.closeSheet();
             landed(app, plv.unsay(app.u, { fact: f.k }), "Taken back. The history keeps it.");
           }, { kind: "quiet" }))
         );
       });
       const about3 = uniq(all.map((x) => x.fact.s)).filter((id2) => id2 !== self2 && id2 !== WORLD && view2.of(id2).length > 0);
-      const habit = !explained;
-      explained = true;
+      const habit = !explained && all.some((x) => {
+        const c = x.said[0]?.commit;
+        return c?.note && !plv.cause(c.id).startsWith("No reason");
+      });
+      if (habit) explained = true;
       ui2.sheet("Why this is said", [
         h("p", { class: "said" }, setType(s.text)),
         s.disputed === true && all.length > 1 ? null : agreeing(all),
@@ -47607,27 +47706,32 @@ ${about3}`;
       landed(app, { u, commit: commits[commits.length - 1] ?? null, forked }, typeof said3 === "string" ? said3 : said3(), commits);
       then?.();
     };
-    const edit = (s, p, was) => {
+    const edit = (s, p, was, beside = false) => {
       const rule = ruleKind(s);
       if (rule && !WORDY.has(p) && PARTS2[rule].includes(p)) {
         lay3({ id: s });
         return;
       }
-      const d = draft(p, was?.o, s === WORLD ? WORLD : plv.world(app.u).text(s, "kind")), sl = slots2(was), name = s === WORLD ? "this world" : words2().name(s), open2 = !!was && (was.t !== void 0 || was.in !== void 0 || was.m !== "Asserted");
+      const d = draft(p, was?.o, s === WORLD ? WORLD : plv.world(app.u).text(s, "kind")), sl = slots2(was), name = s === WORLD ? "this world" : words2().name(s), open2 = beside || !!was && (was.t !== void 0 || was.in !== void 0 || was.m !== "Asserted");
       ui2.sheet(was ? cap9(PREDICATES.get(p)?.label ?? p) : cap9(name), [
         h("div", { class: "form" }, d.el),
         h("details", { class: "part", open: open2 }, h("summary", {}, "When, and who says so"), sl.el)
-      ], { writes: under(`${cap9(PREDICATES.get(p)?.label ?? p)}: ${name}`, `${app.u} ${s} ${p}`), foot: [
-        ui2.button(was ? "Let it stand so" : "Say it", () => write2(`Said of ${name}.`, (pen) => {
-          const o = d.read(pen), { t, in: scope, m: m3 } = sl.read(pen);
-          if (o === void 0) throw new Refusal("needs-words", "Nothing is written there.", was ? "Write what is so, or take it back." : "Write something, or close this.");
-          if (!was) return (u) => plv.put(u, s, p, o, { ...t[0] === null && t[1] === null ? {} : { t }, ...scope === void 0 ? {} : { in: scope }, m: m3 });
-          if (was.in === void 0 || scope !== void 0) return (u) => plv.put(u, s, p, o, { was: was.k, t, ...scope === void 0 ? {} : { in: scope }, m: m3 });
-          return (u) => {
-            const to = was.axiom ? plv.mine(u).u : u;
-            return plv.say(to, [{ op: "say", s: was.s, p, o, ...t[0] === null && t[1] === null ? {} : { t }, ...m3 === "Asserted" ? {} : { m: m3 }, ...was.axiom ? { axiom: true, ratify: to } : {}, over: was.dots.slice(0, LIMITS.over) }]);
-          };
-        }), { kind: "main" }),
+      ], { writes: under(`${cap9(PREDICATES.get(p)?.label ?? p)}: ${name}`, `${app.u} ${s} ${p}${beside ? " beside" : ""}`), foot: [
+        ui2.button(was ? "Let it stand so" : "Say it", () => {
+          let kept0 = beside;
+          return write2(() => kept0 ? `Said of ${name}, beside what stood there.` : `Said of ${name}.`, (pen) => {
+            const o = d.read(pen), { t, in: scope, m: m3 } = sl.read(pen);
+            if (o === void 0) throw new Refusal("needs-words", "Nothing is written there.", was ? "Write what is so, or take it back." : "Write something, or close this.");
+            if (beside && scope === void 0) throw new Refusal("needs-words", "Nobody is named who tells it so.", "Say according to whom. To change what is said by everybody, tap the sentence and say it otherwise.");
+            if (was && was.in === void 0 && scope !== void 0 && !sameVal2(was.o, o)) kept0 = true;
+            if (!was || kept0 && was.in === void 0) return (u) => plv.put(u, s, p, o, { ...t[0] === null && t[1] === null ? {} : { t }, ...scope === void 0 ? {} : { in: scope }, m: m3 });
+            if (was.in === void 0 || scope !== void 0) return (u) => plv.put(u, s, p, o, { was: was.k, t, ...scope === void 0 ? {} : { in: scope }, m: m3 });
+            return (u) => {
+              const to = was.axiom ? plv.mine(u).u : u;
+              return plv.say(to, [{ op: "say", s: was.s, p, o, ...t[0] === null && t[1] === null ? {} : { t }, ...m3 === "Asserted" ? {} : { m: m3 }, ...was.axiom ? { axiom: true, ratify: to } : {}, over: was.dots.slice(0, LIMITS.over) }]);
+            };
+          });
+        }, { kind: "main" }),
         was ? ui2.button("Take it back", () => {
           ui2.closeSheet();
           landed(app, plv.unsay(app.u, { fact: was.k }), "Taken back. The history keeps it.");
@@ -47724,11 +47828,13 @@ ${about3}`;
     const ask = (s) => {
       const view2 = plv.view(app.u), world = plv.world(app.u), kind = s === WORLD ? WORLD : world.text(s, "kind"), rule = ruleKind(s), home = CHAPTER_OF_KIND.get(kind), all = questionsOf(kind).filter((p) => (!p.one || view2.of(s, p.p).length === 0) && !(rule && !WORDY.has(p.p) && PARTS2[rule].includes(p.p))).sort((a, b2) => Number(b2.chapter === home) - Number(a.chapter === home));
       const row = (p) => h("button", { type: "button", class: "question", onclick: () => edit(s, p.p) }, asked3(p, kind)[0], h("small", {}, cap9(p.label), view2.of(s, p.p).length > 0 ? ", and one more" : ""));
+      const other = rule || s === WORLD ? [] : questionsOf(kind).filter((p) => p.one && p.type === "text" && p.p !== "name" && view2.of(s, p.p).some((f) => f.in === void 0));
       const mine = all.filter((p) => !marks(p)), engine2 = all.filter(marks), first = mine.slice(0, 8);
       ui2.sheet(s === WORLD ? "What is so of this world?" : `What is so of ${words2().name(s)}?`, [
         mine.length === 0 ? h("p", { class: "note" }, "Every question asked of a thing like this has its answer. Tap a sentence to change one.") : null,
         h("div", {}, rule ? h("button", { type: "button", class: "question", onclick: () => lay3({ id: s }) }, rule === "thread" ? "What has to be done, and in what order?" : "What does it take, and what comes of it?", h("small", {}, "Open it on the desk")) : null, ...first.map(row)),
         mine.length > first.length ? h("details", { class: "part" }, h("summary", {}, `${cap9(many3(mine.length - first.length, "more question"))}`), ...mine.slice(first.length).map(row)) : null,
+        other.length > 0 ? h("details", { class: "part" }, h("summary", {}, "As somebody else tells it"), ...other.map((p) => h("button", { type: "button", class: "question", onclick: () => edit(s, p.p, void 0, true) }, asked3(p, kind)[0], h("small", {}, cap9(p.label), ", beside what is said already")))) : null,
         engine2.length > 0 ? h("details", { class: "part" }, h("summary", {}, "Written in marks, for whoever makes laws"), ...engine2.map(row)) : null
       ]);
     };
@@ -47802,7 +47908,7 @@ ${about3}`;
       );
       const stem = slug2(c.name) || "world";
       ui2.sheet("Take the book", [
-        one2("To read", `${c.name} as somebody would read it: every account, chapter by chapter, with whoever gave it named. It does not say how any of it ends.`, plv.reading(app.u), `${stem}.md`),
+        one2("To read", `${c.name} as somebody would read it: every account, chapter by chapter, with whoever gave it named. It does not say how any of it ends.`, plv.reading(app.u, (/* @__PURE__ */ new Date()).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })), `${stem}.md`),
         one2("To change and give back", "The same world with its workings showing. Change a line, add one, or begin a heading of your own under any chapter. Then give it back here, and only what you changed is taken.", plv.book(app.u), `${stem}-to-change.md`)
       ]);
     };
@@ -48293,28 +48399,34 @@ ${about3}`;
     };
     const indexPage = () => {
       const all = named6().all, out = h("div", {}), find = h("input", { type: "search", autocomplete: "off", "aria-label": "Find a name" }), draw1 = () => {
-        const t = find.value.trim(), some5 = t === "" ? all : like2(t, [], 40), letters = /* @__PURE__ */ new Map();
+        const t = find.value.trim(), k0 = bare3(t), some5 = t === "" ? all : [.../* @__PURE__ */ new Set([...like2(t, [], 40), ...[...named6().by].flatMap(([k, ids3]) => k0 !== "" && k.includes(k0) ? all.filter((n) => ids3.includes(n.id)) : [])])].slice(0, 60), letters = /* @__PURE__ */ new Map();
         for (const n of some5) {
           const k = t === "" ? bare3(n.name).slice(0, 1) : "";
           const l = letters.get(k);
           if (l) l.push(n);
           else letters.set(k, [n]);
         }
-        out.replaceChildren(...[...letters].flatMap(([k, ns]) => [...k ? [h("h3", { class: "sc", style: "margin-top:22px" }, k)] : [], h("div", { class: "names" }, ...ns.map((n) => h("button", { type: "button", onclick: () => entryAt(n.id) }, n.name, h("small", {}, n.kind))))]), ...some5.length === 0 ? [h("p", { class: "text" }, `Nothing here goes by ${t}.`)] : []);
+        const word2 = setType(t).toLowerCase(), spoken2 = t.length < 3 ? [] : plv.codex(app.u, telling).flatMap((c) => c.entries).filter((e) => e.id !== WORLD && !e.hushed && !some5.some((n) => n.id === e.id) && [...e.lead ? [e.lead] : [], ...e.body].some((x) => setType(x.text).toLowerCase().includes(word2))).slice(0, 60).flatMap((e) => all.find((n) => n.id === e.id) ?? []);
+        out.replaceChildren(
+          ...[...letters].flatMap(([k, ns]) => [...k ? [h("h3", { class: "sc", style: "margin-top:22px" }, k)] : [], h("div", { class: "names" }, ...ns.map((n) => h("button", { type: "button", onclick: () => entryAt(n.id) }, n.name, h("small", {}, n.kind))))]),
+          ...some5.length === 0 ? [h("p", { class: "text" }, `Nothing here goes by ${t}.`)] : [],
+          ...spoken2.length > 0 ? [h("h3", { class: "sc", style: "margin-top:22px" }, "Where it is written of"), h("div", { class: "names" }, ...spoken2.map((n) => h("button", { type: "button", onclick: () => entryAt(n.id) }, n.name, h("small", {}, n.kind))))] : []
+        );
       };
       find.addEventListener("input", draw1);
       draw1();
-      return [h("h1", {}, "Index"), h("div", { class: "field" }, h("span", { class: "hint" }, "Any part of a name"), find), out];
+      return [h("h1", {}, "Index"), h("div", { class: "field" }, h("span", { class: "hint" }, "Any part of a name, or a word that is written of it"), find), out];
     };
     const yearsPage = (year) => {
       const u = app.u, w = words2(), all = plv.timeline(u);
-      if (all.length === 0) return front();
+      if (all.length === 0) return [h("p", { class: "sc" }, plv.card(u).name), h("h1", {}, "The years"), h("p", { class: "lede" }, "Nothing here has a year yet."), h("div", { class: "row", style: "margin-top:18px" }, ui2.button("Begin an event", () => begin(["event"])), ui2.button("Say which year it is now", () => edit(WORLD, "now", plv.view(u).of(WORLD, "now").find((f) => f.m === "Asserted" && f.in === void 0)), { kind: "quiet" }))];
       const first = Math.min(...all.map((x2) => x2.year)), now1 = plv.world(u).year, last2 = Math.max(now1, ...all.map((x2) => x2.year)), width = W(), x = (n) => round4(7 + (n - first) / Math.max(1, last2 - first) * (width - 14)), many1 = /* @__PURE__ */ new Map();
       for (const e of all) {
         const k = Math.round(x(e.year) / 3);
         many1.set(k, (many1.get(k) ?? 0) + 1);
       }
       const most = Math.max(...many1.values()), needle = svg("path", { class: "k", d: "M0 0V34" }), big = h("span", {}, ""), then = h("p", { class: "text" }), slider = h("input", { type: "range", min: String(first), max: String(last2), step: "1", "aria-label": "The year" }), row = /* @__PURE__ */ new Map();
+      const people = plv.world(u), undated = people.kind("person").some((id2) => people.get(id2, "born") === void 0);
       let at = year ?? now1, wait = 0;
       const items = all.map((e) => {
         const li = h("li", {}, h("span", { class: "y" }, `${e.about ? "c. " : ""}${e.year}`), h("p", { class: `text ${e.disputed ? "two" : ""}` }, ui2.claim(setType(e.text), () => why2(e), e.disputed ? "disputed" : void 0)));
@@ -48339,7 +48451,7 @@ ${about3}`;
         wait = window.setTimeout(() => {
           const world = plv.world(u, { year: at }), rule = /* @__PURE__ */ new Map(), alive = world.facts.filter((f) => f.p === "born" && typeof f.o === "number" && f.o <= at && (world.get(f.s, "died") === void 0 || world.num(f.s, "died") > at)).length;
           for (const f of world.facts) if (f.p === "ruler" && isRef(f.o)) rule.set(f.o.ref, uniq([...rule.get(f.o.ref) ?? [], w.name(f.s)]));
-          then.textContent = `${[...rule].slice(0, 2).map(([id2, over4]) => `${cap9(w.name(id2))} rules ${listed5(over4)}. `).join("")}${alive > 0 ? `${cap9(many3(alive, "person", "people"))} in this book ${alive === 1 ? "is" : "are"} alive.` : ""}`;
+          then.textContent = plain3(`${[...rule].slice(0, 2).map(([id2, over4]) => `${cap9(w.name(id2))} rules ${listed5(over4)}. `).join("")}${alive > 0 ? `${cap9(many3(alive, "person", "people"))} in this book${undated ? ` whose ${alive === 1 ? "year of birth is" : "years of birth are"} given` : ""} ${alive === 1 ? "is" : "are"} alive.` : ""}`);
           go1.replaceChildren(...where2 && blind === null ? [ui2.button(at === now1 ? `Walk ${w.at(where2.id) === "on" ? "on" : "in"} ${w.name(where2.id)} as it is` : `Walk ${w.at(where2.id) === "on" ? "on" : "in"} ${w.name(where2.id)} as it was in ${at}`, () => app.enter(u, where2.id, at === now1 ? {} : { year: at }), { kind: "quiet" })] : []);
         }, 90);
       };
@@ -48354,7 +48466,7 @@ ${about3}`;
       setTimeout(() => set(begin1, true), 0);
       return [
         h("h1", {}, "The years"),
-        h("p", { class: "lede" }, `${cap9(many3(all.length, "thing"))} with a year to them, from ${first} to ${last2}.`),
+        h("p", { class: "lede" }, `${cap9(many3(all.length, "thing"))} with a year to ${all.length === 1 ? "it" : "them"}, ${first === last2 ? `in ${first}` : `from ${first} to ${last2}`}.`),
         h("div", { class: "dial" }, h("div", { class: "big-year" }, big, then), plate(width, 34, "Everything dated", svg("path", { class: "h", d: `M7 30H${width - 7}` }), ...[...many1].map(([k, n]) => svg("path", { d: `M${k * 3} 30v${-round4(5 + n / most * 19)}`, stroke: "var(--soft)", "stroke-width": 1.4, "stroke-linecap": "round" })), needle), slider, go1),
         h("ul", { class: "list years" }, ...items.map((i) => i.li))
       ];
@@ -50006,7 +50118,8 @@ locked: ${hexed(new Uint8Array(c))}
       if (!isSite2(w)) return off2 > 600 ? { stands: "but", says: `Nobody could stand just there. ${cap11(pronoun(l.id, l.kind)[0])} would stand ${metres4(off2)} away.` } : atOnce2(l);
       if (off2 > 20) {
         settledAt = asWas;
-        return { stands: "no", says: `There is no room for it there. It would be set down ${metres4(off2)} away.` };
+        const near3 = p.sites.filter((s) => isHere(s) && s.id !== l.id && s.params["mark-of"] === void 0 && crowds(asLeft(l), s, 1500)).map((s) => low2(s.name)), what = near3.length > 0 ? `${cap11(listed6(near3.slice(0, 2)))} ${near3.length === 1 ? "is" : "are"} in the way.` : "";
+        return off2 > 2e3 ? { stands: "no", says: `There is no room for it there. ${what || `It would be set down ${metres4(off2)} away.`} Bring it nearer, or make it smaller.` } : { stands: "but", says: `There is no room for it just there. ${what ? `${what} ` : ""}Leave it, and it is set down ${metres4(off2)} away.`, to: [w.at[0], w.at[2]] };
       }
       if (w.size[0] < l.size[0] - 5 || w.size[2] < l.size[2] - 5) return { stands: "no", says: "There is no room here for anything so large. It would be built smaller." };
       if (w.size.some((v, i) => v > (l.size[i] ?? 0) + 5)) {
@@ -50235,7 +50348,7 @@ locked: ${hexed(new Uint8Array(c))}
       return any2;
     }
     function tell(l, pulls) {
-      const words2 = verdict.says || `${facing3(l.turn) === "north" ? "Facing north" : `Facing ${facing3(l.turn)}`}, ${l.alive ? `${l.size[1] / 1e3} metres tall` : l.size.map((v) => Math.round(v / 10) / 100).join(" by ") + " metres"}.`;
+      const words2 = plain3(verdict.says || `${facing3(l.turn) === "north" ? "Facing north" : `Facing ${facing3(l.turn)}`}, ${l.alive ? `${l.size[1] / 1e3} metres tall` : l.size.map((v) => Math.round(v / 10) / 100).join(" by ") + " metres"}.`);
       if (said3.textContent !== words2) said3.textContent = words2;
       if (said3.dataset["stands"] !== verdict.stands) {
         said3.dataset["stands"] = verdict.stands;
@@ -50422,7 +50535,7 @@ locked: ${hexed(new Uint8Array(c))}
             if (!(e instanceof Refusal)) throw e;
             v = { stands: "no", says: "" };
           }
-          if (v.stands === "no") continue;
+          if (v.stands === "no" || v.to) continue;
         }
         const cost2 = t.cost + (stands === "but" ? 6 : 0);
         if (cost2 < least) {
@@ -50473,6 +50586,12 @@ locked: ${hexed(new Uint8Array(c))}
           checked2 = keyOf3(l);
         }
       }
+      if (verdict.to) {
+        [l.x, l.z] = verdict.to;
+        verdict = inFull(l);
+        checked2 = keyOf3(l);
+        if (verdict.to) verdict = { stands: "no", says: "There is no room for it there." };
+      }
       if (verdict.stands === "no") throw new Refusal("no-room", verdict.says, "Move it a little, or make it smaller.");
       if (l.was) {
         const all2 = changes2(l), name2 = cap11(called2(l.id));
@@ -50502,7 +50621,7 @@ locked: ${hexed(new Uint8Array(c))}
       }
       const name = got["name"] || plain4, all = [...claims(l, name), ...got["light"] === "yes" ? [["carried", true]] : []];
       drop();
-      landed(app, plv.say(app.u, all.map(([q, o]) => ({ op: "say", s: l.id, p: q, o })), { note: `Put down in ${p.name}: ${low2(name)}.` }), l.kind === "person" || p.dials.firm === 0 ? `${name} is here now.` : `${name} is here, and only just. It needs ${p.dials.firm === 1 ? "a name" : `${p.dials.firm} names`}. Stand behind it, or ask somebody to.`);
+      landed(app, plv.say(app.u, all.map(([q, o]) => ({ op: "say", s: l.id, p: q, o })), { note: `Put down in ${p.name}: ${low2(name)}.` }), app.along ? `${name} stands in a copy of this world that is your own. You will see it there when your walk together is over.` : l.kind === "person" || p.dials.firm === 0 ? `${name} is here now.` : `${name} is here, and only just. It needs ${p.dials.firm === 1 ? "a name" : `${p.dials.firm} names`}. Stand behind it, or ask somebody to.`);
       if (l.kind !== "person") walk.made(l.id);
     }
     function movable(id2) {
@@ -51044,10 +51163,10 @@ locked: ${hexed(new Uint8Array(c))}
       states.set(obj2, { ...states.get(obj2), ...s });
     } }, p, small4, { t: 0, eye: [0, 0, 0], sea: place2.ground.sea + place2.dials.tide * 0.45 });
     yield;
-    const whole3 = /* @__PURE__ */ new Map();
+    const whole4 = /* @__PURE__ */ new Map();
     for (const w of [...small4.sites, ...small4.beings]) {
       const site = "stuff" in w, side3 = site && w.side && w.side.of > 1 ? w.side.i : -1, key2 = keyOf(w), long = site ? Math.max(...w.size) / 1e3 : 1.7, sure = site ? w.focus : 1e3;
-      whole3.set(key2, { part: side3 >= 0 ? 3 + (side3 & 1) : sure < 280 ? 2 : sure < 560 ? 1 : 0, at: [w.at[0] / 1e3, w.at[1] / 1e3, w.at[2] / 1e3], k: Math.min(2.5, Math.max(1.2, 2.55 - long * 0.12)) });
+      whole4.set(key2, { part: side3 >= 0 ? 3 + (side3 & 1) : sure < 280 ? 2 : sure < 560 ? 1 : 0, at: [w.at[0] / 1e3, w.at[1] / 1e3, w.at[2] / 1e3], k: Math.min(2.5, Math.max(1.2, 2.55 - long * 0.12)) });
     }
     const g = place2.ground, sea = (g.sea + place2.dials.tide * 0.45) / 1e3, half = g.n / 2, heightAt2 = (x, z) => {
       const i = Math.min(g.n - 1, Math.max(0, Math.floor(x * 1e3 / g.cell + half))), j = Math.min(g.n - 1, Math.max(0, Math.floor(z * 1e3 / g.cell + half)));
@@ -51063,7 +51182,7 @@ locked: ${hexed(new Uint8Array(c))}
         q = [m3[0] * q[0] + m3[1] * q[1] + m3[2] * q[2] + m3[3], m3[4] * q[0] + m3[5] * q[1] + m3[6] * q[2] + m3[7], m3[8] * q[0] + m3[9] * q[1] + m3[10] * q[2] + m3[11]];
         turn = mulQ(quatM([m3[0], m3[1], m3[2], m3[4], m3[5], m3[6], m3[8], m3[9], m3[10]]), turn);
       }
-      const w = whole3.get(body.key);
+      const w = whole4.get(body.key);
       if (w) {
         part2 = w.part;
         k = w.k;
@@ -51232,15 +51351,15 @@ locked: ${hexed(new Uint8Array(c))}
     ];
   }
   var part = ({ h }, title, open2, ...body) => h("details", { class: "part", open: open2 }, h("summary", {}, title), ...body);
-  var some4 = ({ h }, lines, cls, first1 = 6) => {
-    const list5 = h("ul", {}, ...lines.slice(0, first1).map((l) => h("li", { class: `${cls} says` }, l)));
-    if (lines.length <= first1) return list5;
+  var some4 = ({ h }, lines2, cls, first1 = 6) => {
+    const list5 = h("ul", {}, ...lines2.slice(0, first1).map((l) => h("li", { class: `${cls} says` }, l)));
+    if (lines2.length <= first1) return list5;
     let at = first1;
     const more = h("button", { type: "button", class: "word", onclick: () => {
-      list5.append(...lines.slice(at, at += 40).map((l) => h("li", { class: `${cls} says` }, l)));
-      if (at >= lines.length) more.remove();
+      list5.append(...lines2.slice(at, at += 40).map((l) => h("li", { class: `${cls} says` }, l)));
+      if (at >= lines2.length) more.remove();
       else more.textContent = left();
-    } }), left = () => `${(lines.length - at).toLocaleString("en")} more`;
+    } }), left = () => `${(lines2.length - at).toLocaleString("en")} more`;
     more.textContent = left();
     return h("div", {}, list5, more);
   };
@@ -51275,8 +51394,21 @@ locked: ${hexed(new Uint8Array(c))}
     return plv.card(at).places.find((p) => !old.includes(p.id));
   };
   function bringing(app, u, v) {
-    const { plv, ui: ui2 } = app, { h } = ui2, p = plv.preview(u, v), a = plv.card(u), b2 = plv.card(v), wa = plv.words(u), wb = plv.words(v), physics = p.turns.filter((f) => PHYSICS.has(f.p)), other = p.turns.filter((f) => !PHYSICS.has(f.p)), allowed = /* @__PURE__ */ new Set(), turns2 = new Set(p.turns.map((f) => f.k));
-    const [more, gone] = [gist(plv.view(v), p.gained.filter((f) => !turns2.has(f.k))), gist(plv.view(u), p.lost.map((x) => x.fact))], gained = [...other, ...more.told], lost = gone.told, smaller = (n) => n > 0 ? h("p", { class: "meta" }, `And ${many4(n, "smaller thing")}: where things stand, what people are dressed in, how it all works.`) : null;
+    const { plv, ui: ui2 } = app, { h } = ui2, p = plv.preview(u, v), a = plv.card(u), b2 = plv.card(v), own7 = a.mine ? u : plv.beside(u) ?? u, here = plv.view(own7), wa = plv.words(own7), wb = plv.words(v), physics = p.turns.filter((f) => PHYSICS.has(f.p)), other = p.turns.filter((f) => !PHYSICS.has(f.p)), allowed = /* @__PURE__ */ new Set(), turns2 = new Set(p.turns.map((f) => f.k));
+    const [more, gone] = [gist(plv.view(v), p.gained.filter((f) => !turns2.has(f.k))), gist(here, p.lost.map((x) => x.fact))], gained = [...other, ...more.told], lost = gone.told, smaller = (n) => n > 0 ? h("p", { class: "meta" }, `And ${many4(n, "smaller thing")}: where things stand, what people are dressed in, how it all works.`) : null;
+    const off2 = new Map(p.lost.map((x) => [x.fact.k, x.by])), goes = whole2(p.lost.map((x) => x.fact), [...here.facts.filter((f) => !off2.has(f.k)), ...p.gained]), comes = whole2(p.gained, here.facts).filter((f) => f.o !== "law" && f.o !== "thread");
+    const by1 = (ks) => {
+      const ns = uniq(ks.map((k) => {
+        const x = plv.who(k);
+        return x.kind === "you" ? "you" : x.name;
+      }));
+      return listed7(ns.length > 3 ? [...ns.slice(0, 2), "others"] : ns);
+    }, out = (f) => {
+      const d = off2.get(f.k), c = d ? plv.store.commits.get(d.slice(0, 64)) : void 0;
+      return c ? `, taken out by ${by1([c.author])}` : "";
+    };
+    const went = goes.map((f) => `${wa.capital(wa.name(f.s))}: put here by ${by1(f.who)}${out(f)}.`), came = comes.map((f) => `${wb.capital(wb.name(f.s))}: put there by ${by1(f.who)}.`);
+    const count6 = (all2, told4, becomes) => told4 === 0 ? `${many4(all2, "smaller claim")} ${becomes}` : `${many4(all2, "claim")} ${becomes}${told4 < all2 ? `, ${told4} of them worth reading` : ""}`;
     const hush = new Set(p.quiet), box0 = h("input", { type: "checkbox", checked: true }), n0 = p.quiet.length;
     const asks = p.asks.filter((x) => !hush.has(x.dot)).map((x) => {
       const box2 = h("input", { type: "checkbox", onchange: () => {
@@ -51307,7 +51439,7 @@ locked: ${hexed(new Uint8Array(c))}
       return s.startsWith("Then ") ? [`\u201C${wb.capital(wb.name(f.s))}\u201D: ${s}`] : s.includes("Then ") ? [s] : [];
     });
     const tales = p.gained.flatMap((f) => f.p === "kind" && f.o === "thread" && f.m === "Asserted" ? [`\u201C${wb.capital(wb.name(f.s))}\u201D`] : []);
-    const quiet = gained.length + lost.length + laws.length + tales.length + p.opened.length + p.healed.length === 0, rest2 = Math.max(0, more.smaller - laws.length - tales.length), small4 = rest2 + gone.smaller;
+    const quiet = gained.length + lost.length + goes.length + comes.length + laws.length + tales.length + p.opened.length + p.healed.length === 0, rest2 = Math.max(0, more.smaller - laws.length - tales.length), small4 = rest2 + gone.smaller;
     const spots = new Set(plv.world(u).kind("place")), dial2 = (f) => PHYSICS.has(f.p) && f.m !== "Hypothetical", moved = [...p.gained, ...p.lost.map((x) => x.fact)].filter((f) => dial2(f) && f.in === void 0 && !turns2.has(f.k)), torn = new Set(p.opened.flatMap((x) => x.facts)), wide = moved.filter((f) => f.s === WORLD), two = new Set(wide.filter((f) => torn.has(f.k)).map((f) => f.p)), all1 = [...two].map((q) => `the ${wa.label(q)}`), spot3 = moved.filter((f) => spots.has(f.s)), some1 = uniq(spot3.map((f) => wa.name(f.s))), does = p.gained.some((f) => changes(bringsAbout(f.p, f.o)).some((q) => PHYSICS.has(q)));
     const other1 = uniq(wide.map((f) => f.p)).filter((q) => !two.has(q)).flatMap((q) => {
       const g = p.gained.find((f) => f.p === q && f.s === WORLD && f.m === "Asserted"), l = p.lost.find((x) => x.fact.p === q && x.fact.s === WORLD)?.fact;
@@ -51324,19 +51456,36 @@ locked: ${hexed(new Uint8Array(c))}
         ...(news.length > 0 ? news : [p.strangers ? "Two histories with nothing in common would become one." : steady]).flatMap((x, i) => [h("p", { class: "lede" }, x), i === 0 && p.way ? h("p", { class: "lede" }, `A way will open from ${wa.name(p.way.from)} to ${wb.name(p.way.to)}, and you can walk from the one world into the other.`) : null]),
         h("p", { class: "note" }, a.mine ? `Both histories become one in ${a.name}. ${b2.name} stays as it is.` : `You do not keep ${a.name}, so this happens in a branch of your own. Both of these stay as they are.`),
         quiet ? h("p", { class: "note" }, small4 > 0 ? `${news.length > 0 ? "Nothing else changes but" : "They say the same things but for"} ${many4(small4, "small thing")}, such as where something stands.` : news.length > 0 ? "Nothing else changes." : "They say the same things. What comes over is who said them.") : null,
+        went.length > 0 ? part(ui2, `${many4(went.length, "entry", "entries")} would be gone from here`, true, some4(ui2, went, "loss")) : null,
+        came.length > 0 ? part(ui2, `${many4(came.length, "entry", "entries")} would be new here`, came.length <= 6, some4(ui2, came, "gain")) : null,
         differ.length > 0 ? part(ui2, `${many4(differ.length, "thing")} would be told two ways`, true, h("p", { class: "note" }, "Both accounts are kept, side by side, until somebody settles them."), some4(ui2, differ.map((x) => x.says), "opens", 4)) : null,
         stopped.length > 0 ? part(ui2, `${many4(stopped.length, "thing")} one side has stopped saying`, false, h("p", { class: "note" }, "The other side still says so. Both stand until somebody settles them."), some4(ui2, stopped, "opens", 4)) : null,
         p.healed.length > 0 ? part(ui2, `${many4(p.healed.length, "dispute")} would be over`, true, some4(ui2, p.healed.map((x) => x.says), "heals", 4), ...ends2.map((x) => h("p", { class: "note wait" }, x))) : null,
         asks.length > 0 ? h("div", { class: "part" }, h("h3", {}, `What ${b2.name} asks to change about how things are read`), told3, h("div", { class: "pick" }, ...asks.slice(0, 40).map(({ x, box: box2 }) => h("label", {}, box2, h("span", {}, x.says.replace(/^Asks (for|that|to) /, (_, w) => w === "to" ? "Allow it to " : w === "for" ? "Allow: " : "Allow: that "), x.bears === void 0 ? null : h("span", { class: "meta", style: "display:block" }, x.bears))))), all) : null,
         n0 > 0 ? h("div", { class: "pick" }, h("label", {}, box0, h("span", {}, `${n0 === 1 ? "One rule" : many4(n0, "rule")} about things only ${b2.name} speaks of ${n0 === 1 ? "comes" : "come"} with it. ${n0 === 1 ? "It changes" : "They change"} nothing that is said here.`))) : null,
-        gained.length > 0 ? part(ui2, `${many4(gained.length, "claim")} would be gained`, p.opened.length === 0, some4(ui2, gained.map((f) => ended3(wb.claim(f))), "gain"), smaller(rest2)) : null,
+        !quiet && gained.length + rest2 > 0 ? part(ui2, count6(p.gained.length, gained.length, "would be gained"), p.opened.length === 0, some4(ui2, gained.map((f) => ended3(wb.claim(f))), "gain"), smaller(rest2)) : null,
         tales.length > 0 ? part(ui2, `${tales.length === 1 ? "A story" : many4(tales.length, "story", "stories")} would come with it`, tales.length < 4, h("p", { class: "note" }, `${tales.length === 1 ? "It" : "They"} can be followed here, and what comes about at the end of ${tales.length === 1 ? "it" : "one"} comes about here.`), some4(ui2, tales, "gain")) : null,
         laws.length > 0 ? part(ui2, `${many4(laws.length, "law")} would come with it`, laws.length < 4, some4(ui2, laws, "gain")) : null,
-        lost.length > 0 ? part(ui2, `${many4(lost.length, "claim")} would no longer stand`, false, some4(ui2, lost.map((f) => ended3(wa.claim(f))), "loss"), smaller(gone.smaller)) : null,
+        !quiet && p.lost.length > 0 ? part(ui2, count6(p.lost.length, lost.length, "would no longer stand"), false, some4(ui2, lost.map((f) => ended3(wa.claim(f))), "loss"), smaller(gone.smaller)) : null,
         p.newKeys.length > 0 ? h("p", { class: "meta" }, `${many4(p.newKeys.length, "new voice")} would be heard: ${p.newKeys.length > 8 ? `${p.newKeys.slice(0, 8).map((k) => plv.who(k).name).join(", ")} and others` : listed7(p.newKeys.map((k) => plv.who(k).name))}.`) : null
       ],
-      after: `The two are one now. ${p.opened.length > 0 ? "What they disagree about stands side by side." : p.held.length > 0 ? "What was told two ways in both of them still is." : "They agree about everything."}`,
-      yes: () => plv.converge(u, v, { ratify: [...box0.checked ? p.quiet : [], ...allowed] })
+      yes: () => plv.converge(u, v, { ratify: [...box0.checked ? p.quiet : [], ...allowed] }),
+      land: (r) => {
+        const said3 = `The two are one now. ${p.opened.length > 0 ? "What they disagree about stands side by side." : p.held.length > 0 ? "What was told two ways in both of them still is." : "They agree about everything."}`;
+        if (goes.length === 0) {
+          app.land(r, said3);
+          return;
+        }
+        const gone1 = new Set(goes.map((f) => f.s)), names2 = goes.map((f) => wa.name(f.s)), v0 = inside(here), back2 = p.lost.filter((x) => gone1.has(x.fact.s)).map((x) => again(v0, x.fact, { axiom: void 0, because: void 0 }));
+        app.land(r);
+        ui2.tell(`${said3} Gone from here: ${names2.length > 3 ? `${names2.slice(0, 2).join(", ")} and ${names2.length - 2} more` : listed7(names2)}.`, { tone: "good", act: { label: "Put back what went", run: () => {
+          try {
+            landed(app, plv.say(r.u, back2), "What went is said again, under your name.");
+          } catch (e) {
+            ui2.wrong(e);
+          }
+        } } });
+      }
     };
   }
   var CAME = "came";
@@ -51370,6 +51519,29 @@ locked: ${hexed(new Uint8Array(c))}
       }, act: { label: "See it on the Loom", run: () => {
         app.go("loom");
         choose2(u);
+      } } });
+    };
+    const cameOver = (us, more, yours) => {
+      const u = us[us.length - 1];
+      if (u === void 0) return;
+      cameAre({ ...came(), ...Object.fromEntries(us.map((x) => [x, false])) });
+      app.reveal("loom");
+      const who = `${listed7(us.slice(-3).map((x) => plv.card(x).name))}${us.length > 3 ? " and others" : ""}`, says = more && us.length === 1 ? `More has come of ${who}.` : `${who} ${us.length === 1 ? "has" : "have"} come.`;
+      if (yours === null) {
+        tellOf(u, says);
+        return;
+      }
+      ui2.tell(says, { tone: "good", stay: true, brief: says, seen: () => {
+        cameAre(Object.fromEntries(Object.entries(came()).map(([x]) => [x, true])));
+      }, act: { label: us.length === 1 ? `Compare it with ${plv.card(yours).name}` : `Compare the last with ${plv.card(yours).name}`, run: () => {
+        try {
+          app.go("loom");
+          refresh();
+          looked(u);
+          openPair(yours, u);
+        } catch (e) {
+          refused(e);
+        }
       } } });
     };
     const worlds2 = h("p", { class: "meta loom-head", style: "color:#e8e2d2;margin:-2px 0 0" });
@@ -51419,7 +51591,7 @@ locked: ${hexed(new Uint8Array(c))}
     const origin = label3(() => openOrigin(), h("small", {}, "where they all begin"));
     const scene = new Cloud(12e4), numbers = /* @__PURE__ */ new Map(), isles = /* @__PURE__ */ new Map(), threads2 = /* @__PURE__ */ new Map(), baked = /* @__PURE__ */ new Map();
     const columns = /* @__PURE__ */ new Map(), called2 = /* @__PURE__ */ new Map();
-    let lines = [], beads = [];
+    let lines2 = [], beads = [];
     let next2 = 1, laid = null, strands = [], met = [], woven = "", shown2 = false, first = true, chosen2 = null, work = null, changed = true, wide = false;
     const number = (k, n = 1) => {
       let v = numbers.get(k);
@@ -51487,7 +51659,7 @@ locked: ${hexed(new Uint8Array(c))}
         const x = at.hung.get(a), y = at.hung.get(b2);
         if (x && y) spin2(c, bend2(add4(x.at, [0, 3, 0]), add4(y.at, [0, 3, 0]), 7), thread(`met ${a} ${b2}`, [a, b2]), () => [1, 0.97, 0.88], { fibres: 1, strength: 1.2, step: 0.8 });
       }
-      lines = run;
+      lines2 = run;
       beads = on1;
       scene.replace(old, c);
       threads2.clear();
@@ -51774,18 +51946,18 @@ ${small4}`;
         const j = i ?? nearestTo2(x, y, 26);
         if (j) choose2(j.u);
         else {
-          marked3 = null;
+          marked4 = null;
           if (chosen2) ui2.closeSheet();
         }
       }
     };
-    let marked3 = null;
+    let marked4 = null;
     const brief = (t, n) => t.length > n ? `${t.slice(0, n - 1).replace(/\s+\S*$/, "")}\u2026` : t;
     const tellBead = ({ at, u, commit: commit3, join: j }) => {
       const c = plv.store.commits.get(commit3), here = nameOf2(u), there = j ? nameOf2(j.from) : "", from3 = plv.store.charters.get(u), first1 = strands.find((s) => s.u === u)?.knots[0]?.commit === commit3;
       const what = !j ? `${c ? cap1(plv.who(c.author).name) : "Someone"}, in ${here}: ${c?.note ? `\u201C${brief(c.note, 150)}\u201D` : "nothing about why."}` : j.kind === "fork" ? `${here} parted from ${there} here.${from3?.why ? ` ${ended3(brief(from3.why, 150))}` : ""}` : j.kind === "converge" ? from3?.how === "converge" && first1 ? `${listed7((from3.from ?? []).map((x) => nameOf2(x.u)))} became one here, as ${here}.` : `What ${there} says came into ${here} here.` : j.kind === "contact" ? `${there} and ${here} touched here.` : `Something of ${there} was carried into ${here} here.`;
-      const text3 = `${what} ${plv.cause(commit3)}`;
-      marked3 = { bead: { at, u, commit: commit3, join: j }, until: now() + 6e3 + text3.length * 55 };
+      const text3 = j?.kind === "fork" && from3?.why ? what : `${what} ${plv.cause(commit3)}`;
+      marked4 = { bead: { at, u, commit: commit3, join: j }, until: now() + 6e3 + text3.length * 55 };
       ui2.tell(text3, { act: { label: `Open ${here}`, run: () => choose2(u) } });
     };
     const nearer2 = (k, x, y) => {
@@ -51997,14 +52169,14 @@ ${small4}`;
       const cells = cols * (Math.ceil(size().h / CELL2) + 1);
       if (grid.length !== cells) grid = new Uint8Array(cells);
       else grid.fill(0);
-      for (const q of lines) {
+      for (const q of lines2) {
         const p = app.renderer.project(q);
         if (!p.shown || p.x < 0 || p.y < 0 || p.x >= size().w || p.y >= size().h) continue;
         const k = Math.floor(p.y / CELL2) * cols + Math.floor(p.x / CELL2);
         if (grid[k] < 3) grid[k]++;
       }
-      if (marked3 && time > marked3.until) marked3 = null;
-      const m3 = marked3 && app.renderer.project(marked3.bead.at);
+      if (marked4 && time > marked4.until) marked4 = null;
+      const m3 = marked4 && app.renderer.project(marked4.bead.at);
       ring.hidden = !m3?.shown;
       if (m3?.shown) ring.style.transform = `translate(${Math.round(m3.x)}px,${Math.round(m3.y)}px)`;
       const visit = new Set(toVisit().map((s) => s.u));
@@ -52091,7 +52263,7 @@ ${small4}`;
       const at = us.length ? document.querySelector("#sheets .sheet:not([hidden]):not(.going)") : null;
       if (at && at.offsetWidth > size().w * 0.8) at.style.maxHeight = "62%";
       chosen2 = us.length ? us : null;
-      marked3 = null;
+      marked4 = null;
       aim(true);
     };
     const nameOf2 = (u) => called2.get(u) ?? "a universe not met here";
@@ -52122,7 +52294,7 @@ ${small4}`;
       lay3(c.name, [u], [
         c.how === "root" && c.inversion && c.inversion !== c.why ? h("p", { class: "says" }, c.inversion) : null,
         c.why ? h("p", { class: "says" }, c.why) : null,
-        h("p", { class: "note" }, ...how, parting ? ` ${plv.cause(parting.into)}` : "", " ", ...keepers),
+        h("p", { class: "note" }, ...how, parting && !c.why ? ` ${plv.cause(parting.into)}` : "", " ", ...keepers),
         c.sealed ? h("p", { class: "note" }, "The keys of its voices are public phrases, so this page holds it still. Change anything in it and a branch of your own begins.") : c.public ? h("p", { class: "note" }, "Its keys are public. Anyone can change it.") : null,
         h("p", { class: "meta" }, u === app.u ? "You are here. " : "", `${counts.join(", ")}.`),
         (s?.tips.length ?? 0) > 1 ? h("p", { class: "note" }, `It has been spoken from ${s.tips.length} places at once and is not tied together yet. The next thing its keeper says here ties it.`) : null,
@@ -52284,8 +52456,8 @@ ${small4}`;
     function openPair(u, v) {
       const acts = plv.acts(u).filter((a2) => a2.on === v), touch2 = acts.find((a2) => a2.act === "contact"), bring = acts.find((a2) => a2.act === "converge"), a = plv.card(u), b2 = plv.card(v), d = plv.compare(u, v), wa = plv.words(u), wb = plv.words(v);
       const only3 = (w, of, facts, cls) => {
-        const g = gist(plv.view(of), facts);
-        return facts.length === 0 ? [h("p", { class: "note" }, "Nothing.")] : [g.told.length > 0 ? some4(ui2, g.told.map((f) => ended3(w.claim(f))), cls) : null, g.smaller > 0 ? h("p", { class: "meta" }, `${g.told.length > 0 ? "And " : ""}${many4(g.smaller, "smaller thing")}: where things stand, what people are dressed in, how it all works.`) : null];
+        const g = gist(plv.view(of), facts), met2 = whole2(facts, plv.view(of === u ? v : u).facts).map((f) => w.name(f.s));
+        return facts.length === 0 ? [h("p", { class: "note" }, "Nothing.")] : [met2.length > 0 ? h("p", { class: "says" }, `Told of in this one and not in the other: ${met2.length > 12 ? `${met2.slice(0, 12).join(", ")} and ${met2.length - 12} more` : listed7(met2)}.`) : null, g.told.length > 0 ? some4(ui2, g.told.map((f) => ended3(w.claim(f))), cls) : null, g.smaller > 0 ? h("p", { class: "meta" }, `${g.told.length > 0 ? "And " : ""}${many4(g.smaller, "smaller thing")}: where things stand, what people are dressed in, how it all works.`) : null];
       };
       lay3(`${a.name} and ${b2.name}`, [u, v], [
         h("p", { class: "lede" }, touch2 ? "They share no past, only the grammar both began from." : d.same ? "They have come to say the same thing." : `They say ${many4(d.shared, "thing")} in common. ${many4(d.onlyA.length, "claim")} only in ${a.name}, ${d.onlyB.length.toLocaleString("en")} only in ${b2.name}.`),
@@ -52320,7 +52492,7 @@ ${small4}`;
       lay3(x.title, [u, v], x.body, [
         ui2.button("Bring them together", () => {
           const r = x.yes();
-          app.land(r, x.after);
+          x.land(r);
           refresh();
           if (shown2) choose2(r.u);
         }, { kind: "main" }),
@@ -52338,7 +52510,7 @@ ${small4}`;
     function openCopy(u) {
       const home = plv.written(u), walk = home !== u;
       const c = plv.card(u), m3 = plv.manifest([u]), standing6 = () => plv.clean(u, `${c.name}, as it stands`);
-      const kb = (text3) => `${Math.max(1, Math.round(text3.length / 1024)).toLocaleString("en")} KB`, short2 = plv.exportShort([u]), left = short2.leans?.of ?? [], whole3 = plv.copyText([u]).length;
+      const kb = (text3) => `${Math.max(1, Math.round(text3.length / 1024)).toLocaleString("en")} KB`, short2 = plv.exportShort([u]), left = short2.leans?.of ?? [], whole4 = plv.copyText([u]).length;
       const whoever = m3.scans.files === 0 ? "" : ` They can ask you for the ${m3.scans.files === 1 ? "scan" : "scans"}.`, page = !host.zips && location.protocol.startsWith("http") ? ` (${location.origin}${location.pathname})` : "";
       const give = async (w) => {
         const text3 = `${nameOf2(w)}, a universe in Pluriverse. Open Pluriverse${page}, choose Everything, then the Loom, then Take one in, and paste all of this there.
@@ -52363,7 +52535,7 @@ ${writeBundle(plv.exportShort([w]))}`;
             openCopy(u);
           }
         }))) : null,
-        h("p", { class: "note" }, left.length > 0 ? `As text it is ${kb(writeBundle(short2))}, and leaves out ${listed7(left)}, which every copy of this page has. As a file it is ${Math.max(1, Math.round(whole3 / 1024)).toLocaleString("en")} KB and leaves out nothing.` : `It is ${Math.max(1, Math.round(whole3 / 1024)).toLocaleString("en")} KB, as text or as a file.`),
+        h("p", { class: "note" }, left.length > 0 ? `As text it is ${kb(writeBundle(short2))}, and leaves out ${listed7(left)}, which every copy of this page has. As a file it is ${Math.max(1, Math.round(whole4 / 1024)).toLocaleString("en")} KB and leaves out nothing.` : `It is ${Math.max(1, Math.round(whole4 / 1024)).toLocaleString("en")} KB, as text or as a file.`),
         ...[m3.universes.filter((n) => n !== c.name && !left.includes(n))].map((xs) => xs.length > 0 ? h("p", { class: "note" }, `With it ${xs.length === 1 ? "goes the universe" : "go the universes"} it came from: ${listed7(xs)}.`) : null),
         m3.scans.says !== "" ? h(
           "div",
@@ -52435,7 +52607,7 @@ ${writeBundle(plv.exportShort([w]))}`;
     };
     async function takeIn(given2) {
       if (/"leans"\s*:/.test(given2)) await packsRead();
-      const had = new Set(plv.cards().map((c) => c.u)), r = plv.takeIn(given2), fresh3 = plv.cards().filter((c) => !had.has(c.u)), n = r.added.commits, trouble = [r.parked.length ? `${many4(r.parked.length, "commit")} ${r.parked.length === 1 ? "waits" : "wait"} for a past that did not come with ${r.parked.length === 1 ? "it" : "them"}` : "", r.refused.length ? `${r.refused.length} refused: ${r.refused[0].why}` : ""].filter(Boolean).join(". ").replace(/\.$/, "");
+      const had = new Map(plv.cards().map((c) => [c.u, plv.store.heads(c.u).join()])), r = plv.takeIn(given2), now1 = plv.cards(), fresh3 = now1.filter((c) => !had.has(c.u)), n = r.added.commits, trouble = [r.parked.length ? `${many4(r.parked.length, "commit")} ${r.parked.length === 1 ? "waits" : "wait"} for a past that did not come with ${r.parked.length === 1 ? "it" : "them"}` : "", r.refused.length ? `${r.refused.length} refused: ${r.refused[0].why}` : ""].filter(Boolean).join(". ").replace(/\.$/, "");
       if (r.lacks) {
         refresh();
         throw new Refusal("leans", `It goes on from ${listed7(r.lacks)} as another copy of this page has ${r.lacks.length === 1 ? "it" : "them"}, and that is not what is here.`, "Ask whoever sent it to save it as a file: a file leaves out nothing.");
@@ -52446,8 +52618,9 @@ ${writeBundle(plv.exportShort([w]))}`;
         return;
       }
       const past = n === 0 ? "You had all of its past already." : `${many4(n, "new commit")}, every one checked.`;
+      const grown = fresh3.length > 0 ? [] : now1.filter((c) => had.get(c.u) !== plv.store.heads(c.u).join()), met2 = [...fresh3, ...grown];
       if (fresh3.length > 0) cameAre({ ...came(), ...Object.fromEntries(fresh3.map((c) => [c.u, false])) });
-      const newest2 = fresh3[fresh3.length - 1], says = `${fresh3.length > 0 ? `${listed7(fresh3.slice(0, 3).map((c) => c.name))}${fresh3.length > 3 ? " and others" : ""}. ` : ""}${past}${trouble ? ` ${trouble}.` : ""}`;
+      const newest2 = fresh3[fresh3.length - 1], shows = met2[met2.length - 1], says = `${met2.length > 0 ? `${listed7(met2.slice(0, 3).map((c) => c.name))}${met2.length > 3 ? " and others" : ""}. ` : ""}${past}${trouble ? ` ${trouble}.` : ""}`;
       if (newest2 && !shown2 && !trouble) tellOf(newest2.u, says);
       else {
         ui2.tell(says, { tone: trouble ? "refused" : "good" });
@@ -52455,13 +52628,13 @@ ${writeBundle(plv.exportShort([w]))}`;
       }
       if (fresh3.length > 0) app.reveal("loom");
       if (shown2) measure3();
-      if (newest2 && shown2) {
+      if (shows && shown2) {
         ui2.closeSheet();
-        chosen2 = [newest2.u];
+        chosen2 = [shows.u];
         aim(true);
         setTimeout(() => {
-          if (shown2 && chosen2?.[0] === newest2.u) choose2(newest2.u);
-        }, ui2.reducedMotion ? 0 : 3600);
+          if (shown2 && chosen2?.[0] === shows.u) choose2(shows.u);
+        }, ui2.reducedMotion || !newest2 ? 0 : 3600);
       }
     }
     const whereIs = (u, place2) => {
@@ -52709,6 +52882,7 @@ ${writeBundle(plv.exportShort([w]))}`;
         refresh();
         openCompany();
       },
+      came: cameOver,
       arrivals() {
         const us = Object.entries(came()).filter(([u2, told3]) => !told3 && u2 !== app.u && plv.store.charters.has(u2)).map(([u2]) => u2), u = us[us.length - 1];
         if (u !== void 0) tellOf(u, `${listed7(us.slice(-3).map((x) => plv.card(x).name))}${us.length > 3 ? " and others" : ""} ${us.length === 1 ? "has" : "have"} come, and you have not looked at ${us.length === 1 ? "it" : "them"} yet.`);
@@ -52724,7 +52898,7 @@ ${writeBundle(plv.exportShort([w]))}`;
         }
         fingers.clear();
         chosen2 = null;
-        marked3 = null;
+        marked4 = null;
         side3.of = "";
         diving = null;
         touched = now();
@@ -52933,9 +53107,9 @@ ${writeBundle(plv.exportShort([w]))}`;
         aside2.push({ ...f, drop: () => shelf.turn(f.name, () => null) });
         continue;
       }
-      const b2 = salvage(f.text), whole3 = b2.charters.length + b2.heads.length + b2.commits.length, name = `${ASIDE3}${Date.now()}-${fresh2()}`;
-      spoilt.push({ found: f, whole: whole3 });
-      if (whole3 > 0) {
+      const b2 = salvage(f.text), whole4 = b2.charters.length + b2.heads.length + b2.commits.length, name = `${ASIDE3}${Date.now()}-${fresh2()}`;
+      spoilt.push({ found: f, whole: whole4 });
+      if (whole4 > 0) {
         const k2 = { ...NOTHING, bundle: b2 };
         add5(k2);
         owe(k2);
@@ -53243,13 +53417,13 @@ ${writeBundle(plv.exportShort([w]))}`;
           odd = t;
           return void 0;
         }
-        const had = there?.runs ?? {}, gone = this.holds(there) ? each(mine.gone ?? {}, this.gone, since2) : mine.gone, whole3 = { ...mine, ...gone ? { gone } : {}, runs: Object.fromEntries(Object.entries(mine.runs).filter(([k, r]) => r.run === null ? had[k]?.run : !this.jotted || owed?.runs[k])) };
-        if (there ? !this.news(there, whole3, owed !== null) : this.empty(whole3)) {
+        const had = there?.runs ?? {}, gone = this.holds(there) ? each(mine.gone ?? {}, this.gone, since2) : mine.gone, whole4 = { ...mine, ...gone ? { gone } : {}, runs: Object.fromEntries(Object.entries(mine.runs).filter(([k, r]) => r.run === null ? had[k]?.run : !this.jotted || owed?.runs[k])) };
+        if (there ? !this.news(there, whole4, owed !== null) : this.empty(whole4)) {
           next2 = there ?? NOTHING;
           text3 = t ?? "";
           return void 0;
         }
-        next2 = there ? unite(there, whole3, idle3) : whole3;
+        next2 = there ? unite(there, whole4, idle3) : whole4;
         return text3 = JSON.stringify(next2);
       };
       try {
@@ -54177,10 +54351,20 @@ ${writeBundle(plv.exportShort([w]))}`;
     for (const s of a.stood) of(s.w.id).a.push(s);
     for (const s of b2.stood) of(s.w.id).b.push(s);
     const inA = sightOf(a.place, a.stood, view2.cam, view2.aspect), inB = sightOf(b2.place, b2.stood, view2.cam, view2.aspect), yaw = Math.atan2(view2.cam.at[0] - view2.cam.eye[0], view2.cam.eye[2] - view2.cam.at[2]), half = Math.atan(Math.tan(view2.cam.fov / 2) * view2.aspect), lit0 = over3(a), lit1 = over3(b2);
+    const parted = /* @__PURE__ */ new Set(), twins = /* @__PURE__ */ new Set();
+    for (const [id2, x] of ids2) {
+      if (x.a.length === 0 || x.b.length === 0 || x.a.length === x.b.length) continue;
+      const [more, fewer, over1] = x.a.length > x.b.length ? [x.a, x.b, b2] : [x.b, x.a, a];
+      const alone = more.filter((s) => !fewer.some((q) => Math.hypot(s.at[0] - q.at[0], s.at[2] - q.at[2]) <= 2500)), mates = alone.flatMap((s) => over1.stood.find((q) => q.w.id !== id2 && !twins.has(q.w.id) && thing(q.w) && isSite3(q.w) && q.w.m === "Asserted" && q.w.form === s.w.form && (ids2.get(q.w.id)?.[over1 === a ? "b" : "a"].length ?? 0) === 0 && Math.hypot(s.at[0] - q.at[0], s.at[2] - q.at[2]) <= 2500) ?? []);
+      if (alone.length > 0 && mates.length === alone.length) {
+        parted.add(id2);
+        for (const s of mates) twins.add(s.w.id);
+      }
+    }
     const out = [], main = (xs) => xs.find((s) => !isSite3(s.w) || !s.w.side?.out) ?? xs[0];
     for (const [id2, x] of ids2) {
       const p = main(x.a), q = main(x.b), one2 = q ?? p;
-      if (!one2 || isSite3(one2.w) && one2.w.params["mark-of"] !== void 0) continue;
+      if (!one2 || twins.has(id2) || isSite3(one2.w) && one2.w.params["mark-of"] !== void 0) continue;
       const { w } = one2, looks = LOOKS3[w.form], full = midway(w.name), mute = awkward(full.replace(/,$/, "")), unreal = isSite3(w) && w.m !== "Asserted", name = mute ? looks?.[0] ?? "something" : full, plural = !mute && several(name, thing(w)), are = plural ? "are" : "is", alive = !thing(w), hangs = !alive && /curtain|banner|flag|washing/i.test(w.name), none = /^an? /.test(name), bare4 = name.replace(/^(?:the|an?) /, "").replace(/,/g, "");
       const pa = inA.bodies.get(id2), pb = inB.bodies.get(id2), sa = pa?.share ?? 0, sb = pb?.share ?? 0, across2 = sb > 0 ? pb?.across ?? 0 : pa?.across ?? 0, where2 = sideways(across2);
       let lost, from1 = one2.at, says = "", shown2 = "", much = 0, size = 1, soft2 = false, group = "", all = null;
@@ -54231,6 +54415,11 @@ ${writeBundle(plv.exportShort([w]))}`;
         if (isSite3(w) && isSite3(v) && w.m !== v.m && (w.m !== "Asserted" || v.m !== "Asserted")) {
           says = w.m === "Counterfactual" ? `${name} ${are} said never to have been` : w.m === "Hypothetical" ? `${name} ${are} only a guess` : v.m === "Hypothetical" ? `${name} ${are} more than a guess` : `${name} ${are} really there`;
           much = most * 0.7;
+        } else if (parted.has(id2)) {
+          const n = NUMBERS2[more.length] ?? "several", them = looks && !plural ? `the ${n} ${looks[1]}` : `the ${n} that were ${name}`;
+          says = x.b.length > 1 ? `${them} go by one name` : `${them} have a name each`;
+          much = most * 0.3;
+          size = 0.8;
         } else if (x.a.length !== x.b.length && (apart4 || (w.form === v.form || !LOOKS3[w.form]) && tint <= 0.16)) {
           const n = NUMBERS2[more.length] ?? "several", fewer = more === x.b ? x.a : x.b, seen2 = more === x.b ? inB : inA;
           const lone2 = more.filter((s) => !fewer.some((q2) => Math.hypot(s.at[0] - q2.at[0], s.at[2] - q2.at[2]) <= 2500)).sort((s, q2) => (seen2.each.get(q2) ?? 0) - (seen2.each.get(s) ?? 0));
@@ -54356,7 +54545,7 @@ ${writeBundle(plv.exportShort([w]))}`;
   var metres5 = (far2) => Math.round(far2) <= 1 ? "a metre" : `${Math.round(far2)} metres`;
   function inOneLine(apart4, sight, where2, other) {
     const said3 = lineOf2(apart4, sight, other);
-    return where2 === "There" && /^there (?:is|are) /.test(said3) ? cap12(said3) : `${where2} ${said3}`;
+    return where2 !== "There" ? `${where2} ${said3}` : /^there (?:is|are) /.test(said3) ? cap12(said3) : `There, ${said3}`;
   }
   function lineOf2({ things, wash }, sight, other) {
     const sky = wash && wash.drawn >= 8e-3 ? wash : null, rest2 = things.filter((x) => !x.soft).slice().sort((p, q) => q.worth - p.worth || (p.id < q.id ? -1 : 1)), far2 = rest2[0], near3 = things.find((x) => small3(x, sky?.drawn)) ?? rest2.find((x) => x.far <= sight && x.side !== null) ?? rest2.find((x) => x.far <= sight);
@@ -54766,7 +54955,7 @@ ${writeBundle(plv.exportShort([w]))}`;
         if (!most || worth > most.worth) most = { w, by: d, worth };
       }
       const lead = `${up ? "With" : "Without"} ${most?.w.name === by2 ? "their own word" : by2}`;
-      gains.textContent = most ? `${lead}, ${midway(most.w.name)} ${several(midway(most.w.name), thing(most.w)) ? up ? "come" : "grow" : up ? "comes" : "grows"} ${up ? "clearer" : "fainter"}${many6 > 1 ? `, and ${many6 === 2 ? "one other thing" : `${many6 - 1} other things`}` : ""}.` : `${lead}, nothing within sight changes.`;
+      gains.textContent = plain3(most ? `${lead}, ${midway(most.w.name)} ${several(midway(most.w.name), thing(most.w)) ? up ? "come" : "grow" : up ? "comes" : "grows"} ${up ? "clearer" : "fainter"}${many6 > 1 ? `, and ${many6 === 2 ? "one other thing" : `${many6 - 1} other things`}` : ""}.` : `${lead}, nothing within sight changes.`);
     }
     function count6() {
       const e = ears;
@@ -55311,12 +55500,12 @@ ${writeBundle(plv.exportShort([w]))}`;
       if (scene) body(s, scene, now, true);
       sense(s);
     }
-    function body(s, sc, now, whole3 = false) {
+    function body(s, sc, now, whole4 = false) {
       for (const b2 of s.sim.state.beings) {
         if (sc.bodies.has(b2.id + sc.end) || sc.bodies.has("+" + b2.id) || s.place.beings.some((w) => w.id === b2.id) && (sc.rest || b2.id !== s.who)) continue;
         const c = s.sim.cast.find((x) => x.who === b2.id);
         if (!c) continue;
-        extra(sc, beingOf(c, s.place), now, { at: whole3 ? now - COMING * 0.45 : now });
+        extra(sc, beingOf(c, s.place), now, { at: whole4 ? now - COMING * 0.45 : now });
       }
     }
     function work(now, ms) {
@@ -55856,16 +56045,16 @@ ${writeBundle(plv.exportShort([w]))}`;
           b2.thin = mix4(b2.thin, thin, toward(dt, 0.16));
           b2.due = true;
         }
-        const marked3 = on !== null && b2.w.id === on && !(isSite4(b2.w) && b2.w.side?.out);
-        if (!b2.due && !b2.lively && come2 >= 1 && going3 >= 1 && !marked3) continue;
-        b2.due = marked3;
+        const marked4 = on !== null && b2.w.id === on && !(isSite4(b2.w) && b2.w.side?.out);
+        if (!b2.due && !b2.lively && come2 >= 1 && going3 >= 1 && !marked4) continue;
+        b2.due = marked4;
         const c = come2 < 1 || going3 < 1 ? calm ? { dissolve: 1 - Math.min(come2, going3), focus: b2.drawn / 1e3, glow: 0 } : condense(Math.min(come2, going3), b2.drawn / 1e3) : { dissolve: 0, focus: b2.drawn / 1e3, glow: isSite4(b2.w) && mouthOf(b2.w.form, [1, 1, 1]) ? 0.3 : 0 };
         const two = isSite4(b2.w) && b2.w.side && b2.w.side.of > 1 ? b2.w.side : null, of = two && moment?.account?.id === b2.w.id ? moment.account : null, clear1 = of ? smooth5(eye.away) : 0;
         if (two && !wait) b2.whole = Math.abs(Number(b2.stands) - b2.whole) < 4e-3 ? Number(b2.stands) : mix4(b2.whole, Number(b2.stands), toward(dt, given2 ? 0.9 : 0.55));
         const other = two ? ordered.find((x) => x !== b2 && isSite4(x.w) && x.w.side?.paradox === two.paradox && Math.hypot(x.x - b2.x, x.z - b2.z) < 1.5 && !x.going) : void 0, turns2 = two && other ? 0.92 * smooth5(1.6 * (calm ? two.out ? 0 : 0.6 : 0.5 + (two.out ? -0.5 : 0.5) * Math.sin(t * ROUND3 * BEAT)) - 0.3) : 0;
         const side3 = two ? mix4(mix4(Math.max(beat(t, two.out === true), 0.92 * (other?.whole ?? 0)), (other?.whole ?? 0) * turns2, b2.whole), !of ? 0 : of.out === null && other ? turns2 : of.out === null || of.out === (two.out === true) ? 0 : 0.9, clear1) : 0, told3 = of !== null && side3 < 0.3;
         if (of) b2.due = true;
-        pose(r, drawn4, { ...p, act, t: act === "walk" || act === "deed" ? t : still2(t), speed, focus: c.focus ?? 1, dissolve: Math.max(c.dissolve ?? 0, 1 - (1 - side3) * (1 - b2.thin) * (1 - b2.leaves)), glow: c.glow ?? 0, highlight: marked3 ? calm ? 0.16 : 0.13 + 0.07 * Math.sin(t * 2.2) : 0, holds: near3 && being && holders.has(b2.w.id), ...isSite4(b2.w) && b2.w.side?.out && !told3 && b2.whole < 1 ? { ghost: Math.max(0.3, b2.airy) * (1 - b2.whole) } : b2.key === HELD4 ? { ghost: 0.4 } : b2.airy > 0 ? { thin: b2.airy } : {} });
+        pose(r, drawn4, { ...p, act, t: act === "walk" || act === "deed" ? t : still2(t), speed, focus: c.focus ?? 1, dissolve: Math.max(c.dissolve ?? 0, 1 - (1 - side3) * (1 - b2.thin) * (1 - b2.leaves)), glow: c.glow ?? 0, highlight: marked4 ? calm ? 0.16 : 0.13 + 0.07 * Math.sin(t * 2.2) : 0, holds: near3 && being && holders.has(b2.w.id), ...isSite4(b2.w) && b2.w.side?.out && !told3 && b2.whole < 1 ? { ghost: Math.max(0.3, b2.airy) * (1 - b2.whole) } : b2.key === HELD4 ? { ghost: 0.4 } : b2.airy > 0 ? { thin: b2.airy } : {} });
         const other1 = being && b2.w.id !== s.who, up1 = !(being || b2.key === HELD4) ? 0 : (b2.w.id === s.who ? 2.5 : b2.key === HELD4 ? 1.1 : mix4(0.45, 1.3, met(p, feet))) * (b2.w.id !== s.who && sc.density < 0.5 ? 1.5 : 1);
         const fore = !near3 ? 0 : (isSite4(b2.w) && FORM.get(b2.w.form)?.foot === "deck" || borne(s.place, p) ? BOARDS : 0) + (other1 && up1 > 0.5 ? Math.min(up1, unwalled(walls ??= land(s), p, at)) : up1);
         for (const x of drawn4.parts) r.setObject(x.obj, { fore });
@@ -56502,9 +56691,9 @@ ${writeBundle(plv.exportShort([w]))}`;
         }
       }
       if (y.patches.size === 0) return;
-      const stays = 1 - clamp6(lean * 2 - 1, 0, 1), comes = clamp6(lean * 2, 0, 1), whole3 = { m: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], dissolve: 0, thin: 0, glow: 0, highlight: 0, focus: 1, fore: 0 };
+      const stays = 1 - clamp6(lean * 2 - 1, 0, 1), comes = clamp6(lean * 2, 0, 1), whole4 = { m: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], dissolve: 0, thin: 0, glow: 0, highlight: 0, focus: 1, fore: 0 };
       for (const x of sc.painting.bodies.get("ground")?.parts ?? []) if (y.patches.has(x.name)) renderer.setObject(x.obj, { alpha: stays });
-      for (const [key3, b2] of sc.painting.bodies) if (b2.kind === "ground" && key3.endsWith(THERE)) for (const x of b2.parts) renderer.setObject(x.obj, { ...whole3, alpha: comes });
+      for (const [key3, b2] of sc.painting.bodies) if (b2.kind === "ground" && key3.endsWith(THERE)) for (const x of b2.parts) renderer.setObject(x.obj, { ...whole4, alpha: comes });
     }
     function landed2(y, sc, s, now) {
       const bodies = /* @__PURE__ */ new Map(), names1 = new Set(y.patches);
@@ -57004,7 +57193,7 @@ ${step2.get(c.who) ?? ""}`;
       const read1 = (i) => {
         const r = rows1[i];
         if (!r || !r.says.isConnected) return;
-        r.says.textContent = unlikeHere(s, r.x);
+        r.says.textContent = plain3(unlikeHere(s, r.x));
         setTimeout(() => {
           read1(i + 1);
         }, 30);
@@ -57226,14 +57415,14 @@ ${step2.get(c.who) ?? ""}`;
       return b2 !== void 0 && x !== void 0 && z !== void 0 && Math.hypot(x - b2.x, z - b2.z) < reach2 * 1e3;
     };
     function hear(s, es) {
-      const lines = [], scenes = [], last3 = [], turns2 = [], party = new Set(s instanceof Walk ? mates(s).map((x) => x.who) : []), me1 = s.who, given2 = /* @__PURE__ */ new Map(), waiting = moments2.length;
+      const lines2 = [], scenes = [], last3 = [], turns2 = [], party = new Set(s instanceof Walk ? mates(s).map((x) => x.who) : []), me1 = s.who, given2 = /* @__PURE__ */ new Map(), waiting = moments2.length;
       let no = false;
       for (const e of es) {
         const mine = e.who === me1, text3 = e.text ?? "";
         if (e.kind === "said") {
           if (e.hold !== void 0 && mine) last3.push(text3);
           else if (e.hold !== void 0 && e.on === me1) answer(s, e.who, text3, e.hold);
-          else if (mine) (narrated(e) ? scenes : lines).push(text3);
+          else if (mine) (narrated(e) ? scenes : lines2).push(text3);
           else if (e.on === me1 || byMe(s, e.who, 9)) speak(e.who, text3, false, narrated(e));
           continue;
         }
@@ -57259,19 +57448,19 @@ ${step2.get(c.who) ?? ""}`;
         if (e.kind === "world" && e.world?.act === "vouch" && e.world.on !== void 0 && (mine || byMe(s, e.world.on, 60) && sworn2(s, e.world.on).includes(me1))) given2.set(e.world.on, e.world.to);
         if (!mine && e.kind === "did" && e.on !== void 0 && parseDeed(e.deed ?? "").base === "vouch" && byMe(s, e.on, 60) && sworn2(s, e.on).includes(me1)) given2.set(e.on, parseDeed(e.deed ?? "").arg ?? void 0);
         if (!mine) {
-          if (text3 && byMe(s, e.who, 60) && (e.kind === "changed" || e.kind === "did" && e.deed !== "look" && e.deed !== "talk" && party.has(e.who))) lines.push(cap13(text3));
+          if (text3 && byMe(s, e.who, 60) && (e.kind === "changed" || e.kind === "did" && e.deed !== "look" && e.deed !== "talk" && party.has(e.who))) lines2.push(cap13(text3));
           continue;
         }
         if (e.kind === "world" && e.world) turns2.push(e.world);
         else if (e.kind === "refused" || e.kind === "blocked" || e.kind === "fell") {
           no = true;
-          lines.push(text3);
-        } else if (e.kind === "did" && e.deed !== "look" && text3 && !es.some((x) => x.who === me1 && x.world && x.world.act !== "vouch")) lines.push(text3);
-        else if (e.kind === "changed" && text3) lines.push(cap13(text3.replace(/: [^:]+[.]$/, ": you.")));
+          lines2.push(text3);
+        } else if (e.kind === "did" && e.deed !== "look" && text3 && !es.some((x) => x.who === me1 && x.world && x.world.act !== "vouch")) lines2.push(text3);
+        else if (e.kind === "changed" && text3) lines2.push(cap13(text3.replace(/: [^:]+[.]$/, ": you.")));
       }
       if (no) sound2.play("refuse");
       else if (turns2.length === 0 && es.some((e) => e.who === me1 && e.kind === "did" && e.deed !== "look" && e.deed !== "talk")) sound2.play(es.some((e) => e.who === me1 && e.on !== void 0 && shownFor(e.on)?.w.form === "bell") ? "bell" : "deed");
-      const own7 = lines.filter((l, i) => l !== "" && lines.indexOf(l) === i), told3 = own7.filter((l) => own7.length === 1 || !l.startsWith("Done: ")).slice(0, 3).join(" ");
+      const own7 = lines2.filter((l, i) => l !== "" && lines2.indexOf(l) === i), told3 = own7.filter((l) => own7.length === 1 || !l.startsWith("Done: ")).slice(0, 3).join(" ");
       const played = scenes.join(" "), shown2 = [...given2].map(([id2, to]) => counted2(s, id2, to)).some((x) => x), ended4 = es.filter((e) => e.kind === "ended" && e.who === me1), back2 = lookedBack(s, es, played || told3);
       const sheet2 = turns2.some((w) => w.act === "converge" || w.act === "settle");
       const brought = !no && /["“][^"”]{40,}/.test(told3) ? es.find((e) => e.who === me1 && e.kind === "did" && e.on !== void 0 && e.on !== me1 && bodyOf2(s, e.on) !== void 0)?.on : void 0;
@@ -57330,11 +57519,11 @@ ${step2.get(c.who) ?? ""}`;
         const at = s.sim.state.things[w.id];
         return weightOf(w) !== "loose" || at !== void 0 && Math.hypot(at[0] - w.at[0], at[2] - w.at[2]) < 300 && !s.sim.state.beings.some((x) => x.carries.includes(w.id));
       };
-      const whole3 = (w) => {
+      const whole4 = (w) => {
         const n = nameOf2(w.id);
         return text3.includes(n) || text3.includes(cap13(n));
       };
-      const of = on.map((id2) => here.find((w) => w.id === id2 && (!last3 || gap(w) < reach2(w)) && lies(w))).find((w) => w !== void 0), told3 = here.filter((w) => gap(w) < reach2(w) && (last3 && text3.includes(cap13(nameOf2(w.id))) || gap(w) < 9e3 && last1(w).length > 2 && new RegExp(`\\b(?:${last1(w).replace(/[^a-z0-9]/g, ".")}|${w.form})\\b`, "i").test(text3))).sort((x, y) => Number(whole3(y)) - Number(whole3(x)) || gap(x) - gap(y))[0], site = last3 ? told3 ?? (from3 ? void 0 : of) : of ?? told3;
+      const of = on.map((id2) => here.find((w) => w.id === id2 && (!last3 || gap(w) < reach2(w)) && lies(w))).find((w) => w !== void 0), told3 = here.filter((w) => gap(w) < reach2(w) && (last3 && text3.includes(cap13(nameOf2(w.id))) || gap(w) < 9e3 && last1(w).length > 2 && new RegExp(`\\b(?:${last1(w).replace(/[^a-z0-9]/g, ".")}|${w.form})\\b`, "i").test(text3))).sort((x, y) => Number(whole4(y)) - Number(whole4(x)) || gap(x) - gap(y))[0], site = last3 ? told3 ?? (from3 ? void 0 : of) : of ?? told3;
       return site ? { view: inView([site]) } : from3 ? shown1(from3) : {};
     }
     const threadName = (s, id2) => threads(s.world).find((t) => t.id === id2)?.name ?? "";
@@ -57560,7 +57749,7 @@ ${step2.get(c.who) ?? ""}`;
         remember2(r.u, s.onward());
         before2 = s;
         sound2.play("settle");
-        app.land(r, x.after);
+        x.land(r);
         before2 = null;
       }, { kind: "main" }), ui2.button("Not yet", () => sheet2.close(), { kind: "quiet" })] });
     }
@@ -57661,10 +57850,21 @@ ${step2.get(c.who) ?? ""}`;
     function onHeld(x, y) {
       const b2 = scene?.bodies.get(HELD4), drawn4 = b2 && scene?.painting.bodies.get(HELD4);
       if (!b2 || !drawn4) return false;
-      const w = isSite4(b2.w) ? m2(Math.max(b2.w.size[0], b2.w.size[2])) / 2 : 0.4, lo = renderer.project([b2.x, b2.y, b2.z]), hi = renderer.project([b2.x, b2.y + drawn4.height, b2.z]), side3 = renderer.project([b2.x + Math.cos(eye.yaw) * w, b2.y, b2.z + Math.sin(eye.yaw) * w]);
+      const w = isSite4(b2.w) ? (
+        /* As wide as the ring round it. */
+        m2(Math.max(b2.w.size[0], b2.w.size[2])) / 2 + 0.5
+      ) : 0.4, lo = renderer.project([b2.x, b2.y, b2.z]), hi = renderer.project([b2.x, b2.y + drawn4.height, b2.z]), side3 = renderer.project([b2.x + Math.cos(eye.yaw) * w, b2.y, b2.z + Math.sin(eye.yaw) * w]);
       if (!lo.shown) return false;
       const reach2 = Math.max(34, Math.min(Math.abs(side3.x - lo.x), canvas3.clientWidth * 0.4) + 12), top = hi.shown ? Math.min(hi.y, lo.y - 20) : 0;
       return Math.abs(x - lo.x) < reach2 && y > top - 22 && y < lo.y + Math.max(30, reach2 * 0.5);
+    }
+    function takenAt(x, y) {
+      const b2 = grip && onHeld(x, y) ? scene?.bodies.get(HELD4) : void 0;
+      if (!grip || !b2) return null;
+      const at = grip.what().at, here = groundUnder(x, y), wide = isSite4(b2.w) ? Math.max(b2.w.size[0], b2.w.size[2]) : 800;
+      if (here && Math.hypot(here[0] - at[0], here[1] - at[2]) < wide + 3e3) return { from: here, at, by: [0, 0] };
+      const foot2 = renderer.project([b2.x, b2.y, b2.z]), from3 = foot2.shown ? groundUnder(foot2.x, foot2.y) : null;
+      return from3 ? { from: from3, at, by: [foot2.x - x, foot2.y - y] } : here && { from: here, at, by: [0, 0] };
     }
     function grasp2(a, b2) {
       a.kind = "twist";
@@ -57794,10 +57994,10 @@ ${step2.get(c.who) ?? ""}`;
         grasp2(had, c);
         return;
       }
-      const from3 = onHeld(c.x, c.y) ? groundUnder(c.x, c.y) : null;
-      if (from3) {
+      const held = takenAt(c.x, c.y);
+      if (held) {
         c.kind = "grab";
-        grab = { from: from3, at: grip.what().at };
+        grab = held;
         grip.grasp();
       }
     });
@@ -57815,7 +58015,7 @@ ${step2.get(c.who) ?? ""}`;
         return;
       }
       if (c.kind === "grab") {
-        const to = grab && c.far > 3 ? groundUnder(c.x, c.y) : null;
+        const to = grab && c.far > 3 ? groundUnder(c.x + grab.by[0], c.y + grab.by[1]) : null;
         if (grab && to) grip?.drag(grab.at[0] + to[0] - grab.from[0], grab.at[2] + to[1] - grab.from[1]);
         return;
       }
@@ -57885,6 +58085,33 @@ ${step2.get(c.who) ?? ""}`;
       if (app.surface === "walk") x.preventDefault();
     }, { passive: false });
     const low3 = document.getElementById("offer");
+    let rests = null, slid = false;
+    low3?.addEventListener("pointerdown", (e) => {
+      slid = false;
+      rests = e.pointerType !== "mouse" && !asleep2 && app.surface === "walk" && !moment && e.target instanceof Element && e.target.closest(".big") ? { id: e.pointerId, x: e.clientX, y: e.clientY, at: e.timeStamp } : null;
+    });
+    low3?.addEventListener("pointermove", (e) => {
+      const r = rests;
+      if (!r || e.pointerId !== r.id || Math.hypot(e.clientX - r.x, e.clientY - r.y) < NUDGE) return;
+      rests = null;
+      slid = true;
+      holding = false;
+      const box2 = canvas3.getBoundingClientRect(), x0 = r.x - box2.left, y0 = r.y - box2.top, x = e.clientX - box2.left, y = e.clientY - box2.top, left = x0 < canvas3.clientWidth / 2 && ![...touches3.values()].some((c) => c.kind === "stick");
+      touches3.set(e.pointerId, { id: e.pointerId, x0, y0, x, y, at: r.at, far: Math.hypot(x - x0, y - y0), still: 0, kind: left ? "stick" : "look" });
+      try {
+        canvas3.setPointerCapture(e.pointerId);
+      } catch {
+        touches3.delete(e.pointerId);
+      }
+    });
+    low3?.addEventListener("pointerup", lift2);
+    low3?.addEventListener("pointercancel", lift2);
+    low3?.addEventListener("click", (e) => {
+      if (!slid || e.detail === 0) return;
+      slid = false;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }, { capture: true });
     low3?.addEventListener("pointerdown", () => {
       holding = true;
     });
@@ -57965,7 +58192,7 @@ ${step2.get(c.who) ?? ""}`;
           "details",
           {},
           h("summary", { class: y.disputes.length > 0 ? "claim disputed" : y.fact.m === "Hypothetical" ? "claim perhaps" : "claim" }, w.claim(y.fact)),
-          h("p", { class: "meta" }, "Said by ", ...voices3(by2), ".", y.used.length > 0 ? " Relied on by " : null, ...y.used.length > 0 ? [...voices3(y.used), "."] : []),
+          h("p", { class: "meta" }, "Said by ", ...y.first.length > 0 ? [...voices3(uniqueOf(y.first.map((x) => x.by))), `, of ${w.name(y.first[0].of)}, and told apart by `] : [], ...voices3(by2), ".", y.used.length > 0 ? " Relied on by " : null, ...y.used.length > 0 ? [...voices3(y.used), "."] : []),
           y.because.length > 0 ? h("p", { class: "meta" }, "It rests on: ", y.because.slice(0, 4).map((f) => w.claim(f)).join(". "), ".") : null,
           y.was.length > 0 ? h("p", { class: "meta" }, "Before it: ", ...y.was.slice(-3).flatMap((x, i) => [i > 0 ? ", " : null, h("span", { class: "struck" }, x.o), " (", ...voice2(x.by), ")"]), ".") : null,
           one2 ? null : ui2.focus(y.focus, by2.length),
@@ -58100,11 +58327,11 @@ ${step2.get(c.who) ?? ""}`;
       if (id2 !== s.who && s.sim.seen(id2, bodyOf2(s)?.x ?? 0, bodyOf2(s)?.z ?? 0)) want({ do: "look", on: id2 });
       card(id2);
     }
-    function apart4(u, paradox, says, whole3 = false) {
+    function apart4(u, paradox, says, whole4 = false) {
       const view3 = plv.view(u), p = view3.paradoxes.find((x) => x.id === paradox), facts = (p?.facts ?? []).map((k) => view3.fact(k)).filter((f) => f !== void 0);
       if (!p || p.kind !== "clash" && p.kind !== "rule" || facts.length < 2) return says;
       const why2 = p.kind === "rule" ? /[.] ([^.]+[.])$/.exec(p.says)?.[1] : void 0, end = [facts.length === 2 ? "Both cannot be so." : "They cannot all be so.", why2].filter((x) => x !== void 0).join(" ");
-      return whole3 && facts.length < 4 ? `${facts.map((f) => read5(u, f)).join(" ")} ${end}` : end;
+      return whole4 && facts.length < 4 ? `${facts.map((f) => read5(u, f)).join(" ")} ${end}` : end;
     }
     const read5 = (u, f) => {
       const t = sentence(plv.world(u), plv.view(u), plv.canon(u), f).text;
@@ -59157,8 +59384,8 @@ ${step2.get(c.who) ?? ""}`;
       }
     };
     probe.app = app;
-    function byHand2(what, text3, why2, note2, marked3 = false) {
-      const cut4 = !marked3 && text3.length > 3e3, box2 = ui.h("textarea", { class: "raw", readonly: true, rows: "8", "aria-label": what, value: cut4 ? `${text3.slice(0, 2400)}
+    function byHand2(what, text3, why2, note2, marked4 = false) {
+      const cut4 = !marked4 && text3.length > 3e3, box2 = ui.h("textarea", { class: "raw", readonly: true, rows: "8", "aria-label": what, value: cut4 ? `${text3.slice(0, 2400)}
 \u2026` : text3 }), all = () => {
         box2.value = text3;
         box2.focus({ preventScroll: true });
@@ -59173,7 +59400,7 @@ ${step2.get(c.who) ?? ""}`;
         all();
         how.textContent = "It would not copy by itself. All of it is here and marked now: copy it with what your device has for that.";
       }, { kind: "main" })] });
-      if (marked3) all();
+      if (marked4) all();
     }
     const idling = () => {
       if (!keeping?.passes(state.u) || app.along) return false;
@@ -59576,9 +59803,9 @@ ${step2.get(c.who) ?? ""}`;
       let text3 = "";
       const n = plv.cards().filter((c) => c.mine).length, got = await ui.ask("Use a key I saved", [{ id: "key", label: "The whole text of the file", long: true, need: true, unkept: true }, { id: "phrase", label: "The phrase, if it was locked with one", secret: true }], "Use this key", n > 0 ? "The key that is here now is put behind it and not thrown away, but this page adds to nothing it keeps until you use it again." : "The page loads again and signs as that key from then on.", void 0, async (got2) => {
         const given2 = got2["key"] ?? "", shut = given2.slice(Math.max(0, given2.indexOf("This is the key"))), locked = isLocked(shut);
-        const open2 = locked ? await unlock(shut, got2["phrase"] ?? "") : given2;
-        if (open2 === null) throw new Refusal("not-the-phrase", "That is not the phrase it was locked with.", "Try it once more, or use a copy that is not locked.");
-        const keys = readKeys(open2);
+        const open3 = locked ? await unlock(shut, got2["phrase"] ?? "") : given2;
+        if (open3 === null) throw new Refusal("not-the-phrase", "That is not the phrase it was locked with.", "Try it once more, or use a copy that is not locked.");
+        const keys = readKeys(open3);
         if (!host.key) throw new Refusal("no-shelf", "This browser keeps nothing for this page, so it cannot remember a key.", "Open the page in a browser window of its own and use the key there.");
         text3 = locked ? shut : writeKeys(keys);
       });
@@ -59800,6 +60027,13 @@ ${step2.get(c.who) ?? ""}`;
     const walkedWith = (w, u, kept3) => {
       const names2 = listed11(w.walkers.filter((x) => !x.you).map((x) => x.name)), says = lead;
       lead = "";
+      if (!kept3 && later2 !== null) {
+        const u1 = later2, given3 = plv.shared().includes(u1);
+        ui.tell(`${says} What you added on the way is in ${plv.card(u1).name}, where you stand now.${given3 ? ` ${names2} can have it.` : ""}`.trim(), { tone: "good", ...given3 ? {} : { act: { label: "Give it out", run: () => {
+          void give(u1).catch(ui.wrong);
+        } } } });
+        return;
+      }
       if (!kept3) {
         if (says) ui.tell(`${says} You changed nothing there, so there is nothing for you to keep. What ${names2} did is theirs to give you.`);
         return;
@@ -59871,11 +60105,55 @@ ${step2.get(c.who) ?? ""}`;
         return;
       }
       const c = a.need === null ? plv.card(a.u) : null, at = c?.places.find((p) => p.id === a.place)?.name;
-      ui.tell(`${cap14(a.name)} asks who will walk with them${at && c ? ` in ${at}, in ${c.name}` : ", in a universe that is on its way to you"}.`, { act: { label: "Go with them", run: () => {
+      const off3 = ui.tell(`${cap14(a.name)} asks who will walk with them${at && c ? ` in ${at}, in ${c.name}` : ", in a universe that is on its way to you"}.`, { stay: true, brief: `${cap14(a.name)} asks who will walk with them.`, seen: () => {
+        open2.delete(a.id);
+      }, act: { label: "Go with them", run: () => {
         void app.come(r, a.id).then(() => {
           if (r.together.asks().some((x) => x.id === a.id && x.joined)) ui.tell("You have said you will come. It begins as soon as everything is here.");
         }).catch(ui.wrong);
       } } });
+      open2.set(a.id, { off: off3, name: cap14(a.name) });
+    };
+    const open2 = /* @__PURE__ */ new Map();
+    const unasked = () => {
+      if (open2.size === 0) return;
+      const now = new Map(company2.flatMap((r) => r.together.asks().map((a) => [a.id, a])));
+      for (const [id2, x] of [...open2]) if (now.get(id2)?.joined !== false) {
+        open2.delete(id2);
+        x.off();
+        if (!now.has(id2) && !app.along) ui.tell(`${x.name} asks no longer. You can ask them yourself, under Company in the Loom.`);
+      }
+    };
+    const stood0 = /* @__PURE__ */ new Map();
+    let toldAt2 = -1e9;
+    const comes = (now) => {
+      const given2 = new Set(company2.flatMap((r) => r.peer.stats().here.flatMap((x2) => x2.universes.map((y) => y.u)))), asked4 = new Set(company2.flatMap((r) => r.together.asks().map((a) => a.u))), fresh3 = [];
+      for (const u of plv.store.charters.keys()) {
+        const key3 = plv.store.heads(u).join(), had = stood0.get(u);
+        if (!given2.has(u)) {
+          if (had?.key !== key3) stood0.set(u, { key: key3, next: key3, at: had?.at ?? -1e9 });
+          continue;
+        }
+        if (had?.key === key3) continue;
+        const c = plv.card(u);
+        if (c.mine || c.sealed || u === state.u) {
+          stood0.set(u, { key: key3, next: key3, at: now });
+          continue;
+        }
+        if (had?.next !== key3 || c.missing > 0 || key3 === "") {
+          stood0.set(u, { key: had?.key ?? "", next: key3, at: had?.at ?? -1e9 });
+          continue;
+        }
+        if (app.along || asked4.has(u) || now - toldAt2 < 2e4 || had.key !== "" && now - had.at < 18e4) continue;
+        fresh3.push({ u, more: had.key !== "" });
+        had.key = key3;
+        had.at = now;
+      }
+      const x = fresh3[fresh3.length - 1];
+      if (!x) return;
+      toldAt2 = now;
+      const own7 = [state.u, ...plv.cards().filter((c) => c.mine).map((c) => c.u)].find((y) => plv.card(y).mine && !plv.strangers(y, x.u));
+      loom3?.came(fresh3.map((y) => y.u), x.more, own7 ?? null);
     };
     const turn = () => {
       const now = performance.now();
@@ -59904,8 +60182,11 @@ ${step2.get(c.who) ?? ""}`;
           ui.tell("You have gone on from where you asked them to come, so nobody is asked any more. You can ask again from here.");
         }
       }
+      unasked();
       if (!app.along) {
         for (const p of parts5()) if (!heard.has(p.commit)) {
+          const key3 = plv.store.heads(p.u).join();
+          stood0.set(p.u, { key: key3, next: key3, at: now });
           heard.add(p.commit);
           if (reading3()) continue;
           const at = state.u;
@@ -59920,6 +60201,7 @@ ${step2.get(c.who) ?? ""}`;
           break;
         }
       }
+      comes(now);
     };
     let broken = 0;
     const turned3 = () => {
@@ -60109,13 +60391,13 @@ ${step2.get(c.who) ?? ""}`;
       const gone = Math.floor((Date.now() - was.at) / 1e3);
       if (gone < 600) return;
       await idle2();
-      const w = plv.pass(was.u, Math.min(gone, 240) * TICKS, was.place), seen2 = /* @__PURE__ */ new Set(), lines = w.news.filter((e) => e.text !== void 0 && (e.kind === "did" || e.kind === "met" || e.kind === "world" || e.kind === "changed") && !seen2.has(e.text) && !!seen2.add(e.text)).map((e) => e.text);
-      if (lines.length === 0) return;
+      const w = plv.pass(was.u, Math.min(gone, 240) * TICKS, was.place), seen2 = /* @__PURE__ */ new Set(), lines2 = w.news.filter((e) => e.text !== void 0 && (e.kind === "did" || e.kind === "met" || e.kind === "world" || e.kind === "changed") && !seen2.has(e.text) && !!seen2.add(e.text)).map((e) => e.text);
+      if (lines2.length === 0) return;
       const here = plv.card(was.u).hash, read6 = () => {
         const s = ui.sheet("While you were away", [
           ui.h("p", { class: "note" }, "The people here went on by their own reasons. None of it is so until you let it be."),
-          ui.h("ul", { class: "list" }, ...lines.slice(-12).map((l) => ui.h("li", {}, ui.h("p", { class: "says" }, l)))),
-          lines.length > 12 ? ui.h("p", { class: "meta" }, `And ${lines.length - 12} smaller things before these.`) : null
+          ui.h("ul", { class: "list" }, ...lines2.slice(-12).map((l) => ui.h("li", {}, ui.h("p", { class: "says" }, l)))),
+          lines2.length > 12 ? ui.h("p", { class: "meta" }, `And ${lines2.length - 12} smaller things before these.`) : null
         ], { foot: [
           ui.button("Let it be so", () => {
             if (plv.card(was.u).hash !== here) throw new Refusal("moved-on", "You have changed this universe since you came back, so that time no longer fits it.", "Leave it as it is.");
@@ -60125,7 +60407,7 @@ ${step2.get(c.who) ?? ""}`;
           ui.button("As if no time had passed", () => s.close(), { kind: "quiet" })
         ] });
       };
-      ui.tell(lines.length === 1 ? "Something happened here while you were away." : `${lines.length} things happened here while you were away.`, { act: { label: "See what", run: read6 } });
+      ui.tell(lines2.length === 1 ? "Something happened here while you were away." : `${lines2.length} things happened here while you were away.`, { act: { label: "See what", run: read6 } });
     };
     let givingOff = () => void 0;
     function alsoGiven() {
@@ -60176,8 +60458,8 @@ ${step2.get(c.who) ?? ""}`;
     const notices = () => {
       noticed = true;
       if (host.shelf.slow && mine.was !== "new") slow = ui.tell("This browser is taking its time to open what it keeps. What you made before is not gone, and comes as soon as it does.", { stay: true });
-      const whole3 = shelf.spoilt.reduce((n, x) => n + x.whole, 0);
-      if (shelf.spoilt.length > 0) ui.tell(`Part of what this browser kept could not be read. ${whole3 > 0 ? `${whole3 === 1 ? "One thing in it was whole, and is" : `${whole3} things in it were whole, and are`} here. ` : ""}The rest is put aside, and nothing is written over it.`, { tone: "refused", stay: true, act: { label: "Save it to a file", run: () => {
+      const whole4 = shelf.spoilt.reduce((n, x) => n + x.whole, 0);
+      if (shelf.spoilt.length > 0) ui.tell(`Part of what this browser kept could not be read. ${whole4 > 0 ? `${whole4 === 1 ? "One thing in it was whole, and is" : `${whole4} things in it were whole, and are`} here. ` : ""}The rest is put aside, and nothing is written over it.`, { tone: "refused", stay: true, act: { label: "Save it to a file", run: () => {
         void saveAside().catch(ui.wrong);
       } } });
       whoseKey(kept2);

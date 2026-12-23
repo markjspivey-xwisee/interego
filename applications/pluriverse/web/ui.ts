@@ -80,12 +80,14 @@ const SVG = 'http://www.w3.org/2000/svg';
 
 /** Words between two stars are leaned on: a ship's name, or what was said and not written. */
 const LEANED = /\*([^\s*](?:[^*\n]*[^\s*])?)\*(?!\w)/g, RAW = new Set(['TEXTAREA', 'STYLE', 'SCRIPT', 'OPTION', 'TITLE']);
+/** Marks nobody sees that turn the letters after them round, and the rest of the page's own sentence with them. Which way a script runs its letters say themselves. */
+const TURNERS = /[\u202a-\u202e\u2066-\u2069]/g;
 /** The same words where nothing can be leaned on, without the stars. */
-export const plain = (s: string): string => s.replace(LEANED, '$1');
+export const plain = (s: string): string => s.replace(TURNERS, '').replace(LEANED, '$1');
 /** The same words where it can. */
 const leaned = (el: Element, s: string): readonly (string | Node)[] => {
-  if (!s.includes('*') || RAW.has(el.tagName)) return [s]; if (el.namespaceURI === SVG) return [plain(s)];
-  return s.split(LEANED).map((x, i) => { if (i % 2 === 0) return x; const e = el.ownerDocument.createElement('em'); e.textContent = x; return e; });
+  if (RAW.has(el.tagName) && el.tagName !== 'OPTION') return [s]; const t = s.replace(TURNERS, ''); if (!t.includes('*') || el.tagName === 'OPTION') return [t]; if (el.namespaceURI === SVG) return [plain(t)];
+  return t.split(LEANED).map((x, i) => { if (i % 2 === 0) return x; const e = el.ownerDocument.createElement('em'); e.textContent = x; return e; });
 };
 
 function dress(el: Element, attrs: Attrs, children: readonly Child[]): void {

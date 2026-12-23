@@ -57,8 +57,10 @@ class Reader {
   where(scope: Id): string { return ['place', 'region', 'site'].includes(this.kind(scope)) ? `${inside(this.view).words.at(scope) ?? 'in'} ${this.name(scope)}` : `to ${this.name(scope)}`; }
 
   private saying(d: string): Op | undefined { return this.store.commits.get(d.slice(0, 64))?.ops[Number(d.slice(65))]; }
-  /** Everything that will not hold together and that nobody has let stand. */
-  paradoxes(): Found[] { return this.view.open.filter((p) => !this.marks(p)).map((p) => ({ kind: 'paradox' as const, about: p.about ?? this.view.fact(p.facts[0] ?? '')?.s ?? WORLD, says: this.quarrel(p), press: p.facts.reduce((n, k) => n + (this.canon.get(k)?.w ?? 0), 0) })); }
+  /** Everything that will not hold together and that nobody has let stand. Each is put in words only where it is asked for them: there may be thousands, and a dozen are ever asked about. */
+  paradoxes(): Found[] {
+    return this.view.open.filter((p) => !this.marks(p)).map((p) => { let said: string | undefined; const quarrel = (): string => said ??= this.quarrel(p); return { kind: 'paradox' as const, about: p.about ?? this.view.fact(p.facts[0] ?? '')?.s ?? WORLD, get says() { return quarrel(); }, press: p.facts.reduce((n, k) => n + (this.canon.get(k)?.w ?? 0), 0) }; });
+  }
   /** Whether all that is at odds is a mark a deed leaves, yes or no, under a word of this world's own: something the simulation keeps count by, and nobody's account of anything. */
   private marks(p: Paradox): boolean { const fs = p.facts.flatMap((k) => this.view.fact(k) ?? []); return p.kind === 'ghost' && fs.length > 0 && fs.every((f) => typeof f.o === 'boolean' && !PREDICATES.has(f.p)); }
   private quarrel(p: Paradox): string {

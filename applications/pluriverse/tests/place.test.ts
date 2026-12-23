@@ -395,6 +395,18 @@ describe('a dispute', () => {
     expect(p.sites.filter((s) => s.id === 'bridge').map((s) => s.side?.paradox)).toEqual([ids[0], ids[0]]);
     expect(p.sites.filter((s) => s.id.startsWith('marker:')).map((s) => s.side?.paradox)).toEqual([ids[1]]);
   });
+  it('has a stone or another side for so many, and past that one stone stands for the rest and a thing keeps its dispute alone', () => {
+    // People who are nowhere and were told two years to be born in: each is a dispute, and none of them has a body here.
+    const lost = (n: number): Said[] => Array.from({ length: n }, (_, i): Said[] => [[`p${i}`, 'kind', 'person'], [`p${i}`, 'born', 10], [`p${i}`, 'born', 20]]).flat(), stones = (p: Place): Site[] => p.sites.filter((s) => s.params['mark-of'] !== undefined);
+    expect(stones(build(field(...lost(24))))).toHaveLength(24); expect(stones(build(field(...lost(24)))).some((s) => s.name.includes('more that nobody'))).toBe(false);
+    const near = body('well', 'well', [4, 4], ['well', 'made-of', 'stone'], ['well', 'fell', 190], ['well', 'fell', 195]), many = build(field(...near, ...lost(200)));
+    expect(stones(many)).toHaveLength(24); expect(stones(many).filter((s) => / And \d+ more that nobody has settled: the Codex has them all\.$/.test(s.name))).toHaveLength(1);
+    // What is disputed about a thing that stands here is at the thing, however much else there is.
+    expect(here(many, 'well').side).toMatchObject({ of: 1 });
+    // The other sides of things are bodies too. A thing past the last of them stands once, and its dispute is still at it.
+    const torn = build(field(...Array.from({ length: 140 }, (_, i): Said[] => body(`l${i}`, 'lamp', [(i % 14) * 3 - 20, Math.floor(i / 14) * 3 - 20], [`l${i}`, 'at', [(i % 14) * 3 - 20, Math.floor(i / 14) * 3 - 19.5]])).flat()));
+    expect(torn.sites.filter((s) => s.side?.out)).toHaveLength(120); const own = torn.sites.filter((s) => !s.side?.out); expect(own).toHaveLength(140); expect(own.every((s) => s.side !== undefined)).toBe(true); expect(own.filter((s) => s.side?.of === 1)).toHaveLength(20);
+  });
   it('is seen where another telling was passed over, and changes sides with whoever is looking', () => {
     const said = field(...body('lamp', 'lamp', [4, 4], ['lamp', 'at', [-9, 4], { in: 'ana' }], ['lamp', 'at', [-9, 4], { in: 'bel' }]), ...soul('ana', null), ...soul('bel', null));
     const plain = build(said), ana = build(said, { through: 'ana' });

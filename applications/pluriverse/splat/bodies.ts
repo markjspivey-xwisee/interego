@@ -197,12 +197,14 @@ const person: Painter = (b) => {
 
   // legs and feet
   // As far down as a skirt hangs they are of its cloth, so where a knee lifts it that reads as a fold and not as a hole. An apron hangs before them only.
+  // Under a long one they are parts of their own, which are held within it: lap and calf for thigh and shin, and a foot by itself.
   const knee = f.ankle + f.leg, clad = (y: number, under: Vec3, u = 0.5): Vec3 => (long || y > hem ? shade(abs(u - 0.5) < 0.24 ? over : behind, 0.94) : under);
   for (const s of [-1, 1] as const) {
     const n = s < 0 ? 'L' : 'R', x = s * f.hipX;
-    b.part('thigh' + n, [x, hip, 0]); if (!long) limb(b, [x, hip - 0.02, 0], [x, knee - 0.015, 0], 0.074 * w, 0.052 * w, (u, v) => clad(mix(hip, knee, v), legs, u), 8, 3); else strand(b, [[x, hip, 0], [x, knee, 0]], { r: 0.05 * w, colour: clad(knee, legs), n: 2 });
-    b.part('shin' + n, [x, knee, 0]);
+    b.part((long ? 'lap' : 'thigh') + n, [x, hip, 0]); if (!long) limb(b, [x, hip - 0.02, 0], [x, knee - 0.015, 0], 0.074 * w, 0.052 * w, (u, v) => clad(mix(hip, knee, v), legs, u), 8, 3); else strand(b, [[x, hip, 0], [x, knee, 0]], { r: 0.05 * w, colour: clad(knee, legs), n: 2 });
+    b.part((long ? 'calf' : 'shin') + n, [x, knee, 0]);
     limb(b, [x, knee + 0.02, 0], [x, f.ankle, 0.006], 0.052 * w, 0.038 * w, (u, v) => clad(mix(knee, f.ankle, v), v > 0.38 ? shade(boot, 1.06 - 0.2 * v) : legs, u), 8, 3);
+    if (long) b.part('foot' + n, [x, f.ankle, 0]);
     mass(b, [x, 0.042 * k, -0.035 * k], [0.044 * k, 0.04 * k, 0.12 * k], boot, { dark: 0.45 });
     for (const a of [-1, 1]) dab(b, [x + a * 0.034 * k, 0.034 * k, -0.045 * k], [a, 0.25, -0.1], [0, 0, -1], 0.075 * k, 0.027 * k, boot, { ao: 190 });
     for (let i = 0; i < 8; i++) { const t = i / 7, a = (i & 1 ? 1 : -1) * 0.5; dab(b, [x + a * 0.05 * k, (0.082 - 0.045 * t) * k, (0.03 - 0.145 * t) * k], [a, 0.8, -0.4 * t], [0, -0.25, -1], 0.05 * k, 0.026 * k, shade(boot, 1.15 + 0.2 * r()), { ao: 210 }); }
@@ -675,18 +677,25 @@ function personMover(seed: number, params: Params): Mover {
     const lean = (f.old ? 0.17 : 0.02) + on * (0.035 * v + 0.12 * fast) + BOW * up * (f.old ? 0.8 : 1) + (1 - on) * 0.008 * breath, chest = about(hip0, turns(swing(-yaw * 0.8), roll(sway * 1.1), tilt(-lean)), hips), whole = times(W, chest);
     put('body', times(whole, about([0, f.shoulder, 0], [1, 0, 0, 0, 1 + 0.004 * breath, 0, 0, 0, 1 + 0.02 * breath])));
 
-    for (const { s, g, at } of feet) {
+    const legs = feet.map(({ s, g, at }) => {
       const n = s < 0 ? 'L' : 'R', S: Vec3 = apply(about(hip0, swing(yaw), hips), [s * f.hipX, f.hip, 0]);
       if (fall > 0.01) { at[2] = mix(at[2], 0.02, fall); at[1] = mix(at[1], f.ankle + (s > 0 ? 0.34 : 0.02) * l, fall); at[2] -= s > 0 ? 0.12 * fall : 0; }
       let q = bend(S, at, f.leg, f.leg, [s * (0.06 + 0.12 * (1 - on)), 0.1, -1]);
       // The foot goes with the shin, so it rolls: up on the toe as it is left behind, on the heel as it lands.
       const pitch = Math.atan2(q.joint[2] - q.end[2], q.joint[1] - q.end[1]), lift = pitch < 0 ? -sin(pitch) * 0.13 * k : sin(pitch) * 0.05 * k; if (g.down || on < 0.5) q = bend(S, [at[0], at[1] + lift * 0.8 * (1 - fall), at[2]], f.leg, f.leg, [s * 0.06, 0.1, -1]);
-      put('thigh' + n, times(W, about([s * f.hipX, f.hip, 0], q.upper, S))); put('shin' + n, times(W, about([s * f.hipX, f.ankle + f.leg, 0], q.lower, q.joint)));
-    }
+      put('thigh' + n, times(W, about([s * f.hipX, f.hip, 0], q.upper, S))); const low = times(W, about([s * f.hipX, f.ankle + f.leg, 0], q.lower, q.joint)); put('shin' + n, low); put('foot' + n, low);
+      return { n, s, S, q };
+    });
     const wide = max(...feet.map((q) => abs(q.at[2]))), lead = feet[0]!.at[2] + feet[1]!.at[2];
     // The lower the hips and the wider the hem swings, the shorter the skirt: what is too long for that lies in folds and not in the ground.
     const back = -lean * 0.35 + 0.05 * v * on + lead * 0.18, deep = 1 + (robed || f.cut === 'coat' ? 0.95 : f.cut === 'cloak' ? 0.45 : 0.8) * max(0, wide / l - 0.06) * on + 0.45 * up, short = clamp((height - 0.02 * k - abs(sin(back)) * 0.24 * f.wide * deep) / (cos(back) * (f.hip - (f.cut === 'coat' ? 0.44 * f.hip : 0.13 * k))), 0.5);
-    put('skirt', times(W, about(hip0, turns(swing(yaw), tilt(back), [1 + 0.02 * on, 0, 0, 0, short, 0, 0, 0, deep]), hips)));
+    const hung = turns(swing(yaw), tilt(back)); put('skirt', times(W, about(hip0, turns(hung, [1 + 0.02 * on, 0, 0, 0, short, 0, 0, 0, deep]), hips)));
+    // A knee does not come through a long skirt: it is held behind the front of it, and the foot stays where it steps.
+    for (const { n, s, S, q } of legs) {
+      const J: Vec3 = [q.joint[0] - hips[0], q.joint[1] - hips[1], q.joint[2] - hips[2]], own = [0, 1, 2].map((i) => hung[i]! * J[0] + hung[i + 3]! * J[1] + hung[i + 6]! * J[2]) as unknown as Vec3, front = -(0.125 * f.wide + 0.1 * (f.cut === 'cloak' ? 0.36 : 0.75) * f.wide * clamp(-own[1] / (f.hip * short))) * deep + 0.075 * f.wide;
+      const held: Vec3 = [own[0], own[1], max(own[2], front)], K = [0, 1, 2].map((i) => hips[i]! + hung[i * 3]! * held[0] + hung[i * 3 + 1]! * held[1] + hung[i * 3 + 2]! * held[2]) as unknown as Vec3, along = (a: Vec3, z: Vec3): Mat3 => { const d: Vec3 = [z[0] - a[0], z[1] - a[1], z[2] - a[2]]; return turns(hang(d), [1, 0, 0, 0, clamp(Math.hypot(...d) / f.leg, 0.5), 0, 0, 0, 1]); };
+      put('lap' + n, times(W, about([s * f.hipX, f.hip, 0], along(S, K), S))); put('calf' + n, times(W, about([s * f.hipX, f.ankle, 0], along(K, q.end), q.end)));
+    }
 
     // The cloth lies on the back and goes where the back goes. In a run it lifts from it a little; the part below the hips trails, and hangs straight behind whoever bends. A poncho is closed in front, so there it hangs clear of a chest that leans.
     const neck: Vec3 = [0, f.shoulder + 0.03 * k, 0.02], shawl = f.cut === 'poncho' ? min(lean, 0.3) * (1 - up) * (1 - fall) : 0, full = (1 + on * (0.1 + 0.2 * fast)) * (1 - 0.25 * fall) * (1 + 1.5 * shawl), flap = 0.028 * on * sin(phase * 2 * TAU), cape = times(chest, about(neck, turns(swing(yaw * 0.4), roll(0.05 * on * sin(phase * TAU + 0.8)), tilt(flap * 0.5 - 0.035 * on * fast + 0.4 * shawl * (1 - 0.6 * fast)), [1, 0, 0, 0, 1, 0, 0, 0, full])));

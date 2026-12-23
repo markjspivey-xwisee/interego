@@ -15,7 +15,7 @@ import { shouldBlockOnSensitivity, screenForSensitiveContent } from '@interego/p
 import { wrapAsTriG } from '@interego/solid';
 import { Company, createPluriverseHandlers, dial, openRelay } from '../bridge/handlers.js';
 import { PACKS } from '../packs/index.js';
-import { Refusal, canonical, grammarCommit, makeCommit, makeHead, newKeys, sha256, voice } from '../src/bytes.js';
+import { Refusal, canonical, grammarCommit, makeCommit, makeHead, newKeys, sha256, visitorId, voice } from '../src/bytes.js';
 import { Pluriverse, type Landed } from '../src/engine.js';
 import { Peer, hub, readBundle, writeBundle } from '../src/fed.js';
 import type { Channel } from '../src/fed.js';
@@ -878,6 +878,26 @@ describe('walking together', () => {
     if (c.what === null) expect(no).toEqual([]); else { expect(no.filter((x) => x.what === c.what && (!c.named || x.by === CYN.pub)).reduce((n, x) => n + x.times, 0), JSON.stringify(no)).toBeGreaterThan(0); expect(no.filter((x) => x.by === ANN.pub || x.by === BEN.pub)).toEqual([]); }
     if (c.lost !== null) expect(honest.some((x) => cyn(x).why === c.lost), JSON.stringify(honest.map(cyn))).toBe(true);
     const kept = await keepAll(way, honest), j = judge(pack, honest, kept); expect(a.w.sim.hash() === b.w.sim.hash()).toBe(!split); expect(kept.some((k) => k.commit !== null)).toBe(true); for (const k of kept) if (k.commit) expect(j.verify(k.commit.id)).toMatchObject({ result: 'same' });
+  }, 60_000);
+
+  it('whoever sets the walk out can write nothing of you that you did not say, and what you said they have to write', () => {
+    type Who = Record<string, unknown>; const lies: readonly (readonly [string, (m: Who, b: Who) => void])[] = [
+      ['', () => undefined],
+      ['another name', (m) => { m['name'] = 'Ben, who poisoned the well'; }], ['no name', (m) => { delete m['name']; }], ['another name to call them by', (_, b) => { (b['marks'] as string[][]).find((x) => x[0] === BEN.pub)![2] = 'Mal'; }],
+      ['that a model drives them', (m) => { m['driver'] = 'model'; }], ['nobody to say who drives them', (m) => { delete m['driver']; }],
+      ['what they had not done', (m) => { m['did'] = ['look']; }], ['nothing of what they did', (m) => { delete m['did']; }], ['other clothes', (m) => { m['wears'] = { wears: 'a rope' }; }], ['something in hand', (m) => { m['carries'] = ['lamp-0']; }],
+    ];
+    for (const as of [undefined, 'orrin']) for (const [what, lie] of lies) {
+      const way = new Way(), a = new One(ANN, YARD, way, (text) => {
+        const l = JSON.parse(text) as { readonly b: Who }; if (l.b['k'] !== 'go' || what === '') return [text];
+        lie((l.b['t'] as { readonly cast: Who[] }).cast.find((m) => m['by'] === BEN.pub) as Who, l.b); const s = JSON.stringify(l.b); return [`{"plv":"walk","s":"${schnorrSign(sha256(`pluriverse walk\n${s}`), ANN.priv)}","b":${s}}`];
+      }), b = new One(BEN, YARD, way); a.ask(1); let news = '';
+      for (let i = 0; i < 100 && !b.t.walk && news === ''; i++) { way.step(); a.t.beat(); b.t.beat(); news = b.t.news().filter((n) => n.kind === 'unready').map((n) => n.text).join(' '); const x = b.t.asks().find((x) => !x.yours && !x.joined); if (x && !b.t.walk && news === '') b.t.join(x.id, { ...(as === undefined ? {} : { as }), wears: { wears: 'a cloak' }, did: ['light'] }); }
+      // Of somebody who lives there no name is written, and what they hold is for the world to say.
+      const true1 = what === '' || (as !== undefined && (what === 'no name' || what === 'something in hand')), says = `${as ?? 'themselves'}: ${what}`;
+      expect(b.t.walk !== null, says).toBe(true1); expect(news, says)[true1 ? 'toBe' : 'toMatch'](true1 ? '' : /^You have not set out with ann\. What they wrote down of you is not what you said of yourself\./); expect(b.t.refused().map((x) => [x.what, x.by]), says).toEqual(true1 ? [] : [['malformed', ANN.pub]]);
+      if (true1) expect(b.t.walk?.sim.cast.find((m) => m.by === BEN.pub), says).toMatchObject({ who: as ?? visitorId(BEN.pub), did: ['light'], ...(as === undefined ? { name: 'ben', wears: { wears: 'a cloak' } } : {}) });
+    }
   }, 60_000);
 
   it('somebody who is not of the company gets nowhere: not with a key of their own, not by saying it all again, and not into another walk', () => {

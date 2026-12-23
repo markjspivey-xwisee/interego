@@ -168,7 +168,7 @@ export class Together {
   private mine: { readonly a: Asked; readonly from: Session; readonly on: ReturnType<Session['onward']>; readonly lend: boolean } | null = null;
   /** The walk that began from an asking which lent its universe out. */
   private lent: Walk | null = null;
-  private coming: { readonly id: string; readonly mark: string; readonly bring: Bring; readonly box: EncryptionKeyPair; ready: boolean } | null = null;
+  private coming: { readonly id: string; readonly mark: string; readonly bring: Bring; readonly box: EncryptionKeyPair; ready: boolean; /** What you said of yourself when you said you would come. It is what the walk has to say of you. */ told: Raw | null } | null = null;
   private go: { readonly text: string; at: number } | null = null;
   private readonly tally = new Tally();
   private readonly tidings: News[] = [];
@@ -220,7 +220,7 @@ export class Together {
     if (!a || a.by === this.home.me().pub) throw new Refusal('moved-on', 'Nobody is asking that any more.', 'See who is asking now.');
     if (!a.alike) throw new Refusal('another-version', `You cannot walk with ${a.name}. ${OTHERWISE[0]}`, OTHERWISE[1]);
     if (this.walk && !this.walk.over && !this.walk.alone) throw new Refusal('already-there', 'You are walking with somebody.', 'Come to an end together first, or leave them.');
-    this.withdraw(); this.coming = { id, mark: fresh(), bring, box: generateKeyPair(), ready: false };
+    this.withdraw(); this.coming = { id, mark: fresh(), bring, box: generateKeyPair(), ready: false, told: null };
     this.beat();
   }
   /** Takes back an asking of yours, or a word that you would come. */
@@ -293,7 +293,7 @@ export class Together {
         }
       }
       const { as, wears, did } = c.bring;
-      if (c.ready) this.post(sealed(me, { k: 'come', z: this.beats, by: me.pub, name: me.name, id: c.id, m: c.mark, x: c.box.publicKey, ...(this.home.driver === undefined ? {} : { driver: this.home.driver }), ...(as === undefined ? {} : { as }), ...(wears === undefined ? {} : { wears: wears as Raw }), ...(did === undefined ? {} : { did }) }));
+      if (c.ready) { c.told ??= { name: me.name, ...(this.home.driver === undefined ? {} : { driver: this.home.driver }), ...(as === undefined ? {} : { as }), ...(wears === undefined ? {} : { wears: wears as Raw }), ...(did === undefined ? {} : { did }) }; this.post(sealed(me, { k: 'come', z: this.beats, by: me.pub, id: c.id, m: c.mark, x: c.box.publicKey, ...c.told })); }
     }
   }
   private pulse(): void {
@@ -410,6 +410,8 @@ export class Together {
     const mine = driven.find((m) => m.by === me);
     if (!mine) { this.coming = null; this.tell({ kind: 'unready', text: `${cap(a.name)} has set out without you.` }); return; }
     if (marks.find((m) => m[0] === me)?.[1] !== c.mark || (mine.who !== visitorId(me) && mine.who !== c.bring.as)) { bad(); this.coming = null; return; }
+    // You sign for what is written of you, so it has to be what you said. Of somebody who lives there nothing but who drives them and what you did is yours to say.
+    if (!asTold(mine, mine.who === visitorId(me), c.told ?? {}) || marks.find((m) => m[0] === me)?.[2] !== nameIn(c.told?.['name'])) { this.coming = null; this.tally.add('malformed', { name: a.name, by: from }, 'Wrote down of you what you did not say.'); this.tell({ kind: 'unready', text: `You have not set out with ${a.name}. What they wrote down of you is not what you said of yourself. Go with somebody else, or ask others along yourself.` }); return; }
     const mineIn = Array.isArray(b['words']) ? (b['words'] as readonly unknown[]).find((x): x is [Pubkey, WrappedKey] => Array.isArray(x) && x[0] === me && raw(x[1])) : undefined; let word: string | null = null;
     try { word = mineIn ? unwrapKey(mineIn[1], c.box.secretKey)?.key ?? null : null; } catch { /* It is not closed as it should be, and then there is none. */ }
     try { this.setOut(terms, marks.map(([k, m, n]) => [k, m, nameIn(n)] as const), word); } catch (e) { if (!(e instanceof Refusal)) throw e; this.coming = null; bad(); this.tell({ kind: 'unready', text: `You cannot walk with ${a.name}. ${e.message}` }); }
@@ -419,6 +421,8 @@ export class Together {
 const OTHERWISE = ['They walk by another version of the engine than you, and from the same steps the two of you would come to different worlds.', 'Whoever has the older one opens the page afresh, or fetches the newest copy. Then ask again.'] as const;
 /** Whether a key may drive somebody: anyone who lives there, and of those who come from outside only itself. */
 const theirs = (who: Id, key: Pubkey): boolean => !who.startsWith(WALKER) || who === visitorId(key);
+/** Whether somebody stands in a walk as they said they would come: under their name, looking as they do, driven as they are, with what they have done and nothing in hand. */
+const asTold = (m: CastMember, self: boolean, told: Raw): boolean => canonical([m.driver ?? null, m.did ?? null, m.name ?? null, m.wears ?? null, self ? m.carries ?? null : null]) === canonical([told['driver'] ?? null, told['did'] ?? null, self ? nameIn(told['name']) : null, self ? told['wears'] ?? null : null, null]);
 /** What came from outside, as the run it would begin, so that it is judged by the same measure as one that is kept. */
 const playOf = (t: unknown): unknown => (raw(t) ? { engine: ENGINE, clock: 0, cast: [], ...t, ticks: 0, log: [], did: [], to: t['from'] } : null);
 const groundOf = (t: Raw): Ground => ({ u: t['u'], heads: t['heads'], place: t['place'], year: t['year'], ...(t['through'] === undefined ? {} : { through: t['through'] }), out: t['out'], from: t['from'] }) as Ground;

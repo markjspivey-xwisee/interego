@@ -23,6 +23,7 @@ import { FORM, FORMS, LIMITS, UNFORMED, scanOf } from '../src/vocab.js';
 import type { Form } from '../src/vocab.js';
 import type { App } from './app.js';
 import { landed } from './codexpane.js';
+import { plain } from './ui.js';
 import type { Child } from './ui.js';
 import type { Pointed, WalkPane } from './walk.js';
 
@@ -170,7 +171,7 @@ function drawn(to: CanvasRenderingContext2D, c: Cloud, wide: number, dark = fals
 // ── hands ───────────────────────────────────────────────────────────────────────────────
 
 /** Whether it would stand as it is held: yes; yes, but not as one might think; or no, it would be put elsewhere. */
-interface Verdict { readonly stands: 'yes' | 'but' | 'no'; readonly says: string }
+interface Verdict { readonly stands: 'yes' | 'but' | 'no'; readonly says: string; /** Where it is set down instead, mm. */ readonly to?: readonly [x: number, z: number] }
 /** What is in hand. Millimetres and 1024ths of a turn. */
 interface Load {
   id: Id; form: Form; readonly kind: string; stuff: string; name: string; readonly alive: boolean;
@@ -263,7 +264,10 @@ export function makeHands(app: App, walk: WalkPane): Hands {
     if (!w) return { stands: 'no', says: 'It would not be there at all: something else is said of it.' };
     const off = Math.hypot(w.at[0] - l.x, w.at[2] - l.z), asWas = settledAt; settledAt = { key: keyOf(l), y: w.at[1] };
     if (!isSite(w)) return off > 600 ? { stands: 'but', says: `Nobody could stand just there. ${cap(pronoun(l.id, l.kind)[0])} would stand ${metres(off)} away.` } : atOnce(l);
-    if (off > 20) { settledAt = asWas; return { stands: 'no', says: `There is no room for it there. It would be set down ${metres(off)} away.` }; }
+    if (off > 20) {
+      settledAt = asWas; const near = p.sites.filter((s) => isHere(s) && s.id !== l.id && s.params['mark-of'] === undefined && crowds(asLeft(l), s, 1500)).map((s) => low(s.name)), what = near.length > 0 ? `${cap(listed(near.slice(0, 2)))} ${near.length === 1 ? 'is' : 'are'} in the way.` : '';
+      return off > 2000 ? { stands: 'no', says: `There is no room for it there. ${what || `It would be set down ${metres(off)} away.`} Bring it nearer, or make it smaller.` } : { stands: 'but', says: `There is no room for it just there. ${what ? `${what} ` : ''}Leave it, and it is set down ${metres(off)} away.`, to: [w.at[0], w.at[2]] };
+    }
     if (w.size[0] < l.size[0] - 5 || w.size[2] < l.size[2] - 5) return { stands: 'no', says: 'There is no room here for anything so large. It would be built smaller.' };
     // Nobody could walk on it, in it or through it if it were any narrower, so it is no narrower.
     if (w.size.some((v, i) => v > (l.size[i] ?? 0) + 5)) { l.size = [...w.size]; settledAt = { key: keyOf(l), y: w.at[1] }; }
@@ -357,7 +361,7 @@ export function makeHands(app: App, walk: WalkPane): Hands {
   }
   /** What is said of what is in hand, and the button that leaves it. */
   function tell(l: Load, pulls: boolean): void {
-    const words = verdict.says || `${facing(l.turn) === 'north' ? 'Facing north' : `Facing ${facing(l.turn)}`}, ${l.alive ? `${l.size[1] / 1000} metres tall` : l.size.map((v) => Math.round(v / 10) / 100).join(' by ') + ' metres'}.`;
+    const words = plain(verdict.says || `${facing(l.turn) === 'north' ? 'Facing north' : `Facing ${facing(l.turn)}`}, ${l.alive ? `${l.size[1] / 1000} metres tall` : l.size.map((v) => Math.round(v / 10) / 100).join(' by ') + ' metres'}.`);
     if (said.textContent !== words) said.textContent = words; if (said.dataset['stands'] !== verdict.stands) { said.dataset['stands'] = verdict.stands; ring.setAttribute('data-stands', verdict.stands); }
     const them = l.alive ? pronoun(l.id, l.kind)[1] : 'it', held = `${cap(it(l))}, ${l.was ? 'taken up' : 'not here yet'}.`, long = longways(l) !== null, mouse = matchMedia('(hover: hover) and (pointer: fine)').matches;
     ui.now({ text: mouse ? `${held} Drag ${them}, or move ${them} with the arrow keys; R turns ${them}, ${pulls ? 'and either end pulls out longer' : long ? `and [ and ] make ${them} shorter and longer` : `+ and - size ${them}`}.` : `${held} Drag ${them} where you want it${pulls ? ', and pull either end to make it longer' : long ? '; Longer and Shorter are below' : `; two fingers turn and size ${them}`}.` });
@@ -429,7 +433,7 @@ export function makeHands(app: App, walk: WalkPane): Hands {
     for (const t of all) {
       if (t.cost >= least) break; lay(t); if (!seen()) continue; const { stands } = atOnce(l); if (stands === 'no') continue;
       // What only the whole place can tell, that there is no room for it, is asked of the few best.
-      if (full > 0 && l.form.foot === 'deck') { full--; let v: Verdict; try { v = inFull(l); } catch (e) { if (!(e instanceof Refusal)) throw e; v = { stands: 'no', says: '' }; } if (v.stands === 'no') continue; }
+      if (full > 0 && l.form.foot === 'deck') { full--; let v: Verdict; try { v = inFull(l); } catch (e) { if (!(e instanceof Refusal)) throw e; v = { stands: 'no', says: '' }; } if (v.stands === 'no' || v.to) continue; }
       const cost = t.cost + (stands === 'but' ? 6 : 0); if (cost < least) { least = cost; best = t; }
     }
     // Nowhere is it all in the picture: the spot then that shows its middle best, or whatever stands.
@@ -462,6 +466,8 @@ export function makeHands(app: App, walk: WalkPane): Hands {
     if (load !== l) return;
     // It is asked now if it has not been yet: what lands is what was seen.
     if (asked !== 0) { asked = 0; fingers = false; if (verdict.stands !== 'no') { verdict = inFull(l); checked = keyOf(l); } }
+    // It goes where it was said that it would, and is looked at there once more before anything is asked.
+    if (verdict.to) { [l.x, l.z] = verdict.to; verdict = inFull(l); checked = keyOf(l); if (verdict.to) verdict = { stands: 'no', says: 'There is no room for it there.' }; }
     if (verdict.stands === 'no') throw new Refusal('no-room', verdict.says, 'Move it a little, or make it smaller.');
     if (l.was) {
       const all = changes(l), name = cap(called(l.id)); drop(); if (all.length === 0) { ui.tell(`${name} is as it was.`); return; }
@@ -478,7 +484,7 @@ export function makeHands(app: App, walk: WalkPane): Hands {
     if (!got || load !== l) return;
     if (l.before) { await l.before(); if (load !== l) return; }
     const name = got['name'] || plain, all = [...claims(l, name), ...(got['light'] === 'yes' ? [['carried', true] as const] : [])]; drop();
-    landed(app, plv.say(app.u, all.map(([q, o]): Op => ({ op: 'say', s: l.id, p: q, o })), { note: `Put down in ${p.name}: ${low(name)}.` }), l.kind === 'person' || p.dials.firm === 0 ? `${name} is here now.` : `${name} is here, and only just. It needs ${p.dials.firm === 1 ? 'a name' : `${p.dials.firm} names`}. Stand behind it, or ask somebody to.`);
+    landed(app, plv.say(app.u, all.map(([q, o]): Op => ({ op: 'say', s: l.id, p: q, o })), { note: `Put down in ${p.name}: ${low(name)}.` }), app.along ? `${name} stands in a copy of this world that is your own. You will see it there when your walk together is over.` : l.kind === 'person' || p.dials.firm === 0 ? `${name} is here now.` : `${name} is here, and only just. It needs ${p.dials.firm === 1 ? 'a name' : `${p.dials.firm} names`}. Stand behind it, or ask somebody to.`);
     if (l.kind !== 'person') walk.made(l.id);
   }
 
