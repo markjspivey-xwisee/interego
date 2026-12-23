@@ -368,7 +368,7 @@ const speaksOf = (l: List | undefined): readonly string[] => (l?.lines ?? []).fl
 export function wrongWith(r: Rule, w: Tongue): Refusal | null {
   const t = talk(r, w), name = r.at['name'], has = (p: string): boolean => (r.lists[p]?.lines.length ?? 0) > 0 || r.raw[p] !== undefined;
   if (typeof name !== 'string' || name.trim() === '') return new Refusal('needs-words', 'It has no name yet.', r.kind === 'deed' ? 'Say what somebody does, as you would on a button: Light the lamp.' : 'Give it one at the top.');
-  for (const l of linesOf(r)) { const k = gapIn(l); if (k !== undefined) return new Refusal('unfinished', `A hole is still empty: ${flat(phrase(l, t))}.`, 'Tap it and say what goes there, or take the line out.'); }
+  for (const l of linesOf(r)) { const k = gapIn(l); if (k !== undefined) return new Refusal('unfinished', `A hole is still empty: ${flat(phrase(l, t)).replace(/([^?])$/, '$1.')}`, 'Tap it and say what goes there, or take the line out.'); }
   if (r.kind === 'thread') {
     if ((r.steps?.length ?? 0) === 0 && r.raw['step'] === undefined) return new Refusal('no-steps', 'It has no steps, so nobody can follow it.', 'Add the first thing somebody should do.');
     const mute = r.steps?.findIndex((s) => (s.says ?? '').trim() === '') ?? -1;
@@ -549,8 +549,8 @@ export const DESK_STYLE = `
 .sheet .hours button[aria-pressed=true]{background:var(--faint);border-color:var(--ink)}`;
 
 /** What to lay on the desk: a rule that is there, one like it, or a new one; `on`: about this thing. */
-export interface Wanted { readonly kind?: Kind; readonly id?: Id; readonly like?: Id; readonly on?: Id }
-export interface Desk { page(): HTMLElement[]; /** Something on it has not been written into the world. */ unsaid(): boolean; readonly kind: Kind; readonly u: UniverseId }
+export interface Wanted { readonly kind?: Kind; readonly id?: Id; readonly like?: Id; readonly on?: Id; /** As it was on a desk that was left: see Desk.rule. */ readonly rule?: Rule }
+export interface Desk { page(): HTMLElement[]; /** Something on it has not been written into the world. */ unsaid(): boolean; /** All that is on it, as it is now. */ readonly rule: Rule; readonly kind: Kind; readonly u: UniverseId }
 /** What the book lends the desk. */
 export interface Lent {
   redraw(): void;
@@ -609,7 +609,7 @@ export function makeDesk(app: App, want: Wanted, lent: Lent): Desk {
   const { plv, ui } = app, { h } = ui, u = app.u, world = (): World => plv.world(u), w = tongueOf(app, u);
   const card = plv.card(u), here: Id | undefined = card.places.some((p) => p.id === app.place) ? app.place : card.places[0]?.id, dials: Dials | null = (() => { if (here === undefined) return null; try { return plv.place(u, here).dials; } catch { return null; } })();
   const from = want.id ?? want.like, copy = from === undefined ? null : ruleOf(world(), from);
-  let was: Rule | null = want.id === undefined ? null : copy, r: Rule = copy === null ? blank(want.kind ?? 'deed') : was ?? { ...copy, id: undefined }, came: Verdict | null = null, shown: Refusal | null = null;
+  let was: Rule | null = want.id === undefined ? null : copy, r: Rule = want.rule ?? (copy === null ? blank(want.kind ?? 'deed') : was ?? { ...copy, id: undefined }), came: Verdict | null = null, shown: Refusal | null = null;
   const kind = r.kind;
 
   function blank(k: Kind): Rule {
@@ -624,7 +624,7 @@ export function makeDesk(app: App, want: Wanted, lent: Lent): Desk {
 
   // ── asking for what goes in a hole ──
   const words = async (title: string, value: string | undefined, o: { readonly hint?: string; readonly long?: boolean; readonly label?: string }, then: (s: string | undefined) => void): Promise<void> => {
-    const got = await ui.ask(title, [{ id: 'x', label: o.label ?? title, ...(o.hint ? { hint: o.hint } : {}), value: value === undefined ? '' : lent.seen(value), long: o.long ?? false }], 'Let it be so');
+    const got = await ui.ask(title, [{ id: 'x', label: o.label ?? title, ...(o.hint ? { hint: o.hint } : {}), value: value === undefined ? '' : lent.seen(value), long: o.long ?? false }], 'Let it be so', undefined, `${u} rule ${was?.id ?? r.kind}`);
     if (got) then(got['x'] ? lent.kept(got['x']) : undefined);
   };
   const askWords = (...a: Parameters<typeof words>): void => { void words(...a).catch(ui.wrong); };
@@ -923,5 +923,5 @@ export function makeDesk(app: App, want: Wanted, lent: Lent): Desk {
   /** Whose work it is. What follows from it is said to be brought by that, wherever the page tells why something happened. */
   function ways(): HTMLElement { const now = r.at['by'], said = h('p', { class: 'run' }, 'It is the work of ', hole(typeof now === 'string' ? now : 'law', '', () => choose(app, 'Whose work is it?', undefined, [{ all: ([['law', 'It could not have gone otherwise'], ['chance', 'It might have gone otherwise'], ['love', 'Somebody did it for somebody']] as const).map(([k, small]) => ({ label: upper(k), small, run: () => { ui.closeSheet(); setAt('by', k); } })) }])), '.'); return now === undefined ? h('details', { class: 'part' }, h('summary', {}, 'Whose work it is'), said) : said; }
 
-  return { page, kind, u, unsaid: () => (was === null ? !untouched() : !sameNow()) };
+  return { page, kind, u, get rule() { return r; }, unsaid: () => (was === null ? !untouched() : !sameNow()) };
 }

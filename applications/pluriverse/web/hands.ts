@@ -12,11 +12,12 @@ import { hangScan, takePlace } from '../splat/paint.js';
 import { Refusal } from '../src/bytes.js';
 import type { Landed } from '../src/engine.js';
 import { tag } from '../src/fixed.js';
-import { JOINT, afloat, clashes, crowds, dial, fields, floats, heightAt, isHere, landAt, open, outline, toWorld } from '../src/ground.js';
+import { JOINT, afloat, away, clashes, crowds, dial, fields, floats, heightAt, isHere, landAt, open, outline, toWorld } from '../src/ground.js';
 import type { Land } from '../src/ground.js';
 import { supposing } from '../src/replay.js';
 import { hashOf, weight } from '../src/scans.js';
 import { visitorId } from '../src/sim.js';
+import { pronounOf } from '../src/view.js';
 import type { Being, Hex, Id, Op, Place, RGB, Site, UniverseId, V3, Val } from '../src/types.js';
 import { FORM, FORMS, LIMITS, UNFORMED, scanOf } from '../src/vocab.js';
 import type { Form } from '../src/vocab.js';
@@ -100,6 +101,11 @@ const STYLE = `
 .tray button:hover{background:#26323be6}.tray button:active{background:#3b4a55e6}
 .ring{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
 .ring path{fill:none;stroke:#ffe2a4;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 0 2px #0c1218)}
+.end{position:absolute;left:0;top:0;width:56px;height:56px;margin:-28px 0 0 -28px;padding:0;border:0;background:none;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab}
+.end::before{content:'';position:absolute;inset:12px;border-radius:50%;border:2px solid #ffe2a4;background:#10171dc4;box-shadow:0 0 5px #0c1218}
+.end svg{position:absolute;inset:0;width:56px;height:56px;fill:none;stroke:#ffe2a4;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+.end:active::before,.end.on::before{background:#3b4a55}
+.end.past::before{border-style:dashed}
 .ring[data-stands=no] path{stroke:#ff8c68}.ring[data-stands=but] path{stroke:#ffc65c;stroke-dasharray:7 5}
 .dials .turned{display:grid;grid-template-columns:1fr auto;align-items:baseline;column-gap:12px}
 .dials .turned input{grid-column:1/-1;height:36px}
@@ -182,6 +188,8 @@ export function makeHands(app: App, walk: WalkPane): Hands {
 
   const here = (): Place => { const s = app.session; if (!s) throw new Refusal('nowhere', 'You are not in a place yet.', 'Walk into one first.'); return s.place; };
   const called = (id: Id): string => { const p = here(), w = p.sites.find((x) => x.id === id) ?? p.beings.find((x) => x.id === id); return low(w && w.name !== '' ? w.name : plv.words(app.u).name(id)); };
+  /** Somebody goes by what their world calls them, and anything else is it. `kind`: of what is only held so far. */
+  const pronoun = (id: Id, kind = plv.world(app.u).text(id, 'kind')): ReturnType<typeof pronounOf> => (kind === 'person' ? pronounOf(plv.world(app.u), id) : ['it', 'it']);
   /** "Tamsin", "the well", and "somebody" for one with no name of their own. */
   const it = (l: Load): string => (l.name !== '' ? low(l.name) : l.what ?? one(l.form.name));
 
@@ -232,6 +240,8 @@ export function makeHands(app: App, walk: WalkPane): Hands {
   function footOf(l: Load): number {
     if (settledAt?.key === keyOf(l)) return settledAt.y;
     const p = here(), g = p.ground, land = landHere(p); if (floats(asLeft(l)) && afloat(land, asLeft(l))) return g.sea - Math.min(1000, l.size[1] >> 2);
+    // A deck lies level at the height of the higher of the two banks, and clear of the highest tide, whatever is under the middle of it.
+    if (l.form.foot === 'deck' && l.form.name !== 'stair') { const o = outline(asLeft(l)), bank = (side: 1 | -1): number => Math.round([-1, 0, 1].reduce((n, k) => n + landAt(land, ...toWorld(o, Math.round((k * o.hw) / 2), side * (o.hd + 700))), 0) / 3), high = Math.max(bank(1), bank(-1)); return g.sea < -100_000 ? high : Math.max(high, g.sea + p.dials.tide + 300); }
     return l.alive || LIGHT.has(l.form.name) ? heightAt(g, l.x, l.z, () => true) : landAt(land, l.x, l.z);
   }
 
@@ -241,7 +251,7 @@ export function makeHands(app: App, walk: WalkPane): Hands {
   /** What can be told at once, by the same rule the compiler sets things out by. The rest is asked of the compiler as soon as the hand rests. */
   function atOnce(l: Load): Verdict {
     const p = here(), g = p.ground, land = landHere(p), high = g.sea + p.dials.tide, floor = landAt(land, l.x, l.z);
-    if (l.alive) return open(g, l.x, l.z, high, () => true) ? { stands: 'yes', says: '' } : { stands: 'but', says: g.sea > -100_000 && floor < high ? floor < g.sea ? 'That is under water.' : 'The tide comes in there.' : 'Nobody could stand just there. They would be put beside it.' };
+    if (l.alive) return open(g, l.x, l.z, high, () => true) ? { stands: 'yes', says: '' } : { stands: 'but', says: g.sea > -100_000 && floor < high ? floor < g.sea ? 'That is under water.' : 'The tide comes in there.' : `Nobody could stand just there. ${cap(pronoun(l.id, l.kind)[0])} would be put beside it.` };
     const w = asLeft(l), into = p.sites.filter((s) => isHere(s) && s.id !== l.id && crowds(w, s, -JOINT)).map((s) => low(s.name)); if (into.length > 0) return { stands: 'no', says: `It is inside ${listed(into.slice(0, 3))}.` };
     if (g.sea < -100_000 || l.form.foot === 'deck') return { stands: 'yes', says: '' };
     if (floats(w)) return afloat(land, w) ? { stands: 'yes', says: '' } : { stands: 'but', says: floor < high ? 'It would lie aground there but for the top of the tide.' : 'It would lie aground there. It needs deeper water to float.' };
@@ -252,7 +262,7 @@ export function makeHands(app: App, walk: WalkPane): Hands {
     const p = here(), then = supposing(plv.store, app.u, opsOf(l), p.id).place, w = l.alive ? then.beings.find((b) => b.id === l.id) : then.sites.find((s) => s.id === l.id && !s.side?.out);
     if (!w) return { stands: 'no', says: 'It would not be there at all: something else is said of it.' };
     const off = Math.hypot(w.at[0] - l.x, w.at[2] - l.z), asWas = settledAt; settledAt = { key: keyOf(l), y: w.at[1] };
-    if (!isSite(w)) return off > 600 ? { stands: 'but', says: `Nobody could stand just there. They would stand ${metres(off)} away.` } : atOnce(l);
+    if (!isSite(w)) return off > 600 ? { stands: 'but', says: `Nobody could stand just there. ${cap(pronoun(l.id, l.kind)[0])} would stand ${metres(off)} away.` } : atOnce(l);
     if (off > 20) { settledAt = asWas; return { stands: 'no', says: `There is no room for it there. It would be set down ${metres(off)} away.` }; }
     if (w.size[0] < l.size[0] - 5 || w.size[2] < l.size[2] - 5) return { stands: 'no', says: 'There is no room here for anything so large. It would be built smaller.' };
     // Nobody could walk on it, in it or through it if it were any narrower, so it is no narrower.
@@ -287,6 +297,22 @@ export function makeHands(app: App, walk: WalkPane): Hands {
     const big = Math.max(...was), step = big < 1000 ? 50 : 250, to = clamp(Math.round((big * times) / step) * step, l.alive ? 300 : 200, l.alive ? 5000 : 60_000), k = to / big, all = (v: number): number => clamp(Math.round((v * k) / 10) * 10, 100, 60_000);
     l.size = [all(was[0]), all(was[1]), all(was[2])]; if (l.alive) l.params = { ...l.params, height: l.size[1] / 1000 };
   };
+  /** Which of its measures is its length, for what is long by nature: a bridge, a jetty, a wall, a fence. Null for everything else. */
+  const longways = (l: Load): 0 | 2 | null => { const [w, , d] = l.form.size; return l.alive || (l.form.foot !== 'deck' && l.form.foot !== 'box') ? null : d >= w * 4 ? 2 : w >= d * 4 ? 0 : null; };
+  /** Which way its length runs over the ground, from the middle toward its first end. */
+  const along = (l: Load, by: 0 | 2): readonly [number, number] => { const o = outline(asLeft(l)), far = toWorld(o, by === 0 ? 100_000 : 0, by === 2 ? 100_000 : 0); return [(far[0] - o.x) / 100_000, (far[1] - o.z) / 100_000]; };
+  /** Where one of its two ends is. */
+  const endOf = (l: Load, by: 0 | 2, side: 1 | -1): readonly [number, number] => { const [ux, uz] = along(l, by), r = (side * l.size[by]) / 2; return [l.x + ux * r, l.z + uz * r]; };
+  /** Half a metre at a time. No shorter than a quarter of what it is by nature, or than it is wide. */
+  const lengths = (l: Load, by: 0 | 2, to: number): number => clamp(Math.round(to / 500) * 500, Math.max(1000, l.form.size[by] * 250, l.form.foot === 'deck' ? Math.ceil(l.size[by === 0 ? 2 : 0] / 500) * 500 : 0), 60_000);
+  /** Makes it this long and no wider. The end that is not pulled stays where it is. */
+  const lengthen = (l: Load, by: 0 | 2, side: 1 | -1, to: number): void => {
+    const [ux, uz] = along(l, by), [hx, hz] = endOf(l, by, side === 1 ? -1 : 1), long = lengths(l, by, to), size: [number, number, number] = [...l.size]; size[by] = long; l.size = size;
+    l.x = Math.round(hx + (ux * side * long) / 2); l.z = Math.round(hz + (uz * side * long) / 2);
+  };
+  /** The end that is farther from whoever builds. */
+  const farther = (l: Load, by: 0 | 2): 1 | -1 => { const s = walk.stance(); if (!s) return 1; const far = (side: 1 | -1): number => { const [x, z] = endOf(l, by, side); return Math.hypot(x - s.at[0], z - s.at[2]); }; return far(1) >= far(-1) ? 1 : -1; };
+  const stretch = (l: Load, by: 1 | -1): void => { const way = longways(l); if (way !== null) lengthen(l, way, farther(l, way), l.size[way] + by * 1000); };
   const grow = (l: Load, by: 1 | -1): void => { const big = Math.max(...l.size), step = big < 1000 ? 50 : big < 6000 ? 250 : 500; resize(l, (big + by * step) / big, l.size); };
 
   /** Pressed and held it goes on doing it. */
@@ -297,32 +323,69 @@ export function makeHands(app: App, walk: WalkPane): Hands {
     // A key that presses a button sends no pointer.
     b.addEventListener('click', (e) => { if (e.detail === 0) act(); }); return b;
   };
+  /** A ring at each end of a long thing, to pull it by. */
+  const ends = ([1, -1] as const).map((side) => {
+    const el = h('button', { type: 'button', class: 'end', hidden: true, 'aria-label': 'Pull this end', title: 'Pull this end to make it longer or shorter ([ and ])' }), mark = ui.svg('svg', { viewBox: '-28 -28 56 56', 'aria-hidden': 'true' }), arrow = ui.svg('path', { d: 'M-3 -6 -9 0 -3 6M3 -6 9 0 3 6' }); mark.append(arrow); el.append(mark);
+    let held: { readonly id: number; readonly by: number } | null = null;
+    /** How far along its length, from the end that stays, a spot of the picture lies. */
+    const reach = (l: Load, by: 0 | 2, e: PointerEvent): number | null => { const r = walk.el.getBoundingClientRect(), to = walk.under(e.clientX - r.left, e.clientY - r.top); if (!to) return null; const [ux, uz] = along(l, by), [x, z] = endOf(l, by, side === 1 ? -1 : 1); return ((to[0] - x) * ux + (to[1] - z) * uz) * side; };
+    el.addEventListener('pointerdown', (e) => { const l = load, by = l && longways(l); if (e.button !== 0 || !l || by === null) return; e.preventDefault(); e.stopPropagation(); el.setPointerCapture(e.pointerId); const at = reach(l, by, e); held = { id: e.pointerId, by: at === null ? 0 : l.size[by] - at }; fingers = true; el.classList.add('on'); });
+    el.addEventListener('pointermove', (e) => { const l = load, by = l && longways(l); if (held?.id !== e.pointerId || !l || by === null) return; const at = reach(l, by, e); if (at !== null) lengthen(l, by, side, at + held.by); });
+    for (const n of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) el.addEventListener(n, () => { held = null; fingers = false; el.classList.remove('on'); });
+    return { el, side, arrow, get held() { return held !== null; } };
+  });
+  /** A spot of the ground, or of the water over it, metres: `x` and `z` mm. */
+  const onLand = (x: number, z: number): Vec3 => { const land = landHere(here()); return [x / 1000, (Math.max(landAt(land, x, z), land.sea) + 40) / 1000, z / 1000]; };
+  /**
+   * Puts the rings on the ground, or the water, where the ends are, as the picture stands now: there a finger is over what it points at. Where an end is out of the
+   * picture, or under the tools, its ring waits on the thing's own line where that leaves the picture, and pulls the end from there. True when either can be taken hold of.
+   */
+  function drawEnds(l: Load): boolean {
+    const by = longways(l), { left, top, right, bottom } = walk.room(), [ux, uz] = by === null ? [0, 0] : along(l, by), long = by === null ? 0 : l.size[by] / 2;
+    const on = (k: number): { readonly x: number; readonly y: number } | null => { const v = app.renderer.project(onLand(l.x + ux * long * k, l.z + uz * long * k)); return v.shown && v.x > left + 16 && v.x < right - 16 && v.y > top + 16 && v.y < bottom - 16 ? v : null; };
+    const from = app.renderer.project(onLand(l.x, l.z)); let first: readonly [number, number] | null = null, any = false;
+    for (const e of ends) {
+      let v = by === null ? null : on(e.side), k = 1; const past = v === null;
+      if (past && by !== null) { for (let n = 15; n > -11 && !v; n--) { k = n / 16; v = on(e.side * k); } if (v) for (let step = 1 / 32; step > 0.004; step /= 2) { const w = on(e.side * (k + step)); if (w) { v = w; k += step; } } }
+      e.el.hidden = v === null && !e.held; if (v === null) continue; any = true; e.el.classList.toggle('past', past);
+      // Seen from one end the two rings would lie on each other, and only one of them could be taken hold of.
+      let { x, y } = v; if (first === null) first = [x, y]; else { const near = 50 - Math.hypot(x - first[0], y - first[1]); if (near > 0) { if (y >= first[1] ? y + near < bottom - 16 : y - near < top + 16) y += near; else y -= near; } x = clamp(x, left + 16, right - 16); }
+      const to = on(e.side * (k - 0.1)) ?? from, dx = v.x - to.x, dy = v.y - to.y;
+      e.el.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`; if (Math.hypot(dx, dy) > 0.5) e.arrow.setAttribute('transform', `rotate(${((Math.atan2(dy, dx) * 180) / Math.PI).toFixed(0)})`);
+    }
+    return any;
+  }
+  /** What is said of what is in hand, and the button that leaves it. */
+  function tell(l: Load, pulls: boolean): void {
+    const words = verdict.says || `${facing(l.turn) === 'north' ? 'Facing north' : `Facing ${facing(l.turn)}`}, ${l.alive ? `${l.size[1] / 1000} metres tall` : l.size.map((v) => Math.round(v / 10) / 100).join(' by ') + ' metres'}.`;
+    if (said.textContent !== words) said.textContent = words; if (said.dataset['stands'] !== verdict.stands) { said.dataset['stands'] = verdict.stands; ring.setAttribute('data-stands', verdict.stands); }
+    const them = l.alive ? pronoun(l.id, l.kind)[1] : 'it', held = `${cap(it(l))}, ${l.was ? 'taken up' : 'not here yet'}.`, long = longways(l) !== null, mouse = matchMedia('(hover: hover) and (pointer: fine)').matches;
+    ui.now({ text: mouse ? `${held} Drag ${them}, or move ${them} with the arrow keys; R turns ${them}, ${pulls ? 'and either end pulls out longer' : long ? `and [ and ] make ${them} shorter and longer` : `+ and - size ${them}`}.` : `${held} Drag ${them} where you want it${pulls ? ', and pull either end to make it longer' : long ? '; Longer and Shorter are below' : `; two fingers turn and size ${them}`}.` });
+    ui.offer({ label: `Leave ${them} here`, ...(verdict.stands === 'no' ? { note: verdict.says } : {}), ready: verdict.stands !== 'no', run: () => leave(l), more: { label: 'Not now', run: drop } });
+  }
   function take(l: Load): void {
     load = l; verdict = { stands: 'yes', says: '' }; checked = ''; settledAt = null; fingers = false; const mine = (f: () => void) => (): void => { if (load === l) f(); };
     const drawTools = (): void => tools.replaceChildren(...[
       again('Turn', 'A sixteenth of the way round (R, and Shift with R the other way)', mine(() => { l.turn = (Math.round(l.turn / NOTCH) * NOTCH + NOTCH) & 1023; })),
+      ...(longways(l) === null ? [] : [again('Shorter', 'A metre shorter, and as wide as it was ([)', mine(() => stretch(l, -1))), again('Longer', 'A metre longer at the far end, and no wider (])', mine(() => stretch(l, 1)))]),
       ...(l.form.name === 'motes' ? [] : [again('Smaller', 'A little smaller (-)', mine(() => grow(l, -1))), again('Bigger', 'A little bigger (+)', mine(() => grow(l, 1)))]),
       again('Nearer', 'Toward you (arrow keys move it every way)', mine(() => { const a = ahead(l); if (a.far > half(l) + 900) nudge(l, -a.dx, -a.dz); })), again('Farther', 'Away from you (arrow keys move it every way)', mine(() => { const a = ahead(l); nudge(l, a.dx, a.dz); })),
       ...(l.was || l.tools ? [] : [again('Another', 'Another of the same kind: no two are alike', mine(() => { l.id = newId(l.form.name); }))]),
       ...(l.tools ?? []).map((t) => { const b = h('button', { type: 'button', title: t.title }, t.label); b.addEventListener('click', () => { void (async () => { const d = await t.run(); if (d && load === l) { alter(l, d); drawTools(); } })().catch(ui.wrong); }); return b; }),
     ]);
-    drawTools(); document.getElementById('offer')?.prepend(tray); walk.el.append(ring);
+    drawTools(); document.getElementById('offer')?.prepend(tray); walk.el.append(ring, ...ends.map((e) => e.el));
     walk.lend({
       what: () => asBody(l), lifted: l.was ? l.id : null,
       grasp() { fingers = true; from = { turn: l.turn, size: l.size }; }, rest() { fingers = false; },
-      drag(x, z) { put(l, x, z); }, twist(turn, times) { l.turn = (Math.round((from.turn + turn) / NOTCH) * NOTCH) & 1023; resize(l, times, from.size); },
+      drag(x, z) { put(l, x, z); }, twist(turn, times) { l.turn = (Math.round((from.turn + turn) / NOTCH) * NOTCH) & 1023; const by = longways(l); if (by === null) resize(l, times, from.size); else l.size = l.size.map((v, i) => (i === by ? lengths(l, by, (from.size[by] ?? v) * times) : v)) as [number, number, number]; },
       key(code, shift) {
         const yaw = walk.stance()?.yaw ?? 0, to = ({ ArrowUp: [Math.sin(yaw), -Math.cos(yaw)], ArrowDown: [-Math.sin(yaw), Math.cos(yaw)], ArrowLeft: [-Math.cos(yaw), -Math.sin(yaw)], ArrowRight: [Math.cos(yaw), Math.sin(yaw)] } as Readonly<Record<string, readonly [number, number]>>)[code];
-        if (to) nudge(l, to[0], to[1]); else if (code === 'KeyR') l.turn = (Math.round(l.turn / NOTCH) * NOTCH + (shift ? -NOTCH : NOTCH)) & 1023; else if (code === 'Equal' || code === 'NumpadAdd') grow(l, 1); else if (code === 'Minus' || code === 'NumpadSubtract') grow(l, -1); else if (code === 'Escape') drop(); else return false;
+        if (to) nudge(l, to[0], to[1]); else if (code === 'KeyR') l.turn = (Math.round(l.turn / NOTCH) * NOTCH + (shift ? -NOTCH : NOTCH)) & 1023; else if (code === 'Equal' || code === 'NumpadAdd') grow(l, 1); else if (code === 'Minus' || code === 'NumpadSubtract') grow(l, -1); else if (longways(l) !== null && (code === 'BracketRight' || code === 'BracketLeft')) stretch(l, code === 'BracketRight' ? 1 : -1); else if (code === 'Escape') drop(); else return false;
         return true;
       },
       frame(now) {
         if (app.session?.place.id !== l.place) { drop(); return; }
-        judge(l, now); rested(l, now); drawRing(l);
-        const words = verdict.says || `${facing(l.turn) === 'north' ? 'Facing north' : `Facing ${facing(l.turn)}`}, ${l.alive ? `${l.size[1] / 1000} metres tall` : l.size.map((v) => Math.round(v / 10) / 100).join(' by ') + ' metres'}.`;
-        if (said.textContent !== words) said.textContent = words; if (said.dataset['stands'] !== verdict.stands) { said.dataset['stands'] = verdict.stands; ring.setAttribute('data-stands', verdict.stands); }
-        const held = `${cap(it(l))}, ${l.was ? 'taken up' : 'not here yet'}.`; ui.now({ text: matchMedia('(hover: hover) and (pointer: fine)').matches ? `${held} Drag it, or move it with the arrow keys; R turns it, + and - size it.` : `${held} Drag it where you want it; two fingers turn and size it.` });
-        ui.offer({ label: 'Leave it here', ...(verdict.stands === 'no' ? { note: verdict.says } : {}), ready: verdict.stands !== 'no', run: () => leave(l), more: { label: 'Not now', run: drop } });
+        judge(l, now); rested(l, now); drawRing(l); tell(l, drawEnds(l));
       },
     });
   }
@@ -330,7 +393,7 @@ export function makeHands(app: App, walk: WalkPane): Hands {
     if (d.form !== undefined) { l.form = FORM.get(d.form) ?? UNFORMED; } if (d.stuff !== undefined) l.stuff = d.stuff; if (d.name !== undefined) l.name = d.name; if (d.size) l.size = d.size.map((v) => Math.round(v * 1000)) as [number, number, number];
     if (d.params) l.params = d.params; if (d.more) l.more = d.more; if (d.tools) l.tools = d.tools; if (d.before) l.before = d.before; if (d.what !== undefined) l.what = d.what; if (d.means !== undefined) l.means = d.means; checked = ''; settledAt = null;
   };
-  function drop(): void { load = null; tray.remove(); ring.remove(); walk.lend(null); }
+  function drop(): void { load = null; tray.remove(); ring.remove(); for (const e of ends) { e.el.hidden = true; e.el.remove(); } walk.lend(null); }
 
   /** An id of its own from the start, since a thing's own look comes from its id: what is held is what will stand there. */
   const newId = (form: string): Id => { const view = plv.view(app.u); for (;;) { const id = `${form}~${[...crypto.getRandomValues(new Uint8Array(3))].map((b) => b.toString(16).padStart(2, '0')).join('')}`; if (view.of(id).length === 0) return id; } };
@@ -338,17 +401,43 @@ export function makeHands(app: App, walk: WalkPane): Hands {
     const p = here(), s = walk.stance(), form = FORM.get(d.form) ?? UNFORMED; if (!s) return; if (load) drop();
     const size = (d.size ?? form.size).map((v) => Math.round(v * 1000)) as [number, number, number], alive = ALIVE.has(form.name);
     const l: Load = { id: newId(form.name), form, kind: d.kind ?? (form.name === 'person' ? 'person' : alive ? 'creature' : LIGHT.has(form.name) ? 'thing' : 'site'), stuff: d.stuff ?? form.stuff, name: d.name ?? '', alive, x: 0, z: 0, turn: 0, size, params: d.params ?? {}, more: d.more ?? (BURNS.has(form.name) ? [['state', 'lit']] : []), tools: d.tools, what: d.what, means: d.means ?? (BURNS.has(form.name) ? 'It is lit.' : undefined), before: d.before, was: null, place: p.id };
-    const far = Math.max(half(l) * 1.5 + 2000, 3000), dir = at ? Math.atan2(at[0] - s.at[0], s.at[2] - at[2]) : s.yaw + (half(l) < 1000 ? 0.4 : 0), gap = at ? Math.hypot(at[0] - s.at[0], at[2] - s.at[2]) : 0;
-    // Never on top of whoever puts it down, and a small thing not straight behind them.
-    if (at && gap > half(l) + 900) put(l, at[0], at[2]); else put(l, s.at[0] + Math.sin(dir) * far, s.at[2] - Math.cos(dir) * far);
-    // Its front is toward them.
-    const front = (): void => { l.turn = (Math.round(Math.atan2(s.at[0] - l.x, l.z - s.at[2]) / TURN / NOTCH) * NOTCH + 1024) & 1023; };
-    front();
-    // Where nobody pointed out a spot, the first one ahead where it would stand and can be seen to. One that can be seen comes before one that is right.
-    const spots = Array.from({ length: 14 }, (_, r) => [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2].map((a) => [a, r] as const)).flat(), first = (ok: () => boolean): boolean => spots.some(([a, r]) => { put(l, s.at[0] + Math.sin(dir + a) * (far + r * 1000), s.at[2] - Math.cos(dir + a) * (far + r * 1000)); front(); return ok(); });
-    const seen = (): boolean => walk.sees([l.x / 1000, (footOf(l) + l.size[1] * 0.6) / 1000, l.z / 1000]), stands = (): Verdict['stands'] => atOnce(l).stands;
-    if (!at && !(stands() === 'yes' && seen())) void (first(() => stands() === 'yes' && seen()) || first(() => stands() !== 'no' && seen()) || first(() => stands() === 'yes'));
-    take(l);
+    // The tools are up before it is given a spot, for they cover part of the picture, and it is to be seen in the rest.
+    put(l, s.at[0], s.at[2]); take(l); tell(l, longways(l) !== null); setDown(l, s, at); checked = ''; settledAt = null;
+  }
+  /**
+   * Finds a new thing its first spot: where it was pointed out, or else ahead of whoever builds. It is never on top of them and never behind the eye, both ends of a
+   * long thing are in the picture as soon as any spot allows it, and where it would stand comes before where it would not.
+   */
+  function setDown(l: Load, s: { readonly at: V3; readonly yaw: number }, at: V3 | null): void {
+    const big = half(l), by = longways(l), see = walk.settled(), far = Math.max(big * 1.5 + 2000, 3000), face = (x: number, z: number): number => Math.atan2(s.at[0] - x, z - s.at[2]);
+    interface Try { readonly x: number; readonly z: number; /** Which way its front is. */ readonly turn: number; /** How far it is from what was asked for, metres or as good as. */ readonly cost: number }
+    const all: Try[] = [], gap = at ? Math.hypot(at[0] - s.at[0], at[2] - s.at[2]) : 0, to = (x: number, z: number, cost: number, turns: readonly number[] = by === null ? [0] : [0, 0.8, -0.8, Math.PI / 2]): void => { for (const t of turns) all.push({ x, z, turn: face(x, z) + t, cost: cost + (t === 0 ? 0 : 3) }); };
+    const toward = at && gap > 1 ? clamp(((Math.atan2(at[0] - s.at[0], s.at[2] - at[2]) - s.yaw + ROUND * 1.5) % ROUND) - Math.PI, -0.5, 0.5) : 0, yaw = s.yaw + toward + (!at && big < 1000 ? 0.4 : 0);
+    if (at) {
+      if (gap > big + 900 || by !== null) to(at[0], at[2], 0);
+      // It may also begin at the spot, and run on from there the way one looks.
+      if (by !== null) for (const a of [0, 0.4, -0.4, 0.8, -0.8]) { const w = s.yaw + a; all.push({ x: at[0] + Math.sin(w) * big, z: at[2] - Math.cos(w) * big, turn: w + (by === 0 ? Math.PI / 2 : Math.PI), cost: 1.5 + Math.abs(a) }); }
+    }
+    for (let n = 0; n < 14; n++) for (const a of [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2]) to(s.at[0] + Math.sin(yaw + a) * (far + n * 1000), s.at[2] - Math.cos(yaw + a) * (far + n * 1000), (at ? 6 : 0) + n * 0.7 + Math.abs(a) * 3);
+    const lay = (t: Try): void => { put(l, t.x, t.z); l.turn = (Math.round(t.turn / TURN / NOTCH) * NOTCH + 4096) & 1023; };
+    /** Whether all of it that matters is in the picture, and its ends far enough from each other for a finger each. */
+    const seen = (): boolean => {
+      if (away(outline(asLeft(l)), s.at[0], s.at[2]) < 700) return false; if (!see) return true; if (!see([l.x / 1000, (footOf(l) + l.size[1] * 0.5) / 1000, l.z / 1000], true)) return false; if (by === null) return true;
+      const [a, b] = ([1, -1] as const).map((side) => { const p = see(onLand(...endOf(l, by, side))); return p && p[0] > walk.room().left + 18 && p[0] < walk.room().right - 18 && p[1] < walk.room().bottom - 18 ? p : null; }); return !!a && !!b && Math.hypot(a[0] - b[0], a[1] - b[1]) > 44;
+    };
+    all.sort((p, q) => p.cost - q.cost); let best: Try | null = null, least = Infinity, full = 3;
+    for (const t of all) {
+      if (t.cost >= least) break; lay(t); if (!seen()) continue; const { stands } = atOnce(l); if (stands === 'no') continue;
+      // What only the whole place can tell, that there is no room for it, is asked of the few best.
+      if (full > 0 && l.form.foot === 'deck') { full--; let v: Verdict; try { v = inFull(l); } catch (e) { if (!(e instanceof Refusal)) throw e; v = { stands: 'no', says: '' }; } if (v.stands === 'no') continue; }
+      const cost = t.cost + (stands === 'but' ? 6 : 0); if (cost < least) { least = cost; best = t; }
+    }
+    // Nowhere is it all in the picture: the spot then that shows its middle best, or whatever stands.
+    if (!best) for (const t of all) {
+      lay(t); if (away(outline(asLeft(l)), s.at[0], s.at[2]) < 700) continue; const { left, right } = walk.room(), v = see?.([l.x / 1000, (footOf(l) + l.size[1] * 0.5) / 1000, l.z / 1000], true), { stands } = atOnce(l); if (stands === 'no') continue;
+      const cost = t.cost + (stands === 'but' ? 6 : 0) + (v ? (Math.abs(v[0] - (left + right) / 2) / Math.max(1, right - left)) * 24 : 60); if (cost < least) { least = cost; best = t; }
+    }
+    lay(best ?? all[0]!);
   }
 
   // ── saying it ──
@@ -384,7 +473,7 @@ export function makeHands(app: App, walk: WalkPane): Hands {
       got = await ui.ask(l.kind === 'person' ? 'Who is it?' : 'What is it called?', [
         { id: 'name', label: l.kind === 'person' ? 'Their name' : 'Its name', ...(l.name ? { value: l.name } : {}), hint: `You may leave this empty, and it is ${low(plain)}.` },
         ...(light ? [{ id: 'light', label: 'Can one person carry it off?', value: 'yes', options: [{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No, it stays' }] }] : []),
-      ], 'Leave it here', `This is said, under your name: it is ${what} in ${low(p.name)}, ${spot(l)}, facing ${facing(l.turn)}${l.alive ? '' : `, ${l.size.map((v) => Math.round(v / 10) / 100).join(' by ')} metres`}.${l.means ? ` ${l.means}` : ''}`);
+      ], `Leave ${l.alive ? pronoun(l.id, l.kind)[1] : 'it'} here`, `This is said, under your name: ${l.alive ? pronoun(l.id, l.kind)[0] : 'it'} ${l.alive && pronoun(l.id, l.kind)[0] === 'they' ? 'are' : 'is'} ${what} in ${low(p.name)}, ${spot(l)}, facing ${facing(l.turn)}${l.alive ? '' : `, ${l.size.map((v) => Math.round(v / 10) / 100).join(' by ')} metres`}.${l.means ? ` ${l.means}` : ''}`, `${app.u} put ${what}`);
     } finally { asking = false; }
     if (!got || load !== l) return;
     if (l.before) { await l.before(); if (load !== l) return; }
@@ -408,8 +497,9 @@ export function makeHands(app: App, walk: WalkPane): Hands {
   }
   function takeOut(id: Id): void {
     if (!movable(id)) throw new Refusal('not-movable', 'That cannot be taken out from here.', 'Look at its card for what can be done with it.');
-    const { u } = app, p = here(), name = cap(called(id)), view = plv.view(u), facts = view.of(id), others = [...new Set(facts.flatMap((f) => f.who))].filter((k) => k !== plv.me.pub).map((k) => plv.who(k).name), inside = [...new Set(view.to(id).filter((f) => f.p === 'within' && f.m === 'Asserted').map((f) => f.s))], people = plv.world(u).text(id, 'kind') === 'person', them = people ? 'them' : 'it';
-    const alone = others.length === 0, home = facts.filter((f) => f.p === 'within' && f.m === 'Asserted');
+    const { u } = app, p = here(), name = cap(called(id)), view = plv.view(u), facts = view.of(id), others = [...new Set(facts.flatMap((f) => f.who))].filter((k) => k !== plv.me.pub).map((k) => plv.who(k).name), inside = [...new Set(view.to(id).filter((f) => f.p === 'within' && f.m === 'Asserted').map((f) => f.s))], people = plv.world(u).text(id, 'kind') === 'person', [he, them] = pronoun(id);
+    // Whoever tells of themselves is not named among the others who do.
+    const rest = others.filter((x) => cap(low(x)) !== name), alone = others.length === 0, home = facts.filter((f) => f.p === 'within' && f.m === 'Asserted');
     const go = (): void => {
       sheet.close(); if (app.u !== u) throw new Refusal('moved-on', 'You are in another universe now.', 'Open its card again.');
       if (alone) {
@@ -423,8 +513,8 @@ export function makeHands(app: App, walk: WalkPane): Hands {
       h('p', { class: 'says' }, `Nobody but you has said anything of ${them}, so all of it is taken back. The history keeps that it was so.`),
       inside.length > 0 ? h('p', { class: 'note' }, `${cap(listed(inside.slice(0, 4).map((x) => low(plv.words(u).name(x)))))} ${inside.length === 1 ? 'was in it and stays' : 'were in it and stay'} here.`) : null,
     ] : [
-      h('p', { class: 'says' }, `${listed(others.slice(0, 3))}${others.length > 3 ? ' and others' : ''} ${others.length === 1 ? 'has' : 'have'} said things of ${them} too, and you cannot take those back for them.`),
-      h('p', { class: 'note' }, `You can deny that ${people ? 'they are' : 'it is'} here. Then nobody can touch ${them}, and a ghost is left standing, which others may still see as it was.`),
+      h('p', { class: 'says' }, `${listed(rest.length > 3 ? [...rest.slice(0, 3), 'others'] : rest.length > 0 ? rest : [name])} ${rest.length > 1 ? 'have' : 'has'} said things of ${rest.length > 0 ? them : them === 'them' ? 'themselves' : `${them}self`} too, and nobody else can take those back.`),
+      h('p', { class: 'note' }, `You can deny that ${he} ${he === 'they' ? 'are' : 'is'} here. Then nobody can touch ${them}, and a ghost is left standing, which others may still see as it was.`),
     ], { foot: [ui.button(alone ? `Take ${them} out` : 'Say it is not so', go, { kind: 'main' }), ui.button('Leave it be', () => sheet.close(), { kind: 'quiet' })] });
   }
 
@@ -501,7 +591,7 @@ export function makeHands(app: App, walk: WalkPane): Hands {
   });
   walk.offerAlso(() => h('section', { class: 'part' }, h('h3', {}, 'Build'), h('div', { class: 'acts' }, ui.button('Put something down', () => { ui.closeSheet(); build(); }), h('p', { class: 'need' }, 'Or press and hold on the ground, or press B.'),
     ui.button('Take this place as splats', () => takeAway(app, app.u, walk.now())), h('p', { class: 'need' }, 'A file that splat viewers and other tools open.'))));
-  walk.cardAlso((id) => (movable(id) ? h('div', { class: 'row' }, ui.button(plv.world(app.u).text(id, 'kind') === 'person' ? 'Move them' : 'Move it', () => move(id)), ui.button(plv.world(app.u).text(id, 'kind') === 'person' ? 'Take them out' : 'Take it out', () => takeOut(id), { kind: 'quiet' })) : null));
+  walk.cardAlso((id) => (movable(id) ? h('div', { class: 'row' }, ui.button(`Move ${pronoun(id)[1]}`, () => move(id)), ui.button(`Take ${pronoun(id)[1]} out`, () => takeOut(id), { kind: 'quiet' })) : null));
   return { build: (at) => build(at ?? null), hold, move, takeOut, land, slot(s) { slot = s; }, get busy() { return load !== null; }, drop };
 }
 
@@ -587,7 +677,7 @@ export function scanSlot(app: App, hands: Hands): Slot {
 
 /** Hands a file over, and says how it went. */
 async function saved(app: App, name: string, bytes: Uint8Array, more = ''): Promise<void> {
-  if (!await app.host.save(name, bytes)) { app.ui.tell('Nothing was saved: this page could not save a file here, or was told not to.'); return; }
+  if (!await app.host.save(name, bytes)) { app.ui.tell(app.host.blind ? `If no file called ${name} has come down, it was refused here: this page is shown inside another one, and cannot tell. Open the page by itself, and save it from there.` : 'Nothing was saved: this page could not save a file here, or was told not to.'); return; }
   app.ui.tell(`Saved as ${app.host.zips ? `${name.replace(/\.[a-z]+$/, '')}.zip, with ${name} in it. Unpack it first: a viewer opens the file and not the .zip` : name}. ${more}${weight(bytes.length)}.`, { tone: 'good' });
 }
 /** Asks how a place is wanted as splats, and saves it. `now`: as it stands this moment, when somebody is standing in it. */

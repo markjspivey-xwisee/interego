@@ -10,7 +10,7 @@
  */
 import type { Cause, Cond, Deed, Effect, Exit, Id, SimEvent, SimState, Val, World } from './types.js';
 import type { Want } from './minds.js';
-import { FORM, ID_SHAPE, LIMITS, PREDICATES, TICKS, filed, isRef } from './vocab.js';
+import { FORM, ID_SHAPE, LIMITS, PREDICATES, TICKS, asOf, filed, isRef } from './vocab.js';
 import { die, mix, tag } from './fixed.js';
 import { by, canonical } from './bytes.js';
 
@@ -219,19 +219,22 @@ function readCond(said: Val, deep: number): Cond | null {
   if (isList(v['hour'])) { const [a, b] = v['hour']; return typeof a === 'number' && typeof b === 'number' ? { hour: [a, b] } : null; }
   return v['tide'] === 'high' || v['tide'] === 'low' ? { tide: v['tide'] } : null;
 }
-/** A list of patterns out of a claim, or one pattern standing alone. Null when any of it is not one: half a law is not a law. */
+/** The longest list of patterns or effects that is read. */
+export const LONGEST = 64;
+/** A list of patterns out of a claim, or one pattern standing alone. Null when any of it is not one, or when it is longer than can be read: half a law is not a law. */
 export function readConds(v: Val | undefined): Cond[] | null {
   if (v === undefined || v === null) return [];
   if (!isList(v) || (v.length === 3 && typeof v[1] === 'string' && asId(v[0]) !== null)) { const c = readCond(v, 0); return c && [c]; }
-  const cs = v.slice(0, 64).map((x) => readCond(x, 0));
+  if (v.length > LONGEST) return null;
+  const cs = v.map((x) => readCond(x, 0));
   return cs.every((c): c is Cond => c !== null) ? cs : null;
 }
-/** A list of effects out of a claim. A world act is left out, whatever else is there. */
+/** A list of effects out of a claim. Null as with patterns. A world act is left out, whatever else is there. */
 export function readEffects(v: Val | undefined, deep = 0): Effect[] | null {
   if (v === undefined || v === null) return [];
-  if (deep > LIMITS.depth) return null;
+  if (deep > LIMITS.depth || (isList(v) && v.length > LONGEST)) return null;
   const out: Effect[] = [];
-  for (const x of isList(v) ? v.slice(0, 64) : [v]) {
+  for (const x of isList(v) ? v : [v]) {
     const e = mapOf(x);
     if (!e) return null;
     if (e['world'] !== undefined) continue;
@@ -379,7 +382,7 @@ export const GONE = ':gone';
 /** A deed that can be done, with everything it needs bound; one that cannot yet, and why; or null when it is not a thing one does to this. `quiet`: true, but not worth a button. */
 export type Try = { readonly bind: Bind; readonly quiet?: true } | { readonly need: string; readonly quiet?: true; /** What cannot be paid, where that is what is wrong. */ readonly cost?: Effect } | null;
 const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
-const listed = (xs: readonly string[]): string => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1] ?? ''}`);
+export const listed = (xs: readonly string[]): string => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1] ?? ''}`);
 /** How many stand behind a thing, against how many it takes: "1 of 2 names". More than enough is said as such. */
 export const tallied = (n: number, need: number): string => (n > need ? `${n} names, and ${need} ${need === 1 ? 'is' : 'are'} enough` : need === 1 ? (n === 0 ? 'no name yet, and needs one' : 'the one name it needs') : `${n} of ${need} names`);
 /** Whoever is asleep hears nothing, says nothing, and has no hand to put a thing into. */
@@ -648,6 +651,16 @@ export function imagine(effects: readonly Effect[], bind: Bind, f: Field): Field
 }
 /** Effects with what chance may bring laid out beside the rest: all that could come of it. */
 export const flatEffects = (es: readonly Effect[]): readonly Effect[] => es.flatMap((e) => ('chance' in e ? [...flatEffects(e.chance.then), ...flatEffects(e.chance.else ?? [])] : [e]));
+/** What a deed leaves whoever does it owing, as it is told to them: "Now you owe Old Tessaly the light of the quay lamp." Nothing where it leaves no debt, or says so in words of its own. `first`: it is not done yet. */
+export function owing(d: Deed, bind: Bind, name: (id: Id) => string, first = false): string {
+  const all = OWN.includes(d) ? [] : [...d.pays, ...d.then].flatMap((e) => {
+    const x = 'also' in e ? e.also : 'set' in e ? e.set : null, to = x?.[0] === '?me' && x[1] === 'owes' ? idOf(fill(x[2], bind)) : null; if (!x || to === null || to.startsWith('?')) return [];
+    const as = asOf(x[2]); return [`${name(to)}${as === undefined ? '' : /^(?:for|because|since|that|an?|the|his|her|their|one|two|three|\d+) /.test(as) ? ` ${as}` : `, ${as}`}`];
+  });
+  return all.length === 0 ? '' : `${first ? 'You will owe' : 'Now you owe'} ${all.join(', and ')}.`;
+}
+/** A want written as a wish, "To be owed nothing", as whoever has it would say it. What is written in their own words stays as it is. */
+export const aloud = (says: string): string => (/^To (?!you\b|me\b|the\b|an?\b|my\b|your\b|h[ie][mr]\b|them\b|everybody\b|nobody\b|[A-Z])[a-z]+ /.test(says) ? `I want to ${says.slice(3)}` : says);
 /** Whether words are what can be seen of a deed, a law or a story, and not what somebody says. */
 export const narrated = (e: SimEvent): boolean => e.kind === 'said' && e.deed !== undefined && e.deed !== 'talk';
 /** Whether a pattern speaks of a slot. */
@@ -656,6 +669,10 @@ export function mentions(c: Cond, v: string): boolean {
   return 'not' in c ? mentions(c.not, v) : 'any' in c ? c.any.some((x) => mentions(x, v)) : 'atLeast' in c ? c.atLeast[0] === v : 'atMost' in c ? c.atMost[0] === v : 'near' in c ? c.near[0] === v || c.near[1] === v
     : 'has' in c ? c.has === v : 'same' in c ? c.same.includes(v) : 'sheltered' in c && c.sheltered === v;
 }
+/** What a claim can bring about by itself, whatever it is said under: what a deed does and costs, what a law does, and how a story ends, well or badly. */
+export function bringsAbout(p: string, o: Val): readonly Effect[] { return p === 'lost' ? readEffects(mapOf(o)?.['then']) ?? [] : ENDS.includes(p) ? readEffects(o) ?? [] : []; }
+/** The words such a claim is said under. Each of them waits where one of them has to. */
+export const ENDS: readonly string[] = ['does', 'costs', 'after', 'lost'];
 /** Predicates these effects may change. */
 export function changes(effects: readonly Effect[]): string[] {
   return effects.flatMap((e): string[] => ('set' in e ? [e.set[1]] : 'also' in e ? [e.also[1]] : 'drop' in e ? [e.drop[1]] : 'add' in e ? [e.add[1]] : 'take' in e || 'give' in e || 'gone' in e ? ['carrying']

@@ -3,7 +3,7 @@
   "id": "ashenmere",
   "title": "Ashenmere",
   "inversion": "Fire is memory and ash is language: to read a book here is to burn it.",
-  "credit": "Ashenmere, Glassdeep, Thornveil and what lies between them are by Mark Spivey / Foxxi Mediums Inc., from verse-protocol (adb3f47) and verse-thornveil (fa1974f). Ids beginning ash: and thorn: are its nodes, x: are people and places its prose names; claims tagged f1 to f86 are its facts. Of its 552 Ashenmere entries 533 were two template sentences with the names changed; the twelve of those with names of their own (ash:v20 to ash:v31) keep the name and the place in the tree and are written again here. Ids beginning a: are new: the people, the two walkable levels, the spoon, the dates, and everything anyone says aloud.",
+  "credit": "Ashenmere, Glassdeep, Thornveil and what lies between them are by Mark Spivey / Foxxi Mediums Inc., from verse-protocol (adb3f47) and verse-thornveil (fa1974f). Ids beginning ash: and thorn: are its nodes, x: are people and places its prose names; claims tagged f1 to f86 are its facts. Of its 552 Ashenmere entries 533 were two template sentences with the names changed; the twelve of those with names of their own (ash:v20 to ash:v31) keep the name and the place in the tree and are written again here. The accounts signed The First Author are shortened and reworded from his notes. Ids beginning a: are new: the people, the two walkable levels, the spoon, the dates, and everything anyone says aloud.",
   "license": "CC-BY-4.0",
   "voices": ["The First Author","Orsel, Reader","Cael","The Archivist","Brother Hask","A Weaver","Veris","Syl","The Listener","The Kindler","Wen","Wick","Isel Tarrow","Hathe","Ferrin","Mother Annis","Dorn","Dareth","Moss Tranter","Bess Marl","Tib Orrin"],
   "open": {"universe":"ashenmere","place":"x:lib-l3"},
@@ -38,6 +38,7 @@
             {"s":"@world","p":"phrase","o":{"p":"cannot-adjoin","says":"{who} cannot burn beside {what}"}},
             {"s":"@world","p":"phrase","o":{"p":"carries-fire","says":"{who} {carries|carry} fire","not":"{who} {carries|carry} no fire"}},
             {"s":"@world","p":"phrase","o":{"p":"costs-user","says":"Whoever uses {who} gives up {what}"}},
+            {"s":"@world","p":"phrase","o":{"p":"covers-levels","says":"{who} {takes|take} in {what} levels of the Library"}},
             {"s":"@world","p":"phrase","o":{"p":"deaf-to","says":"{who} {is|are} deaf to {what}"}},
             {"s":"@world","p":"phrase","o":{"p":"dissolved-by","says":"{who} {goes|go} to nothing in {what}"}},
             {"s":"@world","p":"phrase","o":{"p":"dwellings","says":"People live on {what}"}},
@@ -1344,6 +1345,7 @@
             {"s":"a:tam","p":"child-of","o":{"ref":"a:osk"}},
             {"s":"a:tam","p":"member","o":{"ref":"x:ember-guard"},"t":[603,606]},
             {"s":"a:marn","p":"kind","o":"person"},
+            {"s":"a:marn","p":"pronoun","o":"she"},
             {"s":"a:marn","p":"name","o":"Marn Tarrow"},
             {"s":"a:marn","p":"says","o":"Kept the plum."},
             {"s":"a:marn","p":"born","o":552},
@@ -1355,6 +1357,7 @@
             {"s":"a:osk","p":"born","o":547},
             {"s":"a:osk","p":"died","o":601},
             {"s":"a:low-ambry","p":"kind","o":"region"},
+            {"s":"a:low-ambry","p":"preposition","o":"at"},
             {"s":"a:low-ambry","p":"name","o":"Low Ambry"},
             {"s":"a:low-ambry","p":"within","o":{"ref":"ash:v1"}},
             {"s":"a:low-ambry","p":"lies","o":[34,18]},
@@ -1388,7 +1391,7 @@
             {"s":"a:eleven","p":"name","o":"One spoon, plum wood"},
             {"s":"a:eleven","p":"first","o":true},
             {"s":"a:eleven","p":"stakes","o":"Isel Tarrow walked forty miles to be told a thing once. If she misses it there is nobody left to ask but a man in a hood."},
-            {"s":"a:eleven","p":"step","o":[{"text":"At the far end of the hall a woman is standing well back from the orange fire, with nothing in her hands. Talk to her.","done":["?me","did","talk:a:isel"],"at":{"ref":"a:isel"}},{"text":"What is done at a fire is done. Go to the Readers' stone, near where you came in, and hold this morning as it is.","done":["?me","did","hold:a:waystone"],"at":{"ref":"a:waystone"}},{"text":"Isel's spoon is on the bench beside her, where she can see it and not reach it. Take it.","done":{"any":[["?me","carrying",{"ref":"a:spoon"}],["a:spoon","state","burned"],["a:spoon","fell","?year"]]},"undone":[{"not":["?me","carrying",{"ref":"a:spoon"}]},{"not":["a:spoon","state","burned"]},{"not":["a:spoon","fell","?year"]}],"at":{"ref":"a:spoon"}},{"text":"Carry the spoon to the orange fire. Stand close, and burn it. If the fire has been banked, bring it up again first.","done":{"any":[["a:spoon","state","burned"],["a:spoon","fell","?year"]]},"undone":[{"not":["a:spoon","state","burned"]},{"not":["a:spoon","fell","?year"]}],"at":{"ref":"a:fire-orange"}},{"text":"She was looking at the wall and not at the spoon. She wants it back, to hold. Behind the curtain, on Cael's bench, is a violet tile that can do it. Take it.","done":["?me","carrying",{"ref":"a:violet-tile"}],"undone":[{"not":["?me","carrying",{"ref":"a:violet-tile"}]},{"not":["a:isel","has-seen",true]}],"at":{"ref":"a:violet-tile"}},{"text":"See where Isel stands, for you will have to run to her. Then go to the wall with the spoon's ash and ask the ash for it back. It lasts eleven seconds, and you may ask three times.","done":[{"any":[["a:isel","has-seen",true],["?r","state","returned"]]},{"any":[["a:isel","has-seen",true],{"not":["?r","comes-from",{"ref":"a:spoon-5"}]}]}],"undone":[{"not":["?r","state","returned"]},{"not":["a:isel","has-seen",true]}],"at":{"it":"?w","that":[["?w","holds-ash","?ash"],["?ash","teller",{"ref":"a:spoon"}]],"else":{"ref":"a:wall-orange"}}},{"text":"Eleven seconds, and they are going. Run to Isel and put it in her hands.","done":["a:isel","has-seen",true],"at":{"ref":"a:isel"}},{"text":"Go back to the wall. Do not ask it anything. Put your hands in the ash and listen.","done":[["?w","holds-ash","?ash"],["?ash","teller",{"ref":"a:spoon"}],["?w","heard",true]],"at":{"it":"?w","that":[["?w","holds-ash","?ash"],["?ash","teller",{"ref":"a:spoon"}]],"else":{"ref":"a:wall-orange"}}}]},
+            {"s":"a:eleven","p":"step","o":[{"text":"At the far end of the hall a woman is standing well back from the orange fire, with nothing in her hands. Talk to her.","done":["?me","did","talk:a:isel"],"at":{"ref":"a:isel"}},{"text":"What is done at a fire is done. Go to the Readers' stone, near where you came in, and hold this morning as it is.","done":["?me","did","hold:a:waystone"],"at":{"ref":"a:waystone"}},{"text":"Isel's spoon is on the bench beside her, where she can see it and not reach it. Take it.","done":{"any":[["?me","carrying",{"ref":"a:spoon"}],["a:spoon","state","burned"],["a:spoon","fell","?year"]]},"undone":[{"not":["?me","carrying",{"ref":"a:spoon"}]},{"not":["a:spoon","state","burned"]},{"not":["a:spoon","fell","?year"]}],"at":{"ref":"a:spoon"}},{"text":"Carry the spoon to the orange fire. Stand close, and burn it. If the fire has been banked, bring it up again first.","done":{"any":[["a:spoon","state","burned"],["a:spoon","fell","?year"]]},"undone":[{"not":["a:spoon","state","burned"]},{"not":["a:spoon","fell","?year"]}],"at":{"ref":"a:fire-orange"}},{"text":"She was looking at the wall and not at the spoon. She wants it back, to hold. Behind the curtain, on Cael's bench, is a violet tile that can do it. Take it.","done":["?me","carrying",{"ref":"a:violet-tile"}],"undone":[{"not":["?me","carrying",{"ref":"a:violet-tile"}]},{"not":["a:isel","has-seen",true]}],"at":{"ref":"a:violet-tile"}},{"text":"See where Isel stands, for you will have to run to her. Then go to the wall with the spoon's ash and ask the ash for it back. It lasts eleven seconds, and you may ask three times.","done":[{"any":[["a:isel","has-seen",true],["?r","state","returned"]]},{"any":[["a:isel","has-seen",true],{"not":["?r","comes-from",{"ref":"a:spoon-5"}]}]}],"undone":[{"not":["?r","state","returned"]},{"not":["a:isel","has-seen",true]}],"gone":[{"when":["?w","holds-ash",{"ref":"a:spoon-2"}],"text":"It fell to ash before she had it. You may ask twice more."},{"when":["?w","holds-ash",{"ref":"a:spoon-3"}],"text":"It fell to ash before she had it. You may ask once more."},{"text":"It fell to ash before she had it, and you have asked as often as it can answer."}],"at":{"it":"?w","that":[["?w","holds-ash","?ash"],["?ash","teller",{"ref":"a:spoon"}]],"else":{"ref":"a:wall-orange"}}},{"text":"Eleven seconds, and they are going. Run to Isel and put it in her hands.","done":["a:isel","has-seen",true],"at":{"ref":"a:isel"}},{"text":"Go back to the wall. Do not ask it anything. Put your hands in the ash and listen.","done":[["?w","holds-ash","?ash"],["?ash","teller",{"ref":"a:spoon"}],["?w","heard",true]],"at":{"it":"?w","that":[["?w","holds-ash","?ash"],["?ash","teller",{"ref":"a:spoon"}]],"else":{"ref":"a:wall-orange"}}}]},
             {"s":"a:eleven","p":"after","o":[{"set":["a:isel","burden","She knows why he went, and has nobody left to be angry with."]},{"say":"What it said was about him. What it remembered was her."}]},
             {"s":"a:eleven","p":"lost","o":{"when":{"any":[["a:isel","missed",true],["a:isel","too-late",true]]},"then":[{"set":["a:isel","burden","It had one thing to say to her, and she did not get to hear it."]}],"says":"It was one spoon and it had one thing to say. Now it will not be said."}},
             {"s":"a:went-home","p":"kind","o":"law"},
@@ -1402,8 +1405,8 @@
             {"s":"a:written-over","p":"name","o":"The wall is written over"},
             {"s":"a:written-over","p":"says","o":"A wall holds one thing. Burn another at the same fire and the first is gone."},
             {"s":"a:written-over","p":"every","o":2},
-            {"s":"a:written-over","p":"on","o":[{"same":["?it","a:isel"]},{"any":[["a:spoon","state","burned"],["a:spoon","fell","?year"]]},{"not":["?it","has-seen",true]},{"not":["a:isel","missed",true]},{"not":{"any":[["?w","holds-ash",{"ref":"a:spoon-1"}],["?w","holds-ash",{"ref":"a:spoon-2"}],["?w","holds-ash",{"ref":"a:spoon-3"}],["?w","holds-ash",{"ref":"a:spoon-4"}]]}}]},
-            {"s":"a:written-over","p":"does","o":[{"set":["a:isel","missed",true]},{"say":"There is nothing of the spoon left on any wall. Isel says it is all right. She stays until the lamps are done."}]},
+            {"s":"a:written-over","p":"on","o":[{"same":["?it","a:isel"]},{"any":[["a:spoon","state","burned"],["a:spoon","fell","?year"]]},{"not":["?it","has-seen",true]},{"not":["a:isel","missed",true]},{"not":{"any":[["?w","holds-ash",{"ref":"a:spoon-1"}],["?w","holds-ash",{"ref":"a:spoon-2"}],["?w","holds-ash",{"ref":"a:spoon-3"}],["?r","state","returned"]]}}]},
+            {"s":"a:written-over","p":"does","o":[{"set":["a:isel","missed",true]},{"say":"There is not enough of the spoon left on any wall to call back. Isel says it is all right. She stays until the lamps are done."}]},
             {"s":"a:swept-over","p":"kind","o":"law"},
             {"s":"a:swept-over","p":"name","o":"Nothing left to listen to"},
             {"s":"a:swept-over","p":"says","o":"She has her spoon and the wall has somebody else's ash on it. Whatever was under the writing is under that."},
@@ -2167,7 +2170,7 @@
           "note": "Orsel says that if I put down what I have seen I can have a card. I have seen all of this.",
           "cause": "chance",
           "ops": [
-            {"s":"@world","p":"says","o":"“You put the thing in the fire and the wall says what it knew, and then you have not got the thing,” says [[a:wick|Wick]], who is eleven. “I did my gran's slipper. It was all about somebody else.”"},
+            {"s":"@world","p":"says","o":"You put the thing in the fire and the wall says what it knew, and then you have not got the thing. I did my gran's slipper. It was all about somebody else."},
             {"s":"ash:v1","p":"says","o":"The porridge caught fire, and it said “stir me”. It had been saying it all along.","in":"a:wick"},
             {"s":"x:lib-l3","p":"says","o":"If you have to sneeze, sneeze down your own collar. I did not, once, and there is a bishop missing.","in":"a:wick"},
             {"s":"a:burners","p":"says","o":"We carry things. Then we are hot. Then we carry things.","in":"a:wick"},
@@ -2885,7 +2888,13 @@
             {"s":"x:veris","p":"form","o":"person"},
             {"s":"x:veris","p":"at","o":[2.8,0.4]},
             {"s":"deep-crystal","p":"read-by","o":"song"},
-            {"s":"@world","p":"inversion","o":"Water remembers, and the deeper it lies the harder it remembers."}
+            {"s":"@world","p":"inversion","o":"Water remembers, and the deeper it lies the harder it remembers."},
+            {"s":"a:good-door","p":"form","o":"rift"},
+            {"s":"a:good-door","p":"at","o":[-9,7]},
+            {"s":"a:grey-boat","p":"form","o":"boat"},
+            {"s":"a:grey-boat","p":"at","o":[3,25]},
+            {"s":"a:long-pier","p":"form","o":"pier"},
+            {"s":"a:long-pier","p":"at","o":[0,23]}
           ]
         },
         {
@@ -2893,7 +2902,7 @@
           "note": "I have had it for a week now, and I have told nobody what it says, which is that it is hot.",
           "cause": "love",
           "ops": [
-            {"s":"@world","p":"says","o":"“My mother sang all winter to a chair,” says [[x:veris|Veris]]. “It came up knowing how my grandfather sat, and we still had the chair.”"},
+            {"s":"@world","p":"says","o":"My mother sang all winter to a chair. It came up knowing how my grandfather sat, and we still had the chair."},
             {"s":"ash:v8","p":"says","o":"It is wet, and you get used to being looked at.","in":"x:veris"},
             {"s":"a:hot-glass","p":"kind","o":"thing"},
             {"s":"a:hot-glass","p":"name","o":"Something in a wet blanket"},
@@ -2913,7 +2922,11 @@
             {"s":"a:small-one","p":"name","o":"A small one"},
             {"s":"a:small-one","p":"stakes","o":"There is one person in the sea who has a word for fire, and there is one fire in the sea, and there is a day's water between them."},
             {"s":"a:small-one","p":"step","o":[{"text":"The singer by the winch came up last week with something hot, and has told nobody. Talk to her.","done":["?me","did","talk:x:veris"],"at":{"ref":"x:veris"}},{"text":"It is by her feet, in a wet blanket. Pick it up with the wet side out.","done":{"any":[["?me","carrying",{"ref":"a:hot-glass"}],["ash:v25","carrying",{"ref":"a:hot-glass"}]]},"undone":[{"not":["?me","carrying",{"ref":"a:hot-glass"}]},{"not":["ash:v25","carrying",{"ref":"a:hot-glass"}]}],"at":{"ref":"a:hot-glass"}},{"text":"On the grey place, a day off by boat, somebody has a word for fire and has never seen any. Put it in their hands.","done":["ash:v25","carrying",{"ref":"a:hot-glass"}],"at":{"ref":"ash:v25"}}]},
-            {"s":"a:small-one","p":"after","o":[{"drop":["ash:v25","wants"]},{"say":"The Flame Mute holds it, and says the word. It has always been a question, and this time it is not."}]}
+            {"s":"a:small-one","p":"after","o":[{"drop":["ash:v25","wants"]},{"say":"The Flame Mute holds it, and says the word. It has always been a question, and this time it is not."}]},
+            {"s":"a:good-door","p":"form","o":"rift"},
+            {"s":"a:good-door","p":"at","o":[-9,7]},
+            {"s":"a:grey-boat","p":"form","o":"boat"},
+            {"s":"a:grey-boat","p":"at","o":[3,25]}
           ]
         }
       ]
@@ -3269,7 +3282,17 @@
             {"s":"translation","p":"lossless","o":false},
             {"s":"ash:v15","p":"covers-levels","o":5},
             {"s":"ash:v12","p":"exists","o":true},
-            {"s":"ash:v12","p":"can","o":"translate between fire and crystal"}
+            {"s":"ash:v12","p":"can","o":"translate between fire and crystal"},
+            {"s":"a:card-shelves","p":"form","o":"shelves"},
+            {"s":"a:card-shelves","p":"at","o":[17.5,3]},
+            {"s":"a:reading-desk","p":"form","o":"table"},
+            {"s":"a:reading-desk","p":"at","o":[13,3]},
+            {"s":"a:way-up","p":"form","o":"gate"},
+            {"s":"a:way-up","p":"at","o":[0,28]},
+            {"s":"a:well","p":"form","o":"well"},
+            {"s":"a:well","p":"at","o":[15,23]},
+            {"s":"a:mouth","p":"form","o":"stones"},
+            {"s":"a:mouth","p":"at","o":[0,-10]}
           ]
         },
         {
@@ -3315,7 +3338,22 @@
             {"s":"ash:v17","p":"form","o":"crystal"},
             {"s":"ash:v17","p":"at","o":[0,-12]},
             {"tag":"word-stuff-2","s":"ash:v17","p":"stuff","o":"nolight"},
-            {"s":"translation","p":"lossless","o":false}
+            {"s":"translation","p":"lossless","o":false},
+            {"s":"a:card-shelves","p":"form","o":"shelves"},
+            {"s":"a:card-shelves","p":"at","o":[17.5,3]},
+            {"s":"a:reading-desk","p":"form","o":"table"},
+            {"s":"a:reading-desk","p":"at","o":[13,3]},
+            {"s":"a:fire-orange","p":"form","o":"fire"},
+            {"s":"a:fire-orange","p":"at","o":[-2.8,-16.6]},
+            {"s":"a:first-burner","p":"form","o":"statue"},
+            {"s":"a:first-burner","p":"at","o":[-6,23]},
+            {"s":"a:lock","p":"form","o":"gate"},
+            {"s":"a:lock","p":"at","o":[0,20]},
+            {"s":"a:donor-table","p":"form","o":"table"},
+            {"s":"a:donor-table","p":"at","o":[12,4]},
+            {"s":"a:fire-black","p":"form","o":"fire"},
+            {"s":"a:fire-white","p":"form","o":"fire"},
+            {"s":"a:lamp-4","p":"form","o":"lamp"}
           ]
         },
         {
@@ -3429,7 +3467,27 @@
             {"s":"a:last-wall","p":"size","o":[5,3,0.7]},
             {"s":"a:last-wall","p":"bears","o":"Is that everything?"},
             {"s":"a:last-wall","p":"said-as","o":"declarative"},
-            {"s":"ash:v15","p":"says","o":"There was a vote. You put up a hand. The Readers put up both.","in":"a:wick"}
+            {"s":"ash:v15","p":"says","o":"There was a vote. You put up a hand. The Readers put up both.","in":"a:wick"},
+            {"s":"a:fire-orange","p":"form","o":"fire"},
+            {"s":"a:fire-orange","p":"at","o":[-2.8,-16.6]},
+            {"s":"a:way-up","p":"form","o":"gate"},
+            {"s":"a:way-up","p":"at","o":[0,28]},
+            {"s":"a:well","p":"form","o":"well"},
+            {"s":"a:well","p":"at","o":[15,23]},
+            {"s":"a:mouth","p":"form","o":"stones"},
+            {"s":"a:mouth","p":"at","o":[0,-10]},
+            {"s":"a:first-burner","p":"form","o":"statue"},
+            {"s":"a:first-burner","p":"at","o":[-6,23]},
+            {"s":"a:burners-hall","p":"form","o":"hall"},
+            {"s":"a:burners-hall","p":"at","o":[-30,24]},
+            {"s":"a:pit-1","p":"form","o":"fire"},
+            {"s":"a:pit-2","p":"form","o":"fire"},
+            {"s":"a:pit-3","p":"form","o":"fire"},
+            {"s":"a:way-down","p":"form","o":"gate"},
+            {"s":"a:rain-bell","p":"form","o":"bell"},
+            {"s":"a:tally","p":"form","o":"stall"},
+            {"s":"a:lamp-1","p":"form","o":"lamp"},
+            {"s":"a:fire-blue","p":"form","o":"fire"}
           ]
         },
         {
@@ -3439,7 +3497,19 @@
           "ops": [
             {"s":"fire-in-crystal","p":"says","o":"It was like finding my own kitchen at the bottom of the sea, with the kettle on.","in":"x:dareth"},
             {"s":"ash:v12","p":"says","o":"She could shout at us in two languages before she had teeth, and then she had teeth.","in":"x:dareth"},
-            {"s":"ash:v11","p":"says","o":"It said good evening, and I said good evening, and I was sick over the side.","in":"x:veris"}
+            {"s":"ash:v11","p":"says","o":"It said good evening, and I said good evening, and I was sick over the side.","in":"x:veris"},
+            {"s":"a:long-pier","p":"form","o":"pier"},
+            {"s":"a:long-pier","p":"at","o":[0,23]},
+            {"s":"a:singers-house","p":"form","o":"house"},
+            {"s":"a:singers-house","p":"at","o":[-13,5]},
+            {"s":"a:lock","p":"form","o":"gate"},
+            {"s":"a:lock","p":"at","o":[0,20]},
+            {"s":"a:sea-fire","p":"form","o":"fire"},
+            {"s":"a:sea-fire","p":"at","o":[-3.2,13]},
+            {"s":"a:skiff","p":"form","o":"boat"},
+            {"s":"a:sub","p":"form","o":"boat"},
+            {"s":"a:depth-bell","p":"form","o":"bell"},
+            {"s":"a:raft-lamp-1","p":"form","o":"lamp"}
           ]
         },
         {
@@ -3453,7 +3523,13 @@
             {"s":"a:last-ink","p":"name","o":"A letter in ink"},
             {"s":"a:last-ink","p":"stakes","o":"It can be heard once, whole, or it can be heard for ever, short of something. There is only the one letter."},
             {"s":"a:last-ink","p":"step","o":[{"text":"There is one fire left alight in the Stacks, and one man to mind it. Talk to him.","done":["?me","did","talk:a:wick"],"at":{"ref":"a:wick"}},{"text":"In the Deep Catalog there is a letter that nobody has burned and nobody can read. Go down past the Gray Archive, and take it.","done":{"any":[["?me","carrying",{"ref":"a:last-letter"}],["a:last-letter","state","burned"],["a:last-letter","fell","?year"]]},"undone":[{"not":["?me","carrying",{"ref":"a:last-letter"}]},{"not":["?me","did","translation"]},{"not":["a:last-letter","state","burned"]},{"not":["a:last-letter","fell","?year"]}],"at":{"ref":"a:last-letter"}},{"text":"The Glassburner will sing it into glass, and it will burn for good with something missing. Wick will burn it, and it will say all of it, once. Take it to one of them.","done":{"any":[["?me","did","translation"],["a:last-letter","state","burned"],["a:last-letter","fell","?year"]]},"undone":[{"not":["?me","did","translation"]},{"not":["a:last-letter","state","burned"]},{"not":["a:last-letter","fell","?year"]}],"at":{"ref":"ash:v12"}}]},
-            {"s":"a:last-ink","p":"after","o":[{"say":"That was the last of the paper. It had asked not to be."}]}
+            {"s":"a:last-ink","p":"after","o":[{"say":"That was the last of the paper. It had asked not to be."}]},
+            {"s":"a:long-pier","p":"form","o":"pier"},
+            {"s":"a:long-pier","p":"at","o":[0,23]},
+            {"s":"a:singers-house","p":"form","o":"house"},
+            {"s":"a:singers-house","p":"at","o":[-13,5]},
+            {"s":"a:donor-table","p":"form","o":"table"},
+            {"s":"a:donor-table","p":"at","o":[12,4]}
           ]
         }
       ]
@@ -3539,9 +3615,9 @@
             {"tag":"slip-a:fear","s":"a:fear","p":"slips-to","o":"good morning"},
             {"s":"a:garble","p":"kind","o":"law"},
             {"s":"a:garble","p":"name","o":"It says something else now"},
-            {"s":"a:garble","p":"every","o":12},
+            {"s":"a:garble","p":"every","o":40},
             {"s":"a:garble","p":"on","o":[["?it","slips-to","?b"],["?it","bears","?a"]]},
-            {"s":"a:garble","p":"does","o":[{"set":["?it","bears","?b"]},{"set":["?it","slips-to","?a"]}]},
+            {"s":"a:garble","p":"does","o":[{"set":["?it","bears","?b"]},{"set":["?it","slips-to","?a"]},{"say":"This crystal says something else now, and it is quite sure of it."}]},
             {"s":"a:garble","p":"says","o":"Look away and back."},
             {"s":"a:evenwater","p":"leads","o":{"to":{"ref":"x:lib-l3"},"at":[2.6,10.4],"name":"A door marked SOUP, which is the Gray Archive"}},
             {"s":"x:lib-l3","p":"leads","o":{"to":{"ref":"a:evenwater"},"at":[9,21],"name":"A door marked STAIRS, which is the sea"}},
@@ -3597,7 +3673,29 @@
             {"s":"a:soup-door","p":"within","o":{"ref":"a:evenwater"}},
             {"s":"a:soup-door","p":"at","o":[2.6,11.4]},
             {"s":"a:soup-door","p":"turn","o":0},
-            {"s":"a:soup-door","p":"size","o":[3,4.4,0.8]}
+            {"s":"a:soup-door","p":"size","o":[3,4.4,0.8]},
+            {"s":"a:card-shelves","p":"form","o":"shelves"},
+            {"s":"a:card-shelves","p":"at","o":[17.5,3]},
+            {"s":"a:way-up","p":"form","o":"gate"},
+            {"s":"a:way-up","p":"at","o":[0,28]},
+            {"s":"a:well","p":"form","o":"well"},
+            {"s":"a:well","p":"at","o":[15,23]},
+            {"s":"a:mouth","p":"form","o":"stones"},
+            {"s":"a:mouth","p":"at","o":[0,-10]},
+            {"s":"a:soup-door","p":"form","o":"gate"},
+            {"s":"a:soup-door","p":"at","o":[2.6,11.4]},
+            {"s":"a:long-pier","p":"form","o":"pier"},
+            {"s":"a:long-pier","p":"at","o":[0,23]},
+            {"s":"a:reading-desk","p":"form","o":"table"},
+            {"s":"a:lamp-1","p":"form","o":"lamp"},
+            {"s":"a:lamp-2","p":"form","o":"lamp"},
+            {"s":"a:fire-orange","p":"form","o":"fire"},
+            {"s":"a:fire-black","p":"form","o":"fire"},
+            {"s":"a:pillar-1","p":"form","o":"stone"},
+            {"s":"a:net-house","p":"form","o":"house"},
+            {"s":"a:raft-lamp-1","p":"form","o":"lamp"},
+            {"s":"a:skiff","p":"form","o":"boat"},
+            {"s":"a:singers-house","p":"form","o":"house"}
           ]
         },
         {
@@ -3633,13 +3731,35 @@
             {"s":"ash:v13","p":"says","o":"I was saying goodnight to my wife. She said yes, dear, and got her coat, and she has not come back from doing it.","in":"a:moss"},
             {"s":"ash:v3","p":"at","o":[-4.6,7.2]},
             {"s":"ash:v3","p":"turn","o":160},
-            {"s":"ash:v3","p":"tells","o":{"text":"traced in the air, and rubbed out, and traced again: Thursday."}},
-            {"s":"ash:v3","p":"tells","o":{"text":"She points at the floor, and at your feet, and at the floor. She would like you to stand still. It is the first thing today that you have understood."}},
+            {"s":"ash:v3","p":"tells","o":{"text":"traced, rubbed out, and traced again: Thursday."}},
+            {"s":"ash:v3","p":"says","o":"She points at the floor, and at your feet, and at the floor. She would like you to stand still. It is the first thing today that I have understood.","in":"a:moss"},
             {"s":"a:his-hands","p":"kind","o":"thread"},
             {"s":"a:his-hands","p":"name","o":"What he was pointing at"},
             {"s":"a:his-hands","p":"stakes","o":"Every word he says is wrong, and he means all of them."},
             {"s":"a:his-hands","p":"step","o":[{"text":"There is a ship in the road, and a man beside it, waving. Talk to him.","done":["?me","did","talk:a:moss"],"at":{"ref":"a:moss"}},{"text":"He would like you to pass him the funeral. His lips are cracked, and he was pointing at the well. Take what is on the rim of it.","done":{"any":[["?me","carrying",{"ref":"a:cup"}],["a:moss","carrying",{"ref":"a:cup"}]]},"undone":[{"not":["?me","carrying",{"ref":"a:cup"}]},{"not":["a:moss","carrying",{"ref":"a:cup"}]}],"at":{"ref":"a:cup"}},{"text":"Never mind what it is called. Put it in his hands.","done":["a:moss","carrying",{"ref":"a:cup"}],"at":{"ref":"a:moss"}}]},
-            {"s":"a:his-hands","p":"after","o":[{"drop":["a:moss","wants"]},{"say":"He drinks all of it. “You are a terrible ladder,” he says, and holds on to your hand with both of his."}]}
+            {"s":"a:his-hands","p":"after","o":[{"drop":["a:moss","wants"]},{"say":"He drinks all of it. “You are a terrible ladder,” he says, and holds on to your hand with both of his."}]},
+            {"s":"a:card-shelves","p":"form","o":"shelves"},
+            {"s":"a:card-shelves","p":"at","o":[17.5,3]},
+            {"s":"a:way-up","p":"form","o":"gate"},
+            {"s":"a:way-up","p":"at","o":[0,28]},
+            {"s":"a:well","p":"form","o":"well"},
+            {"s":"a:well","p":"at","o":[15,23]},
+            {"s":"a:mouth","p":"form","o":"stones"},
+            {"s":"a:mouth","p":"at","o":[0,-10]},
+            {"s":"a:soup-door","p":"form","o":"gate"},
+            {"s":"a:soup-door","p":"at","o":[2.6,11.4]},
+            {"s":"a:long-pier","p":"form","o":"pier"},
+            {"s":"a:long-pier","p":"at","o":[0,23]},
+            {"s":"a:burners-hall","p":"form","o":"hall"},
+            {"s":"a:pit-1","p":"form","o":"fire"},
+            {"s":"a:way-down","p":"form","o":"gate"},
+            {"s":"a:rain-bell","p":"form","o":"bell"},
+            {"s":"a:camp-1","p":"form","o":"tent"},
+            {"s":"a:bread-ship","p":"form","o":"ship"},
+            {"s":"a:tally","p":"form","o":"stall"},
+            {"s":"a:fire-orange","p":"form","o":"fire"},
+            {"s":"a:depth-bell","p":"form","o":"bell"},
+            {"s":"a:singers-house","p":"form","o":"house"}
           ]
         }
       ]
@@ -3837,7 +3957,23 @@
             {"s":"a:hush-6","p":"stuff","o":"flame-silent"},
             {"s":"a:hush-6","p":"state","o":"lit"},
             {"s":"a:hush-6","p":"size","o":[3,7,3]},
-            {"tag":"qu-raft-light","s":"a:evenwater","p":"light-of","o":{"far":70,"sun":[238,240,246],"high":[132,140,154],"low":[216,220,226],"shade":[84,96,112],"fog":[190,196,204],"water":[86,104,116],"glow":[238,238,250]},"over":["#raft-light-of","#fr-raft-light"]}
+            {"tag":"qu-raft-light","s":"a:evenwater","p":"light-of","o":{"far":70,"sun":[238,240,246],"high":[132,140,154],"low":[216,220,226],"shade":[84,96,112],"fog":[190,196,204],"water":[86,104,116],"glow":[238,238,250]},"over":["#raft-light-of","#fr-raft-light"]},
+            {"s":"a:observer-post","p":"form","o":"sign"},
+            {"s":"a:observer-post","p":"at","o":[10.6,-1.6]},
+            {"s":"a:way-up","p":"form","o":"gate"},
+            {"s":"a:way-up","p":"at","o":[0,28]},
+            {"s":"a:bread-ship","p":"form","o":"ship"},
+            {"s":"a:bread-ship","p":"at","o":[7,0]},
+            {"s":"a:mouth","p":"form","o":"stones"},
+            {"s":"a:mouth","p":"at","o":[0,-10]},
+            {"s":"a:singers-house","p":"form","o":"house"},
+            {"s":"a:singers-house","p":"at","o":[-13,5]},
+            {"s":"a:silent-1","p":"form","o":"fire"},
+            {"s":"a:silent-1","p":"at","o":[6,-16.5]},
+            {"s":"a:pit-1","p":"form","o":"fire"},
+            {"s":"a:pit-2","p":"form","o":"fire"},
+            {"s":"a:flue-3","p":"form","o":"tower"},
+            {"s":"a:rain-bell","p":"form","o":"bell"}
           ]
         },
         {
@@ -3898,7 +4034,22 @@
             {"s":"a:when","p":"name","o":"The fortieth loaf"},
             {"s":"a:when","p":"stakes","o":"It is only bread. There are four hundred people upstairs, and they have been very nice about it."},
             {"s":"a:when","p":"step","o":[{"text":"A woman has been given six fires to bake by, and it is not going well. Talk to her.","done":["?me","did","talk:a:bess"],"at":{"ref":"a:bess"}},{"text":"There is one loaf left that has not been in. Take it.","done":{"any":[["?me","carrying",{"ref":"a:loaf"}],["a:bess","carrying",{"ref":"a:loaf"}]]},"undone":[{"not":["?me","carrying",{"ref":"a:loaf"}]},{"not":["a:bess","carrying",{"ref":"a:loaf"}]}],"at":{"ref":"a:loaf"}},{"text":"Behind the curtain, on the left, there is a fire that is not on anybody's list. Bake it in that, and listen.","done":["a:loaf","state","baked"],"at":{"ref":"a:violet-kiln"}},{"text":"Take it to Bess while it is hot.","done":[["a:bess","carrying",{"ref":"a:loaf"}],["a:loaf","state","baked"]],"at":{"ref":"a:bess"}}]},
-            {"s":"a:when","p":"after","o":[{"drop":["a:bess","wants"]},{"say":"It is brown all the way round. She breaks it, and gives you half, and asks what it said. You tell her. She makes you say it again."}]}
+            {"s":"a:when","p":"after","o":[{"drop":["a:bess","wants"]},{"say":"It is brown all the way round. She breaks it, and gives you half, and asks what it said. You tell her. She makes you say it again."}]},
+            {"s":"a:observer-post","p":"form","o":"sign"},
+            {"s":"a:observer-post","p":"at","o":[10.6,-1.6]},
+            {"s":"a:way-up","p":"form","o":"gate"},
+            {"s":"a:way-up","p":"at","o":[0,28]},
+            {"s":"a:bread-ship","p":"form","o":"ship"},
+            {"s":"a:bread-ship","p":"at","o":[7,0]},
+            {"s":"a:mouth","p":"form","o":"stones"},
+            {"s":"a:mouth","p":"at","o":[0,-10]},
+            {"s":"a:singers-house","p":"form","o":"house"},
+            {"s":"a:singers-house","p":"at","o":[-13,5]},
+            {"s":"a:silent-1","p":"form","o":"fire"},
+            {"s":"a:silent-1","p":"at","o":[6,-16.5]},
+            {"s":"a:burners-hall","p":"form","o":"hall"},
+            {"s":"a:way-down","p":"form","o":"gate"},
+            {"s":"a:camp-1","p":"form","o":"tent"}
           ]
         }
       ]
@@ -3960,6 +4111,7 @@
             {"s":"x:lib-l7","p":"relief","o":{"kind":"bowl","high":2.4,"rough":0}},
             {"s":"x:lib-l7","p":"ground","o":"ash"},
             {"s":"x:lib-l7","p":"start","o":[0,14]},
+            {"s":"x:lib-l7","p":"turn","o":0},
             {"s":"x:lib-l7","p":"weather","o":"clear"},
             {"s":"x:lib-l7","p":"wind","o":0},
             {"s":"x:lib-l7","p":"day","o":0},
@@ -3969,7 +4121,13 @@
             {"s":"x:lib-l7","p":"light-of","o":{"sun":[255,252,244],"high":[232,230,226],"low":[246,244,240],"shade":[170,168,172],"fog":[240,238,234],"glow":[255,255,255],"far":60}},
             {"s":"x:lib-l7","p":"stuff-of","o":{"ash":[222,219,214],"swept":[116,112,124]}},
             {"s":"x:lib-l3","p":"leads","o":{"to":{"ref":"x:lib-l7"},"at":[20,20],"name":"All the way down"}},
-            {"s":"ash:v3","p":"tells","o":{"text":"aloud, for the first time: Oh."}}
+            {"s":"ash:v3","p":"tells","o":{"text":"aloud, for the first time: Oh."}},
+            {"s":"a:swept-stone","p":"form","o":"stone"},
+            {"s":"a:swept-stone","p":"at","o":[0,1]},
+            {"s":"a:way-up","p":"form","o":"gate"},
+            {"s":"a:way-up","p":"at","o":[0,28]},
+            {"s":"a:way-down","p":"form","o":"gate"},
+            {"s":"a:way-down","p":"at","o":[0,-12]}
           ]
         },
         {
@@ -3999,7 +4157,13 @@
             {"s":"a:raft-lamp-2","p":"says","o":"A finger of glass that remembers an afternoon.","over":["#fs-a:raft-lamp-2"]},
             {"s":"a:identity","p":"says","o":"Everyone has one, sung down on the day they are named, and this one is mine, and it says my name when the wind is right.","over":["#fs-a:identity"]},
             {"s":"a:evenwater","p":"mood","o":"Everyone here stands with their feet a little apart, and is quite sure what a foot is.","over":["#fr-mood"]},
-            {"op":"unsay","over":["#slip-a:identity","#slip-a:joy","#slip-a:grief","#slip-a:fear","#fr-tell","#taking-name","#taking-says","#taking-costless-because","#ghost-name","#ghost-says"]}
+            {"op":"unsay","over":["#slip-a:identity","#slip-a:joy","#slip-a:grief","#slip-a:fear","#fr-tell","#taking-name","#taking-says","#taking-costless-because","#ghost-name","#ghost-says"]},
+            {"s":"a:singers-house","p":"form","o":"house"},
+            {"s":"a:singers-house","p":"at","o":[-13,5]},
+            {"s":"a:sea-fire","p":"form","o":"fire"},
+            {"s":"a:sea-fire","p":"at","o":[-3.2,13]},
+            {"s":"a:lock","p":"form","o":"gate"},
+            {"s":"a:lock","p":"at","o":[0,20]}
           ]
         },
         {
@@ -4066,7 +4230,15 @@
             {"s":"ash:v17","p":"stuff","o":"openword","over":["#word-stuff","#word-stuff-2"]},
             {"s":"ash:v17","p":"size","o":[6,13,6],"over":["#word-size"]},
             {"s":"x:catalog-vault","p":"light-of","o":{"far":60,"sun":[255,226,220],"high":[70,74,108],"low":[196,168,184],"shade":[70,72,108],"fog":[120,112,140],"water":[84,120,142],"glow":[255,230,224]},"over":["#va-light-of"]},
-            {"s":"x:catalog-vault","p":"stuff-of","o":{"tile":[128,128,144],"fireword":[255,178,96],"fireblue":[120,186,255],"firegreen":[140,232,176],"nolight":[12,12,18],"obsidian":[30,30,42],"openword":[255,240,236]},"over":["#va-stuff-of"]}
+            {"s":"x:catalog-vault","p":"stuff-of","o":{"tile":[128,128,144],"fireword":[255,178,96],"fireblue":[120,186,255],"firegreen":[140,232,176],"nolight":[12,12,18],"obsidian":[30,30,42],"openword":[255,240,236]},"over":["#va-stuff-of"]},
+            {"s":"a:fire-pale","p":"form","o":"fire"},
+            {"s":"a:fire-pale","p":"at","o":[0,1]},
+            {"s":"a:tib-stool","p":"form","o":"table"},
+            {"s":"a:tib-stool","p":"at","o":[-3.8,2.2]},
+            {"s":"a:lock","p":"form","o":"gate"},
+            {"s":"a:lock","p":"at","o":[0,20]},
+            {"s":"a:sea-fire","p":"form","o":"fire"},
+            {"s":"a:sea-fire","p":"at","o":[-3.2,13]}
           ]
         },
         {
@@ -4135,7 +4307,18 @@
             {"s":"a:tib-key","p":"name","o":"Whether it ever fitted"},
             {"s":"a:tib-key","p":"stakes","o":"He has sat outside one door for twenty-six years, and they have told him that it was a great comfort to know that he was there."},
             {"s":"a:tib-key","p":"step","o":[{"text":"There is a man on a stool by the seventh fire, with a key. Talk to him.","done":["?me","did","talk:a:tib"],"at":{"ref":"a:tib"}},{"text":"He would like to know whether it ever fitted. There is a way to ask a thing that. Take the key from the stool.","done":{"any":[["?me","carrying",{"ref":"a:seventh-key"}],["a:seventh-key","state","burned"],["a:seventh-key","fell","?year"]]},"undone":[{"not":["?me","carrying",{"ref":"a:seventh-key"}]},{"not":["a:seventh-key","state","burned"]},{"not":["a:seventh-key","fell","?year"]}],"at":{"ref":"a:seventh-key"}},{"text":"Give it to the seventh fire, and read what it says.","done":{"any":[["a:seventh-key","state","burned"],["a:seventh-key","fell","?year"]]},"undone":[{"not":["a:seventh-key","state","burned"]},{"not":["a:seventh-key","fell","?year"]}],"at":{"ref":"a:fire-pale"}},{"text":"Go down and see what he was sitting in front of. Look closely at the one thing there.","done":["?me","did","look:a:swept-stone"],"at":{"ref":"a:swept-stone"}}]},
-            {"s":"a:tib-key","p":"after","o":[{"drop":["a:tib","wants"]},{"say":"It is empty, and somebody keeps it clean. A long way up a man has begun to laugh, and it carries all the way down."}]}
+            {"s":"a:tib-key","p":"after","o":[{"drop":["a:tib","wants"]},{"say":"It is empty, and somebody keeps it clean. A long way up a man has begun to laugh, and it carries all the way down."}]},
+            {"s":"a:fire-pale","p":"form","o":"fire"},
+            {"s":"a:fire-pale","p":"at","o":[0,1]},
+            {"s":"a:swept-stone","p":"form","o":"stone"},
+            {"s":"a:swept-stone","p":"at","o":[0,1]},
+            {"s":"a:way-up","p":"form","o":"gate"},
+            {"s":"a:way-up","p":"at","o":[0,28]},
+            {"s":"a:way-down","p":"form","o":"gate"},
+            {"s":"a:way-down","p":"at","o":[0,-12]},
+            {"s":"a:burners-hall","p":"form","o":"hall"},
+            {"s":"a:preservers-shed","p":"form","o":"house"},
+            {"s":"a:well","p":"form","o":"well"}
           ]
         }
       ]

@@ -1,36 +1,44 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Refusal, canonical, grammarCommit, makeCommit, sha256, uniq, voice } from '../src/bytes.js';
 import { Store } from '../src/store.js';
-import { view, viewOf } from '../src/view.js';
+import { inside, view, viewOf } from '../src/view.js';
 import { canon } from '../src/lens.js';
 import { worldOf } from '../src/settle.js';
-import { fork, found, say } from '../src/multiverse.js';
+import { causeOf, fork, found, say } from '../src/multiverse.js';
 import { loadPack } from '../src/pack.js';
 import { GATE, ROLES, byModel, byRule, gate, promptFor, readAnswer } from '../src/council.js';
 import type { Table } from '../src/council.js';
-import { CHAPTERS, FORMS, GRAMMAR, LIMITS, PREDICATES, STUFF, scanOf } from '../src/vocab.js';
+import { CHAPTERS, FORM, FORMS, GRAMMAR, LIMITS, PREDICATES, STUFF, isRef, scanOf } from '../src/vocab.js';
 import { compile } from '../src/place.js';
 import { plain } from '../src/deeds.js';
 import { hashOf, scansIn } from '../src/scans.js';
 import { GROWN, flameOf } from '../splat/grown.js';
-import { BODIES } from '../splat/bodies.js';
+import { BODIES, moverOf } from '../splat/bodies.js';
 import { BUILT } from '../splat/built.js';
 import { makeBrush } from '../splat/brush.js';
-import { Cloud, boundsOf, capture, coarser, flip, litCopy, openScan, plainCopy, readAny, readPly, readSplat, readSpz, thinned, writePly, writeSplat, writeSpz } from '../splat/cloud.js';
-import { addGround, graft, hangScan, landApart, paintPlace, poseAll, repaint, scansOf, takePlace } from '../splat/paint.js';
+import { Cloud, boundsOf, capture, coarser, flip, litCopy, makeSorter, openScan, plainCopy, readAny, readPly, readSplat, readSpz, reined, thinned, writePly, writeSplat, writeSpz } from '../splat/cloud.js';
+import { addGround, graft, hangScan, landApart, lightOf, paintPlace, pose, poseAll, repaint, scansOf, takePlace } from '../splat/paint.js';
 import type { Painting } from '../splat/paint.js';
 import { Pluriverse } from '../src/engine.js';
 import { coin, drift, etymology, tongueOf } from '../src/tongue.js';
-import { book, codex, kin, readBook, reading as readingBook, sentence, timeline, why } from '../src/codex.js';
+import { book, codex, gist, kin, readBook, reading as readingBook, sentence, timeline, why } from '../src/codex.js';
 import type { Entry, Sentence } from '../src/codex.js';
 import { openings } from '../src/openings.js';
+import { notHere } from '../src/quests.js';
 import { PACKS } from '../packs/index.js';
 import { listAt, marksOf, openRule, opsOf, reshape, ruleOf, talk, tryRule, wrongWith } from '../web/rules.js';
 import type { Kind, Rule, Tongue } from '../web/rules.js';
-import { inOneLine, otherwise, relatives, sightIn } from '../web/turn.js';
-import type { Stood } from '../web/turn.js';
-import type { Canon, CommitBody, Fact, GateVerdict, Hex, Id, Keys, Offered, Op, Opening, Pack, PackCommit, Place, PlayRecord, Proposal, Role, Say, UniverseId, Val, View, World } from '../src/types.js';
+import { Eye, framing, round, spotsOf } from '../web/eye.js';
+import type { Solid } from '../web/eye.js';
+import type { Vec3 } from '../splat/cloud.js';
+import type { Camera, Light } from '../splat/renderer.js';
+import { inOneLine, lookFor, otherwise, reasonOf, relatives, sightIn } from '../web/turn.js';
+import type { Side, Stood, View as Seen } from '../web/turn.js';
+import type { Canon, CommitBody, Fact, GateVerdict, Hex, Id, Keys, Offered, Op, Opening, Pack, PackCommit, Place, PlayRecord, Proposal, Role, Say, Site, UniverseId, V3, Val, View, World } from '../src/types.js';
+
+// Nothing here is judged by the clock. This stops only what would never end, on a machine with other work to do.
+vi.setConfig({ testTimeout: 60_000 });
 
 // ── the rules desk ──────────────────────────────────────────────────────────────
 
@@ -72,7 +80,7 @@ describe('the rules desk', () => {
     expect(no?.reason).toBe('costs-nothing'); expect(no?.next).toBeTruthy();
     expect(wrongWith({ ...free, at: { ...free.at, 'costless-because': 'The light is everybody\u2019s.' } }, PLAIN)).toBeNull(); expect(wrongWith(deed(), PLAIN)).toBeNull();
     // A hole nobody has filled is said, not written.
-    expect(wrongWith(reshape(deed(), ['does'], (l) => ({ ...l, lines: [{ shape: 'become', at: { s: '?it' } }] })), PLAIN)?.reason).toBe('unfinished');
+    expect(wrongWith(reshape(deed(), ['does'], (l) => ({ ...l, lines: [{ shape: 'become', at: { s: '?it' } }] })), PLAIN)).toMatchObject({ reason: 'unfinished', message: expect.stringMatching(/[a-z]\?$/) });
   });
   it('says what a deed comes to when it is done by hand, and what is missing where it cannot be', () => {
     const y = yard(), before = y.store.heads(y.u).join(), said = tried(deed(), y);
@@ -159,7 +167,7 @@ describe('the council', () => {
   it('lets through what people wrote: at least 90% of every pack\'s own claims are new when offered in order', () => {
     for (const pack of packs) {
       const src = new Store(), from = loadPack(src, pack).open.u, store = new Store(), k = voice('an author'), u = found(store, k, { name: 'A control' }).id, had = new Set<string>();
-      let t = tableOf(store, u, k), claims = 0, fresh = 0, entries = 0, whole = 0, texts = 0, newTexts = 0, again = 0, held: Say[] = [];
+      let t = tableOf(store, u, k), claims = 0, unseen = 0, fresh = 0, entries = 0, whole = 0, texts = 0, newTexts = 0, again = 0, held: Say[] = [];
       for (const c of src.inOrder(src.closure(src.heads(from))).map((id) => src.commits.get(id)).filter((c) => c !== undefined).slice(1)) {
         const mine = new Map<Id, Say[]>();
         for (const o of c.ops) if (o.op === 'say') {
@@ -171,7 +179,8 @@ describe('the council', () => {
         for (const says of mine.values()) {
           const g = gate(says.map((o) => ({ ...o, m: 'Hypothetical' as const })), t, k.pub), n = rule(g, 'novelty');
           entries++; claims += says.length;
-          if (n.ok || n.says === 'Not looked at yet.') fresh += says.length;
+          // What was turned away before anybody asked whether it is new counts for neither side.
+          if (n.says === 'Not looked at yet.') unseen += says.length; else if (n.ok) fresh += says.length;
           // In the order of the book an entry may point at one that is not written yet. Nothing else may stop it.
           if (g.reasons.every((r) => r.ok || r.rule === 'references')) whole++;
           for (const o of says) if (o.p === 'says' && typeof o.o === 'string' && o.o.split(' ').length >= 10) { texts++; if (rule(gate([{ ...o, m: 'Hypothetical' }], t, k.pub), 'novelty').ok) newTexts++; }
@@ -179,9 +188,9 @@ describe('the council', () => {
           if (held.length >= 25) { say(store, k, u, held); held = []; t = tableOf(store, u, k); }
         }
       }
-      console.log(`council gate, control ${pack.id}: ${fresh} of ${claims} claims new (${Math.round((1000 * fresh) / claims) / 10}%), ${newTexts} of ${texts} accounts, ${whole} of ${entries} entries pass all but forward references; ${again} sayings of what was already said left out`);
+      console.log(`council gate, control ${pack.id}: ${fresh} of ${claims - unseen} claims new (${Math.round((1000 * fresh) / (claims - unseen)) / 10}%), ${unseen} never came to be judged, ${newTexts} of ${texts} accounts, ${whole} of ${entries} entries pass all but forward references; ${again} sayings of what was already said left out`);
       expect(claims).toBeGreaterThan(1000);
-      expect(fresh / claims).toBeGreaterThanOrEqual(0.9);
+      expect(unseen / claims).toBeLessThan(0.1); expect(fresh / (claims - unseen)).toBeGreaterThanOrEqual(0.9);
       expect(newTexts / texts).toBeGreaterThanOrEqual(0.9);
       expect(whole / entries).toBeGreaterThanOrEqual(0.9);
     }
@@ -200,7 +209,7 @@ describe('the council', () => {
       ['size', [], 'nothing'], ['size', Array.from({ length: GATE.claims + 1 }, (_, i) => may('ford', 'part-of', to(`r${i}`))), String(GATE.claims)], ['size', [may('ford', 'mood', 'so '.repeat(500))], String(GATE.text)],
       ['shape', [may('mill', 'born', 'long ago')], 'number'], ['shape', [may('mill', 'knows', 'ford')], 'ref'], ['shape', [may('ford', 'form', 'pagoda')], 'draw'], ['shape', [may('mill', 'died', 100), may('mill', 'died', 101)], 'two answers'], ['shape', [may('mill', 'wants', { that: ['ford'] })], 'pattern'],
       ['shape', [may('sing', 'kind', 'deed'), may('sing', 'name', 'Sing'), may('sing', 'does', [{ say: 'La.' }])], 'costs nothing'],
-      ['references', [may('mill', 'knows', to('nobody'))], 'nobody'], ['references', [may('newcomer', 'burden', 'Heavy.')], 'newcomer'], ['references', [may('mill', 'burden', 'Heavy.', { because: [`${'0'.repeat(64)}/0`] })], 'rests on'], ['references', [may('mill', 'burden', 'Owes [[old-tam|Old Tam]].')], 'old-tam'],
+      ['references', [may('mill', 'knows', to('nobody'))], 'nobody'], ['references', [may('newcomer', 'burden', 'Heavy.')], 'newcomer'], ['references', [may('newcomer~ab12cd', 'burden', 'Heavy.')], 'It speaks of newcomer, and'], ['references', [may('mill', 'burden', 'Heavy.', { because: [`${'0'.repeat(64)}/0`] })], 'rests on'], ['references', [may('mill', 'burden', 'Owes [[old-tam|Old Tam]].')], 'old-tam'],
       ['novelty', [may('mill', 'born', 80)], 'already'], ['paradoxes', [may('mill', 'died', 60)], 'cannot be so'], ['paradoxes', [may('ford', 'within', to('ford'))], 'cannot be so'],
     ];
     for (const [name, ops, word] of cases) {
@@ -286,6 +295,37 @@ describe('the council', () => {
     expect(byRule(role('naturalist'), no.table())).toEqual([]);
     expect(ROLES.flatMap((r) => byRule(r, begin([]).table()))).toEqual([]);
   });
+  it('offers a thing once: what is only possible counts as offered, and what was left is not offered again', () => {
+    const yard: readonly Op[] = [so('yard', 'kind', 'place'), so('yard', 'name', 'The Yard'), so('ned', 'kind', 'person'), so('ned', 'name', 'Ned Orle'), so('ned', 'within', to('yard')), so('ned', 'at', [3, 0])];
+    const w = begin(yard), found1 = byRule(role('naturalist'), w.table()), well = found1[0]?.ops ?? [], id = well[0]?.s ?? '';
+    expect(found1.map((p) => p.title)).toEqual(['Somewhere to drink, in the Yard']);
+    const seat = voice('a seat'), offered = w.add(well, AGENT);
+    // Nobody has taken it up, and the seat has nothing more to say. Nor has anybody else's.
+    expect(ROLES.flatMap((r) => byRule(r, w.table()))).toEqual([]);
+    expect(byRule(role('naturalist'), w.table(seat))).toEqual([]);
+    // The same thing under another id, at another spot, is the same thing. Something else of the same sort is not.
+    const again = (name: string): readonly Offered[] => well.map((o) => ({ ...o, s: 'other', ...(o.p === 'name' ? { o: name } : o.p === 'at' ? { o: [9, 9] } : {}) }));
+    const no = rule(gate(again('Well'), w.table(seat), seat.pub), 'novelty');
+    expect([no.ok, no.says, no.next]).toEqual([false, 'The well has been offered here already, and is waiting for a person to take it up.', `Leave it to wait, or say more of it by its id: ${id}.`]);
+    expect(gate(again('The far pump'), w.table(seat), seat.pub).ok).toBe(true);
+    // Taken back before anybody took it up, it was not wanted.
+    w.add([{ op: 'unsay', over: well.map((_, i) => `${offered}/${i}`) }]);
+    expect(viewOf(w.store, w.u).of(id)).toEqual([]);
+    expect(byRule(role('naturalist'), w.table())).toEqual([]);
+    expect(rule(gate(well, w.table(), AGENT.pub), 'novelty').says).toContain('taken back');
+    // Said to be so by somebody, in answer to it or not, it has been taken up, and does not count against the key that offered it.
+    const so1 = begin(SMALL); for (let i = 0; i < GATE.waiting; i++) so1.add([may('mill', `odd-${i}`, i)], AGENT); const more = [may('mill', 'burden', 'He was paid for the rope in advance, and nobody will let him give the money back.')];
+    expect(rule(gate(more, so1.table(), AGENT.pub), 'depth').ok).toBe(false); so1.add([so('mill', 'odd-0', 0)]); expect(rule(gate(more, so1.table(), AGENT.pub), 'depth').ok).toBe(true);
+    // What another key offered and somebody turned away was answered too. What that key took back itself was not.
+    const turned = (by1: Keys | undefined): string[] => { const x = begin(yard), c = x.add(well, AGENT); x.add([{ op: 'unsay', over: well.map((_, i) => `${c}/${i}`) }], by1); return byRule(role('naturalist'), x.table(seat)).map((p) => p.title); };
+    expect(turned(undefined)).toEqual([]); expect(turned(AGENT)).toEqual(['Somewhere to drink, in the Yard']);
+    // What was taken up and then undone was wanted once, and may be offered again.
+    const t = begin(yard), first = t.add(well, AGENT), up = t.add(well.map(({ m: _, ...o }, i) => ({ ...o, op: 'say' as const, over: [`${first}/${i}`] })));
+    expect(rule(gate(again('The well').filter((o) => o.p !== 'at'), t.table(seat), seat.pub), 'novelty').says).toBe('The well is here already.');
+    expect(gate(again('The well'), t.table(seat), seat.pub).ok, 'a second one, somewhere else').toBe(true);
+    t.add([{ op: 'unsay', over: well.flatMap((_, i) => [`${up}/${i}`, `${first}/${i}`]) }]);
+    expect(byRule(role('naturalist'), t.table()).map((p) => p.title)).toEqual(['Somewhere to drink, in the Yard']);
+  });
   it('gives a world just begun something to look at and something to answer, from every seat', async () => {
     const plv = new Pluriverse(voice('a beginner'), { driver: 'person' }), u = plv.begin({ name: 'Kiln Row', inversion: 'Every oven remembers who last baked in it.', place: 'The Oven Yard' });
     const first = (await Promise.all(ROLES.map((r) => plv.propose(u, r.id)))).flat(), asks = ROLES.map((r) => plv.question(u, r.id));
@@ -325,7 +365,8 @@ describe('the council', () => {
       for (const f of t.view.of(o.about).filter((x) => ['kind', 'name'].includes(x.p))) expect(entries.some((e) => f.dots.includes(e.dot) && e.says.startsWith(`${o.about} | ${f.p} | `))).toBe(true);
       expect(entries.filter((e) => e.dot.length > 9).every((e) => t.view.facts.some((f) => f.dots.includes(e.dot)))).toBe(true);
       expect(before).toContain(r.charge);
-      for (const n of [GATE.claims, GATE.text, GATE.all]) expect(before).toContain(String(n));
+      expect(before.replace(/\s+/g, ' ')).toContain(`more than ${GATE.claims} claims, a text of more than ${GATE.text} letters, or more than ${GATE.all} letters in all`);
+      expect(before).toContain(`at least ${GATE.fresh / 10} in every 100`); expect(before).toContain(`once ${GATE.alike} like it are waiting; anything at all, once ${GATE.waiting} of yours are waiting; and what stands on more than ${GATE.layers - 1} earlier`);
       // Nothing of the world is in the instructions, and the whole of it fits a small model.
       for (const x of [t.world.text('@world', 'inversion'), o.says]) expect(before).not.toContain(x);
       expect(p.length).toBeLessThan(48_000);
@@ -411,7 +452,7 @@ describe('a world as something to read', () => {
   /** A line for each entry; each part is a predicate and a value (> points at an entry), then what else it says. */
   const lines = (text: string): Say[] => text.trim().split('\n').flatMap((line) => {
     const [s = '', ...parts] = line.trim().split(' | ');
-    return parts.map((x): Say => { const m = /^(\S+) (>\S+|"[^"]*"|\{.*?\}(?= \{|$)|\S+)(?: (.*))?$/.exec(x), o = m?.[2] ?? ''; return { op: 'say', s, p: m?.[1] ?? '', o: o.startsWith('>') ? { ref: o.slice(1) } : JSON.parse(o) as Val, ...(m?.[3] === undefined ? {} : JSON.parse(m[3]) as Partial<Say>) }; });
+    return parts.map((x): Say => { const m = /^(\S+) (>\S+|"[^"]*"|\{.*?\}(?= \{|$)|\[.*?\](?= \{|$)|\S+)(?: (.*))?$/.exec(x), o = m?.[2] ?? ''; return { op: 'say', s, p: m?.[1] ?? '', o: o.startsWith('>') ? { ref: o.slice(1) } : JSON.parse(o) as Val, ...(m?.[3] === undefined ? {} : JSON.parse(m[3]) as Partial<Say>) }; });
   });
   const told = (text: string): Read => { const s = blank(); return reading(s, [put(s, [G], 'writer', lines(text))]); };
   /** A novelist's notes. A throne stands empty for fifty-nine years, a clerk is at a fire eleven years after dying, and salt has two prices. */
@@ -511,7 +552,7 @@ describe('a world as something to read', () => {
 
   describe('the book of it', () => {
     it('leaves nothing out that anyone has said, in any world here, or knows what it has left out', () => {
-      const aside = ['worn', 'leads-to', 'pronoun', 'phrase', 'form', 'on', 'needs-that', 'costs', 'does', 'after', 'lost'];
+      const aside = ['worn', 'leads-to', 'pronoun', 'preposition', 'phrase', 'form', 'on', 'needs-that', 'costs', 'does', 'after', 'lost'];
       for (const [name, r] of everything) {
         const es = entries(r), here = new Set(es.map((e) => e.id)), said = new Set(es.flatMap((e) => [...all(e).flatMap((s) => s.facts), ...e.quiet])), phrased = new Set(r.view.of('@world', 'phrase').map((f) => (f.o as { readonly p: string }).p));
         expect([name, r.view.facts.filter((f) => here.has(f.s) && !said.has(f.k)).map((f) => `${f.s}.${f.p}`)]).toEqual([name, []]);
@@ -530,7 +571,7 @@ describe('a world as something to read', () => {
     });
     it('says nothing twice running, begins nothing with "It" that it does not finish, and leaves no doing without a doer', () => {
       const strings = (v: Val): readonly string[] => (typeof v === 'string' ? [v.trim()] : typeof v === 'object' && v !== null ? Object.values(v).flatMap((x) => strings(x as Val)) : []);
-      const DOES = new Set(('answers asks believes belongs binds came can cannot changes comes counts dates falls fears fell happened happens has holds is knew knows lacks lasted led lies lives makes may means numbers owes owed should speaks spoke stands stood takes wants was wed were will works held ' +
+      const DOES = new Set(('swears answers asks believes belongs binds came can cannot changes comes counts dates falls fears fell happened happens has holds is knew knows lacks lasted led lies lives makes may means numbers owes owed should speaks spoke stands stood takes wants was wed were will works held ' +
         'answer ask are believe belong bind change come correct count date fall fear glaze happen have hold know lack lie live make mean number owe speak stand take want work burn reads burns sings sweeps').split(' '));
       for (const [name, r] of everything) {
         const theirs = new Set(r.view.facts.flatMap((f) => strings(f.o))), prose = [...theirs].filter((s) => s.length > 12), known = new Set(r.view.of('@world', 'phrase').flatMap((f) => strings(f.o)).flatMap((s) => s.match(/[a-z]+/g) ?? []));
@@ -622,6 +663,91 @@ describe('a world as something to read', () => {
         expect([name, /[`{}]|\]\(#|^- /m.exec(read)?.[0]]).toEqual([name, undefined]);
         for (const e of es) for (const s of [...e.later, ...e.works]) if (s.text.length > 24 && !told1.has(s.text)) expect([name, e.id, read.includes(s.text) ? s.text : '']).toEqual([name, e.id, '']);
       }
+    });
+    it('gives no ending away in an account, a chapter, a list of what is new or a list of what is open', () => {
+      // What is heard when a deed is done or a story ends, what somebody says only once something has happened, and what is only found out later.
+      const deep = (v: Val, k: string): readonly string[] => (v === null || typeof v !== 'object' ? [] : Array.isArray(v) ? (v as readonly Val[]).flatMap((x) => deep(x, k)) : Object.entries(v as Readonly<Record<string, Val>>).flatMap(([q, x]) => (q === k && typeof x === 'string' ? [x] : deep(x, k))));
+      let ends = 0;
+      for (const [name, r] of everything) {
+        const name1 = (id: Id): string => r.world.text(id, 'name', id), later = new Set(r.view.of('@world', 'phrase').flatMap((f) => { const m = f.o as { readonly p: string; readonly later?: boolean }; return m.later === true ? [m.p] : []; })), found = new Set(r.view.facts.flatMap((f) => (later.has(f.p) && isRef(f.o) ? [f.o.ref] : [])));
+        const waits = r.view.facts.flatMap((f): readonly string[] => (f.p === 'does' || f.p === 'after' ? deep(f.o, 'say') : f.p === 'tells' && (f.o as { readonly when?: readonly Val[] }).when?.length ? deep(f.o, 'text') : f.p === 'says' && found.has(f.s) && typeof f.o === 'string' ? [f.o] : [])).map((s) => plain(s, { name: name1 }).split(/\{\w+\}/).sort((x, y) => y.length - x.length)[0]?.trim() ?? '').filter((s) => s.length > 24);
+        const w = inside(r.view).words, es = entries(r), shown = [readingBook(r.world, r.view, r.canon, 'A book', () => ''), ...es.flatMap((e) => [...written(e), ...e.spoken].map((s) => s.text)), ...gist(r.view, r.view.facts).told.map((f) => w.claim(f)), ...openings(r.store, r.world, r.view, r.canon).map((o) => o.says)].join('\n');
+        ends += waits.length; expect([name, waits.filter((s) => shown.includes(s.slice(0, 60)))]).toEqual([name, []]);
+      }
+      expect(ends).toBeGreaterThan(200);
+      const r = told('b | kind "site" | name "the low bridge" | at [0,0] | at [0,9]\n    d | kind "deed" | name "Say it" | does [{"say":"Nobody at all looks at it, which takes everybody."}]'), d = entry(r, 'd');
+      expect(text(d)).not.toContain('Nobody at all'); expect(d.later.map((s) => s.text)).toEqual(['When it is done: “Nobody at all looks at it, which takes everybody.”']);
+      expect(openings(r.store, r.world, r.view, r.canon).map((o) => o.says).filter((s) => /two places/.test(s))).toEqual(['The low bridge is said to stand in two places at once. Which is it?']);
+    });
+    it('says what is said aloud with the name in it of whatever it is said of, and leaves out what could be said of several', () => {
+      const deep = (v: Val): readonly string[] => (v === null || typeof v !== 'object' ? [] : Array.isArray(v) ? (v as readonly Val[]).flatMap(deep) : Object.entries(v as Readonly<Record<string, Val>>).flatMap(([q, x]) => (q === 'say' && typeof x === 'string' ? [x] : deep(x))));
+      for (const [name, r] of everything) {
+        const w = inside(r.view).words, called = new Set(r.view.facts.map((f) => w.name(f.s).toLowerCase())), shown = entries(r).flatMap((e) => all(e).map((s) => s.text)).filter((x) => /^(?:When it|Then )/.test(x));
+        for (const s of r.view.facts.flatMap((f) => (f.p === 'does' || f.p === 'after' ? deep(f.o) : []))) {
+          const [before = '', behind] = s.split('{it}'), end = (behind ?? '').split(/[.{]/)[0] ?? ''; if (behind === undefined) continue;
+          for (const x of shown) { const i = x.indexOf(`“${before}`), j = i < 0 ? -1 : x.indexOf(`${end}`, i + before.length + 2); if (j < 0 || end.length < 5) continue; const it = x.slice(i + before.length + 1, j).toLowerCase(); if (it.length < 40) expect([name, s, called.has(it) || FORM.has(it.replace(/^the /, ''))]).toEqual([name, s, true]); }
+        }
+      }
+      expect(all(entry(packs[0]?.read as Read, 'two-have-met')).map((s) => s.text)).toContain('When it happens: “Two people have met Wren. That makes it so.”');
+      const law = 'l | kind "law" | name "Met" | on [["?it","state","unmet"]] | does [{"set":["?it","state","met"]},{"say":"Two people have met {it}."}]\n    a | kind "person" | name "Ann" | state "unmet"\n    b | kind "person" | name "Bo"';
+      const heard = (more = ''): string => all(entry(told(law + more), 'l')).map((s) => s.text).join(' '); expect(heard()).toContain('Two people have met Ann.'); expect(heard(' | state "unmet"')).not.toMatch(/Two people|the thing|that person/i);
+    });
+    it('gathers in one line whatever has nothing to show but words that are only found out later', () => {
+      const ash = packs[2]?.read as Read, book = readingBook(ash.world, ash.view, ash.canon, 'A book', () => ''), kept1 = entries(ash).filter((e) => e.hushed);
+      expect(kept1.length).toBeGreaterThan(10); expect(book).toContain('Thirteen things here are only found out later: “What the beam said”'); for (const e of kept1) expect(book).not.toMatch(new RegExp(`^#+ ${e.name}$`, 'm'));
+      const one = told('@world | phrase {"p":"tells-of","says":"{who} tells of {what}.","later":true}\n    a | kind "thing" | name "the letter" | tells-of >t\n    t | kind "text" | name "What it says" | says "Come home."'); expect(entry(one, 't')).toMatchObject({ hushed: true, bare: false, lead: null });
+      expect(readingBook(one.world, one.view, one.canon, 'A book', () => '')).toMatch(/One thing here is only found out later: “What it says”\.\n$/);
+      // Only what is there at several strengths is called once. Everything else has its whole name.
+      const names = ['Salt, fat and ash', 'Hanna, who drowned', 'Hanna, who did not', 'What it said, six in ten', 'What it said, at the last'], many1 = told(`@world | phrase {"p":"tells-of","says":"{who} tells of {what}.","later":true}\n    a | kind "thing" | name "the letter"\n    ${names.map((n, i) => `t${i} | kind "text" | name ${JSON.stringify(n)} | says "Words."\n    a | tells-of >t${i}`).join('\n    ')}`);
+      expect(readingBook(many1.world, many1.view, many1.canon, 'A book', () => '')).toContain('Five things here are only found out later: “Hanna, who did not”, “Hanna, who drowned”, “Salt, fat and ash” and “What it said”.');
+      // Two that are alike to the last word are told of once.
+      const lamps = told('l1 | kind "thing" | name "a cold lamp" | says "It remembers an afternoon."\n    l2 | kind "thing" | name "a cold lamp" | says "It remembers an afternoon."\n    l3 | kind "thing" | name "a cold lamp" | says "It remembers a night."'), lit = readingBook(lamps.world, lamps.view, lamps.canon, 'A book', () => 'Ann');
+      expect(lit.match(/### A cold lamp/g)).toHaveLength(2); expect(lit).toContain('It remembers an afternoon.\n\n*Ann*\n\nThere are two of these.');
+      // Names that no chapter claims, with nothing written of them, are no chapter to end a book with.
+      const bare = told('a | kind "person" | name "Ann" | says "She sings."\n    b | name "Hanna"'); expect(entry(bare, 'b').bare).toBe(true); expect(readingBook(bare.world, bare.view, bare.canon, 'A book', () => '')).not.toMatch(/Unfiled|Hanna/);
+    });
+    it('says where, when and how far as anybody there would', () => {
+      const r = told('@world | now 50 | counts-by >c\n    c | kind "calendar" | name "Years of the Pact" | zero 40\n    o | kind "faction" | name "the Order" | counts-by >d\n    d | kind "calendar" | name "The long count" | zero 10\n    u | kind "region" | name "Ume"\n    h | kind "place" | name "the Hard" | preposition "on" | within >u | lies [0,0] | leads {"to":{"ref":"k"},"name":"Up the hill, a morning on foot","days":0.4} | leads {"to":{"ref":"k"},"name":"Along the sands","days":0.4} | leads {"to":{"ref":"u"},"name":"West to Ume","days":2}\n    k | kind "place" | name "Karrow" | within >u | lies [0,9]\n    a | kind "person" | name "Ann" | pronoun "she" | lives >h | lives >k | born 12 | calling "Being by the post."\n    s | kind "site" | name "the pump" | says "It leaks." | built 39 | within >h | owner >a | vouched >a');
+      expect(text(entry(r, 'a'))).toBe('Ann\'s work is being by the post. She was born in the year 28 before the count. She lives on the Hard and in Karrow.');
+      expect(text(entry(r, 's'))).toBe('It leaks. It was built in the last year before the count. It stands on the Hard. It belongs to Ann. She swears to it.');
+      expect(text(entry(r, 'h'))).toBe('The Hard lies in Ume. Ways out: along the sands (half a day); up the hill, a morning on foot; west to Ume (two days).'); expect(text(entry(r, 'k'))).toMatch(/^Karrow lies in Ume, nine miles \S+ of its middle/);
+      const ways = (o: string): string => text(entry(told(`two | kind "place" | name "Ten Days Out"\n    k | kind "place" | name "Karrow" | leads {"to":{"ref":"two"},"days":3${o === '' ? '' : `,"name":${JSON.stringify(o)}`}}`), 'k')).replace(/^.*?: /, '');
+      for (const x of ['', 'through the Second Gate', 'up the Nine Steps to the Hall', 'up the nine steps to the hall', 'by the old day road', 'by a night road', 'under the Night Arch', 'along the shore']) expect(ways(x)).toMatch(/ \(three days\)\.$/);
+      for (const x of ['fifteen miles, by cart', 'an hour of light, or a morning on foot', 'three days over the hills', 'half a day by boat', 'twenty-five miles north', 'two good days on foot', "a day's walk"]) expect(ways(x)).toBe(`${x.slice(0, 1).toUpperCase()}${x.slice(1)}.`.replace(/^./, x.slice(0, 1)));
+      expect(r.world.text('h', 'preposition')).toBe('on'); expect(inside(r.view).words.scope('h')).toBe('on the Hard');
+    });
+    it('says when and where something happened in one breath, and names nobody over again for each thing they say', () => {
+      const r = told('c | kind "place" | name "Karrow"\n    f | kind "event" | name "the fire" | when 41 | within >c\n    g | kind "event" | name "the flood" | when 41 | when 43 | within >c\n    a | kind "person" | name "Ann" | pronoun "she" | tells "One." | tells "Two." | tells "Three."');
+      expect(text(entry(r, 'f'))).toBe('It happened in the year 41, in Karrow.'); expect(text(entry(r, 'g'))).toContain('It happened in Karrow.');
+      expect(text(entry(r, 'a')).match(/will also say/g)).toHaveLength(1); expect(text(entry(r, 'a'))).toMatch(/And this: “\w+\.”$/);
+    });
+    it('tells what was never so in the words of whoever says so, and never as the words of somebody who denies them', () => {
+      const r = told('the-war | kind "event" {"m":"Counterfactual"} | name "the war" {"m":"Counterfactual"} | says "There was no war." {"m":"Counterfactual"}'), w = inside(r.view).words, f = r.view.of('the-war', 'says')[0] as Fact; expect(w.claim(f)).toBe('Of the war: "There was no war."'); expect(sentence(r.world, r.view, r.canon, f).text).toContain('There was no war.');
+      const two = told('k | kind "thing" | name "the kiln" | says "Nine metres." | says "Nine metres." {"m":"Counterfactual"}'), g = two.view.of('k', 'says').find((x) => x.m === 'Counterfactual') as Fact; expect(inside(two.view).words.claim(g)).toMatch(/^It is not so that the kiln/); expect(sentence(two.world, two.view, two.canon, g).text).toMatch(/not so/i);
+      // Bo sets what Ann wrote to "it is not so", and nobody gives it any more. They are still her words, and not his.
+      const s = blank(), first = put(s, [G], 'ann', lines('pim | kind "person" | name "Pim" | says "Pim stole the bell."\n    war | kind "event" | name "the war" | says "It was long."')), over = [`${first}/2`], bo = put(s, [first], 'bo', [{ op: 'say', s: 'pim', p: 'says', o: 'Pim stole the bell.', m: 'Counterfactual', over }, { op: 'say', s: 'war', p: 'kind', o: 'event', m: 'Counterfactual', over: [`${first}/3`] }, { op: 'say', s: 'war', p: 'says', o: 'There was no war.', m: 'Counterfactual', over: [`${first}/5`] }]);
+      const b = reading(s, [bo]), of = (id: Id): Fact => b.view.of(id, 'says')[0] as Fact, w1 = inside(b.view).words; expect(b.view.of('pim', 'says').map((x) => x.m)).toEqual(['Counterfactual']);
+      expect(w1.claim(of('pim'))).toBe('It is not so that Pim: "Pim stole the bell."'); expect(sentence(b.world, b.view, b.canon, of('pim')).text).toBe('Pim: not so here: “Pim stole the bell.”'); expect(entry(b, 'pim').lead?.text).toBe('Not so here: “Pim stole the bell.”');
+      expect(readingBook(b.world, b.view, b.canon, 'A book', () => 'Bo')).toContain('Not so here: “Pim stole the bell.”\n\n*Bo*');
+      expect(w1.claim(of('war'))).toBe('Of the war: "There was no war."'); expect(entry(b, 'war').lead?.text).toBe('There was no war.');
+    });
+    it('says of the dead, of several and of whoever is called they what is said of them, and of a foundling that they are one', () => {
+      const r = told('@world | now 950\n    row | kind "place" | name "the Row"\n    t | kind "person" | name "Old Tessaly" | born 912 | died 900 | within >row\n    s | kind "person" | name "Sal" | pronoun "she" | born 3 | died 1 | within >row\n    h | kind "site" | name "The Teeth" | within >row'), w = inside(r.view).words;
+      expect(text(entry(r, 't'))).toContain('They were to be found in the Row.'); expect(text(entry(r, 's'))).toContain('She was to be found in the Row.');
+      expect(r.view.open.map((p) => p.says).sort()).toEqual(['Old Tessaly was born in 912, which is after they died in 900.', 'Sal was born in 3, which is after she died in 1.']); expect(w.claim(r.view.of('h', 'within')[0] as Fact)).toBe('The Teeth are in the Row');
+      expect(['t', 'h'].map((id) => notHere(r.world, compile(r.world, 'row', r.view), id, false).replace(/^.*Look/, 'Look'))).toEqual(['Look for them nearer by.', 'Look for them nearer by.']); expect(notHere(r.world, compile(r.world, 'row', r.view), 's', false)).toMatch(/ to meet her\.$/); expect(notHere(r.world, compile(r.world, 'row', r.view), 'h', false)).toMatch(/^The Teeth are not/);
+      const s = blank(), first = put(s, [G], 'ann', lines('k | kind "thing" | name "the kiln"')), next = put(s, [first], 'bo', lines('l | kind "thing" | name "the lamp"')), why1 = (id: Hex): string => causeOf(s, s.commits.get(id) as never).because;
+      expect([why1(first), why1(next)]).toEqual(['It rests on nothing anybody said before.', 'Nothing that was said before is given as the reason for it.']);
+      const calling = (o: string): string => text(entry(told(`a | kind "person" | name "Ann" | calling ${JSON.stringify(o)}`), 'a'));
+      for (const x of ['Foundling of the Row.', 'Hireling to the clerk.', 'Darling of the harbour.', 'Viking by the look of him.', 'Changeling in the house.', 'Offspring of the Row.']) expect(calling(x)).toBe(x);
+      for (const x of ['Being by the post.', 'Selling to the boats.', 'Peddling to the hills.', 'Sailing with the tide.']) expect(calling(x)).toBe(`Ann's work is ${x.slice(0, 1).toLowerCase()}${x.slice(1)}`);
+    });
+    it('tells where a thing stands as somebody would, and to the last figure only where two spots would be told alike', () => {
+      const at = (x: string, y: string): { readonly says: string; readonly told: readonly string[] } => { const r = told(`h | kind "site" | name "the Quiet House" | at ${x} | at ${y}`); return { says: r.view.open[0]?.says ?? '', told: r.view.of('h', 'at').map((f) => sentence(r.world, r.view, r.canon, f).text).sort() }; };
+      const far = at('[12.25,8]', '[5,7.5]'); expect(far.says).toMatch(/^The Quiet House is said to stand both \S+ metres south-east of the middle and \S+ metres south-east of the middle\.$/); expect(far.told).toEqual(['The Quiet House stands 15 metres south-east of the middle.', 'The Quiet House stands nine metres south-east of the middle.']);
+      const near = at('[12.25,8]', '[12.25,8.5]'); expect(near.told).toEqual(['The Quiet House stands 12.25 metres east and 8 metres south of the middle.', 'The Quiet House stands 12.25 metres east and 8.5 metres south of the middle.']); expect(near.says).toContain('8.5 metres south of the middle'); expect(near.says).toContain(' 8 metres south of the middle');
+      const r = told('hard | kind "place" | name "the Hard" | preposition "on"\n    row | kind "place" | name "the Row"\n    a | kind "person" | name "Ann" | within >hard | within >row | lives >hard'), w = inside(r.view).words;
+      expect(r.view.open.map((p) => p.says)).toEqual([expect.stringMatching(/^Ann is said to be both (?:on the Hard and in the Row|in the Row and on the Hard)\.$/)]); expect([...r.view.of('a', 'within'), ...r.view.of('a', 'lives')].map((f) => w.claim(f)).sort()).toEqual(['Ann is in the Row', 'Ann is on the Hard', 'Ann lives on the Hard']);
     });
     it('goes chapter by chapter, and files what no chapter claims under Unfiled, each thing under its own name', () => {
       const cs = codex(novel.world, novel.view, novel.canon);
@@ -758,11 +884,32 @@ describe('a world as something to read', () => {
         for (const o of os) { expect(o.says).toMatch(/\?$/); expect(o.says).not.toMatch(/undefined|NaN|\[\[/); }
       }
     });
+    it('gives a name that is a whole sentence as a name, and does not read a claim aloud that nobody gave a sentence for', () => {
+      const says = (text: string, kind: string): string[] => ask(told(text)).filter((o) => o.kind === kind).map((o) => o.says);
+      expect(says('@world | now 420\n    e | kind "event" | name "The well is dry" | when 413', 'consequence')).toContain('In 413: “The well is dry”. Nobody has said what brought it about, or what came of it. What is different because it happened?');
+      expect(says('@world | now 420\n    e | kind "event" | name "The ninth bell asks" | when 413 | who >b\n    b | kind "person" | name "Bo" | died 400', 'loose-end')).toContain('Bo died in 400. Who was at “The ninth bell asks”, thirteen years later, under that name?');
+      expect(says('@world | now 420\n    e | kind "event" | name "The burning of the rolls" | when 413 | who >b\n    b | kind "person" | name "Bo" | died 400', 'loose-end')).toContain('Bo died in 400. Who was at the burning of the rolls, thirteen years later, under that name?');
+      const deep = 'c | kind "text" | name "The Deep Catalog" | covers-levels 6 | covers-levels 5', law: Op = { op: 'law', law: { k: 'one', p: 'covers-levels' } }, two = (text: string): string[] => { const s = blank(); return ask(reading(s, [put(s, [G], 'writer', [law, ...lines(text)])])).filter((o) => o.kind === 'paradox').map((o) => o.says); };
+      expect(two(deep)).toEqual([expect.stringMatching(/^Of the Deep Catalog there are two answers to “covers levels”: [56] and [56]\. Which is it\?$/)]);
+      expect(two(`@world | phrase {"p":"covers-levels","says":"{who} takes in {what} levels"}\n    ${deep}`)).toEqual([expect.stringMatching(/^The Deep Catalog takes in (?:five|six) levels\. Or: The Deep Catalog takes in (?:five|six) levels\. Which is it\?$/)]);
+      // How a thing stands is a word for laws: where one hand let go of it and another changed it, it is given with what it was before.
+      const st = blank(), g0 = put(st, [G], 'writer', lines('d | kind "thing" | name "The Long Row" | state "unsaid"')), n = st.commits.get(g0)?.ops.findIndex((o) => o.op === 'say' && o.p === 'state') ?? -1, a = put(st, [g0], 'one', [{ op: 'say', s: 'd', p: 'state', o: 'said', over: [`${g0}/${n}`] }]), z = put(st, [g0], 'other', [{ op: 'unsay', over: [`${g0}/${n}`] }]);
+      expect(ask(reading(st, [a, z])).filter((o) => o.kind === 'paradox').map((o) => o.says)).toEqual(['The Long Row used to be “unsaid”. By one account it is “said” now, and by another nobody says how it is any more. How does it stand?']);
+      // Only somebody can be asked to leave a thing out.
+      const teller = (kind: string): string[] => says(`t | kind "text" | name "What the beam said" | teller >b\n    b | kind "${kind}" | name "a beam"`, 'loose-end');
+      expect(teller('thing')).toEqual(['What the beam said never disagrees with anything. It comes from a beam. What does it leave out, and who would know?']); expect(teller('person')[0]).toContain('and who asked them to?');
+    });
     it('asks what year it is where things have years and nobody has said, and a few words answer it', () => {
       const r = told('e | kind "event" | name "The Flood" | when 120'), o = ask(r).find((x) => x.asks !== undefined && 'p' in x.asks && x.asks.p === 'now');
       expect(o).toMatchObject({ kind: 'loose-end', about: '@world', asks: { s: '@world', p: 'now' } });
       expect(entry(r, 'e').body.map((s) => s.text)).toEqual(['It happened in 120.']);
       expect(ask(told('@world | now 130\n    e | kind "event" | name "The Flood" | when 120')).some((x) => x.asks !== undefined && 'p' in x.asks && x.asks.p === 'now')).toBe(false);
+    });
+    it('goes, in a world of two years, by the one each thing came from, and does not ask a third time what year it is', () => {
+      const plv = new Pluriverse(voice('a historian'), { driver: 'person' }), old = (name: string, now: number, what: string): string => { const u = plv.begin({ name, inversion: `In ${name} nothing is owed twice.`, now }); plv.add(u, { kind: 'event', name: what, more: [['when', 300]] }); return u; };
+      const a = old('Vale', 400, 'the Vale Flood'), b = old('Fen', 80, 'the Fen Wedding'), r = plv.converge(a, b), all = plv.openings(r.u), says = (what: string): string => all.find((o) => o.kind === 'consequence' && o.says.includes(what))?.says ?? '';
+      expect(says('Vale Flood')).toContain('what came of it'); expect(says('Fen Wedding')).toContain('is set down for 300');
+      expect(all.some((o) => o.asks !== undefined && 'p' in o.asks && o.asks.p === 'now')).toBe(false);
     });
     it('does not ask about an empty slot, a word somebody has in fact written, or a world with nothing in it', () => {
       expect(ask(told('@world | now 1'))).toEqual([]);
@@ -803,6 +950,15 @@ describe('a world as something to read', () => {
 });
 
 // ── scans ───────────────────────────────────────────────────────────────────────────────
+
+describe('strong light on pale cloth', () => {
+  it('leaves folds to be seen in a cream cloak at the hour one arrives, holds its colour, and changes nothing at noon or in the shade', () => {
+    const lit = (k: number): Vec3 => [1.38 * k, 1 * k, 0.76 * k], shown = (v: Vec3): number => v.reduce((n, x) => n + Math.min(1, x), 0) / 3;
+    const ridge = reined(lit(1), 0.1, 0), fold = reined(lit(0.7), 0.1, 0); expect(shown(ridge) - shown(fold)).toBeGreaterThan(0.1); expect(Math.max(...ridge)).toBeLessThan(1.15); expect(ridge[0]).toBeGreaterThan(ridge[1]); expect(ridge[1]).toBeGreaterThan(ridge[2]);
+    expect(reined(lit(1), 0.7, 0)).toEqual(lit(1)); expect(reined(lit(0.5), 0.1, 0)).toEqual(lit(0.5)); expect(reined(lit(1), 0.7, 0.5)).toEqual(ridge);
+    let last = 0; for (let k = 0.4; k < 3; k += 0.01) { const v = shown(reined(lit(k), 0.1, 0)); expect(v).toBeGreaterThanOrEqual(last - 1e-9); last = v; }
+  });
+});
 
 describe('a thing drawn from a scan', () => {
   const ANN = voice('ann'), BO = voice('bo'), HASH = 'ab'.repeat(32), so = (s: Id, p: string, o: Val): Say => ({ op: 'say', s, p, o });
@@ -886,7 +1042,7 @@ describe('a thing drawn from a scan', () => {
       for (const i of [0, 1, 2] as const) expect(Math.abs((b.hi[i] - b.lo[i]) - (a.hi[i] - a.lo[i]) * k)).toBeLessThan(0.1);
       expect(scanOf({ hash: await hashOf(got.bytes), splats: got.cloud.n, bytes: got.bytes.length })).not.toBeNull();
       expect(thinned(house, 900).n).toBeLessThanOrEqual(900); expect(thinned(house, 1e6).n).toBe(house.n); expect(coarser(house, 0.3).n).toBeLessThan(house.n);
-    }, 30_000);
+    });
     it('cost a stranger\'s reader no more than an honest scan of the most allowed, whatever is in them', async () => {
       const good = await writeSpz(statue), head = (n: number, bits = 12): Uint8Array => { const h = new Uint8Array(16), v = new DataView(h.buffer); v.setUint32(0, 0x5053474e, true); v.setUint32(4, 3, true); v.setUint32(8, n, true); h[13] = bits; return h; }, long = new Uint8Array(200_000_000);
       const bomb = await pressed(joined(head(60_000), long)), liar = await pressed(joined(head(4_000_000_000), long)); expect(bomb.length).toBeLessThan(250_000);
@@ -916,7 +1072,7 @@ describe('a thing drawn from a scan', () => {
       const n = LIMITS.scanSplats, wide = new Cloud(n); for (let i = 0; i < n; i++) wide.push([(i % 40) / 5, (Math.floor(i / 40) % 40) / 5, (Math.floor(i / 1600) % 40) / 5], [0, 0, 0, 1], [900, 900, 900], [1, 0, 0], 1);
       const paint = (x: Cloud): number => { const b = boundsOf(x), e = Math.max(b.hi[0] - b.lo[0], b.hi[1] - b.lo[1], b.hi[2] - b.lo[2]); let a = 0; for (let i = 0; i < x.n; i++) { const s = [x.scale[i * 3]!, x.scale[i * 3 + 1]!, x.scale[i * 3 + 2]!]; a += Math.PI * s[0]! * s[1]! * s[2]! / Math.min(...s); } return a / (6 * e * e); };
       expect(paint(wide)).toBeGreaterThan(1e6); expect(paint(await openScan(await writeSpz(wide)))).toBeLessThan(41);
-    }, 30_000);
+    });
   });
 
   describe('the claim', () => {
@@ -991,7 +1147,7 @@ describe('a thing drawn from a scan', () => {
       for (const i of [0, 2] as const) { expect(ba.lo[i]).toBeGreaterThan(-half); expect(ba.hi[i]).toBeLessThan(half); } expect(ba.lo[1]).toBeGreaterThan(-30);
       expect(all.splats).toBeGreaterThan(up.splats); expect(boundsOf(readSplat(all.bytes)).hi[0]).toBeGreaterThan(half * 2);
       expect([...a.kind].slice(0, a.n).every((k) => k === 0)).toBe(true);
-    }, 30_000);
+    });
   });
   /** sha256 of the commit every world stands on. */
   const PINNED = 'dfe34d62c595ca87b06ecb60b584cdfab66f31ef1aae1f9cdf24ba71753f5d57';
@@ -999,8 +1155,55 @@ describe('a thing drawn from a scan', () => {
 
 // ── what the painters lay down ──────────────────────────────────────────────────
 
+describe('the eye', () => {
+  it('has whoever it follows clear before it: no stone between when it comes in, and room behind when a post holds it up', () => {
+    const o = { feet: [0, 0, 0] as Vec3, up: 1.42, going: null, pace: 0, indoors: false, aside: 0, low: 0.5, fov: 0.9, dt: 9, now: 0 }, open: Solid = { floor: () => 0, wall: () => -1e9, sea: -1e9 }, stone = { at: [0, 0, 2.5] as Vec3, wide: 0.55, tall: 2.6 };
+    const e = new Eye(); e.comeIn(0, 0.3, o, open, null, [], 0.5); expect(e.yaw).toBe(0); expect(e.roomier(open)).toBeNull();
+    e.comeIn(0, 0.3, o, open, null, [stone], 0.5); const c = e.follow(o, open), k = 2.5 / c.eye[2]; expect(Math.abs(c.eye[0] * k)).toBeGreaterThan(0.6); expect(Math.abs(e.yaw)).toBeLessThan(0.7);
+    const post: Solid = { ...open, wall: (x, z) => (Math.abs(x) < 0.4 && z > 0.8 && z < 1.6 ? 4 : -1e9) }; e.behind(0, 0.3); e.follow(o, post); expect(e.near).toBeLessThan(1.5);
+    const y = e.roomier(post) ?? NaN; expect(Math.abs(y)).toBeLessThan(1.2); e.behind(y, 0.3); e.follow(o, post); expect(e.near).toBeGreaterThan(4);
+    e.behind(0, 0.3); const pit: Solid = { ...open, wall: (x, z) => (Math.hypot(x, z) > 1.2 ? 4 : -1e9) }; e.follow(o, pit); expect(e.roomier(pit)).toBeNull();
+  });
+  it('goes round whoever stands in its way and not through them, without a jump, and comes out where it was going', () => {
+    const a: Vec3 = [0, 2, 0], b: Vec3 = [10, 2, 0];
+    for (const z of [0, 0.3, -0.8, 1.5]) {
+      const feet: Vec3 = [4, 0.5, z]; let was = round(a, b, 0, feet); expect(was).toEqual(a);
+      for (let i = 1; i <= 200; i++) { const p = round(a, b, i / 200, feet); expect(Math.hypot(p[0] - feet[0], p[2] - feet[2])).toBeGreaterThan(1.5); expect(Math.hypot(p[0] - was[0], p[2] - was[2])).toBeLessThan(0.2); was = p; }
+      expect(Math.hypot(was[0] - b[0], was[2] - b[2])).toBeLessThan(1e-6);
+    }
+    // Nobody is in its way, or they are far below it.
+    expect(round(a, b, 0.4, [4, 0.5, 4])).toEqual(round(a, b, 0.4, [4, 0.5, 40])); expect(round(a, b, 0.4, [4, -9, 0])[2]).toBe(0);
+  });
+  it('can say where it will come to rest without going there, and then comes to rest there', () => {
+    const land: Solid = { floor: (_x, z) => Math.max(0, -z * 0.2), wall: () => -1e9, sea: -1e9 }, e = new Eye(), o = { feet: [0, 0, 0] as Vec3, up: 1.42, going: null, pace: 0, indoors: false, aside: 0, low: 0.5, fov: 0.9, dt: 0.016, now: 0 };
+    for (let i = 0; i < 40; i++) e.follow({ ...o, now: i * 16 }, land);
+    const lent = { ...o, low: 0.2, aside: 0.3 }, was = JSON.stringify(e), to = e.settled(lent, land); expect(JSON.stringify(e)).toBe(was); let c = to; for (let i = 0; i < 900; i++) c = e.follow({ ...lent, now: 640 + i * 16 }, land);
+    expect(Math.hypot(...c.eye.map((v, k) => v - to.eye[k]!)) + Math.hypot(...c.at.map((v, k) => v - to.at[k]!))).toBeLessThan(0.15);
+  });
+  it('has all it was asked for in the picture, and stands where a post does not hide it', () => {
+    const open: Solid = { floor: () => 0, wall: () => -1e9, sea: -1e9 }, who: Vec3[] = [[0, 0, 0], [0, 1.9, 0]], fov = 0.9, aspect = 0.5, post = { at: [0, 0, 1.2] as Vec3, wide: 0.8, tall: 3, much: 1.6 };
+    const from = (things: readonly (typeof post)[]): Camera => framing(open, who, { yaw: 0, pitch: 0.1, fov, aspect, free: { left: -0.9, right: 0.9, foot: -0.2, top: 0.8 }, least: 4, from: 0, things });
+    const side = (c: Camera): number => Math.abs(c.eye[0]) / Math.hypot(c.eye[0], c.eye[2]); expect(side(from([]))).toBeLessThan(0.1); expect(side(from([post]))).toBeGreaterThan(0.45);
+  });
+  it('does not look at a fire through whoever stands before it, and does not go away over the hills to have two bridges in a low picture', () => {
+    const open: Solid = { floor: () => 0, wall: () => -1e9, sea: -1e9 }, fov = 0.88, walker = { at: [0, 0, 1.3] as Vec3, wide: 0.35, tall: 1.8, much: 1.4 };
+    const fire = spotsOf({ at: [0, 0, 0], size: [1600, 2000, 1600], turn: 0 }, false, 0.5), c = framing(open, [...fire, [0, 0, 1.3], [0, 1.7, 1.3]], { yaw: 0, pitch: 0.24, fov: 1.12, aspect: 0.5, free: { left: -0.84, right: 0.84, foot: -0.3, top: 0.8 }, least: 5, from: 2, things: [walker] });
+    // How far to the side of them the line to the middle of the fire goes by.
+    expect((Math.abs(c.eye[0]) * 1.3) / Math.hypot(c.eye[0], c.eye[2])).toBeGreaterThan(0.6);
+    // Nor does it stand right behind somebody who hides nothing, and has half of the picture.
+    const by = { at: [2.2, 0, 6] as Vec3, wide: 0.4, tall: 1.8 }, clear = framing(open, fire, { yaw: 0, pitch: 0.24, fov, aspect: 1.6, free: { left: -0.84, right: 0.84, foot: -0.3, top: 0.8 }, least: 9, from: 2, things: [by] }); expect(Math.hypot(clear.eye[0] - by.at[0], clear.eye[2] - by.at[2])).toBeGreaterThan(4.5);
+    // Beside the words, on a phone that lies on its side.
+    const aspect = 740 / 360, free = { left: -0.06, right: 0.84, foot: -0.33, top: 0.41 }, pts = [-1, 1].flatMap((k) => spotsOf({ at: [k * 14_000, 2000, k * 6000], size: [3000, 2000, 24_000], turn: k * 40 }, true, aspect)), v = framing(open, pts, { yaw: 0.4, pitch: 0.36, fov, aspect, free, least: 5, from: 2, near: 2.4 });
+    const F = [0, 1, 2].map((i) => (v.at[i as 0] - v.eye[i as 0]) / 6) as [number, number, number], flat = Math.hypot(F[0], F[2]), R = [-F[2] / flat, 0, F[0] / flat] as const, U = [-F[0] * F[1] / flat, flat, -F[2] * F[1] / flat] as const, on = (p: Vec3, d: readonly [number, number, number]): number => (p[0] - v.eye[0]) * d[0] + (p[1] - v.eye[1]) * d[1] + (p[2] - v.eye[2]) * d[2], th = Math.tan(fov / 2);
+    for (const p of pts) { const far = on(p, F), x = on(p, R) / far / th / aspect, y = on(p, U) / far / th; expect(far).toBeLessThan(110); expect(x).toBeGreaterThan(free.left - 0.01); expect(x).toBeLessThan(free.right + 0.01); expect(y).toBeGreaterThan(free.foot - 0.01); expect(y).toBeLessThan(free.top + 0.01); }
+  });
+});
+
 describe('turning the world', () => {
   const read = (p: Pack): Pluriverse => { const plv = new Pluriverse(voice('whoever turns it')); loadPack(plv.store, p); return plv; }, stood = (p: Place): Stood[] => [...p.sites, ...p.beings].map((w) => ({ w, state: '', at: w.at, held: null }));
+  /** The eye behind whoever stands at the start of a place, on a phone, or on a screen as wide as one likes. */
+  const eyed = ([x, y, z]: readonly [number, number, number], yaw: number, aspect = 0.5): Seen => { const p: Vec3 = [x / 1000, y / 1000, z / 1000], eye: Vec3 = [p[0] - Math.sin(yaw) * 5.4, p[1] + 2.6, p[2] + Math.cos(yaw) * 5.4]; return { cam: { eye, at: [eye[0] + Math.sin(yaw) * 6, eye[1] - 0.6, eye[2] - Math.cos(yaw) * 6], fov: 1 }, aspect }; };
+  const sideOf = (plv: Pluriverse, u: UniverseId, id: Id): Side => { const place = plv.place(u, id), { facts } = plv.view(u); return { place, stood: stood(place), knows: (x) => facts.some((f) => f.s === x) }; };
   it('goes round one family in one order, whoever is asked, and says in a sentence what is otherwise in the next', async () => {
     let said = 0, told = 0;
     for (const p of PACKS) {
@@ -1008,13 +1211,96 @@ describe('turning the world', () => {
       for (const { u, name } of plv.cards()) {
         const places = plv.card(u).places, first = places[0]; if (!first) continue;
         for (const { id } of places) { const { here, without } = relatives(plv, u, id), ring = here.map((x) => x.name).join(' > ') || name; expect(here.some((x) => x.u === u) || here.length === 0, `${name} ${id}`).toBe(true); expect(without.filter((x) => plv.card(x.u).places.some((q) => q.id === id))).toEqual([]); expect(rings.get(id) ?? ring, `${name} ${id}`).toBe(ring); if (here.length > 1) rings.set(id, ring); }
-        const { here } = relatives(plv, u, first.id), next = here[(here.findIndex((x) => x.u === u) + 1) % Math.max(1, here.length)]; if (!next || next.u === u) continue;
-        const a = plv.place(u, first.id), b = plv.place(next.u, first.id), { facts } = plv.view(next.u), xs = otherwise({ place: a, stood: stood(a) }, { place: b, stood: stood(b), knows: (id) => facts.some((f) => f.s === id) }, a.start), line = inOneLine(xs, sightIn(a), 'Here', name);
-        expect(line).toMatch(/^Here \S.*\.$/); expect(line).not.toMatch(/[*{}<>]| {2}|undefined|NaN|\b1 [a-z]+s\b|\.\./); said++; told += xs.length;
-        for (const x of xs) if (x.says.startsWith('nobody has heard of')) expect(facts.some((f) => f.s === x.id), `${next.name}: ${x.says}`).toBe(false);
+        for (const next of relatives(plv, u, first.id).here) {
+          if (next.u === u) continue; const a = sideOf(plv, u, first.id), b = sideOf(plv, next.u, first.id), at = a.place.start; for (const aspect of [0.5, 1.6]) { const apart = otherwise(a, b, at, eyed(at, (a.place.facing ?? 0) * Math.PI / 512, aspect)), line = inOneLine(apart, sightIn(a.place), 'Here', name);
+          expect(line).toMatch(/^Here \S.*\.$/); expect(line).not.toMatch(/\bno something\b|there is something\b/); expect(line).not.toMatch(/[*{}<>]| {2}|undefined|NaN|\b1 [a-z]+s\b|\.\.|\ba [aeio]|,[,.;]/); said++; told += apart.things.length;
+          // What the line names is what takes up the most of the picture, and it never points past that to somebody who is out of it.
+          const seen = apart.things.filter((x) => x.drawn > 0.01 && !x.soft); if (seen[0]) expect(line, `${name} to ${next.name}`).toContain(line.endsWith(' are gone.') && seen[0].lost ? seen[0].lost.what : seen[0].shown); if (seen.length > 0) expect(line).not.toMatch(/metres off|out of sight/); expect(seen.map((x) => x.drawn)).toEqual(seen.map((x) => x.drawn).sort((x, y) => y - x));
+          for (const x of apart.things) expect(x.says).not.toMatch(/\b(?:no|the|is) something\b/);
+          for (const x of apart.things) if (x.says.startsWith('nobody has heard of')) expect(b.knows?.(x.id), `${next.name}: ${x.says}`).toBe(false);
+          // Weather is over all of the picture.
+          if (a.place.dials.weather !== b.place.dials.weather) expect(line, `${name} to ${next.name}`).toMatch(/^Here (?:the sky is clear|the snow is gone|it is (?:a clear night|misty|raining|snowing)|mist |ash |embers |there is snow on the ground)/);
+          expect(inOneLine(apart, sightIn(a.place), 'There', name)).not.toMatch(/^There there/);
+        } }
       }
     }
-    expect(said).toBeGreaterThan(8); expect(told).toBeGreaterThan(40);
+    expect(said).toBeGreaterThan(20); expect(told).toBeGreaterThan(80);
+  });
+  it('says so where the picture is the same, and where to look instead', () => {
+    const plv = read(PACKS[0]?.load() as Pack), u = (plv.cards()[0] as { u: UniverseId }).u, id = plv.card(u).places[0]?.id as Id, a = sideOf(plv, u, id), [x, y, z] = a.place.start, at = [x, y, z] as const, site = a.place.sites.find((s) => s.form === 'hut' || s.form === 'house' || s.form === 'cottage') ?? a.place.sites[0] as Site;
+    const same = otherwise(a, a, at, eyed(at, 0)); expect(same).toEqual({ things: [], wash: null }); expect(inOneLine(same, 90, 'Here', 'the first one')).toBe('Here this place is just as it is in the first one.'); expect(lookFor(same, 90)).toBeNull();
+    // Something as large as a house stands behind whoever looks, and only in the other.
+    const one: Site = { ...site, id: 'a-new-one', name: 'the new shed', at: [x, y, z + 14000], m: 'Asserted', focus: 900, names: [], params: {} }, b: Side = { ...a, stood: [...a.stood, { w: one, state: '', at: one.at, held: null }] };
+    const behind = otherwise(a, b, at, eyed(at, 0)); expect(inOneLine(behind, 90, 'Here', 'the first one')).toMatch(/^Here nothing in front of you is different\. Look behind you, \d+ metres off: the new shed stands\.$/); expect(lookFor(behind, 90)?.id).toBe('a-new-one');
+    const round = otherwise(a, b, at, eyed(at, Math.PI)); expect(lookFor(round, 90)).toBeNull(); expect(inOneLine(round, 90, 'Here', 'the first one')).toMatch(/^Here .*the new shed/);
+    // What somebody only asks for is not said to stand there, nor to have gone, and it is far less to the eye than what does.
+    const wish: Side = { ...a, stood: [...a.stood, { w: { ...one, m: 'Counterfactual' }, state: '', at: one.at, held: null }] }, come = otherwise(a, wish, at, eyed(at, Math.PI)).things, gone = otherwise(wish, a, at, eyed(at, Math.PI)).things;
+    expect(come[0]?.says).toBe('the new shed is only spoken of'); expect(gone[0]?.says).toBe('nobody speaks of the new shed'); expect(gone[0]?.lost).toBeUndefined(); expect((come[0]?.drawn ?? 1) * 10).toBeLessThan(round.things[0]?.drawn ?? 0);
+  });
+  it('tells of the land itself, and in one breath of what has gone together', () => {
+    const plv = read(PACKS[0]?.load() as Pack), u = (plv.cards()[0] as { u: UniverseId }).u, id = plv.card(u).places[0]?.id as Id, p = plv.place(u, id), [x, y, z] = p.start, at = [x, y, z] as const, { n, cell } = p.ground, half = (n * cell) / 2, none: Side = { place: p, stood: [] };
+    const base = p.ground.base.map((h, i) => { const dx = ((i % n) + 0.5) * cell - half - x, dz = (Math.floor(i / n) + 0.5) * cell - half - z; return Math.abs(dx) < 9000 && Math.abs(dz + 24000) < 5000 ? Math.max(h, y) + 6000 : h; }), hill: Side = { place: { ...p, ground: { ...p.ground, base } }, stood: [] };
+    expect(inOneLine(otherwise(none, hill, at, eyed(at, 0)), 90, 'Here', 'the first one')).toBe('Here there is high ground in front of you.'); expect(inOneLine(otherwise(hill, none, at, eyed(at, 0)), 90, 'Here', 'the first one')).toBe('Here the high ground in front of you is gone.');
+    const put = (id: string, name: string, dx: number): Stood => ({ w: { ...(p.sites[0] as Site), id, form: 'house', name, at: [x + dx, y, z - 12000], size: [4000, 4000, 4000], m: 'Asserted', params: {} }, state: '', at: [x + dx, y, z - 12000], held: null }), two: Side = { place: p, stood: [put('one-house', 'the red house', -2100), put('next-house', 'the blue house', 2100)] };
+    expect(inOneLine(otherwise(two, none, at, eyed(at, 0)), 90, 'Here', 'the first one')).toMatch(/^Here (?:two houses are gone|the (?:red|blue) house and the (?:red|blue) house in front of you are gone)\.$/);
+  });
+  it('names one great thing that has come before several small ones that have another colour, and calls a colour what it is in the light', () => {
+    const plv = read(PACKS[0]?.load() as Pack), u = (plv.cards()[0] as { u: UniverseId }).u, id = plv.card(u).places[0]?.id as Id, p = plv.place(u, id), [x, y, z] = p.start, at = [x, y, z] as const, look = { ...p.look, stuff: { ...p.look.stuff, warm: [164, 116, 88] as const, pale: [226, 222, 210] as const } }, place: Place = { ...p, look, ground: { ...p.ground, base: p.ground.base.map(() => y) } };
+    const light = (v: number): Light => ({ ...lightOf(p, 500), sky: [v, v, v], sunColour: [v, v, v] }), put = (id: string, form: string, stuff: string, dx: number, far: number, size: V3): Stood => { const at1 = [x + dx, y, z - far] as const; return { w: { ...(p.sites[0] as Site), id, form, stuff, name: `the ${id}`, at: at1, turn: 0, size, m: 'Asserted', params: {}, names: [], focus: 900 }, state: '', at: at1, held: null }; };
+    const row = (stuff: string, form = 'wall'): Stood[] => [-12, -7, -2, 2.5, 7, 12].map((k, i) => put(`wall-${i}`, form, stuff, k * 1000, 30000, [4200, 5000, 600])), tree = put('willow', 'tree', 'warm', 7000, 22000, [5500, 8400, 5500]), from: Side = { place, stood: row('warm'), light: light(0.75) }, seen = eyed(at, 0, 1.6), line = (b: Side): string => inOneLine(otherwise(from, b, at, seen), 90, 'Here', 'the first one');
+    expect(line({ place, stood: [...row('pale'), tree], light: light(0.75) })).toMatch(/the willow stands in front of you\.$/);
+    // Pale stuff in a grey light is grey, and in a warm one it is not.
+    expect(line({ place, stood: row('pale'), light: light(0.72) })).toMatch(/six walls are (?:pale )?grey\.$/); expect(line({ place, stood: row('pale'), light: { ...light(0.8), sunColour: [1.2, 0.85, 0.55] } })).not.toMatch(/six walls are (?:pale )?grey\.$/);
+    // One of them that is told twice of the one spot is as much a crystal as the rest.
+    expect(line({ place, stood: row('pale', 'crystal'), light: light(0.75) })).toMatch(/six walls are crystals\.$/); const twice = row('warm'); twice.push({ ...twice[2] as Stood });
+    expect(inOneLine(otherwise({ ...from, stood: twice }, { place, stood: row('pale', 'crystal'), light: light(0.75) }, at, seen), 90, 'Here', 'the first one')).toMatch(/six walls are crystals\.$/);
+  });
+  it('tells a bridge one has sworn to from the same one where one has not', () => {
+    const plv = read(PACKS[0]?.load() as Pack), u = (plv.cards()[0] as { u: UniverseId }).u, id = plv.card(u).places[0]?.id as Id, a = sideOf(plv, u, id), w: Site = { ...(a.place.sites[0] as Site), id: 'the-one', form: 'bridge', name: 'the low bridge', at: a.place.start.slice(0, 3) as unknown as Site['at'], m: 'Asserted', params: {} }, as = (o: Partial<Stood>): Side => ({ ...a, stood: [{ w, state: '', at: w.at, held: null, ...o }] }), [x, y, z] = w.at, at = [x, y, z + 20000] as const;
+    expect(inOneLine(otherwise(as({ thin: 0, mine: true }), as({ thin: 0.7 }), at, eyed(at, 0)), 90, 'Here', 'the first one')).toBe('Here you have not sworn yet, and the low bridge will not hold.');
+    expect(inOneLine(otherwise(as({ thin: 0.7 }), as({ thin: 0, mine: true }), at, eyed(at, 0)), 90, 'Here', 'the first one')).toBe('Here the low bridge holds.');
+    // It looks the same on both sides, and yet it is not.
+    expect(inOneLine(otherwise(as({ mine: true }), as({}), at, eyed(at, 0)), 90, 'Here', 'the first one')).toBe('Here you have not sworn to the low bridge.');
+  });
+  it('has for each universe of the packs a sentence of its own for why there is one, and none for what the engine began', () => {
+    for (const p of PACKS) { const plv = read(p.load() as Pack); for (const { u, name } of plv.cards()) expect(reasonOf(plv.card(u).why), name).toMatch(/\S.*[.?!]$/); }
+    for (const why of ['What walking in Vouchsafe has come to. Vouchsafe itself stands as it was written.', 'Begun by touching Vouchsafe.', 'A moment held at the waystone, in Your Vouchsafe.', 'What still stood of Vouchsafe.']) expect(reasonOf(why)).toBe('');
+    // As the engine itself writes them, and not as they are copied here.
+    const plv = read(PACKS[0]?.load() as Pack), { u, places } = plv.cards()[0] as { u: UniverseId; places: readonly { readonly id: Id }[] }, touched = plv.put(u, places[0]?.id as Id, 'mood', 'Mine.').u;
+    for (const x of [touched, plv.clean(touched, 'Tidy'), plv.hold(touched, plv.world(touched).facts.find((f) => f.p === 'form' && f.o === 'waystone')?.s as Id).u]) { expect(plv.card(x).why).toMatch(/\S/); expect(reasonOf(plv.card(x).why), plv.card(x).why).toBe(''); }
+  });
+  it('has in every place of every universe some things that several people speak for, and some that one does', () => {
+    const thin: string[] = [];
+    for (const p of PACKS) { const plv = read(p.load() as Pack); for (const { u, name, places } of plv.cards()) for (const { id } of places) { const q = plv.place(u, id), all = [...q.sites.filter((s) => !s.side?.out && s.params['mark-of'] === undefined), ...q.beings], firm = all.filter((x) => x.focus >= 450).length; if (all.length >= 12 && (firm < 5 || all.length - firm < 5)) thin.push(`${name}, ${id}: ${firm} of ${all.length}`); } }
+    expect(thin).toEqual([]);
+  });
+  it('keeps what each world says in step with its own numbers, wherever it is told', () => {
+    let days = 0, tides = 0; const wrong: string[] = [];
+    for (const p of PACKS) {
+      const plv = read(p.load() as Pack);
+      for (const { u, name } of plv.cards()) {
+        const v = plv.view(u), w = plv.world(u), kinds = new Set(v.facts.filter((f) => f.p === 'kind').map((f) => f.s)), day = w.num('@world', 'day'), tide = (w.get('@world', 'tide') as { readonly seconds?: number } | undefined)?.seconds ?? 0;
+        for (const f of v.facts) {
+          if (f.in === undefined && f.p !== 'kind' && !f.s.startsWith('@') && !kinds.has(f.s) && !f.s.includes(':v')) wrong.push(`${name}: ${f.s} has a ${f.p}, and nobody says what it is`);
+          if (typeof f.o !== 'string') continue;
+          const on = f.p === 'says' ? /^Day (\d+)\b/.exec(f.o) : null, of = on ? w.get(f.s, 'day-of') : undefined;
+          if (on && of !== undefined) { days++; if (Number(on[1]) !== of) wrong.push(`${name}: ${f.s} says day ${on[1]} and is on ${String(of)}`); }
+          if (/two high waters a day|twice a day the sea/i.test(f.o)) { tides++; if (day !== 2 * tide) wrong.push(`${name}: ${f.s} counts two high waters, and a day of ${day} has ${day / tide}`); }
+        }
+        // What happens by itself is told by the name of its law, or by words of its own. A name that is half a sentence is neither.
+        for (const l of w.kind('law')) if (w.get(l, 'every') !== undefined && /^it\b/i.test(w.text(l, 'name')) && !JSON.stringify(w.get(l, 'does') ?? '').includes('"say"')) wrong.push(`${name}: ${l} would be told as "${w.text(l, 'name')}: ..."`);
+      }
+    }
+    expect(wrong).toEqual([]); expect(days).toBeGreaterThan(0); expect(tides).toBeGreaterThan(0);
+  });
+  it('shows at a glance that another universe is another one, where its world opens', () => {
+    let seen = 0;
+    for (const p of PACKS) {
+      const plv = read(p.load() as Pack), cards = plv.cards(), first = cards[0]?.places[0]?.id; if (first === undefined) continue;
+      const shown = cards.filter((c) => c.places.some((x) => x.id === first)).map(({ u, name }) => { const q = plv.place(u, first), { stuff: _, ...light } = q.look; return { name, light: canonical([light, q.dials.weather] as unknown as Val), big: new Set(q.sites.filter((s) => Math.max(...s.size) >= 5000).map((s) => canonical([s.id, s.form, s.at] as unknown as Val))) }; });
+      for (const a of shown) for (const b of shown) if (a.name < b.name) { seen++; const only = [...a.big].filter((x) => !b.big.has(x)).length + [...b.big].filter((x) => !a.big.has(x)).length; expect(`${a.name} and ${b.name}: ${a.light !== b.light || only > 1}`).toBe(`${a.name} and ${b.name}: true`); }
+    }
+    expect(seen).toBeGreaterThan(8);
   });
   it('lays as much ground of the next as it would have been painted with, and leaves none of the one before under it', async () => {
     const apart = (await Promise.all(PACKS.map((p) => p.load()))).flatMap((p) => { const plv = read(p); return plv.cards().flatMap(({ u, places }) => { const at = places[0]?.id; if (at === undefined) return []; const { here } = relatives(plv, u, at), next = here[here.findIndex((x) => x.u === u) + 1]; return next ? [[plv.place(u, at), plv.place(next.u, at)] as const] : []; }); });
@@ -1027,6 +1313,32 @@ describe('turning the world', () => {
       expect([...one.bodies.keys()].filter((k) => k.endsWith('@next'))).toEqual([]); const x = ground(one), y = ground(other); expect(new Set(x.names).size).toBe(x.names.length); expect(Math.abs(x.n - y.n), `${x.n} and ${y.n}`).toBeLessThan(4 * Math.sqrt(y.n) + 3);
     }
     expect(laid).toBeGreaterThan(1);
+  });
+  it('paints a place a little at a time, shows no land that is half laid, and lays none of it over a deck that stands', async () => {
+    const all = (await Promise.all(PACKS.map((p) => p.load()))).flatMap((p) => { const plv = read(p); return plv.cards().flatMap(({ u, places }) => places.map(({ id }) => plv.place(u, id))); }), p = all.find((x) => x.sites.some((w) => w.form === 'pier' && !w.side && w.at[1] > x.ground.sea))!;
+    const g = paintPlace(p, { density: 0.3 }); let r = g.next(), before = 0; while (!r.done) { if (!r.value.bodies.has('ground')) before++; r = g.next(); }
+    expect(before, 'the land is laid in slices').toBeGreaterThan(20);
+    const q = r.value, ground = new Set((q.bodies.get('ground')?.parts ?? []).map((x) => x.obj)); expect(ground.size).toBeGreaterThan(4);
+    let over = 0; for (const w of p.sites.filter((x) => x.form === 'pier' && !x.side)) {
+      const a = (w.turn / 1024) * Math.PI * 2, [cx, cy, cz] = [w.at[0] / 1000, (w.at[1] + w.size[1]) / 1000, w.at[2] / 1000];
+      for (let i = 0; i < q.cloud.n; i++) { if (!ground.has(q.cloud.obj[i]!) || q.cloud.rgba[i * 4 + 3] === 0) continue; const dx = q.cloud.pos[i * 3]! - cx, dz = q.cloud.pos[i * 3 + 2]! - cz, x = dx * Math.cos(a) + dz * Math.sin(a), z = dz * Math.cos(a) - dx * Math.sin(a); if (Math.abs(x) < w.size[0] / 2000 - 0.3 && Math.abs(z) < w.size[2] / 2000 - 0.3 && q.cloud.pos[i * 3 + 1]! > cy - 0.05) over++; }
+    }
+    expect(over).toBe(0);
+  });
+  it('puts what comes forward in front of what is a little nearer, and leaves the rest in order', () => {
+    const n = 4, xf = new Float32Array(24); for (const o of [0, 12]) { xf[o] = 1; xf[o + 5] = 1; xf[o + 10] = 1; }
+    const order = (fore: number): readonly number[] => [...makeSorter()({ pos: new Float32Array([0, 0, 10, 0, 0, 5, 0, 0, 4.5, 0, 0, 2]), obj: new Uint16Array([0, 1, 0, 0]), uni: new Uint8Array(n), n, xf, hide: new Uint8Array(2), gone: new Uint8Array(16), fore: new Float32Array([0, fore]), x: 0, y: 0, z: 0 })];
+    expect(order(0)).toEqual([0, 1, 2, 3]); expect(order(1.1)).toEqual([0, 2, 1, 3]); /* It never comes nearer than half as far. */ expect(order(4)).toEqual([0, 2, 1, 3]);
+  });
+  it('bends nobody so far that they seem to fall, and draws what has one name of two much thinner than what has both', async () => {
+    const all = (await Promise.all(PACKS.map((p) => p.load()))).flatMap((p) => { const plv = read(p); return plv.cards().flatMap(({ u, places }) => places.map(({ id }) => plv.place(u, id))); });
+    const p = all.find((x) => x.sites.some((w) => (w.thin ?? 0) > 0 && w.form === 'bridge'))!, w = p.sites.find((x) => (x.thin ?? 0) > 0 && x.form === 'bridge')!, people = p.beings.filter((x) => x.form === 'person');
+    const g = paintPlace({ ...p, sites: [], beings: people }, { density: 0.2 }); let r = g.next(); while (!r.done) r = g.next(); let far = 0;
+    for (const who of people) { const body = r.value.bodies.get(who.id)!, trunk = body.parts.find((x) => x.name === 'body')!.obj; for (let t = 0; t < 4; t += 0.1) pose({ setObject: (o, x) => { if (o === trunk && x.m) far = Math.max(far, Math.atan2(Math.hypot(x.m[1]!, x.m[9]!), x.m[5]!)); } }, body, { x: 0, y: 0, z: 0, turn: 0, act: 'deed', t, speed: 0, focus: 700 }); }
+    expect((far * 180) / Math.PI).toBeLessThan(38); expect((far * 180) / Math.PI).toBeGreaterThan(15);
+    const ink = async (sites: readonly Site[]): Promise<number> => { const c = readSplat((await takePlace({ ...p, sites, beings: [] }, { as: 'splat', density: 0.2 })).bytes); let sum = 0; for (let i = 0; i < c.n; i++) sum += c.rgba[i * 4 + 3]!; return sum; };
+    const { thin: _, ...firm } = w, bare = await ink([]), of = async (thin: number): Promise<number> => (await ink([thin === 0 ? firm : { ...firm, thin }])) - bare;
+    const [whole, one, none] = [await of(0), await of(460), await of(600)]; expect(one).toBeLessThan(whole * 0.8); expect(none).toBeLessThan(one);
   });
 });
 
@@ -1047,6 +1359,58 @@ describe('a painter', () => {
   });
   it('hangs a bell that can swing, unless it is broken', () => {
     expect(by('bell').parts).toContain('bell'); expect(by('bell', { state: 'rung' }).parts).toContain('bell'); expect(by('bell', { state: 'broken' }).parts).not.toContain('bell');
+  });
+  /** Whether a stroke of a part that is at `m` lies over a point, for somebody who looks at it from the north. A stroke covers 1.8 of its own sizes each way, and is seen from its front only. */
+  const covers = (c: Cloud, i: number, m: readonly number[], at: Vec3): boolean => {
+    const [x, y, z, w] = c.quat.subarray(i * 4, i * 4 + 4) as unknown as [number, number, number, number], p = c.pos.subarray(i * 3, i * 3 + 3), to = (r: number, a: number, b: number, d: number): number => m[r * 4]! * a + m[r * 4 + 1]! * b + m[r * 4 + 2]! * d;
+    const axes = [[1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y)], [2 * (x * y - w * z), 1 - 2 * (x * x + z * z), 2 * (y * z + w * x)], [2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)]] as const;
+    if (to(2, p[0]!, p[1]!, p[2]!) + m[11]! >= at[2] || (c.kind[i] === 2 && to(2, ...axes[2]) > -0.1)) return false;
+    let a = 0, b = 0, d = 0; axes.forEach((q, k) => { const s = c.scale[i * 3 + k]!, e = s * to(0, ...q), f = s * to(1, ...q); a += e * e; b += e * f; d += f * f; }); const u = at[0] - to(0, p[0]!, p[1]!, p[2]!) - m[3]!, v = at[1] - to(1, p[0]!, p[1]!, p[2]!) - m[7]!; return d * u * u - 2 * b * u * v + a * v * v < 1.8 ** 2 * (a * d - b * b);
+  };
+  it('gives every face two eyes and a mouth that show, however little is agreed on, however low the head is bowed and whatever is worn on it', () => {
+    // The renderer leaves out loose strokes by the bits of where they lie: its own rule, worked out again. What has its middle nearer the viewer is laid over the rest.
+    const lots = (w: Int32Array, o: number): readonly [number, number] => { let h = Math.imul(w[o]!, 0x8da6b343) ^ Math.imul(w[o + 1]!, 0xd8163841) ^ Math.imul(w[o + 2]!, 0xcb1ab31f); h = Math.imul(h ^ (h >>> 13), 0x5bd1e995); h ^= h >>> 15; return [(h & 255) / 255, (h >>> 24) / 255]; };
+    const views = [0, 0.25, 0.5].flatMap((bow) => [-0.5, 0, 0.5].map((turn): Vec3 => [Math.sin(turn) * Math.cos(bow), Math.sin(bow), -Math.cos(turn) * Math.cos(bow)])), bad = { count: 0, lost: 0, loose: 0, under: 0, worn: 0 }, f = FORMS.find((x) => x.name === 'person')!;
+    for (let seed = 0; seed < 300; seed++) {
+      const c = new Cloud(2048); let n = 0; const b = makeBrush({ cloud: c, size: f.size, seed, density: 1, sun: [0.4, 0.8, 0.45], stuff: f.stuff, colours: STUFF, params: {}, state: '', next: () => n++ }); BODIES['person']!(b); b.done();
+      const head = b.parts.find((x) => x.name === 'head')!.obj, words = new Int32Array(c.pos.buffer, c.pos.byteOffset, c.n * 3), all = Array.from({ length: c.n }, (_, i) => i).filter((i) => c.obj[i] === head), slim = (i: number): number => c.scale[i * 3]! / c.scale[i * 3 + 1]!;
+      const eyes = all.filter((i) => c.hard[i] === 12 && c.rgba[i * 4] === 26 && c.rgba[i * 4 + 1] === 19), mouth = all.filter((i) => c.hard[i] === 7 && Math.abs(slim(i) - 4.375) < 1e-3 && i < eyes[1]! + 9); if (eyes.length !== 2 || mouth.length !== 1) bad.count++;
+      for (const e of [...eyes, ...mouth]) {
+        const [x, w] = lots(words, e * 3); for (const focus of [0.333, 0.5, 0.6, 0.7, 0.8, 1]) { const loose = 1 - Math.min(1, Math.max(0, focus * 2.2 - 1.2 * x)); if (w < loose * 0.2) bad.lost++; if (loose > 0 && focus >= 0.5) bad.loose++; }
+        for (const i of all) { if (i === all[0] || i >= eyes[0]! - 1) continue; const d = [0, 1, 2].map((k) => c.pos[i * 3 + k]! - c.pos[e * 3 + k]!); if (Math.hypot(d[0]!, d[1]!) < 0.035 && views.some((v) => d[0]! * v[0] + d[1]! * v[1] + d[2]! * v[2] > 0)) bad.under++; }
+        // Beard, hair and hat are put on after the face, and whoever stands before it must still see its eyes.
+        const eye = c.pos.subarray(e * 3, e * 3 + 3) as unknown as Vec3; if (e !== mouth[0] && all.some((i) => i > mouth[0]! && covers(c, i, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], eye))) bad.worn++;
+      }
+    }
+    expect(bad).toEqual({ count: 0, lost: 0, loose: 0, under: 0, worn: 0 });
+  });
+  it('lays a cloak over the back of whoever wears it, standing, walking, running or bent over something', () => {
+    const f = FORMS.find((x) => x.name === 'person')!, at = (m: readonly number[], x: number, y: number, z: number): Vec3 => [m[0]! * x + m[1]! * y + m[2]! * z + m[3]!, m[4]! * x + m[5]! * y + m[6]! * z + m[7]!, m[8]! * x + m[9]! * y + m[10]! * z + m[11]!];
+    for (const [cut, age, build] of [['cloak', 25, 0.3], ['cloak', 78, 0.3], ['cloak', 40, 0.95], ['cloak', 30, 0.05], ['cape', 30, 0.4], ['poncho', 30, 0.4]] as const) { let rest = 0, trails = 0; for (const [act, speed] of [['still', 0], ['walk', 1.4], ['walk', 4], ['walk', 6], ['deed', 0]] as const) {
+      const params = { cut, age, build, height: 1.75, hat: 'none', carries: 'none' }, c = new Cloud(2048); let n = 0; const b = makeBrush({ cloud: c, size: f.size, seed: 7, density: 1, sun: [0.4, 0.8, 0.45], stuff: f.stuff, colours: STUFF, params, state: '', next: () => n++ }); BODIES['person']!(b); b.done();
+      const names = new Map(b.parts.map((x) => [x.obj, x.name])), mover = moverOf('person', 7, f.size, params, '')!; let bare = 0, back = 0, hem = 0;
+      for (let t = 1; t < 1.8; t += 0.1) {
+        const m = new Map<string, readonly number[]>(); mover.move({ x: 0, y: 0, z: 0, turn: 0, act, t, speed, focus: 1000 }, (name, x) => { m.set(name, x); });
+        // Seen as the back sees it: from behind, what lies nearest over the trunk ought to be the cloth.
+        const T = m.get('body')!, own = (p: Vec3): Vec3 => { const d = [p[0] - T[3]!, p[1] - T[7]!, p[2] - T[11]!] as const; return [0, 1, 2].map((k) => T[k]! * d[0] + T[k + 4]! * d[1] + T[k + 8]! * d[2]) as unknown as Vec3; };
+        const spots = Array.from({ length: c.n }, (_, i) => { const part = names.get(c.obj[i]!)!, world = at(m.get(part) ?? T, c.pos[i * 3]!, c.pos[i * 3 + 1]!, c.pos[i * 3 + 2]!); return { part, low: c.pos[i * 3 + 1]!, world, at: own(world) }; }), cloth = spots.filter((s) => s.part === 'cloak' || s.part === 'train');
+        for (const s of spots) { if (s.part !== 'body' || Math.abs(s.at[0]) > 0.12 || s.at[2] < 0) continue; let near = 9, z = 0; for (const q of cloth) { const d = Math.hypot(q.at[0] - s.at[0], q.at[1] - s.at[1]); if (d < near && q.at[2] > -0.1) { near = d; z = q.at[2]; } } back++; if (near > 0.12 || s.at[2] > z + 0.02) bare++; }
+        const low = cloth.filter((s) => s.low < 0.5); hem += low.reduce((a, s) => a + s.world[2], 0) / Math.max(1, low.length) / 8;
+      }
+      // The neck and the skirts of a tunic are never covered; what counts is that no more shows than of somebody who stands, and that the hem trails the more the faster they go.
+      const who = `${cut}, ${age} years, ${act} ${speed}`; if (act === 'still') rest = bare / back; expect(bare / back - rest, who).toBeLessThan(0.08);
+      if (cut === 'cloak') { expect(hem, who).toBeGreaterThan(Math.max(0.1, trails)); trails = hem; }
+    } }
+  });
+  it('keeps the arms of whoever only stands under a poncho, and a long skirt out of the ground', () => {
+    const f = FORMS.find((x) => x.name === 'person')!, worn = (more: Record<string, Val>, act: 'still' | 'walk' | 'deed', speed: number, each: (c: Cloud, part: (i: number) => string, at: (i: number) => readonly number[], mid: (i: number) => Vec3) => void): void => {
+      const params = { ...more, hat: 'none', carries: 'none' }, c = new Cloud(2048); let n = 0; const b = makeBrush({ cloud: c, size: f.size, seed: 7, density: 1, sun: [0.4, 0.8, 0.45], stuff: f.stuff, colours: STUFF, params, state: '', next: () => n++ }); BODIES['person']!(b); b.done(); const names = new Map(b.parts.map((x) => [x.obj, x.name])), mover = moverOf('person', 7, f.size, params, '')!, part = (i: number): string => names.get(c.obj[i]!)!;
+      for (let t = 0; t < 2.4; t += 0.1) { const m = new Map<string, readonly number[]>(); mover.move({ x: 0, y: 0, z: 0, turn: 0, act, t, speed, focus: 1000 }, (name, x) => { m.set(name, x); }); const at = (i: number): readonly number[] => m.get(part(i))!; each(c, part, at, (i) => { const q = at(i), p = c.pos.subarray(i * 3, i * 3 + 3); return [0, 4, 8].map((r) => q[r]! * p[0]! + q[r + 1]! * p[1]! + q[r + 2]! * p[2]! + q[r + 3]!) as unknown as Vec3; }); }
+    };
+    for (const age of [30, 78]) { let bare = 0, arms = 0; worn({ cut: 'poncho', age, build: 0.4 }, 'still', 0, (c, part, at, mid) => { const all = Array.from({ length: c.n }, (_, i) => i), cloth = all.filter((i) => part(i) === 'cloak'); for (const s of all) if (/^(arm|fore)/.test(part(s))) { const p = mid(s); arms++; if (!cloth.some((i) => covers(c, i, at(i), p))) bare++; } }); expect(bare / arms, `poncho, ${age} years`).toBeLessThan(0.15); }
+    for (const params of [{ cut: 'robe' }, { cut: 'cape', skirt: 'wool' }, { cut: 'coat' }] as Record<string, Val>[]) for (const [act, speed] of [['walk', 1.4], ['walk', 3], ['walk', 5], ['deed', 0]] as const) {
+      let low = 9; worn(params, act, speed, (c, part, _, mid) => { for (let i = 0; i < c.n; i++) if (part(i) === 'skirt') low = Math.min(low, mid(i)[1]); }); expect(low, `${params.cut}, ${act} ${speed}`).toBeGreaterThan(0);
+    }
   });
   it('draws a deck as wide as the ground that holds on it, at any sharpness', () => {
     for (const form of ['bridge', 'pier']) for (const density of [1, 0.12]) {

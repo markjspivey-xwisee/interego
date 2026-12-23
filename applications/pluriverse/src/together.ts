@@ -15,9 +15,14 @@
  * Nothing that comes over a channel is believed for having come. Every letter is signed; a turn is taken only from the key that drives that being, once, in order,
  * and no further ahead than anybody can be. What is refused is counted, by name where the name is proven.
  *
+ * Proving who signed takes milliseconds, and anybody on the channel can send letters by the thousand. So whoever asked gives everybody who comes a word that only
+ * they can read, and each letter of a walk bears a mark made with it, which takes no time to look at. Those that bear it are read first, each walker's in a line of
+ * their own. A stranger can fill only the line where strangers stand.
+ *
  * Time here is counted in calls of tick() and beat(), twenty to a second. There is no clock in this file.
  */
-import { schnorrSign, schnorrVerify } from '@interego/core/crypto';
+import { generateContentKey, generateKeyPair, schnorrSign, schnorrVerify, unwrapKey, wrapKeyForRecipient } from '@interego/core/crypto';
+import type { EncryptionKeyPair, WrappedKey } from '@interego/core/crypto';
 import type { CastMember, Driver, Hex, Id, Intent, Keys, Percept, Place, Pubkey, Sim, SimEvent, UniverseId, V3, Val, World } from './types.js';
 import type { Channel } from './fed.js';
 import type { Beginning } from './replay.js';
@@ -34,10 +39,18 @@ const AHEAD = 120, SILENT = 120;
 const EASY = 4, QUICK = 2;
 /** How long one hears both, when one of two has lost the other, before taking a side. */
 const DOUBT = 40;
+/** So many turns nearer somebody has to come who is far behind, to be waited for once more. */
+const NEARER = 8;
 /** Turns between two hashes that are compared: five seconds. */
 const CHECK = 100;
 /** Letters looked into at each tick, letters that wait, and the longest one that is opened. Proving who wrote one takes a few milliseconds. */
 const LOOKS = 6, WAITING = 64, LETTER = 32768;
+/** Letters of one walker that wait, and the longest that is looked at for its mark: they are far shorter. */
+const LINE = 24, NEAR = 16384;
+/** How many signatures of one and the same letter wait. */
+const COPIES = 4;
+/** Letters from nobody known, in five seconds, that are too many; and how many of theirs are looked into at a time from then on. */
+const NOISE = 600, FEWER = 2;
 /** Letters a walker may send in five seconds, about twice what anybody needs. */
 const MANY = 120;
 /** How often in five seconds one may set out for something, which has every machine here look for a way. Whoever takes somebody's word for it allows a few more. */
@@ -46,6 +59,9 @@ const ERRANDS = 20, LENIENT = 4;
 const WORDS = 200, LINES = 6;
 /** Beats between two askings, and after which an asking nobody repeats has lapsed. */
 const AGAIN = 20, LAPSE = 160, ASKS = 16;
+/** How a walk goes and how its letters are written. Two who differ in it cannot be in one run, so an asking says it, and binds the place it names to it. A page from before this was said finds that the place comes out otherwise, and says so. */
+const SPEECH = `${ENGINE} 2`;
+const bound = (from: Hex): Hex => sha256(`pluriverse walk, ${SPEECH}\n${from}`);
 
 /** What everybody has to have the same of, before it can be one run. */
 export type Ground = Omit<Beginning, 'clock' | 'cast'> & { /** Hash of the place. */ readonly from: Hex };
@@ -77,6 +93,8 @@ export interface Ask {
   readonly joined: boolean;
   /** What has to come over first, in a sentence. Null: everything is here. */
   readonly need: string | null;
+  /** Why you cannot go with them whatever comes over, and what would help. Null: you can. */
+  readonly cannot: string | null;
 }
 /** Why somebody is not in step any more. `apart`: they came to another world from the same steps. `word`: they said two things for one turn. `forged`: they wrote in somebody else's name. `theirs`: they have lost you. */
 export type Parting = 'silent' | 'left' | 'apart' | 'word' | 'flood' | 'forged' | 'theirs' | 'told' | 'you';
@@ -88,7 +106,7 @@ export interface Walker {
   readonly behind: number;
 }
 /** What has happened among those who walk, and not in the world. Text is for reading aloud; `said` is somebody's own words, and not to be believed for being here. */
-export interface News { readonly kind: 'began' | 'said' | 'lost' | 'alone' | 'ending' | 'ended' | 'unready'; readonly who?: Id; readonly by?: Pubkey; readonly name?: string; readonly text: string }
+export interface News { readonly kind: 'began' | 'said' | 'lost' | 'alone' | 'ending' | 'ended' | 'unready' | 'noise'; readonly who?: Id; readonly by?: Pubkey; readonly name?: string; readonly text: string }
 export type Offence = 'forged' | 'two-words' | 'early' | 'flood' | 'giant' | 'malformed' | 'another-run' | 'wrong-hash';
 export interface Refused { readonly what: Offence; /** Whose key signed it. Null where that is not known. */ readonly name: string | null; readonly by: Pubkey | null; readonly times: number; readonly says: string }
 
@@ -103,13 +121,21 @@ const line = (s: string, most: number): string => s.replace(/[\p{C}\p{Z}\s]+/gu,
 const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 const nameIn = (v: unknown): string => (typeof v === 'string' ? line(v, 60) : '') || 'somebody';
 
-// Letters. b is what is signed, as it stands: {"plv":"walk","s":"<signature of b>","b":{…}}
+// Letters. b is what is signed, as it stands: {"plv":"walk","s":"<signature of b>","b":{…}}, and among those who have a word ,"m":"<mark>" before the end.
 const HEAD = '{"plv":"walk","s":"', MIDDLE = '","b":', START = HEAD.length + 128 + MIDDLE.length;
 const digest = (b: string): Hex => sha256(`pluriverse walk\n${b}`);
-const sealed = (k: Keys, body: Raw): string => { const b = JSON.stringify(body); return `${HEAD}${schnorrSign(digest(b), k.priv)}${MIDDLE}${b}}`; };
+const sealed = (k: Keys, body: Raw, word?: string | null): string => { const a = `${HEAD}${schnorrSign(digest(JSON.stringify(body)), k.priv)}${MIDDLE}${JSON.stringify(body)}`; return `${a}${word ? `,"m":"${markOf(word, a)}"` : ''}}`; };
+/** What only those who have the word can put at the end of a letter. It says that one of them wrote it, and not which. It is made of the signature too, so that no copy with another one bears it. */
+const markOf = (word: string, letter: string): string => sha256(`pluriverse mark\n${word}\n${letter}`).slice(0, 16), TAIL = ',"m":"0123456789abcdef"}'.length;
+const marked = (word: string, text: string): boolean => { const at = text.length - TAIL; return at > START && markAt(text) === at && markOf(word, text.slice(0, at)) === text.slice(at + 6, at + 22); };
+/** Where the mark begins, or the end of a letter that has none. What is signed ends with a brace, and a mark does not. */
+const markAt = (text: string): number => { const at = text.length - TAIL; return text.endsWith('"}') && text.startsWith(',"m":"', at) ? at : text.length - 1; };
+/** What of a letter is signed. */
+const within = (text: string): string => text.slice(START, markAt(text));
+const isPub = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(v);
 interface Letter { readonly sig: string; readonly b: string; readonly body: Raw; readonly text: string }
 function opened(text: string): Letter | null {
-  const sig = text.slice(HEAD.length, HEAD.length + 128), b = text.slice(START, -1);
+  const sig = text.slice(HEAD.length, HEAD.length + 128), b = within(text);
   if (!SIG.test(sig) || text.slice(HEAD.length + 128, START) !== MIDDLE || !text.endsWith('}')) return null;
   try { const body: unknown = JSON.parse(b); return raw(body) ? { sig, b, body, text } : null; } catch { return null; }
 }
@@ -129,8 +155,8 @@ class Tally {
   list(): readonly Refused[] { return [...this.all.values()].map((x) => ({ ...x })); }
 }
 
-interface Asked { readonly id: string; readonly by: Pubkey; readonly name: string; readonly ground: Ground; readonly want: number; readonly coming: Map<Pubkey, Comer>; heard: number; said: number }
-interface Comer { readonly by: Pubkey; readonly name: string; readonly mark: string; readonly member: CastMember; heard: number }
+interface Asked { readonly id: string; readonly by: Pubkey; readonly name: string; readonly ground: Ground; /** Whether their walks go as yours do. */ readonly alike: boolean; readonly want: number; readonly coming: Map<Pubkey, Comer>; heard: number; said: number }
+interface Comer { readonly by: Pubkey; readonly name: string; readonly mark: string; /** What the word can be closed with for them. */ readonly pub?: string | undefined; readonly member: CastMember; heard: number }
 /** What somebody brings with them: whom they drive, if it is not themselves, how they look, and what they have done before. */
 export interface Bring { readonly as?: Id; readonly wears?: CastMember['wears']; readonly did?: readonly string[] }
 
@@ -142,14 +168,19 @@ export class Together {
   private mine: { readonly a: Asked; readonly from: Session; readonly on: ReturnType<Session['onward']>; readonly lend: boolean } | null = null;
   /** The walk that began from an asking which lent its universe out. */
   private lent: Walk | null = null;
-  private coming: { readonly id: string; readonly mark: string; readonly bring: Bring; ready: boolean } | null = null;
+  private coming: { readonly id: string; readonly mark: string; readonly bring: Bring; readonly box: EncryptionKeyPair; ready: boolean } | null = null;
   private go: { readonly text: string; at: number } | null = null;
   private readonly tally = new Tally();
   private readonly tidings: News[] = [];
-  private readonly queue: string[] = [];
+  /** What has come and is not looked into yet: from nobody known, by what is in it, and from each who walks. */
+  private readonly queue = new Map<string, string[]>(); private readonly lines = new Map<number, Letter[]>();
+  /** Letters from nobody known in these five seconds, and whether they are so many that few of them are looked into. */
+  private strange = 0; private loud = false;
   /** Letters looked into already. A channel may bring one twice. */
   private readonly seen = new Set<string>();
-  private looks = LOOKS; private arrived = 0; private beats = 0; private shut = false;
+  /** What was in the last letters that were one's own, or bore the mark, or were proven. Whoever sends the same again under another signature says nothing new, and costs nothing. */
+  private readonly proven = new Set<string>();
+  private warned = false; private near = LOOKS; private looks = LOOKS; private arrived = 0; private beats = 0; private shut = false;
   private readonly stop: () => void;
   /** Letters and characters sent. */
   readonly sent = { letters: 0, chars: 0 };
@@ -162,7 +193,7 @@ export class Together {
     const me = this.home.me().pub;
     return [...this.asked.values()].sort((a, b) => by(a.id, b.id)).map((a) => ({
       id: a.id, by: a.by, name: a.name, yours: a.by === me, u: a.ground.u, place: a.ground.place, year: a.ground.year, want: a.want,
-      coming: [...a.coming.values()].map((c) => ({ by: c.by, name: c.name })), joined: this.coming?.id === a.id, need: this.home.lacks(a.ground),
+      coming: [...a.coming.values()].map((c) => ({ by: c.by, name: c.name })), joined: this.coming?.id === a.id, need: this.home.lacks(a.ground), cannot: a.alike ? null : `${OTHERWISE[0]} ${OTHERWISE[1]}`,
     }));
   }
   /**
@@ -178,7 +209,7 @@ export class Together {
     const { sim } = from, me = this.home.me(), w = sim.world;
     const ground: Ground = { u: from.u, heads: uniq(from.heads), place: sim.place.id, year: w.year, ...(w.through === null ? {} : { through: w.through }), out: uniq(w.reading.out), from: sim.place.hash };
     if (this.mine) this.asked.delete(this.mine.a.id);
-    const a: Asked = { id: fresh(), by: me.pub, name: me.name, ground, want, coming: new Map(), heard: this.beats, said: -AGAIN };
+    const a: Asked = { id: fresh(), by: me.pub, name: me.name, ground, alike: true, want, coming: new Map(), heard: this.beats, said: -AGAIN };
     this.asked.set(a.id, a); this.mine = { a, from, on: from.onward(), lend }; this.coming = null;
     this.beat();
     return this.asks().find((x) => x.id === a.id) as Ask;
@@ -187,8 +218,9 @@ export class Together {
   join(id: string, bring: Bring = {}): void {
     const a = this.asked.get(id);
     if (!a || a.by === this.home.me().pub) throw new Refusal('moved-on', 'Nobody is asking that any more.', 'See who is asking now.');
+    if (!a.alike) throw new Refusal('another-version', `You cannot walk with ${a.name}. ${OTHERWISE[0]}`, OTHERWISE[1]);
     if (this.walk && !this.walk.over && !this.walk.alone) throw new Refusal('already-there', 'You are walking with somebody.', 'Come to an end together first, or leave them.');
-    this.withdraw(); this.coming = { id, mark: fresh(), bring, ready: false };
+    this.withdraw(); this.coming = { id, mark: fresh(), bring, box: generateKeyPair(), ready: false };
     this.beat();
   }
   /** Takes back an asking of yours, or a word that you would come. */
@@ -215,16 +247,18 @@ export class Together {
     });
     const cast = [...on.cast.flatMap((x): CastMember[] => (x.who === on.as ? [{ ...x, by: me.pub, ...(x.name === undefined ? {} : { name: nameIn(me.name) }) }] : taken.has(x.who) || x.driver !== 'rule' ? [] : [x])), ...members].sort((a, b) => by(a.who, b.who));
     const terms: Terms = { ...m.a.ground, clock: on.clock, cast }, marks: readonly (readonly [Pubkey, string, string])[] = [[me.pub, m.a.id, nameIn(me.name)], ...comers.map((c) => [c.by, c.mark, c.name] as const)];
-    this.go = { text: sealed(me, { k: 'go', by: me.pub, id: m.a.id, t: terms as unknown as Raw, marks }), at: 0 };
+    // The word, closed for each of them. Where one of them gave nothing to close it with, there is none.
+    const key = comers.every((c) => c.pub !== undefined) ? generateContentKey() : null, box = generateKeyPair(), words = key ? comers.map((c) => [c.by, wrapKeyForRecipient(key, c.pub as string, box)] as const) : [];
+    this.go = { text: sealed(me, { k: 'go', by: me.pub, id: m.a.id, t: terms as unknown as Raw, marks, ...(key ? { words } : {}) }), at: 0 };
     this.asked.delete(m.a.id); this.mine = null;
-    const w = this.setOut(terms, marks);
+    const w = this.setOut(terms, marks, key?.key ?? null);
     if (m.lend) this.lent = w;
     return w;
   }
-  private setOut(terms: Terms, marks: readonly (readonly [Pubkey, string, string])[]): Walk {
+  private setOut(terms: Terms, marks: readonly (readonly [Pubkey, string, string])[], word: string | null): Walk {
     const me = this.home.me(), names = new Map(marks.map(([k, , n]) => [k, n])), mine = terms.cast.find((m) => m.by === me.pub) as CastMember;
-    const w = new Walk(this.home.begin(terms, mine.who), short([terms, marks]), me, names, { post: (t) => { this.post(t); }, tally: this.tally, news: (n) => { this.tell(n); }, pulse: () => { this.pulse(); } });
-    this.coming = null; this.walk = w;
+    const w = new Walk(this.home.begin(terms, mine.who), short([terms, marks]), me, names, { post: (t) => { this.post(t); }, tally: this.tally, news: (n) => { this.tell(n); }, pulse: () => { this.pulse(); } }, word);
+    this.coming = null; this.walk = w; this.lines.clear();
     this.tell({ kind: 'began', text: `You are walking with ${listed(w.walkers.filter((x) => !x.you).map((x) => x.name))}.` });
     w.speak();
     return w;
@@ -235,6 +269,10 @@ export class Together {
   beat(): void {
     if (this.shut) return;
     this.beats++;
+    if (this.beats % CHECK === 0) {
+      const { walk: w } = this, was = this.loud; this.loud = this.strange > NOISE; this.strange = 0;
+      if (this.loud && !was && !this.warned) { this.warned = true; this.tell({ kind: 'noise', text: `Somebody on this channel is sending more letters than anybody could read, and signs none of them as they should. ${w && !w.over && !w.alone ? w.word !== null && w.hears() ? 'They are hardly looked at any more, and so far you hear each other.' : 'You may lose each other over it. Elsewhere it would be quieter.' : 'It may take some tries to set out from here.'}` }); }
+    }
     this.pulse();
     const me = this.home.me();
     for (const a of [...this.asked.values()]) if (a !== this.mine?.a && this.beats - a.heard > LAPSE) { this.asked.delete(a.id); if (this.coming?.id === a.id) { this.coming = null; this.tell({ kind: 'unready', text: `${cap(a.name)} is not asking any more.` }); } }
@@ -242,24 +280,24 @@ export class Together {
     if (m) {
       for (const x of [...m.a.coming.values()]) if (this.beats - x.heard > LAPSE) m.a.coming.delete(x.by);
       if (m.a.coming.size >= m.a.want) this.begin();
-      else if (this.beats - m.a.said >= AGAIN) { m.a.said = this.beats; m.a.heard = this.beats; this.post(sealed(me, { k: 'ask', by: me.pub, name: me.name, id: m.a.id, want: m.a.want, t: m.a.ground as unknown as Raw, with: [...m.a.coming.values()].map((x) => [x.by, x.name]) })); }
+      else if (this.beats - m.a.said >= AGAIN) { m.a.said = this.beats; m.a.heard = this.beats; this.post(sealed(me, { k: 'ask', z: this.beats, by: me.pub, name: me.name, id: m.a.id, v: SPEECH, want: m.a.want, t: { ...m.a.ground, from: bound(m.a.ground.from) } as unknown as Raw, with: [...m.a.coming.values()].map((x) => [x.by, x.name]) })); }
     }
     const a = c ? this.asked.get(c.id) : undefined;
     if (c && a && this.beats - a.said >= AGAIN) {
       a.said = this.beats;
       if (!c.ready && this.home.lacks(a.ground) === null) {
-        try { c.ready = this.home.place(a.ground).hash === a.ground.from; if (!c.ready) throw new Refusal('not-alike', 'The place they are in comes out otherwise here.', 'Look for a newer copy of the engine.'); } catch (e) {
+        try { c.ready = bound(this.home.place(a.ground).hash) === a.ground.from; if (!c.ready) throw new Refusal('not-alike', 'The place they are in comes out otherwise here.', 'Look for a newer copy of the engine.'); } catch (e) {
           if (!(e instanceof Refusal)) throw e;
           this.coming = null; this.tell({ kind: 'unready', text: `You cannot walk with ${a.name}. ${e.message} ${e.next}` });
           return;
         }
       }
       const { as, wears, did } = c.bring;
-      if (c.ready) this.post(sealed(me, { k: 'come', by: me.pub, name: me.name, id: c.id, m: c.mark, ...(this.home.driver === undefined ? {} : { driver: this.home.driver }), ...(as === undefined ? {} : { as }), ...(wears === undefined ? {} : { wears: wears as Raw }), ...(did === undefined ? {} : { did }) }));
+      if (c.ready) this.post(sealed(me, { k: 'come', z: this.beats, by: me.pub, name: me.name, id: c.id, m: c.mark, x: c.box.publicKey, ...(this.home.driver === undefined ? {} : { driver: this.home.driver }), ...(as === undefined ? {} : { as }), ...(wears === undefined ? {} : { wears: wears as Raw }), ...(did === undefined ? {} : { did }) }));
     }
   }
   private pulse(): void {
-    this.looks = LOOKS; this.arrived = 0;
+    this.looks = this.loud ? FEWER : LOOKS; this.near = LOOKS; this.arrived = 0;
     this.read();
     // Whoever did not hear that they set out is told again until they are heard walking.
     if (this.go && this.walk && !this.walk.heardAll() && !this.walk.over) { if (++this.go.at % AGAIN === 0) this.post(this.go.text); } else this.go = null;
@@ -271,9 +309,9 @@ export class Together {
   /** What was refused, by whom where that is proven, and how often. */
   refused(): readonly Refused[] { return this.tally.list(); }
   /** Leaves whoever you walk with, and stops listening. The channel stays open. */
-  close(): void { if (this.shut) return; this.walk?.leave(); this.withdraw(); this.shut = true; this.stop(); this.queue.length = 0; }
+  close(): void { if (this.shut) return; this.walk?.leave(); this.withdraw(); this.shut = true; this.stop(); this.queue.clear(); }
   private post(text: string): void {
-    this.sent.letters++; this.sent.chars += text.length;
+    this.sent.letters++; this.sent.chars += text.length; this.known(within(text));
     // Not sent is the same as lost, and what matters is said again.
     try { void Promise.resolve(this.channel.send(text)).catch(() => undefined); } catch { /* The same. */ }
   }
@@ -283,34 +321,60 @@ export class Together {
     if (this.shut || typeof text !== 'string' || !text.startsWith(HEAD)) return;
     if (text.length > LETTER) { this.tally.add('giant', null); return; }
     if (this.seen.has(text)) return;
+    const w = this.walk;
+    if (w?.word && !w.over && text.length <= NEAR && marked(w.word, text)) {
+      const l = opened(text), from = l?.body['w'], line = typeof from === 'number' ? this.lines.get(from) ?? [] : [];
+      // Said again by somebody else it is still nothing new.
+      if (l && typeof from === 'number' && from >= 0 && from < COMPANY && !w.stale(l.body) && !line.some((x) => x.b === l.b)) { if (line.length >= LINE) line.shift(); line.push(l); this.lines.set(from, line); this.known(l.b); this.read(); }
+      return;
+    }
+    const b = within(text); if (this.proven.has(b)) return;
+    this.strange++;
     if (++this.arrived > WAITING) { this.tally.add('flood', null); return; }
-    // What is newest says the most.
-    if (this.queue.length >= WAITING) this.queue.shift();
-    this.queue.push(text);
+    // The same letter under several signatures waits as one, the first of them foremost: a copy cannot come before what it is a copy of. Of the rest, what is newest says the most.
+    const same = this.queue.get(b); if (same) { if (same.length < COPIES) same.push(text); return; }
+    if (this.queue.size >= WAITING) this.queue.delete(this.queue.keys().next().value as string);
+    this.queue.set(b, [text]);
     this.read();
   }
+  private signed(l: Letter, key: Pubkey): boolean {
+    if (!signedBy(l, key)) return false;
+    this.known(l.b); return true;
+  }
+  private known(b: string): void { this.proven.add(b); if (this.proven.size > 1024) this.proven.delete(this.proven.values().next().value as string); }
+  private saw(text: string): void { this.seen.add(text); if (this.seen.size > 512) this.seen.delete(this.seen.values().next().value as string); }
   /** So many proven at each beat: whoever sends more than that only makes others wait, and does not stop the run. */
   private read(): void {
+    // Those who walk come first, one letter of each in turn.
+    for (let some = true; some && !this.shut;) {
+      some = false;
+      for (const [i, line] of this.lines) {
+        const l = line.shift(), w = this.walk; if (!l || !w || l.body['r'] !== w.run || this.seen.has(l.text) || w.stale(l.body)) { some ||= line.length > 0; continue; }
+        if (this.near <= 0) { line.unshift(l); return; }
+        some = true; this.saw(l.text); if (w.wearies(l.body)) continue;
+        this.near--; w.hear(l.body, l.text, (key) => this.signed(l, key)); if (!this.lines.has(i)) break;
+      }
+    }
     while (this.looks > 0 && !this.shut) {
-      const text = this.queue.shift();
-      if (text === undefined) return;
-      if (this.seen.has(text)) continue;
-      this.seen.add(text);
-      if (this.seen.size > 512) this.seen.delete(this.seen.values().next().value as string);
+      const [first] = this.queue, text = first?.[1].shift();
+      if (first === undefined) return;
+      if (text === undefined || first[1].length === 0) this.queue.delete(first[0]);
+      if (text === undefined || this.seen.has(text) || this.proven.has(first[0])) continue;
+      this.saw(text);
       const l = opened(text), w = this.walk;
       if (!l) { this.tally.add('malformed', null); continue; }
       if (l.body['k'] === 'turn') {
-        if (!w || l.body['r'] !== w.run) { if (w && !w.over) this.tally.add('another-run', null); continue; }
+        if (!w || l.body['r'] !== w.run) { this.known(l.b); if (w && !w.over) this.tally.add('another-run', null); continue; }
         if (w.wearies(l.body)) continue;
         this.looks--;
-        w.hear(l.body, l.text, (key) => signedBy(l, key));
+        w.hear(l.body, l.text, (key) => this.signed(l, key));
         continue;
       }
       const from = l.body['by'], me = this.home.me().pub;
       if (typeof from !== 'string' || !HEX64.test(from) || !isMark(l.body['id'])) { this.tally.add('malformed', null); continue; }
       if (from === me) continue;
       this.looks--;
-      if (!signedBy(l, from)) { this.tally.add('forged', null); continue; }
+      if (!this.signed(l, from)) { this.tally.add('forged', null); continue; }
       if (l.body['k'] === 'ask') this.heardAsk(from, l.body); else if (l.body['k'] === 'come') this.heardCome(from, l.body); else if (l.body['k'] === 'go') this.heardGo(from, l.body); else this.tally.add('malformed', { name: nameIn(l.body['name']), by: from });
     }
   }
@@ -323,17 +387,17 @@ export class Together {
     // One asking at a time from each, and so many in all.
     for (const a of [...this.asked.values()]) if (a.by === from) this.asked.delete(a.id);
     if (this.asked.size >= ASKS) return;
-    this.asked.set(id, { id, by: from, name, ground: groundOf(t as Raw), want, coming, heard: this.beats, said: -AGAIN });
+    this.asked.set(id, { id, by: from, name, ground: groundOf(t as Raw), alike: b['v'] === SPEECH, want, coming, heard: this.beats, said: -AGAIN });
   }
   private heardCome(from: Pubkey, b: Raw): void {
-    const a = this.mine?.a, name = nameIn(b['name']), who = b['as'], driver = b['driver'], mark = b['m'];
+    const a = this.mine?.a, name = nameIn(b['name']), who = b['as'], driver = b['driver'], mark = b['m'], pub = isPub(b['x']) ? b['x'] : undefined;
     if (!a || a.id !== b['id']) return;
     const had = a.coming.get(from);
     if (had && had.mark === mark) { had.heard = this.beats; return; }
     const member = { who: who ?? visitorId(from), ...(driver === undefined ? {} : { driver }), name, ...(b['wears'] === undefined ? {} : { wears: b['wears'] }), ...(b['did'] === undefined ? {} : { did: b['did'] }) } as CastMember;
     if (!isMark(mark) || (driver !== undefined && driver !== 'person' && driver !== 'model') || !isPlay(playOf({ ...a.ground, cast: [member] }))) { this.tally.add('malformed', { name, by: from }); return; }
     if (a.coming.size >= COMPANY - 1 && !had) return;
-    a.coming.set(from, { by: from, name, mark, member, heard: this.beats });
+    a.coming.set(from, { by: from, name, mark, pub, member, heard: this.beats });
   }
   private heardGo(from: Pubkey, b: Raw): void {
     const c = this.coming, a = c ? this.asked.get(c.id) : undefined, me = this.home.me().pub, t = b['t'], marks = b['marks'];
@@ -341,14 +405,18 @@ export class Together {
     const bad = (): void => { this.tally.add('malformed', { name: a.name, by: from }); };
     if (!isPlay(playOf(t)) || !raw(t) || !Array.isArray(marks) || !marks.every((m): m is [Pubkey, string, string] => Array.isArray(m) && m.length === 3 && typeof m[0] === 'string' && isMark(m[1]) && typeof m[2] === 'string')) { bad(); return; }
     const terms: Terms = { ...groundOf(t), clock: t['clock'] as number, cast: t['cast'] as readonly CastMember[] }, driven = terms.cast.filter((m) => m.driver !== 'rule'), keys = driven.map((m) => m.by);
-    if (canonical(groundOf(t)) !== canonical(a.ground) || driven.length < 2 || driven.length > COMPANY || driven.some((m) => m.by === undefined || !theirs(m.who, m.by)) || new Set(keys).size !== keys.length || new Set(terms.cast.map((m) => m.who)).size !== terms.cast.length || canonical([...keys].sort()) !== canonical(marks.map((m) => m[0]).sort())) { bad(); return; }
+    if (canonical({ ...groundOf(t), from: bound(terms.from) }) !== canonical(a.ground) || driven.length < 2 || driven.length > COMPANY || driven.some((m) => m.by === undefined || !theirs(m.who, m.by)) || new Set(keys).size !== keys.length || new Set(terms.cast.map((m) => m.who)).size !== terms.cast.length || canonical([...keys].sort()) !== canonical(marks.map((m) => m[0]).sort())) { bad(); return; }
     this.asked.delete(a.id);
     const mine = driven.find((m) => m.by === me);
     if (!mine) { this.coming = null; this.tell({ kind: 'unready', text: `${cap(a.name)} has set out without you.` }); return; }
     if (marks.find((m) => m[0] === me)?.[1] !== c.mark || (mine.who !== visitorId(me) && mine.who !== c.bring.as)) { bad(); this.coming = null; return; }
-    try { this.setOut(terms, marks.map(([k, m, n]) => [k, m, nameIn(n)] as const)); } catch (e) { if (!(e instanceof Refusal)) throw e; this.coming = null; bad(); this.tell({ kind: 'unready', text: `You cannot walk with ${a.name}. ${e.message}` }); }
+    const mineIn = Array.isArray(b['words']) ? (b['words'] as readonly unknown[]).find((x): x is [Pubkey, WrappedKey] => Array.isArray(x) && x[0] === me && raw(x[1])) : undefined; let word: string | null = null;
+    try { word = mineIn ? unwrapKey(mineIn[1], c.box.secretKey)?.key ?? null : null; } catch { /* It is not closed as it should be, and then there is none. */ }
+    try { this.setOut(terms, marks.map(([k, m, n]) => [k, m, nameIn(n)] as const), word); } catch (e) { if (!(e instanceof Refusal)) throw e; this.coming = null; bad(); this.tell({ kind: 'unready', text: `You cannot walk with ${a.name}. ${e.message}` }); }
   }
 }
+/** Said of somebody whose walks go otherwise: why, and what would help. */
+const OTHERWISE = ['They walk by another version of the engine than you, and from the same steps the two of you would come to different worlds.', 'Whoever has the older one opens the page afresh, or fetches the newest copy. Then ask again.'] as const;
 /** Whether a key may drive somebody: anyone who lives there, and of those who come from outside only itself. */
 const theirs = (who: Id, key: Pubkey): boolean => !who.startsWith(WALKER) || who === visitorId(key);
 /** What came from outside, as the run it would begin, so that it is judged by the same measure as one that is kept. */
@@ -370,6 +438,8 @@ interface Mate {
   why: Parting | null; quiet: number; doubt: number; letters: number; lines: number; line: number;
   /** Sixteenths of a turn that this machine is ahead of theirs, whatever the road between takes. */
   lead: number;
+  /** How far behind you they were when they were last given time for catching up, and the call at which a new letter of theirs last came. */
+  far: number; came: number;
 }
 interface Wires { readonly post: (text: string) => void; readonly tally: Tally; readonly news: (n: News) => void; readonly pulse: () => void }
 interface Told { readonly key: string; tick: number }
@@ -405,12 +475,12 @@ export class Walk implements Session {
   /** For whoever wants to know what it costs. */
   readonly spent = { turns: 0, held: 0, reruns: 0, again: 0 };
 
-  constructor(private readonly sure: Session, readonly run: string, private readonly keys: Keys, names: ReadonlyMap<Pubkey, string>, private readonly wires: Wires) {
+  constructor(private readonly sure: Session, readonly run: string, private readonly keys: Keys, names: ReadonlyMap<Pubkey, string>, private readonly wires: Wires, /** What marks the letters of those who are in it. Null: nobody has it. */ readonly word: string | null = null) {
     ({ u: this.u, heads: this.heads, place: this.place, world: this.world, who: this.who } = sure);
     const { sim } = sure;
     this.sim = createSim(sim.place, sim.world, { cast: sim.cast, clock: sim.clock, ear: sure.who });
     const all = sim.cast.filter((m) => m.driver !== 'rule' && m.by !== undefined).sort((a, b) => by(a.by as Pubkey, b.by as Pubkey));
-    this.mates = all.map((m, i): Mate => ({ i, by: m.by as Pubkey, who: m.who, name: names.get(m.by as Pubkey) ?? 'somebody', driver: m.driver, through: 0, said: new Map(), last: null, n: 0, heard: all.map(() => 0), out: '', lost: new Map(), end: null, check: null, sum: '', why: null, quiet: -SILENT, doubt: 0, letters: 0, lines: 0, line: 0, lead: 0 }));
+    this.mates = all.map((m, i): Mate => ({ i, by: m.by as Pubkey, who: m.who, name: names.get(m.by as Pubkey) ?? 'somebody', driver: m.driver, through: 0, said: new Map(), last: null, n: 0, heard: all.map(() => 0), out: '', lost: new Map(), end: null, check: null, sum: '', why: null, quiet: -SILENT, doubt: 0, letters: 0, lines: 0, line: 0, lead: 0, far: Infinity, came: -SILENT }));
     this.me = this.mates.find((m) => m.by === keys.pub) as Mate;
   }
 
@@ -426,6 +496,8 @@ export class Walk implements Session {
   /** It stands still, because somebody has not been heard for as long as one may run on. */
   get held(): boolean { return !this.ended && this.me.through - this.s >= AHEAD; }
   private others(): readonly Mate[] { return this.mates.filter((m) => m !== this.me && !this.gone.has(m.i)); }
+  /** Whether everybody who is still in step has been heard within the last second. */
+  hears(): boolean { return this.others().every((m) => m.quiet <= 20); }
   heardAll(): boolean { return this.others().every((m) => m.n > 0); }
 
   // ── what a session does ──
@@ -594,11 +666,11 @@ export class Walk implements Session {
   private agreed(): boolean { const mine = this.out(); return this.gone.size === 0 || this.others().every((m) => m.out === mine); }
   private part(m: Mate, why: Parting, x: number, says?: string): void {
     if (m === this.me || this.gone.has(m.i)) return;
-    this.gone.set(m.i, x); m.why = why; this.urgent = true;
+    this.gone.set(m.i, x); m.why = why; this.urgent = true; this.sim.absent.add(m.who);
     if (x < this.d) this.dirty = true;
     if (why === 'you') return;
     const name = cap(m.name), what: Readonly<Record<Exclude<Parting, 'you'>, string>> = {
-      silent: `${name} has not been heard for six seconds.`, left: says === undefined ? `${name} has gone their own way.` : `${name} has lost ${says}, whom you still have, and goes their own way.`, apart: says === undefined ? `${name} came to another world than yours from the same steps, so it is two from here on.` : `${cap(says)} told ${m.name} something else than you, so ${m.name} is in another world than yours from here on.`,
+      silent: this.calls - m.came < DOUBT ? `${name} is still heard, but is too far behind to walk with you.` : `${name} has not been heard for six seconds.`, left: says === undefined ? `${name} has gone their own way.` : `${name} has lost ${says}, whom you still have, and goes their own way.`, apart: says === undefined ? `${name} came to another world than yours from the same steps, so it is two from here on.` : `${cap(says)} told ${m.name} something else than you, so ${m.name} is in another world than yours from here on.`,
       word: `${name} said two different things for one moment, so there is no telling which of them happened.`, flood: `${name} sent more than anybody could read.`, forged: `${name} wrote in somebody else's name.`, theirs: `${name} has lost you.`, told: `${cap(says ?? 'the others')} cannot hear ${m.name} any more.`,
     };
     this.wires.news({ kind: 'lost', who: m.who, by: m.by, name: m.name, text: what[why] });
@@ -638,12 +710,14 @@ export class Walk implements Session {
     return sealed(this.keys, {
       k: 'turn', r: this.run, w: this.me.i, n: ++this.n, f, t, ...(i.length > 0 ? { i } : {}), a: this.mates.map((m) => m.through), ...(this.gone.size > 0 ? { o: this.out().split(' ').map((x) => (this.mates[Number(x.split(':')[0])]?.why === 'theirs' ? `${x}!` : x)).join(' ') } : {}), ...(this.end === null ? {} : { e: this.end }),
       ...(c ? { c: [at, c.hash, ...c.sums] } : {}), ...(y.length > 0 ? { y } : {}), ...(this.gaveUp ? { l: 1 } : {}),
-    });
+    }, this.word);
   }
   /** Gives whoever is still here what they have not heard of somebody who is gone, in that one's own letter. */
   private handOn(): void {
     for (const [i, x] of this.gone) { const m = this.mates[i] as Mate; if (m.last !== null && this.others().some((o) => (o.heard[i] ?? 0) < Math.min(x, m.through) || !o.lost.has(i))) this.wires.post(m.last); }
   }
+  /** Whether a letter is an old one of somebody who is still here, and all that is in it has come. */
+  stale(b: Raw): boolean { const m = typeof b['w'] === 'number' ? this.mates[b['w']] : undefined; return m !== undefined && (m === this.me || (!this.gone.has(m.i) && typeof b['n'] === 'number' && b['n'] <= m.n)); }
   /** Whether somebody has sent so much lately, proven to be theirs, that nothing more in their name is looked into for now. */
   wearies(b: Raw): boolean {
     const m = typeof b['w'] === 'number' ? this.mates[b['w']] : undefined;
@@ -693,7 +767,9 @@ export class Walk implements Session {
     if (this.gone.has(m.i) || n <= m.n) return;
     if (!Array.isArray(a) || a.length !== this.mates.length || !a.every((x, i): x is number => count(x, i === this.me.i ? this.me.through : LIMITS.playTicks))) { bad(); return; }
     m.n = n; m.heard = a;
-    if (m.through >= Math.min(this.me.through, this.end ?? Infinity) - AHEAD / 2) m.quiet = 0;
+    // Whoever began late, or stood still for a while, is waited for as long as they come nearer. Each time has to be nearer than the last, so nobody can hold you up for good.
+    const far = Math.min(this.me.through, this.end ?? Infinity) - m.through; m.came = this.calls;
+    if (far <= AHEAD / 2) { m.quiet = 0; m.far = Infinity; } else if (far <= m.far - NEARER) { m.quiet = Math.min(m.quiet, 0); m.far = far; }
     // The road takes as long one way as the other, more or less, and what is left when that is taken off is how far apart the two machines are.
     m.lead += Math.trunc(((this.me.through - t - (t - (a[this.me.i] ?? 0))) * 8 - m.lead) / 8);
     if (b['l'] === 1) { m.last = text; this.part(m, 'left', m.through); return; }

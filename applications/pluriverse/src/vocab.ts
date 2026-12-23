@@ -9,7 +9,7 @@ import type { Law, RGB, Val } from './types.js';
 
 /** Ticks in a second of play. */
 export const TICKS = 20;
-export const ENGINE = 'plv-sim/2';
+export const ENGINE = 'plv-sim/3';
 export const WORLD = '@world';
 /** mm per tick at full stick for anyone driven from outside, and the pace of someone with nowhere to be. */
 export const RUN = 200;
@@ -331,7 +331,7 @@ export function asOf(v: Val | undefined): string | undefined {
   const as = (v as Readonly<Record<string, unknown>>)['as'];
   return typeof as === 'string' ? as : undefined;
 }
-/** What a visitor may be recorded as having done in a run. Tested by thread steps as [?me, did, x]; never written into history. */
+/** What a visitor may be recorded as having done in a run. Tested by thread steps as [?me, did, x]. The record of a run lists it; nothing says it as a claim. */
 export const DID = ['look', 'talk', 'vouch', 'hold', 'cross', 'settle', 'converge', 'keep'] as const;
 
 /** A file of splats that a thing is drawn from: sha256 of its bytes, how many splats are in it, and how many bytes it is, as whoever claimed it says. */

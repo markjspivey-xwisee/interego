@@ -1,7 +1,7 @@
 /** Playthroughs as evidence: record, replay, check, and turn what happened into claims. */
 import type { CastMember, Commit, Dot, Fact, Hex, Id, Intent, Offered, Op, Place, PlayRecord, Pubkey, Say, Sim, Trial, UniverseId, Val, View, World } from './types.js';
 import { Store } from './store.js';
-import { Refusal, WALKER, by, canonical, makeCommit, sayable, short, uniq, utf8, visitorId, voice } from './bytes.js';
+import { NAMELESS, Refusal, WALKER, by, canonical, makeCommit, sayable, short, uniq, utf8, visitorId, voice } from './bytes.js';
 import { ENGINE, LIMITS, WORLD, isRef } from './vocab.js';
 import { holdsAt, refsIn, viewOf } from './view.js';
 import { EVEN, canon } from './lens.js';
@@ -24,6 +24,8 @@ export function record(sim: Sim, u: UniverseId, heads: readonly Hex[], part?: Id
     clock: sim.clock, cast: sim.cast, ticks: sim.state.tick - sim.clock, log: [...sim.log], did: deedsOf(sim), to: sim.hash(), ...(part === undefined ? {} : { part }),
   };
 }
+/** What is told first of a run that takes up one which came out otherwise than it says, and of one that may. */
+const ASTRAY = 'It goes on from a walk that does not check out', MAYBE = 'It may go on from a walk that does not check out';
 /** As many as this may be moved from outside in one run, and be brought into a place that does not hold them. What a step costs grows with the square of who is there, and whoever checks a run pays for it. */
 const DRIVEN = 16, BROUGHT = 32;
 /** Refuses a cast that nobody could have walked with: somebody in it twice, a wall or the world itself, more than can walk together, one thing in two hands. */
@@ -73,25 +75,55 @@ export function unsigned(store: Store, commit: Commit): readonly CastMember[] {
   for (const c of store.commits.values()) if (c.play?.part !== undefined && c.play.to === play.to && c.author !== author && others.some((m) => m.by === c.author && m.who === c.play?.part) && all(c.play) === key) signed.add(c.author);
   return others.filter((m) => !signed.has(m.by as Pubkey));
 }
-/** What a replay takes on trust, what matters most first. `settled`: those who began as the run before this one left them. */
-function trusted(sim: Sim, now: number, play: PlayRecord, author: Pubkey, absent: readonly CastMember[], settled: ReadonlySet<Id> | null): string[] {
-  const { place, world } = sim, out: string[] = [], first = ledgerOf(sim).first, name = (id: Id): string => world.text(id, 'name', place.sites.find((s) => s.id === id)?.name ?? id), called = (m: CastMember): string => m.name ?? name(m.who), lives = new Map(place.beings.map((b) => [b.id, b])), driven = play.cast.filter((m) => m.driver !== 'rule');
-  for (const m of absent) out.push(`That ${called(m)} was there. They were driven with the key ${mark(m.by as Pubkey)}, which has not signed this.`);
+/** What two runs have the same of that set out together: the world as it stood, the place, the hour and who was there. It stays the same for those who lost each other on the way, and nobody else can come to have it. */
+export const setOutAs = (p: Pick<PlayRecord, 'u' | 'heads' | 'clock' | 'cast'> & { readonly place: Id }): string => short([p.u, uniq(p.heads), p.place, p.clock, p.cast.map((m) => [m.who, m.by ?? null]).sort((a, b) => by(String(a[0]), String(b[0])))]);
+const WALKED = 'and did not decide this.';
+/** Whether a run takes up one that does not check out, or may, however far back. */
+export const astray = (line: string): boolean => line.startsWith(ASTRAY) || line.startsWith(MAYBE);
+/** Whether a line says something of the run by itself, and is not one of the things it takes on trust: that what it goes on from does not check out, or that somebody was walked by another. */
+export const outright = (line: string): boolean => astray(line) || line.endsWith(WALKED);
+/** What there is to be said of a run that a replay does not show, in words, so that the run itself need not be kept for it. */
+interface Noted {
+  /** What everybody in it is called. */
+  readonly called: ReadonlyMap<Id, string>;
+  /** Who was walked by whom, and in which year and telling. */
+  readonly driven: readonly string[];
+  readonly hour: string | null;
+  /** What each of them began with that the world does not say of them. */
+  readonly began: readonly { readonly who: Id; readonly held: readonly string[]; readonly did: boolean; readonly come: boolean; readonly dressed: boolean; readonly away: 'arrival' | 'home' | null }[];
+}
+function noted(sim: Sim, now: number, play: PlayRecord, author: Pubkey): Noted {
+  const { place, world } = sim, out: string[] = [], first = ledgerOf(sim).first, name = (id: Id): string => world.text(id, 'name', place.sites.find((s) => s.id === id)?.name ?? id), called = (m: CastMember): string => (m.who.startsWith(WALKER) && (m.name === undefined || m.name === NAMELESS) ? `\u0001${m.by ?? author}\u0001` : m.name ?? name(m.who)), lives = new Map(place.beings.map((b) => [b.id, b])), driven = play.cast.filter((m) => m.driver !== 'rule');
+  // Those who live there were walked by somebody else, and that is a thing to know of what they swore to.
+  const lent = driven.filter((m) => (m.by === undefined || m.by === author) && m.who !== visitorId(author)), model = lent.every((m) => m.driver === 'model'), h = Math.floor(sim.hourAt() * 24 / 1000);
+  if (lent.length > 0) out.push(`${few(lent.map(called))} ${lent.length === 1 ? 'was' : 'were'} walked by ${model ? 'a model of the author’s' : 'the author'} here, ${WALKED}`);
   for (const m of driven) out.push(`Who chose what ${called(m)} did. The author ${m.driver === undefined ? 'does not say' : `says: a ${m.driver}`}${m.by === undefined || m.by === author ? '' : `, with the key ${mark(m.by)}`}.`);
-  if (settled) out.push('What the run before it took on trust. It goes on from there.');
   if (play.year !== now) out.push(`The year. It was walked in ${play.year}, and there it is ${now} now.`);
   if (play.through !== undefined) out.push(`Whose telling to go by. It was walked as ${name(play.through)} has it.`);
-  if (!settled && play.clock !== 0) { const h = Math.floor(sim.hourAt() * 24 / 1000); out.push(`The hour it began, which was ${h === 0 ? 'midnight' : h === 12 ? 'noon' : `${h % 12} in the ${h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening'}`}.`); }
-  const rest = play.cast.filter((m) => !settled?.has(m.who));
-  for (const m of rest) for (const x of m.carries ?? []) if (!world.all(m.who, 'carrying').some((v) => idOf(v) === x) && first(m.who, 'carrying').some((v) => idOf(v) === x)) out.push(`That ${called(m)} already had ${name(x)} in hand.`);
-  for (const m of rest) if (m.did && m.did.length > 0) out.push(`What ${called(m)} had done before this run began.`);
-  const come = rest.filter((m) => m.driver === 'rule' && !lives.has(m.who)), dressed = rest.filter((m) => m.wears !== undefined && !m.who.startsWith(WALKER)), moved = rest.filter((m) => { const home = lives.get(m.who)?.at ?? place.start; return m.at !== undefined && (m.at[0] !== home[0] || m.at[2] !== home[2]); });
-  if (come.length > 0) out.push(`That ${few(come.map(called))} had come there from elsewhere.`);
-  if (dressed.length > 0) out.push(`What ${few(dressed.map(called))} wore.`);
-  const away = moved.filter((m) => lives.has(m.who)), begun = moved.filter((m) => !lives.has(m.who) && m.driver !== 'rule');
-  if (begun.length > 0) out.push(`That ${few(begun.map(called))} began somewhere other than the arrival.`);
-  if (away.length > 0) out.push(`That ${few(away.map(called))} began somewhere other than their own place${away.length === 1 ? '' : 's'}.`);
-  return out;
+  return {
+    called: new Map(play.cast.map((m) => [m.who, called(m)])), driven: out,
+    hour: play.clock === 0 ? null : `The hour it began, which was ${h === 0 ? 'midnight' : h === 12 ? 'noon' : `${h % 12} in the ${h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening'}`}.`,
+    began: play.cast.map((m) => {
+      const home = lives.get(m.who)?.at ?? place.start, moved = m.at !== undefined && (m.at[0] !== home[0] || m.at[2] !== home[2]);
+      return {
+        who: m.who, held: (m.carries ?? []).filter((x) => !world.all(m.who, 'carrying').some((v) => idOf(v) === x) && first(m.who, 'carrying').some((v) => idOf(v) === x)).map((x) => `That ${called(m)} already had ${name(x)} in hand.`),
+        did: m.did !== undefined && m.did.length > 0, come: m.driver === 'rule' && !lives.has(m.who), dressed: m.wears !== undefined && !m.who.startsWith(WALKER), away: !moved ? null : lives.has(m.who) ? 'home' : m.driver !== 'rule' ? 'arrival' : null,
+      };
+    }),
+  };
+}
+/** Somebody who had said no name when they walked, marked by their key until it is told: a name may have come since. */
+const LATER = /\u0001([0-9a-f]{64})\u0001/g;
+/** What a replay takes on trust, what matters most first. `settled`: those who began as the run before this one left them. */
+function trusted({ called, driven, hour, began }: Noted, absent: readonly CastMember[], settled: ReadonlySet<Id> | null): string[] {
+  const name = (who: Id): string => called.get(who) ?? who, rest = began.filter((x) => !settled?.has(x.who)), of = (fn: (x: Noted['began'][number]) => boolean): string[] => rest.filter(fn).map((x) => name(x.who));
+  const come = of((x) => x.come), dressed = of((x) => x.dressed), begun = of((x) => x.away === 'arrival'), away = of((x) => x.away === 'home');
+  return [
+    ...absent.map((m) => `That ${name(m.who)} was there. They were driven with the key ${mark(m.by as Pubkey)}, which has not signed this.`), ...driven, ...(!settled && hour !== null ? [hour] : []),
+    ...rest.flatMap((x) => x.held), ...of((x) => x.did).map((n) => `What ${n} had done before this run began.`),
+    ...(come.length > 0 ? [`That ${few(come)} had come there from elsewhere.`] : []), ...(dressed.length > 0 ? [`What ${few(dressed)} wore.`] : []), ...(begun.length > 0 ? [`That ${few(begun)} began somewhere other than the arrival.`] : []),
+    ...(away.length > 0 ? [`That ${few(away)} began somewhere other than their own place${away.length === 1 ? '' : 's'}.`] : []),
+  ];
 }
 /** Whose part of a run somebody may answer for: what was driven with their own key. And a walker is the walker of one key, whoever is named beside them. Null when nothing is amiss. */
 function notTheirs(play: PlayRecord, author: Pubkey): string | null {
@@ -119,35 +151,106 @@ function* stepped(sim: Sim, play: PlayRecord): Generator<number, void> {
   const at = script(play.log);
   for (let t = 0; t < play.ticks; t++) { sim.step(at.get(t)); if (t % 8 === 7) yield t + 1; }
 }
-/**
- * Those who begin a run just as the run before it left them, or null where it does not go on from one: the same author's last run in that place, which ended at the
- * tick this one begins. That run is replayed too, since what it left is nowhere written down.
- */
-function* goesOn(store: Store, play: PlayRecord, author: Pubkey): Generator<number, ReadonlySet<Id> | null> {
-  if (play.clock === 0) return null;
-  const last = store.inOrder(store.closure(play.heads)).reverse().map((id) => store.commits.get(id) as Commit).find((c) => c.play?.place === play.place && c.author === author && c.play.engine === ENGINE && c.play.clock + c.play.ticks === play.clock)?.play;
-  if (!last || lacking(store, last) !== null) return null;
-  let sim: Sim;
-  try { sim = stage(store, last).sim; for (const t of stepped(sim, last)) yield t; } catch (e) { if (e instanceof Refusal) return null; throw e; }
-  if (sim.hash() !== last.to) return null;
-  const { state } = sim, left = new Map(state.beings.map((b) => [b.id, b])), alike1 = (a: readonly string[], b: readonly string[]): boolean => canonical(uniq(a)) === canonical(uniq(b));
-  const as = play.cast.filter((m) => { const b = left.get(m.who); return b && (m.at === undefined || (m.at[0] === b.x && m.at[2] === b.z)) && alike1(m.carries ?? [], b.carries) && (m.did === undefined || alike1(m.did, state.did[m.who] ?? [])); });
+/** How everyone stood when a run ended. */
+interface Left { readonly beings: ReadonlyMap<Id, { readonly x: number; readonly z: number; readonly carries: readonly Id[] }>; readonly did: Readonly<Record<Id, readonly string[]>> }
+/** One run gone through by itself. `noted`: what it takes on trust, where it could be begun at all. `end`: how it left everyone, where it came to the ending it claims. */
+interface Gone { readonly result: Verdict['result']; readonly why: string; readonly got?: Hex; readonly noted: Noted | null; readonly end: Left | null }
+/** The runs that this one may take up, the latest first: the same author's in that place, which ended at the tick this one begins. */
+function taken(store: Store, { play, author }: Commit): readonly Commit[] {
+  if (!play || play.clock === 0 || !play.cast.some((m) => m.at !== undefined || m.did !== undefined || m.carries !== undefined)) return [];
+  return store.inOrder(store.closure(play.heads)).reverse().map((id) => store.commits.get(id) as Commit).filter((c) => c.play?.place === play.place && c.author === author && c.play.engine === ENGINE && c.play.clock + c.play.ticks === play.clock);
+}
+/** Those who begin a run just as the run before it left them. */
+function settledIn(play: PlayRecord, left: Left | null): ReadonlySet<Id> | null {
+  if (!left) return null;
+  const alike1 = (a: readonly string[], b: readonly string[]): boolean => canonical(uniq(a)) === canonical(uniq(b));
+  const as = play.cast.filter((m) => { const b = left.beings.get(m.who); return b && (m.at === undefined || (m.at[0] === b.x && m.at[2] === b.z)) && alike1(m.carries ?? [], b.carries) && (m.did === undefined || alike1(m.did, left.did[m.who] ?? [])); });
   return as.length === 0 ? null : new Set(as.map((m) => m.who));
 }
+const EARLIER = 'In a walk before it: ';
+/** What a run takes on trust along with what the one it takes up did. */
+const handedOn = (own: readonly string[], before: readonly string[]): string[] => [...new Set([...own, ...before.filter((x) => !own.includes(x)).map((x) => (x.startsWith(EARLIER) ? x : `${EARLIER}${x.replace(/^(?:That|The|What|Who|Whose) /, (w) => w.toLowerCase())}`))])];
+/** A run, and all it takes on trust together with those it takes up. */
+interface Checked { readonly gone: Gone; readonly unproved: readonly string[] }
+/**
+ * Runs gone through before. What a run comes to hangs on nothing but its own past, which never changes, so each is stepped once however many others go on from it. What may yet
+ * change is asked again each time: whether what it needs is here, and who has signed it. By the commit itself and not by its name, which anybody could have put on another.
+ */
+const known = new WeakMap<Store, WeakMap<Commit, Gone>>();
+/** Whether everything that the universe of a run parted from is here. What was said there is read otherwise once the moment it was left at has come. */
+function rooted(store: Store, u: UniverseId): boolean {
+  const todo = [u], seen = new Set<UniverseId>();
+  for (let x = todo.pop(); x !== undefined; x = todo.pop()) {
+    if (seen.has(x)) continue;
+    seen.add(x);
+    for (const f of store.charters.get(x)?.from ?? []) { if (!f.heads.every((h) => store.commits.has(h))) return false; todo.push(f.u); }
+  }
+  return true;
+}
+const bad = (x: Checked): boolean => x.gone.result === 'different' || x.unproved.some(astray);
+/**
+ * Which of the runs that ended there it takes up: the one that left the most of them as they begin it. Where a run that checks out and one that does not left them alike,
+ * it is the one that does not, since what it claims is in the history as well.
+ */
+function before(play: PlayRecord, runs: readonly Checked[]): Checked | undefined {
+  const fits = (x: Checked): number => settledIn(play, x.gone.end)?.size ?? 0;
+  return [...runs].sort((a, b) => fits(b) - fits(a) || Number(bad(b)) - Number(bad(a)))[0];
+}
+/** What is to be told first of what a run takes up. One that never came to an end cannot be told from another that ended when it says it did, so no other stands in for it. */
+function amiss(from: Checked | undefined, runs: readonly Checked[], fits: boolean): readonly string[] {
+  const lost = runs.find((x) => x.gone.result === 'different' && x.gone.end === null), sure = runs.length === 1 || (fits && !lost);
+  if (from?.gone.result === 'different') return [`${sure ? ASTRAY : MAYBE}: ${from.gone.why}`];
+  const had = (from?.unproved.filter(astray) ?? []).map((x) => (!sure && x.startsWith(ASTRAY) ? `${MAYBE}${x.slice(ASTRAY.length)}` : x));
+  return had.length > 0 || !lost ? had : [`${MAYBE}: ${lost.gone.why}`];
+}
+/** How far a check has come: the ticks gone through, of all that have to be, in the run itself and in those it takes up. */
+export interface Progress { readonly ticks: number; readonly of: number }
 /**
  * Rebuilds the place from the run's own heads, replays the log and compares the end, the deeds done and the ops claimed. `unproved` lists what a replay
  * cannot show: that somebody was there whose key has not signed it; who chose the inputs; the year, the telling and the hour; things in hand the lore does not
  * give; a start away from the arrival or the being's own place. Log entries by a being labelled rule are refused, and so are a walker moved by another's key, a
  * cast nobody could walk with, and a reading that leaves out what nobody disputes. cannot-check: something it needs is not here.
  *
- * It yields the ticks done so far, so that whoever has a page to draw can stop between two, or for good.
+ * What a run left everyone with is nowhere written down, so a run that takes up another is checked together with it, and with whatever that one took up in its turn.
+ * What those took on trust, this one does. Where one of them does not check out, that is said first: what this one began from never came about.
+ *
+ * It yields how far it has come, so that whoever has a page to draw can stop between two, or for good. `who`: what somebody is called here who had said no name when they walked.
  */
-export function* checking(store: Store, commit: Commit): Generator<number, Verdict> {
-  let ms = 0, since = performance.now();
+export function* checking(store: Store, commit: Commit, who: (key: Pubkey) => string = () => NAMELESS): Generator<Progress, Verdict> {
+  let ms = 0, since = performance.now(), ticks = 0, had = known.get(store);
+  if (!had) known.set(store, had = new WeakMap());
+  const steps = had, now = new Map<Hex, Gone>(), up = new Map<Hex, readonly Commit[]>(), takes = (c: Commit): readonly Commit[] => { let l = up.get(c.id); if (!l) up.set(c.id, l = taken(store, c)); return l; };
+  // All that it may lead back to, so that it can be said from the start how much there is to do.
+  const line = new Map<Hex, Commit>([[commit.id, commit]]);
+  for (const c of line.values()) for (const x of takes(c)) line.set(x.id, x);
+  const all = [...line.values()].reduce((n, c) => n + (steps.has(c) ? 0 : c.play?.ticks ?? 0), 0);
+  function* once(c: Commit): Generator<Progress, Gone> {
+    const was = now.get(c.id) ?? steps.get(c);
+    if (was) return was;
+    // Whoever is stepping this may leave it for a while, and that is not time it took.
+    for (const run = through(store, c); ;) {
+      const r = run.next();
+      if (r.done) { ticks += c.play?.ticks ?? 0; now.set(c.id, r.value); if (r.value.result !== 'cannot-check' && c.play && rooted(store, c.play.u)) steps.set(c, r.value); return r.value; }
+      ms += performance.now() - since; yield { ticks: ticks + r.value, of: all }; since = performance.now();
+    }
+  }
+  // What a run goes on from is gone through before anything is said of it, however far back that leads.
+  const of = new Map<Hex, Checked>(), todo = [commit], run = yield* once(commit);
+  for (let c = todo.at(-1); c !== undefined; c = todo.at(-1)) {
+    const gone = yield* once(c), runs = gone.result === 'same' ? takes(c) : [], lacks = runs.filter((x) => !of.has(x.id));
+    if (lacks.length > 0) { todo.push(...lacks); continue; }
+    const past = runs.map((x) => of.get(x.id) as Checked), from = c.play && before(c.play, past), left = c.play ? settledIn(c.play, from?.gone.end ?? null) : null, own = gone.noted ? trusted(gone.noted, unsigned(store, c), left) : [];
+    of.set(c.id, { gone, unproved: [...amiss(from, past, left !== null), ...(!from || from.gone.result !== 'same' ? own : handedOn(own, from.unproved.filter((x) => !astray(x))))] }); todo.pop();
+  }
+  return { result: run.result, why: run.why, unproved: (of.get(commit.id)?.unproved ?? []).map((x) => x.replace(LATER, (_, key: string) => who(key))), ...(run.got === undefined ? {} : { got: run.got }), claimed: commit.play?.to ?? '', ms: Math.round(ms + performance.now() - since) };
+}
+/** Goes through one run, whatever it goes on from. It yields the ticks done. */
+function* through(store: Store, commit: Commit): Generator<number, Gone> {
   const { play } = commit;
-  const say = (result: Verdict['result'], why: string, unproved: readonly string[] = [], got?: Hex): Verdict => ({ result, why, unproved, ...(got === undefined ? {} : { got }), claimed: play?.to ?? '', ms: Math.round(ms + performance.now() - since) });
+  let told: Noted | null = null, end: Left | null = null;
+  const say = (result: Verdict['result'], why: string, got?: Hex): Gone => ({ result, why, noted: told, end, ...(got === undefined ? {} : { got }) });
   if (!play) return say('cannot-check', 'Nobody walked anywhere in this commit, so there is nothing to replay.');
-  if (play.engine !== ENGINE) return say('cannot-check', `It was played in ${play.engine}, and this is ${ENGINE}. Look for a copy of that engine.`);
+  if (play.engine !== ENGINE) return say('cannot-check', `It was played in ${play.engine}, and this is ${ENGINE}, which moves people otherwise. That says nothing against it: only a copy of that engine can check it.`);
   const lacks = lacking(store, play);
   if (lacks) return say('cannot-check', `${lacks} Take it in, then check again.`);
   if (!play.heads.every((h) => store.commits.has(commit.id) ? store.before(h, commit.id) : commit.parents.some((p) => store.commits.has(p) && store.before(h, p)))) return say('different', 'It says it was played in a history that this commit does not come after.');
@@ -155,27 +258,25 @@ export function* checking(store: Store, commit: Commit): Generator<number, Verdi
   if (ruled) return say('different', `Its log tells ${ruled[1]} what to do at tick ${ruled[0]}, and says that nobody did.`);
   const theirs = notTheirs(play, commit.author);
   if (theirs !== null) return say('different', theirs);
-  let sim: Sim, view: View, unproved: string[] = [];
-  /** Whoever is stepping this may leave it for a while, and that is not time it took. */
-  function* timed<T>(of: Generator<number, T>): Generator<number, T> { for (;;) { const r = of.next(); if (r.done) return r.value; ms += performance.now() - since; yield r.value; since = performance.now(); } }
+  let sim: Sim, view: View;
   try {
     ({ sim, view } = stage(store, play));
-    const wrong = misread(view, play.out), absent = unsigned(store, commit), present = worldOf(view, canon(store, view, EVEN), { reading: sim.world.reading }).year;
-    unproved = trusted(sim, present, play, commit.author, absent, null);
-    if (wrong !== null) return say('different', wrong, unproved);
-    if (sim.place.hash !== play.from) return say('different', 'The place it says it began in is not the place its history makes.', unproved);
-    yield* timed(stepped(sim, play));
-    if (sim.hash() === play.to && play.cast.some((m) => m.at !== undefined || m.did !== undefined || m.carries !== undefined)) { const settled = yield* timed(goesOn(store, play, commit.author)); if (settled) unproved = trusted(sim, present, play, commit.author, absent, settled); }
+    const wrong = misread(view, play.out);
+    told = noted(sim, worldOf(view, canon(store, view, EVEN), { reading: sim.world.reading }).year, play, commit.author);
+    if (wrong !== null) return say('different', wrong);
+    if (sim.place.hash !== play.from) return say('different', 'The place it says it began in is not the place its history makes.');
+    yield* stepped(sim, play);
+    if (sim.hash() === play.to) end = { beings: new Map(sim.state.beings.map((b) => [b.id, { x: b.x, z: b.z, carries: [...b.carries] }])), did: structuredClone(sim.state.did) };
   } catch (e) {
-    if (e instanceof Refusal) return say('different', `It cannot have happened. ${e.message}`, unproved);
+    if (e instanceof Refusal) return say('different', `It cannot have happened. ${e.message}`);
     throw e;
   }
   const got = sim.hash(), ticks = many(play.ticks, 'tick');
-  if (got !== play.to) return say('different', `Replayed ${ticks} and came to another ending.`, unproved, got);
-  if (canonical(sim.log) !== canonical(play.log)) return say('different', 'Its log has entries that changed nothing, or lacks some that did.', unproved, got);
-  if (canonical(deedsOf(sim)) !== canonical(play.did)) return say('different', 'The deeds it lists are not the deeds that were done.', unproved, got);
-  if (canonical(project(sim, view, play.part)) !== canonical(commit.ops)) return say('different', 'The run is as it says, and what it claims came of it is not what came of it.', unproved, got);
-  return say('same', `Replayed ${ticks}: same ending.`, unproved, got);
+  if (got !== play.to) return say('different', `Replayed ${ticks} and came to another ending.`, got);
+  if (canonical(sim.log) !== canonical(play.log)) return say('different', 'Its log has entries that changed nothing, or lacks some that did.', got);
+  if (canonical(deedsOf(sim)) !== canonical(play.did)) return say('different', 'The deeds it lists are not the deeds that were done.', got);
+  if (canonical(project(sim, view, play.part)) !== canonical(commit.ops)) return say('different', 'The run is as it says, and what it claims came of it is not what came of it.', got);
+  return say('same', `Replayed ${ticks}: same ending.`, got);
 }
 /** All of a check at once. */
 export function verifyPlay(store: Store, commit: Commit): Verdict {
@@ -269,7 +370,7 @@ export function project(sim: Sim, view: View, part?: Id): Op[] {
     const now = held(x), was = before.get(x) ?? null, there = state.things[x], began = place.sites.find((s) => s.id === x && !s.side?.out);
     const hands = dots(world.facts.filter((f) => f.p === 'carrying' && idOf(f.o) === x)), stood = dots(at(x, 'at')), made = world.get(x, 'kind') === undefined && !began, moved = [...(doers.get(slotOf(x, 'at')) ?? []), ...(doers.get(slotOf(x, GONE)) ?? [])];
     const because = uniq(moved.flatMap((e) => e.uses).filter(([s, p]) => !slots.has(slotOf(s, p))).flatMap(([s, p]) => dots(at(s, p)))).slice(0, LIMITS.over);
-    if (state.facts[x]?.[GONE]) { if (!made) say(x, 'fell', world.year, { over: uniq([...dots(at(x, 'fell')), ...hands]), because }); }
+    if (state.facts[x]?.[GONE]) { if (!made) say(x, 'fell', world.yearOf(x), { over: uniq([...dots(at(x, 'fell')), ...hands]), because }); }
     else if (now !== null) { if (now !== was) say(now, 'carrying', { ref: x }, { over: uniq([...hands, ...stood]), because }); }
     else if (there && (was !== null || !began || there[0] !== began.at[0] || there[2] !== began.at[2])) {
       say(x, 'at', [Math.round(there[0] / 10) / 100, Math.round(there[2] / 10) / 100], { over: uniq([...hands, ...stood]), because });
@@ -286,7 +387,7 @@ export function project(sim: Sim, view: View, part?: Id): Op[] {
     for (const f of view.of(on)) {
       // How somebody else tells it is theirs to say.
       if (f.in !== undefined && f.in !== place.id) continue;
-      if (f.s !== on || f.m !== 'Asserted' || f.p === 'vouched' || f.p === 'worn' || !holdsAt(f.t, world.year) || slots.has(slotOf(on, f.p))) continue;
+      if (f.s !== on || f.m !== 'Asserted' || f.p === 'vouched' || f.p === 'worn' || !holdsAt(f.t, world.yearOf(f.s)) || slots.has(slotOf(on, f.p))) continue;
       if (f.k !== side && (against.has(f.k) || !at(on, f.p).some((x) => x.k === f.k))) continue;
       say(on, f.p, f.o, { like: f });
     }

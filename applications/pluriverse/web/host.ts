@@ -10,7 +10,7 @@ export interface Host {
   /** Asks a model, on the viewer's account, or null when there is none here. */
   readonly ask: ((prompt: string) => Promise<string>) | null;
   /** Live company in this page: other tabs, or other people with the page open. */
-  readonly channels: readonly { readonly name: string; readonly channel: Channel }[];
+  readonly channels: readonly { readonly name: string; readonly channel: Channel; /** Nobody but you is on it, in other windows of this browser. */ readonly own?: true }[];
   /** Joins a relay the reader names: a WebSocket that repeats to everyone else what each one sends. Null where the page may not reach other hosts. */
   readonly relay: ((address: string) => Promise<{ readonly name: string; readonly channel: Channel }>) | null;
   /** A shelf that outlives the page. It proves nothing: whatever is taken from it is checked like anything else. */
@@ -19,8 +19,10 @@ export interface Host {
   readonly key: Ring | null;
   /** The viewer's own Interego connector, or null. */
   readonly pod: { /** `within` is given what is at that address already, and gives back arguments that hold it as well. */ publish(args: Record<string, unknown>, within?: (there: string) => Record<string, unknown>): Promise<{ readonly ok: boolean; readonly says: string }>; /** Universes the viewer has kept there, as each stands now: where two devices wrote at once, both. `shut` counts those that are there and could not be opened. */ find(): Promise<{ readonly kept: readonly { readonly u: UniverseId; readonly text: string; readonly when: string | null }[]; readonly shut: number }> } | null;
-  /** False when it was not saved: declined, or not possible here. */
+  /** True only where it is known to have been saved. False: it was declined, or is not possible here, or nobody can tell, and then there has to be another way. */
   save(name: string, what: string | Uint8Array): Promise<boolean>;
+  /** The page is shown inside another that may refuse files, and the browser says nothing of it: one may have come down although `save` says false. */
+  readonly blind: boolean;
   /** Splats can only be saved inside a .zip here, of the same name. Say so, since a viewer opens the file and not the .zip. */
   readonly zips: boolean;
   copy(text: string): Promise<boolean>;
@@ -80,6 +82,8 @@ export interface Ring {
   hold(text: string): void;
   /** Keys that were in use here before, the last of them first. */
   before(): readonly string[];
+  /** Called with the key as it is written now, when another window has written it down another way or put another in use. */
+  onTurn(fn: (text: string) => void): void;
   /** Whose other pages can read what is kept here, where there may be such pages. */
   readonly seenBy: string | null;
 }
@@ -146,11 +150,16 @@ export async function unlock(text: string, phrase: string): Promise<string | nul
 /**
  * A channel over a room that carries four kilobytes at a time and may drop any of them. Long text is folded and cut; a letter that arrives with
  * a piece missing is forgotten, and whoever sent it will say it again, because peers repeat themselves until they agree.
+ *
+ * Whoever is walked with is given up after a few seconds without a word. So the letters of a walk go before what is left of a long one, and where the room is
+ * slow only the newest of them wait: each says again whatever may not have come.
  */
-const PIECE = 3600, TOPIC = 'plv';
+const PIECE = 3600, TOPIC = 'plv', WALKED = '{"plv":"walk"', NEWEST = 3;
 export function overRoom(room: Room, pause = 55): Channel {
   const hears = new Set<(t: string) => void>(), coming = new Map<string, { readonly bits: (string | undefined)[]; left: number; at: number }>();
-  let n = 0, road: Promise<void> = Promise.resolve(), shut = false;
+  let n = 0, going = false, shut = false;
+  interface Waiting { readonly text: string; readonly done: () => void }
+  const soon: Waiting[] = [], later: Waiting[] = [], rest = (): Promise<void> => new Promise((r) => setTimeout(r, pause));
   const stop = room.on(TOPIC, (m) => {
     if (m.sameTab || !Array.isArray(m.data)) return;
     const [id, i, of, bit] = m.data as readonly unknown[];
@@ -163,14 +172,22 @@ export function overRoom(room: Room, pause = 55): Channel {
     coming.delete(k);
     void unfold(c.bits.join('')).then((t) => { if (!shut) for (const fn of hears) fn(t); }).catch(() => { /* Not a letter of ours. */ });
   });
+  const pieces = async (text: string): Promise<{ readonly id: number; readonly bits: readonly string[] }> => { const t = await fold(text); return { id: ++n, bits: Array.from({ length: Math.max(1, Math.ceil(t.length / PIECE)) }, (_, i) => t.slice(i * PIECE, (i + 1) * PIECE)) }; };
+  const give = ({ id, bits }: { readonly id: number; readonly bits: readonly string[] }, i: number): Promise<void> => room.emit(TOPIC, [id, i, bits.length, bits[i]]);
+  /** One piece after another, at a pace the room asks for: about eighteen a second. What is not taken is dropped, like any lost letter. */
+  const carry = async (): Promise<void> => {
+    if (going) return; going = true;
+    const walked = async (): Promise<void> => { for (let w = soon.shift(); w && !shut; w = soon.shift()) { try { const l = await pieces(w.text); for (let i = 0; i < l.bits.length && !shut; i++) { if (i > 0) await rest(); await give(l, i); } } catch { /* Dropped. */ } w.done(); } };
+    for (;;) {
+      await walked(); if (soon.length > 0 && !shut) continue; const x = later.shift(); if (!x || shut) { x?.done(); break; }
+      try { const l = await pieces(x.text); for (let i = 0; i < l.bits.length && !shut; i++) { if (i > 0) { await rest(); await walked(); } await give(l, i); } } catch { /* Dropped. */ }
+      x.done();
+    }
+    going = false; for (const x of shut ? [...soon.splice(0), ...later.splice(0)] : []) x.done();
+  };
   return {
     send(text) {
-      // One letter after another, at a pace the room asks for: about eighteen pieces a second.
-      road = road.then(async () => {
-        const s = await fold(text), id = ++n, of = Math.max(1, Math.ceil(s.length / PIECE));
-        for (let i = 0; i < of && !shut; i++) { await room.emit(TOPIC, [id, i, of, s.slice(i * PIECE, (i + 1) * PIECE)]); if (i + 1 < of) await new Promise((r) => setTimeout(r, pause)); }
-      }).catch(() => { /* Dropped, like any lost letter. */ });
-      return road;
+      return new Promise((done) => { const at = text.startsWith(WALKED) ? soon : later; at.push({ text, done }); if (at === soon && soon.length > NEWEST) soon.shift()?.done(); void carry(); });
     },
     onText(fn) { hears.add(fn); return () => { hears.delete(fn); }; },
     close() { shut = true; stop(); hears.clear(); },
@@ -186,16 +203,18 @@ function overTabs(): Channel | null {
 function overSocket(address: string): Promise<{ readonly name: string; readonly channel: Channel }> {
   let url: URL;
   try { url = new URL(/^wss?:\/\//.test(address.trim()) ? address.trim() : `wss://${address.trim()}`); } catch { return Promise.reject(new Refusal('no-address', 'That is not an address a relay could have.', 'It looks like wss://relay.example.org/worlds.')); }
+  // A browser that keeps a page from the machine it is on says no more than that the line closed.
+  const near = /^(?:localhost|.*\.localhost|127(?:\.\d+){3}|\[::1\])$/.test(url.hostname), over = location.protocol === 'https:';
   return new Promise((done, fail) => {
     const hears = new Set<(t: string) => void>(); let s: WebSocket, met = false, shut = false, wait = 1000;
     const channel: Channel = { send: (t) => { if (s.readyState === WebSocket.OPEN) s.send(t); }, onText: (fn) => { hears.add(fn); return () => { hears.delete(fn); }; }, close: () => { shut = true; hears.clear(); s.close(); }, up: () => s.readyState === WebSocket.OPEN };
     const dial = (): void => {
-      try { s = new WebSocket(url); } catch { fail(new Refusal('no-relay', `This page may not reach ${url.host}.`, 'A page served over https can only reach a relay whose address begins with wss.')); return; }
+      try { s = new WebSocket(url); } catch { fail(new Refusal('no-relay', `This page may not reach ${url.host}.`, over ? 'A page served over https reaches a relay on another machine only where its address begins with wss.' : 'Check the address, or give each other the text of a universe instead: Copy this universe, and Take one in.')); return; }
       s.addEventListener('open', () => { wait = 1000; if (!met) { met = true; done({ name: url.host, channel }); } });
       s.addEventListener('message', (e) => { if (typeof e.data === 'string') for (const fn of hears) fn(e.data); });
       s.addEventListener('close', () => {
         if (shut) return;
-        if (!met) { shut = true; fail(new Refusal('no-relay', `Nobody answered at ${url.host}.`, 'Check the address, or give each other the text of a universe instead: Copy this universe, and Take in a universe.')); return; }
+        if (!met) { shut = true; fail(new Refusal('no-relay', `Nobody answered at ${url.host}.`, near && over ? 'See that the relay is running, and that the browser lets this page reach devices on your network: it asks once, and what you answered is among its permissions for this page.' : 'Check the address, or give each other the text of a universe instead: Copy this universe, and Take one in.')); return; }
         setTimeout(() => { if (!shut) dial(); }, wait); wait = Math.min(30_000, wait * 2);
       });
     };
@@ -400,6 +419,7 @@ function ringOf(box: Storage, seenBy: string | null): Ring {
   const put = (k: string, t: string): void => { try { box.setItem(k, t); } catch { throw new Refusal('no-shelf', 'This browser would not keep the key.', 'Save the key to a file now, or it goes with the page.'); } };
   return {
     seenBy, before,
+    onTurn(fn) { globalThis.addEventListener('storage', (e) => { if (e.key === KEY && e.newValue !== null) fn(e.newValue); }); },
     claim: (make) => inTurn('key', () => { const there = get(); if (there) return { text: there, made: false, kept: true }; const text = make(); try { put(KEY, text); return { text, made: true, kept: true }; } catch { return { text, made: true, kept: false }; } }),
     use: (text) => inTurn('key', () => { const was = get(); if (was === text) return; if (was) put(OLD, JSON.stringify([was, ...before().filter((x) => x !== was && x !== text)])); put(KEY, text); }),
     lay: (text) => inTurn('key', () => { if (!before().includes(text)) put(OLD, JSON.stringify([text, ...before()])); }),
@@ -466,6 +486,24 @@ export async function findPod(mcp: Mcp): Promise<Host['pod']> {
   };
 }
 
+// ── files ───────────────────────────────────────────────────────────────────────────────
+
+/** What there is to see of a window and those it is shown in. A frame that is another site's is null, and so is one that is sealed off. */
+export interface Shown { readonly origin: string; readonly protocol: string; /** From this window outwards, one for each frame it is shown in: what that is allowed, or null where nothing holds it back. */ readonly frames: readonly ({ readonly allows: string | null } | null)[] }
+/** Whether a file that is given to the browser comes down. A frame can refuse it without a word: null where that cannot be known. */
+export function comesDown({ origin, protocol, frames }: Shown): boolean | null {
+  if (frames.some((f) => f !== null && f.allows !== null && !f.allows.toLowerCase().split(/\s+/).includes('allow-downloads'))) return false;
+  return frames.includes(null) || (origin === 'null' && protocol !== 'file:') ? null : true;
+}
+const shown = (): Shown => {
+  const frames: ({ readonly allows: string | null } | null)[] = [];
+  for (let w: Window = window; w !== w.parent; w = w.parent) {
+    let f: Element | null = null; try { f = w.frameElement; } catch { /* Another site's. */ } if (!f) { frames.push(null); break; }
+    frames.push({ allows: f.getAttribute('sandbox') });
+  }
+  return { origin: globalThis.origin, protocol: location.protocol, frames };
+};
+
 // ── all of it ───────────────────────────────────────────────────────────────────────────
 
 const WHY: Readonly<Record<string, readonly [string, string]>> = {
@@ -481,7 +519,7 @@ const WHY: Readonly<Record<string, readonly [string, string]>> = {
 export function findHost(): Host {
   const heard = new Set<() => void>(), use = frame(), box = small(), db = deep(), tabs = overTabs(), near = shelves(box, db);
   const late: { ask: Host['ask']; pod: Host['pod']; saver: Downloads | null; corner: Corner | null } = { ask: null, pod: null, saver: null, corner: null };
-  const channels: { readonly name: string; readonly channel: Channel }[] = tabs ? [{ name: 'Your other tabs', channel: tabs }] : [];
+  const channels: { readonly name: string; readonly channel: Channel; readonly own?: true }[] = tabs ? [{ name: 'Your other tabs', channel: tabs, own: true }] : [];
   const changed = (): void => { for (const fn of heard) fn(); };
   /** Nothing is copied to the account before what is there has been read: this device may have forgotten something that the account still has. */
   let read = false, copied = false, keeps = db !== null || box !== null;
@@ -518,11 +556,12 @@ export function findHost(): Host {
       scans: db ? scanShelf(db) : inMemory(),
     },
     key: box && ringOf(box, use ? null : location.protocol === 'file:' ? 'opened from a file on this device' : `at ${location.host}`),
-    zips: use !== null,
+    zips: use !== null, get blind() { return use === null && comesDown(shown()) === null; },
     async save(name, what) {
       if (use) { if (!late.saver) return false; try { await late.saver.save(typeof what === 'string' ? { filename: name, data: what } : { filename: `${name.replace(/\.[a-z0-9]+$/i, '')}.zip`, data: zipped(name, what) }); return true; } catch { return false; } }
+      const down = comesDown(shown()); if (down === false) return false;
       const url = URL.createObjectURL(typeof what === 'string' ? new Blob([what], { type: 'text/plain;charset=utf-8' }) : new Blob([what as BlobPart], { type: 'application/octet-stream' })), a = document.createElement('a');
-      a.href = url; a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60_000); return true;
+      a.href = url; a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60_000); return down === true;
     },
     async copy(text) {
       try { await navigator.clipboard.writeText(text); return true; } catch { /* The old way, then. */ }

@@ -45,7 +45,7 @@ export const overBridge = (address: string, name: string): Hands => async (verb,
   try {
     const r = await fetch(`${address.replace(/\/+$/, '')}/plv/${verb}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-pluriverse-agent': name }, body: JSON.stringify(args) });
     return obj(await r.json());
-  } catch { throw new Refusal('no-bridge', 'No bridge answered there.', 'Give --bridge the address it said when it was started, such as http://127.0.0.1:6120.'); }
+  } catch { throw new Refusal('no-bridge', 'No bridge answered there.', 'Give --bridge the address it said when it was started, such as http://127.0.0.1:6130.'); }
 };
 
 const off = (o: Turns): boolean => o.signal?.aborted === true;
@@ -114,7 +114,7 @@ const MOVES = (choices: boolean, others: boolean): string => [
 const charge = (aim: string | undefined, how: string, choices: boolean, others: boolean, around: object): string => `You are in a world that many people wrote, as somebody in it, and you act there a move at a time. Each time you are told what is around you, and answer with one move.
 
 WHAT YOU ARE HERE FOR
-${aim === undefined ? 'Whatever you like. Under quests is what is unfinished here, and what to do next about it.' : aim}
+${aim === undefined ? 'Whatever you like. Under quests is what is unfinished here, and what to do next about it. comesFirst, where it is there, is a move towards the first of them, and can be given as it is.' : aim}
 
 ANSWER WITH
 One JSON object and nothing around it: one of these.
@@ -145,7 +145,7 @@ export async function walk(ask: Hands, mind: Mind, o: Turns & { readonly univers
   const see = (r: Reply): void => { for (const e of arr(inside(r)['happened'])) o.tell(e['kind'] === 'said' ? `${str(e['name'])}: ${str(e['text'])}` : str(e['text']), 2); for (const e of arr(inside(r)['company'])) o.tell(e['kind'] === 'said' ? `${str(e['name'])}: ${str(e['text'])}` : str(e['text']), 2); for (const k of ['held', 'crossed', 'did']) if (str(inside(r)[k]) !== '') o.tell(str(inside(r)[k]), 2); };
   const goOn = (r: Reply): void => { run = str(r['run']) || run; u = str(r['universe']) || u; };
   if (o.together === true) for (let tries = 0, no: string | null = null; !off(o); tries++) {
-    const c = must(await ask('company', tries === 0 ? { seconds: 5 } : {})), asks = arr(c['asks']), mine = asks.find((a) => a['yours'] === true), theirs = asks.find((a) => a['yours'] !== true && a['need'] === undefined);
+    const c = must(await ask('company', tries === 0 ? { seconds: 5 } : {})), asks = arr(c['asks']), mine = asks.find((a) => a['yours'] === true), theirs = asks.find((a) => a['yours'] !== true && a['need'] === undefined && a['cannot'] === undefined);
     // They may have set out with it between one call and the next.
     if (c['walking'] !== undefined) { goOn(obj(c['walking'])); break; }
     if (no !== null) throw new Refusal('not-done', no, '');

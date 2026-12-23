@@ -1,9 +1,9 @@
 /** Author-agents: what each looks for, how it proposes, and the gate every proposal must pass. */
-import type { Canon, Dot, Driver, Fact, GateVerdict, Hex, Id, Keys, Offered, Op, Opening, Paradox, Proposal, Pubkey, Role, Say, UniverseId, Val, View, World } from './types.js';
+import type { Canon, Commit, Dot, Driver, Fact, GateVerdict, Hex, Id, Keys, Offered, Op, Opening, Paradox, Proposal, Pubkey, Role, Say, UniverseId, Val, View, World } from './types.js';
 import { Store } from './store.js';
 import { Refusal, by, canonical, commitId, sha256, short, uniq } from './bytes.js';
 import { factKey, inside, refsIn, sameVal, viewOf } from './view.js';
-import { isTriple, named, readConds, readEffects, readWant } from './deeds.js';
+import { LONGEST, isTriple, named, readConds, readEffects, readWant } from './deeds.js';
 import { bearing, cos1024, dist, sin1024 } from './fixed.js';
 import { frontOf, ownLaws } from './multiverse.js';
 import { worldOf } from './settle.js';
@@ -12,7 +12,7 @@ import { canon } from './lens.js';
 import { drift } from './tongue.js';
 import { BODY_KINDS, CHAPTERS, FORM, ID_SHAPE, LIMITS, PREDICATES, P_SHAPE, WORLD, asOf, filed, isRef } from './vocab.js';
 
-/** Six ways of paying attention. No two look for the same thing, and each has something it will not do. */
+/** Six ways of paying attention. No two look for the same thing. What each is to refuse is told to whoever answers for it, and the gate does not check that. */
 export const ROLES: readonly Role[] = [
   {
     id: 'historian', name: 'Historian of consequences', chapters: ['history', 'powers'],
@@ -47,7 +47,7 @@ export interface Table {
 
 // ── the gate ────────────────────────────────────────────────────────────────────────────
 
-/** What a proposal may be, and how much of one key's work may wait. The prompt states these numbers from here, so that nobody is refused for a rule they were not told. */
+/** What a proposal may be, and how much of one key's work may wait. The prompt states all seven from here. */
 export const GATE = {
   /** Claims in one proposal, letters in one text, letters in all. */
   claims: 24, text: 1200, all: 6000,
@@ -146,7 +146,23 @@ class Shelf {
     return { n: Math.min(a, b), like };
   }
 }
-interface Known { readonly shelf: Shelf; readonly names: Names; readonly claims: ReadonlySet<string> }
+interface Known { readonly shelf: Shelf; readonly names: Names; readonly claims: ReadonlySet<string>; /** Every entry, by what makes a second one the same thing over again. */ readonly things: ReadonlyMap<string, Id> }
+/** What an entry is in: where it stands or lives, or the tongue a word is of. */
+const WHERE: ReadonlySet<string> = new Set(['within', 'lives', 'of-tongue']);
+/** What makes one entry the same thing as another, whatever its id: what it is, what it is called, the form it has and where it is. Nothing without a kind and a name is a thing yet. */
+function sameness(says: Iterable<Pick<Say, 's' | 'p' | 'o'>>): Map<string, Id> {
+  const all = new Map<Id, Record<'kind' | 'name' | 'form' | 'where', Set<string>>>(), out = new Map<string, Id>();
+  for (const { s, p, o } of says) {
+    const at = p === 'kind' || p === 'name' || p === 'form' ? p : WHERE.has(p) ? 'where' : null, x = at === 'where' ? refOf(o) : o;
+    if (at === null || typeof x !== 'string') continue;
+    let e = all.get(s);
+    if (!e) all.set(s, e = { kind: new Set(), name: new Set(), form: new Set(), where: new Set() });
+    e[at].add(at === 'name' ? x.toLowerCase().replace(/^the /, '').trim() : x);
+  }
+  const some = (x: ReadonlySet<string>): Iterable<string> => (x.size > 0 ? x : ['']);
+  for (const [id, e] of all) for (const kind of e.kind) for (const name of e.name) for (const form of some(e.form)) for (const where of some(e.where)) { const k = JSON.stringify([kind, name, form, where]); if (!out.has(k)) out.set(k, id); }
+  return out;
+}
 const knowns = new WeakMap<View, Known>();
 const keyed = (f: Pick<Say, 's' | 'p' | 'o' | 't' | 'in'>): string => factKey({ s: f.s, p: f.p, o: f.o, ...(f.t ? { t: f.t } : {}), ...(f.in !== undefined ? { in: f.in } : {}) });
 const spelled = (id: Id): string => id.replace(/~[0-9a-f-]+$/, '').replace(/^.*:(?=[^:]*[a-z0-9])/, '').replace(/[-_.~:]+/g, ' ').trim();
@@ -155,7 +171,7 @@ function knownIn(view: View): Known {
   if (!k) {
     const names = namesFrom(view.facts.flatMap((f) => (NAMING.has(f.p) && typeof f.o === 'string' ? [f.o] : []))), shelf = new Shelf();
     for (const f of view.facts) for (const t of writing(f.p, f.o)) shelf.add(f.s, blank(t, names));
-    knowns.set(view, k = { shelf, names, claims: new Set(view.facts.map(keyed)) });
+    knowns.set(view, k = { shelf, names, claims: new Set(view.facts.map(keyed)), things: sameness(view.facts) });
   }
   return k;
 }
@@ -174,6 +190,27 @@ function offeredBy(store: Store, who: Pubkey): readonly Say[] {
   return had.ops;
 }
 
+/**
+ * What was offered in this history and nobody took up before it was taken back: whatever this key offered, and whatever somebody else turned away, whoever had offered it.
+ * To offer it once more would be to ask again until somebody says yes. What another key thought better of itself was never answered, and may still be offered.
+ */
+interface Left { readonly claims: ReadonlySet<string>; readonly things: ReadonlyMap<string, Id> }
+const lefts = new WeakMap<View, Map<Pubkey, Left>>();
+function leftBy(t: Table, who: Pubkey): Left {
+  let m = lefts.get(t.view);
+  if (!m) lefts.set(t.view, m = new Map());
+  const had = m.get(who);
+  if (had) return had;
+  const v = inside(t.view), all = [...t.store.closure(t.view.heads)].flatMap((id) => t.store.commits.get(id) ?? []), gone = new Map<Dot, Say>();
+  const refused = new Set(all.flatMap((c) => c.ops.flatMap((o) => (o.op === 'unsay' ? o.over.filter((d) => t.store.commits.get(d.slice(0, 64))?.author !== c.author) : []))));
+  for (const c of all) c.ops.forEach((o, i) => { if (c.author !== who && !refused.has(`${c.id}/${i}`)) return; if (o.op === 'say' && o.m === 'Hypothetical' && v.stands(`${c.id}/${i}`) === false) gone.set(`${c.id}/${i}`, o); });
+  // What somebody took up, and then thought better of, was wanted once.
+  if (gone.size > 0) for (const c of all) for (const o of c.ops) if (o.op === 'say') for (const d of o.over ?? []) gone.delete(d);
+  const made: Left = { claims: new Set([...gone.values()].map(keyed)), things: sameness(gone.values()) };
+  m.set(who, made);
+  return made;
+}
+
 /** The form of a claim with everything that could be looked up taken out of it. */
 const shapeOf = (v: Val, kind: (id: Id) => string): string => (isRef(v) ? `>${kind(v.ref)}` : typeof v === 'string' ? (v.includes(' ') ? 'text' : v) : typeof v === 'number' ? '#' : Array.isArray(v) ? `[${uniq((v as readonly Val[]).map((x) => shapeOf(x, kind))).join()}]`
   : typeof v === 'object' && v !== null ? `{${Object.keys(v).sort(by).map((k) => `${k}:${shapeOf((v as Fields)[k] ?? null, kind)}`).join()}}` : String(v));
@@ -186,7 +223,8 @@ function untakenOf(t: Table, who: Pubkey): Untaken {
   if (!m) untakens.set(t.view, m = new Map());
   const had = m.get(who);
   if (had) return had;
-  const mine = t.view.facts.filter((f) => f.m === 'Hypothetical' && f.who.length === 1 && f.who[0] === who && !(t.canon.get(f.k)?.who.some((x) => x !== who) ?? false));
+  // What somebody has said is so has been taken up, whether or not they answered the offer in saying it.
+  const mine = t.view.facts.filter((f) => f.m === 'Hypothetical' && f.who.length === 1 && f.who[0] === who && !t.view.fact(factKey({ ...f, m: 'Asserted' })) && !(t.canon.get(f.k)?.who.some((x) => x !== who) ?? false));
   const facts = new Set(mine.map((f) => f.k)), commits = new Map<Hex, readonly Say[]>();
   for (const f of mine) for (const d of f.dots) { const id = d.slice(0, 64); if (!commits.has(id)) commits.set(id, (t.store.commits.get(id)?.ops ?? []).filter((o): o is Say => o.op === 'say')); }
   const made: Untaken = { facts, commits, born: new Set(uniq(mine.map((f) => f.s)).filter((s) => t.view.of(s).every((f) => facts.has(f.k)))) };
@@ -250,13 +288,26 @@ function patterns(p: string, o: Val): ReturnType<typeof readConds> {
 const EFFECTS: ReadonlySet<string> = new Set(['costs', 'does', 'after']);
 const outside = (v: Val): boolean => typeof v === 'object' && v !== null && ((!Array.isArray(v) && Object.hasOwn(v, 'world')) || Object.values(v).some((x) => outside(x as Val)));
 
+/** What taking these up would open and heal, and whether that is more than one proposal may do. */
+function foreseen(t: Table, says: readonly Say[]): { readonly opens: number; readonly heals: number; readonly reason: Reason } {
+  const rule = 'paradoxes';
+  try {
+    const { opened, healed } = whatIf(t, says), never = opened.find((p) => IMPOSSIBLE.has(p.kind)), opens = opened.length, heals = healed.length;
+    const reason: Reason = never ? { rule, ok: false, says: `It cannot be so: ${never.says}`, next: never.kind === 'axiom' ? 'What a world is founded on falls only in a branch. Fork it, and say this there.' : 'Change the year, the link or the place that makes it impossible.' }
+      : opens > heals + 1 ? { rule, ok: false, says: `It would open ${opens} contradictions at once: ${opened.slice(0, 2).map((p) => p.says).join(' ')}`, next: 'One is a story. Keep the one that matters, or say whose telling this is.' }
+      : { rule, ok: true, says: opens === 0 ? (heals > 0 ? `It settles ${count(heals, 'contradiction')}.` : 'It contradicts nothing.') : `It opens ${count(opens, 'contradiction')}, which may be the point of it: ${(opened[0] as Paradox).says}` };
+    return { opens, heals, reason };
+  } catch (e) { if (!(e instanceof Refusal)) throw e; return { opens: 0, heals: 0, reason: { rule, ok: false, says: e.message, next: e.next } }; }
+}
+
 /**
  * authority: it only says things, as Hypothetical. novelty: with names blanked, against what is already here and against its own earlier work. paradoxes
  * opened. depth on its own work nobody took up. sizes. references. Refusals say what to do next.
  * Held to the failure it exists for: the predecessor's two template sentences with their name pools, 532 proposals, at most 4 may pass; and to a control:
- * of the authored claims of a real pack offered in order, at least 90% must pass.
+ * of the authored claims of a real pack offered in order, at least 90% must be new.
  *
- * It never throws and never judges taste. A pass means only that somebody should look.
+ * It never judges taste. A pass means only that somebody should look. It does not throw on claims that are whole and can be written down, and readAnswer refuses
+ * any others before they come here: one without a subject, or with a number in it that is none, throws.
  */
 export function gate(ops: readonly (Op | Offered)[], t: Table, who: Pubkey): GateVerdict {
   const reasons: Reason[] = [], note = (rule: string, wrong: readonly [says: string, next: string] | null | undefined, fine: string): boolean => { reasons.push(wrong ? { rule, ok: false, says: wrong[0], next: wrong[1] } : { rule, ok: true, says: fine }); return !wrong; };
@@ -288,8 +339,8 @@ export function gate(ops: readonly (Op | Offered)[], t: Table, who: Pubkey): Gat
       if (o.o === undefined) return [`${what} has no value.`, 'Give it one, or leave it out.'];
       if (shape && !shape[1](o.o)) return [`${what} should be ${shape[0]}.`, `It answers: ${row.asks}`];
       if (o.p === 'form' && typeof o.o === 'string' && !FORM.has(o.o)) return [`Nobody can draw a ${o.o.slice(0, 40)}.`, `A form is one of ${[...FORM.keys()].join(', ')}.`];
-      if (patterns(o.p, o.o) === null) return [`${what} holds a pattern nobody here can read.`, 'A pattern is [subject, question, value], or one of not, any, atLeast, atMost, near, has.'];
-      if (EFFECTS.has(o.p) && readEffects(o.o) === null) return [`${what} holds an effect nobody here can read.`, 'An effect is {set: [subject, question, value]}, or one of also, drop, add, take, give, make, gone, say, chance.'];
+      if (patterns(o.p, o.o) === null) return [`${what} holds a pattern nobody here can read.`, `A pattern is [subject, question, value], or one of not, any, atLeast, atMost, near, has. A list holds ${LONGEST} at most.`];
+      if (EFFECTS.has(o.p) && readEffects(o.o) === null) return [`${what} holds an effect nobody here can read.`, `An effect is {set: [subject, question, value]}, or one of also, drop, add, take, give, make, gone, say, chance. A list holds ${LONGEST} at most.`];
       if (o.p === 'does' && says.some((x) => x.s === o.s && x.p === 'kind' && x.o === 'deed') && !says.some((x) => x.s === o.s && (x.p === 'costs' || x.p === 'costless-because'))) return [`${w.name(o.s)} costs nothing, and does not say why.`, 'Give it costs, or costless-because.'];
       const slot = canonical([o.s, o.p, o.in ?? '', o.t ?? '']);
       if (row?.one && once.has(slot)) return [`It gives two answers to ${w.label(o.p)} of ${w.name(o.s)}.`, 'Choose one, or say whose telling each belongs to.'];
@@ -303,15 +354,31 @@ export function gate(ops: readonly (Op | Offered)[], t: Table, who: Pubkey): Gat
   const begun = new Set(says.filter((o) => o.p === 'kind').map((o) => o.s)), called = new Set(says.filter((o) => o.p === 'name').map((o) => o.s));
   const nameless = uniq(says.map((o) => o.s)).filter((s) => !here(s) && !(begun.has(s) && called.has(s))), gone = uniq(says.flatMap((o) => o.because ?? [])).filter((d) => v.stands(d) !== true);
   const nobody = uniq(says.flatMap((o) => [...refsIn(o.o), ...(o.in === undefined ? [] : [o.in]), ...(patterns(o.p, o.o) ?? []).flatMap(named)])).filter((id) => ID_SHAPE.test(id) && !here(id) && !begun.has(id) && !FORM.has(id));
-  const joined = note('references', nameless.length > 0 ? [`It speaks of ${list(nameless)}, and never says what that is.`, 'Give each new entry a kind and a name, or use the id of one that is here.']
-    : nobody.length > 0 ? [`It points at ${list(nobody)}, and there is no such entry.`, 'Point at something that is here, or begin that entry in the same proposal.']
+  /** As whoever offered it wrote it: a new entry was given a mark of its own as the answer was read. */
+  const bare = (id: Id): string => id.replace(/~[0-9a-f]+$/, '');
+  const joined = note('references', nameless.length > 0 ? [`It speaks of ${list(nameless.map(bare))}, and never says what that is.`, 'Give each new entry a kind and a name, or use the id of one that is here.']
+    : nobody.length > 0 ? [`It points at ${list(nobody.map(bare))}, and there is no such entry.`, 'Point at something that is here, or begin that entry in the same proposal.']
     : gone.length > 0 ? [`It rests on ${count(gone.length, 'claim')} that nobody here is making.`, 'Rest it on claims that still stand, or on none.'] : null, 'Everything it names is here, or begins with it.');
 
   const known = knownIn(view), own = namesFrom([...says.flatMap((o) => (NAMING.has(o.p) && typeof o.o === 'string' ? [o.o] : [])), ...uniq(says.map((o) => o.s)).filter((s) => !here(s)).map(spelled)]);
   const past = new Shelf();
   for (const o of offeredBy(t.store, who)) for (const x of writing(o.p, o.o)) past.add(o.s, blank(x, known.names, own));
-  const repeated = says.filter((o) => known.claims.has(keyed(o))).length;
-  let novelty = Math.round((1000 * (says.length - repeated)) / says.length), written = 0, words = 0, fresh = 0;
+  const left = leftBy(t, who), repeated = says.filter((o) => known.claims.has(keyed(o))).length, dropped = says.filter((o) => !known.claims.has(keyed(o)) && left.claims.has(keyed(o))).length;
+  // A thing under another id is the same thing still, whether it stands here or only waits to be taken up.
+  const twin = ((): { readonly id: Id; readonly name: string; readonly how: 'here' | 'waits' | 'left' } | null => {
+    for (const [k, s] of sameness(says)) if (!here(s)) {
+      const id = known.things.get(k), was = id === undefined ? left.things.get(k) : undefined, name = String(says.find((o) => o.s === s && o.p === 'name')?.o ?? s);
+      if (id !== undefined) {
+        const settled = view.of(id, 'kind').some((f) => f.m === 'Asserted'), at = says.find((o) => o.s === s && o.p === 'at')?.o, spots = view.of(id, 'at');
+        // Lamps stand in rows. One more of what stands here already, at a spot of its own, is one more; one more of what nobody has taken up is the same offer.
+        if (settled && at !== undefined && spots.length > 0 && !spots.some((f) => sameVal(f.o, at))) continue;
+        return { id, name: w.name(id), how: settled ? 'here' : 'waits' };
+      }
+      if (was !== undefined) return { id: was, name, how: 'left' };
+    }
+    return null;
+  })();
+  let novelty = twin ? 0 : Math.round((1000 * (says.length - repeated - dropped)) / says.length), written = 0, words = 0, fresh = 0;
   let copy: { readonly s: Id; readonly like: Id | null; readonly own: boolean; readonly n: number } | null = null;
   for (const o of says) for (const x of writing(o.p, o.o)) {
     const b = blank(x, known.names, own);
@@ -331,9 +398,12 @@ export function gate(ops: readonly (Op | Offered)[], t: Table, who: Pubkey): Gat
   const alike = written > 0 ? 0 : [...mine.commits.values()].filter((xs) => xs.length > 0 && outline(xs) === outline(says)).length;
   if (alike >= GATE.alike) novelty = 0;
   note('novelty', repeated === says.length ? ['All of it has been said here already.', 'Look for what follows from it instead.']
+    : twin?.how === 'here' ? [`${w.capital(twin.name)} is here already.`, `Say more of that one, by its id: ${twin.id}. Or look for something else.`]
+    : twin?.how === 'waits' ? [`${w.capital(twin.name)} has been offered here already, and is waiting for a person to take it up.`, `Leave it to wait, or say more of it by its id: ${twin.id}.`]
+    : twin || dropped === says.length ? [`${twin ? w.capital(twin.name) : 'All of it'} was offered here before, and taken back.`, 'Nobody wanted it. Look for something of another kind.']
     : copy && novelty < GATE.fresh ? [`With the names taken out, what it says of ${w.name(copy.s)} is ${copy.n < 150 ? 'the same text as' : 'mostly the text of'} ${copy.own ? 'something this key offered before' : `what is already said of ${copy.like === null ? 'something else' : w.name(copy.like)}`}.`, 'Say what is true of this one and of nothing else here, or leave the words to somebody who knows.']
     : alike >= GATE.alike ? [`This key has ${alike} others waiting that differ from it only in their names.`, 'Wait until somebody takes one up, or look for something of another kind.']
-    : novelty < GATE.fresh ? [`Of its ${count(says.length, 'claim')}, ${repeated} have been made here already.`, 'Leave those out and rest on them instead.'] : null,
+    : novelty < GATE.fresh ? [`Of its ${count(says.length, 'claim')}, ${repeated + dropped} have been made here already.`, 'Leave those out and rest on them instead.'] : null,
     words === 0 ? 'Nobody has said this here.' : `${share(novelty)} has not been said here before.`);
 
   const layers = layersUnder(t, mine, says) + 1, waiting = mine.commits.size;
@@ -341,15 +411,7 @@ export function gate(ops: readonly (Op | Offered)[], t: Table, who: Pubkey): Gat
     : waiting >= GATE.waiting ? [`${waiting} proposals of this key are waiting, and nobody has taken up any of them.`, 'Take some back, or wait. More of the same is not what is missing.'] : null, layers === 1 ? 'It stands on what others hold.' : 'It stands on one earlier proposal of its own.');
 
   let opens = 0, heals = 0;
-  if (fits) {
-    try {
-      const { opened, healed } = whatIf(t, says), never = opened.find((p) => IMPOSSIBLE.has(p.kind));
-      opens = opened.length; heals = healed.length;
-      note('paradoxes', never ? [`It cannot be so: ${never.says}`, never.kind === 'axiom' ? 'What a world is founded on falls only in a branch. Fork it, and say this there.' : 'Change the year, the link or the place that makes it impossible.']
-        : opens > heals + 1 ? [`It would open ${opens} contradictions at once: ${opened.slice(0, 2).map((p) => p.says).join(' ')}`, 'One is a story. Keep the one that matters, or say whose telling this is.'] : null,
-        opens === 0 ? (heals > 0 ? `It settles ${count(heals, 'contradiction')}.` : 'It contradicts nothing.') : `It opens ${count(opens, 'contradiction')}, which may be the point of it: ${(opened[0] as Paradox).says}`);
-    } catch (e) { if (!(e instanceof Refusal)) throw e; note('paradoxes', [e.message, e.next], ''); }
-  } else if (joined) note('paradoxes', ['Not looked at yet.', 'Put the rest right first.'], '');
+  if (fits) { const f = foreseen(t, says); ({ opens, heals } = f); reasons.push(f.reason); } else if (joined) note('paradoxes', ['Not looked at yet.', 'Put the rest right first.'], '');
   return done(novelty, opens, heals);
 }
 
@@ -359,6 +421,14 @@ const offer = (o: Omit<Offered, 'op' | 'm'>): Offered => ({ ...o, op: 'say', m: 
 function propose(role: Role, t: Table, driver: Driver, opening: Opening, title: string, why: string, ops: readonly Offered[]): Proposal {
   const who = t.keys.pub;
   return { id: short({ role: role.id, who, opening: opening.id, ops }), role: role.id, driver, by: who, director: t.director, opening, title, why, ops, verdict: gate(ops, t, who) };
+}
+/**
+ * What a seat wrote in before and nobody has taken up, as the proposal it still is. It passed the gate when it was offered; the world may have changed since, so what
+ * taking it up would open is looked at again. `ops`: those of its claims that are still only possible.
+ */
+export function stillOffered(role: Role, t: Table, c: Commit, ops: readonly Offered[]): Proposal {
+  const { opens, heals, reason } = foreseen(t, ops.map((o): Say => ({ ...o, op: 'say' }))), title = c.note ?? '', opening: Opening = { id: c.id, kind: 'loose-end', about: ops[0]?.s ?? WORLD, chapter: role.chapters[0] ?? 'premise', says: title, worth: 0 };
+  return { id: c.id, role: role.id, driver: c.driver ?? 'rule', by: c.author, director: t.director, opening, title, why: '', ops, verdict: { ok: reason.ok, novelty: 0, opens, heals, reasons: [reason] } };
 }
 /** An id for something new: the plain letters of its name, then four hex of who begins it and what it is, so that two people's Karrows stay two places. */
 function newId(t: Table, kind: string, name: string, taken: ReadonlySet<Id> = new Set()): Id {
@@ -375,13 +445,18 @@ interface Find { readonly kind: Opening['kind']; readonly about: Id; readonly sa
 /** What the rules look at: claims held in this reading, whatever their year, that are so for everyone and not only in somebody's telling. */
 class Ledger {
   private readonly rows = new Map<string, Fact[]>();
+  private readonly more = new Map<string, Fact[]>();
   readonly words;
   constructor(readonly t: Table) {
     this.words = inside(t.view).words;
     const out = new Set(t.world.reading.out);
-    for (const f of t.view.facts) if (f.m === 'Asserted' && f.in === undefined && !out.has(f.k)) { const l = this.rows.get(f.p); if (l) l.push(f); else this.rows.set(f.p, [f]); }
+    for (const f of t.view.facts) if (f.in === undefined && !out.has(f.k) && f.m !== 'Counterfactual') for (const rows of f.m === 'Asserted' ? [this.rows, this.more] : [this.more]) { const l = rows.get(f.p); if (l) l.push(f); else rows.set(f.p, [f]); }
   }
   all(p: string, s?: Id): readonly Fact[] { const l = this.rows.get(p) ?? []; return s === undefined ? l : l.filter((f) => f.s === s); }
+  /** The same, with what is only possible. Nothing is concluded from it, and nothing that is in it is offered a second time. */
+  any(p: string, s?: Id): readonly Fact[] { const l = this.more.get(p) ?? []; return s === undefined ? l : l.filter((f) => f.s === s); }
+  /** What something is, or what it would be if somebody took it up. */
+  sort(s: Id): string { const k = this.kind(s) || this.any('kind', s)[0]?.o; return typeof k === 'string' ? k : ''; }
   /** Whether anyone has said, supposed or denied it already. A thing somebody has denied is not offered again. */
   heard(s: Id, p: string, o?: Val): boolean { return this.t.view.of(s, p).some((f) => o === undefined || sameVal(f.o, o)); }
   kind(s: Id): string { const k = this.t.world.get(s, 'kind'); return typeof k === 'string' ? k : ''; }
@@ -407,7 +482,7 @@ function historian(l: Ledger): Find[] {
     let last: Fact | undefined;
     for (const next of reigns) {
       const from = last?.t?.[1] ?? null, to = next.t?.[0] ?? null, a = refOf(last?.o), b = refOf(next.o);
-      if (last && from !== null && to !== null && to > from && a !== null && b !== null && !l.all('who').some((f) => refOf(f.o) === a && took(f.s, b).length > 0 && events.some((e) => e.s === f.s && e.o >= from && e.o <= to))) {
+      if (last && from !== null && to !== null && to > from && a !== null && b !== null && !l.any('who').some((f) => refOf(f.o) === a && l.any('who', f.s).some((g) => refOf(g.o) === b) && l.any('when', f.s).some((e) => typeof e.o === 'number' && e.o >= from && e.o <= to))) {
         const held = l.name(s), n = to - from, name = `The ${n === 1 ? 'year' : 'years'} nobody held ${held}`, id = newId(l.t, 'event', name), because = rest([last, next]);
         const before = events.filter((e) => e.o <= from && e.o >= from - 1 && took(e.s, a).length > 0), after = events.filter((e) => e.o >= from && e.o >= to && e.o <= to + 1 && took(e.s, b).length > 0), some = [...before].sort((x, y) => y.o - x.o || by(x.s, y.s))[0], then = [...after].sort((x, y) => x.o - y.o || by(x.s, y.s))[0];
         const place = ['place', 'region'].includes(l.kind(s));
@@ -435,7 +510,7 @@ function historian(l: Ledger): Find[] {
       if (!last || (last.t?.[1] ?? Infinity) < (next.t?.[1] ?? Infinity)) last = next;
     }
   }
-  const caused = new Set(l.all('led-to').flatMap((f) => refOf(f.o) ?? [])), causes = new Set(l.all('led-to').map((f) => f.s));
+  const caused = new Set(l.any('led-to').flatMap((f) => refOf(f.o) ?? [])), causes = new Set(l.any('led-to').map((f) => f.s));
   for (const e of events) {
     if (caused.has(e.s)) continue;
     const people = l.refs('who', e.s).filter((p) => l.kind(p) === 'person');
@@ -472,7 +547,7 @@ function naturalist(l: Ledger): Find[] {
     const prey = refOf(e.o), a = homes(e.s);
     if (prey === null || !alive(e.s) || !alive(prey) || a.length === 0) continue;
     const b = homes(prey), at = refOf(b[0]?.o);
-    if (at === null || b.some((x) => a.some((y) => sameVal(x.o, y.o))) || l.heard(e.s, 'lives', { ref: at }) || l.all('eats', e.s).some((m) => homes(refOf(m.o) ?? '').some((x) => a.some((y) => sameVal(x.o, y.o))))) continue;
+    if (at === null || b.some((x) => a.some((y) => sameVal(x.o, y.o))) || l.heard(e.s, 'lives', { ref: at }) || l.any('eats', e.s).some((m) => l.any('lives', refOf(m.o) ?? '').some((x) => a.some((y) => sameVal(x.o, y.o))))) continue;
     const den = refOf(a[0]?.o) as Id;
     out.push({
       kind: 'loose-end', about: e.s, worth: 55, title: `${l.cap(l.name(e.s))}, in ${l.name(at)} as well`, says: `What time of year takes ${l.name(e.s)} from ${l.name(den)} to ${l.name(at)}, and who notices?`,
@@ -486,7 +561,7 @@ function naturalist(l: Ledger): Find[] {
 /** Somebody wants a thing changed, and whoever has a stake in that thing has never been asked; and two who cannot both have their way, with no word of it between them. */
 function dissenter(l: Ledger): Find[] {
   const out: Find[] = [], { world } = l.t, wants = l.all('wants').flatMap((f) => { const w = readWant(f.o); return w?.that ? [{ f, that: w.that, strength: w.strength }] : []; });
-  const lives = (s: Id): boolean => { const d = l.num('died', s); return l.kind(s) === 'person' && (d === null || d > world.year); };
+  const lives = (s: Id): boolean => { const d = l.num('died', s); return l.kind(s) === 'person' && (d === null || d > world.yearOf(s)); };
   for (const { f, that, strength } of wants) {
     if (!lives(f.s) || !isTriple(that)) continue;
     const [s, p, o] = that, now = world.get(s, p), one = world.functional.has(p);
@@ -576,7 +651,7 @@ function steward(l: Ledger): Find[] {
     const old = refOf(p.o), changes = l.all('shifts', p.s)[0], rows = changes?.o, daughter = l.name(p.s);
     if (old === null || !changes || !Array.isArray(rows)) continue;
     const shifts = (rows as readonly Val[]).flatMap((r): readonly (readonly [string, string, string])[] => (Array.isArray(r) && typeof r[0] === 'string' && typeof r[1] === 'string' ? [[r[0], r[1], typeof r[2] === 'string' ? r[2] : 'any']] : []));
-    const there = new Set(l.t.view.facts.flatMap((f) => (f.p === 'of-tongue' && refOf(f.o) === p.s ? [f.s] : []))), forms = new Set([...there].map((s) => word(s)?.o as string | undefined).map((x) => x?.toLowerCase()));
+    const there = new Set(l.t.view.facts.flatMap((f) => (f.p === 'of-tongue' && refOf(f.o) === p.s ? [f.s] : []))), forms = new Set([...there].flatMap((s) => l.any('name', s)).map((f) => String(f.o).toLowerCase()));
     for (const f of l.all('of-tongue')) {
       const w = refOf(f.o) === old ? word(f.s) : undefined, from = w?.o as string | undefined;
       if (!w || from === undefined || l.t.view.facts.some((r) => r.p === 'root' && refOf(r.o) === f.s && there.has(r.s))) continue;
@@ -649,17 +724,25 @@ class Grounds {
   private readonly in = new Map<Id, Id[]>();
   constructor(readonly l: Ledger) {
     this.places = uniq(l.all('kind').map((f) => f.s)).filter((s) => l.kind(s) === 'place');
-    for (const s of uniq(l.all('kind').map((f) => f.s))) if (BODY_KINDS.includes(l.kind(s))) { const at = this.home(s); if (at !== null) this.in.set(at, [...(this.in.get(at) ?? []), s]); }
+    for (const s of uniq(l.any('kind').map((f) => f.s))) if (BODY_KINDS.includes(l.sort(s))) { const at = this.home(s, true); if (at !== null) this.in.set(at, [...(this.in.get(at) ?? []), s]); }
   }
-  /** The place something is in, through whatever it is in there. */
-  home(s: Id): Id | null { let x: Id | undefined = s; for (let i = 0; i < 8 && x !== undefined; i++) { if (this.places.includes(x)) return x; x = this.l.refs('within', x)[0] ?? (this.l.kind(x) === 'people' || this.l.kind(x) === 'person' ? this.l.refs('lives', x)[0] : undefined); } return null; }
+  /** The place something is in, through whatever it is in there. `maybe`: or would be in, if what is only possible were so. */
+  home(s: Id, maybe = false): Id | null {
+    const to = (p: string, x: Id): Id | undefined => this.l.refs(p, x)[0] ?? (maybe ? this.l.any(p, x).flatMap((f) => refOf(f.o) ?? [])[0] : undefined);
+    let x: Id | undefined = s;
+    for (let i = 0; i < 8 && x !== undefined; i++) { if (this.places.includes(x)) return x; x = to('within', x) ?? (['people', 'person'].includes(maybe ? this.l.sort(x) : this.l.kind(x)) ? to('lives', x) : undefined); }
+    return null;
+  }
+  /** What is there, and what has been offered and would be. */
   things(place: Id): readonly Id[] { return this.in.get(place) ?? []; }
-  standing(place: Id): readonly Id[] { return this.things(place).filter((s) => ['site', 'thing'].includes(this.l.kind(s))); }
-  form(s: Id): string { const f = this.l.t.world.get(s, 'form'); return typeof f === 'string' ? f : ''; }
+  standing(place: Id): readonly Id[] { return this.things(place).filter((s) => ['site', 'thing'].includes(this.l.sort(s))); }
+  private get(s: Id, p: string): Val | undefined { return this.l.t.world.get(s, p) ?? this.l.any(p, s)[0]?.o; }
+  text(s: Id, p: string): string { const x = this.get(s, p); return typeof x === 'string' ? x : ''; }
+  form(s: Id): string { return this.text(s, 'form'); }
   /** Somewhere to put a thing: near where people arrive, clear of whatever is there. Null where there is no room. */
   spot(place: Id, form: string, seed: string): readonly number[] | null {
-    const point = (s: Id, p: string): readonly [number, number] | null => { const o = this.l.t.world.get(s, p); return Array.isArray(o) && typeof o[0] === 'number' && typeof o[1] === 'number' ? [o[0], o[1]] : null; }, wide = (f: string): number => { const [w, , d] = FORM.get(f)?.size ?? [1, 1, 1]; return Math.max(w, d) / 2; };
-    const [sx, sz] = point(place, 'start') ?? [0, 0], half = wide(form), there = this.things(place).flatMap((s) => { const at = point(s, 'at'), size = this.l.t.world.get(s, 'size'); return at ? [{ at, half: Array.isArray(size) ? Math.max(...(size as readonly Val[]).filter((n): n is number => typeof n === 'number')) / 2 : wide(this.form(s)) }] : []; });
+    const point = (s: Id, p: string): readonly [number, number] | null => { const o = this.get(s, p); return Array.isArray(o) && typeof o[0] === 'number' && typeof o[1] === 'number' ? [o[0], o[1]] : null; }, wide = (f: string): number => { const [w, , d] = FORM.get(f)?.size ?? [1, 1, 1]; return Math.max(w, d) / 2; };
+    const [sx, sz] = point(place, 'start') ?? [0, 0], half = wide(form), there = this.things(place).flatMap((s) => { const at = point(s, 'at'), size = this.get(s, 'size'); return at ? [{ at, half: Array.isArray(size) ? Math.max(...(size as readonly Val[]).filter((n): n is number => typeof n === 'number')) / 2 : wide(this.form(s)) }] : []; });
     const first = [...sha256(seed).slice(0, 2)].reduce((n, c) => n * 16 + parseInt(c, 16), 0) * 4;
     for (let n = 0; n < 48; n++) {
       // Round and outward by the angle seeds take in a sunflower, so that no two come out in a line.
@@ -706,7 +789,7 @@ function whereabouts(l: Ledger): Find[] {
 function water(l: Ledger): Find[] {
   const g = new Grounds(l);
   return g.places.flatMap((p): Find[] => {
-    const who = uniq([...g.things(p).filter((s) => l.kind(s) === 'person' && !s.startsWith('walker:')), ...l.all('lives').filter((f) => refOf(f.o) === p && ['person', 'people'].includes(l.kind(f.s))).map((f) => f.s)]), all = who.length > 0 ? who : g.places.length === 1 ? uniq(l.all('kind').map((f) => f.s)).filter((s) => l.kind(s) === 'people' || (l.kind(s) === 'person' && !l.heard(s, 'within'))) : [];
+    const who = uniq([...g.things(p).filter((s) => l.kind(s) === 'person' && g.home(s) === p && !s.startsWith('walker:')), ...l.all('lives').filter((f) => refOf(f.o) === p && ['person', 'people'].includes(l.kind(f.s))).map((f) => f.s)]), all = who.length > 0 ? who : g.places.length === 1 ? uniq(l.all('kind').map((f) => f.s)).filter((s) => l.kind(s) === 'people' || (l.kind(s) === 'person' && !l.heard(s, 'within'))) : [];
     if (all.length === 0 || g.standing(p).length >= FEW || l.heard(p, 'sea') || g.things(p).some((s) => WATER.has(g.form(s)) || /\b(?:well|spring|pond|pool|river|stream|brook|canal|tap|pump)\b/i.test(l.name(s)))) return [];
     const place = l.name(p), ops = g.put(p, 'The well', 'well', rest(l.all('kind', all[0]), who.length > 0 ? l.all('within', all[0]) : []));
     return ops ? [{ kind: 'loose-end', about: p, worth: 70, title: `Somewhere to drink, in ${place}`, says: `Where does the water in ${place} come from, and who may not draw it?`, why: `${l.cap(list(all.map((s) => l.name(s))))} ${all.length > 1 || l.kind(all[0] as Id) === 'people' ? 'live' : 'lives'} in ${place}, and there is no water in it. Whoever lives has to drink, so this puts down a well.`, ops }] : [];
@@ -717,7 +800,7 @@ function markers(l: Ledger): Find[] {
   const g = new Grounds(l), front = frontOf(l.t.world);
   return uniq(l.all('kind').map((f) => f.s)).filter((s) => l.kind(s) === 'event').flatMap((e): Find[] => {
     const p = g.home(e) ?? (g.places.length === 1 ? front : undefined), n = l.t.world.text(e, 'name');
-    if (p === undefined || p === null || n === '' || g.standing(p).length >= FEW || g.standing(p).some((s) => l.t.world.text(s, 'bears').toLowerCase().includes(n.toLowerCase()) || ['stone', 'cairn'].includes(g.form(s)))) return [];
+    if (p === undefined || p === null || n === '' || g.standing(p).length >= FEW || g.standing(p).some((s) => g.text(s, 'bears').toLowerCase().includes(n.toLowerCase()) || ['stone', 'cairn'].includes(g.form(s)))) return [];
     const place = l.name(p), ops = g.put(p, `The stone for ${l.name(e)}`, 'stone', rest(l.all('kind', e), l.all('name', e)), [['bears', n]]);
     return ops ? [{ kind: 'consequence', about: e, worth: 72, title: `A stone for ${l.event(e)}, in ${place}`, says: `Who would put up a stone for ${l.event(e)}, and who would rather there were none?`, why: `${l.event(e)} happened${g.home(e) === null ? '' : ` in ${place}`}, and nothing there shows it. This stands a stone in ${place} with the name of it cut in, and leaves the rest of the stone empty.`, ops }] : [];
   }).slice(0, 1);
@@ -726,7 +809,7 @@ function markers(l: Ledger): Find[] {
 function spoken(l: Ledger): Find[] {
   const g = new Grounds(l), front = frontOf(l.t.world), out: Find[] = [], had = new Set<string>();
   if (front === undefined || !g.places.includes(front)) return [];
-  const all = uniq(l.all('kind').map((f) => f.s)).filter((s) => ['site', 'thing'].includes(l.kind(s))), names = all.map((s) => l.name(s).toLowerCase()), forms = new Set(all.map((s) => g.form(s)));
+  const all = uniq(l.any('kind').map((f) => f.s)).filter((s) => ['site', 'thing'].includes(l.sort(s))), names = all.map((s) => l.name(s).toLowerCase()), forms = new Set(all.map((s) => g.form(s)));
   for (const p of ['name', 'inversion', 'says', 'question', 'sense', 'burden', 'custom']) for (const f of l.all(p)) {
     if (typeof f.o !== 'string' || (p === 'name' && l.kind(f.s) !== 'place')) continue;
     // A place says of itself what is in it. What is said of somebody is where they are.
@@ -792,13 +875,13 @@ class Unsaid {
   /** The entries of a kind, the most spoken of first. Whoever only walked here is nobody's to ask about. */
   private some(kind: string): Id[] { const n = new Map<Id, number>(); for (const f of this.l.all('kind')) if (f.o === kind && this.l.kind(f.s) === kind && !f.s.startsWith('walker:')) n.set(f.s, this.l.t.view.to(f.s).length + this.l.t.view.of(f.s).length); return [...n].sort((a, b) => b[1] - a[1] || by(a[0], b[0])).map(([s]) => s); }
   of(kind: string, p: string, says: (name: string) => string): Asked | undefined {
-    const now = this.l.t.world.year, s = this.some(kind).find((x) => !this.l.heard(x, p) && !(kind === 'person' && (this.l.num('died', x) ?? Infinity) <= now));
+    const { world } = this.l.t, s = this.some(kind).find((x) => !this.l.heard(x, p) && !(kind === 'person' && (this.l.num('died', x) ?? Infinity) <= world.yearOf(x)));
     return s === undefined ? undefined : { about: s, says: says(kind === 'event' || kind === 'thread' ? this.l.event(s).replace(/^"(.*)"$/, '“$1”') : this.l.name(s)), asks: { s, p } };
   }
   /** Something of a kind there is none of, in the place that is come to first, where there is one. */
   begin(kind: string, says: (place: string | undefined) => string): Asked | undefined {
     const front = frontOf(this.l.t.world), at = front !== undefined && this.g.places.includes(front) ? front : undefined;
-    if (this.some(kind).length > 0 || (at === undefined && this.premise === '')) return undefined;
+    if (this.l.any('kind').some((f) => f.o === kind && !f.s.startsWith('walker:')) || (at === undefined && this.premise === '')) return undefined;
     return { about: at ?? WORLD, says: says(at === undefined ? undefined : this.l.name(at)), asks: { kind, ...(at === undefined || kind === 'word' ? {} : { within: at }) } };
   }
   world(p: string, says: string): Asked | undefined { return this.l.t.view.facts.length === 0 || this.l.heard(WORLD, p) ? undefined : { about: WORLD, says, asks: { s: WORLD, p } }; }
@@ -955,7 +1038,9 @@ WHAT IS REFUSED, WHOLE
 - anything that is not that JSON; any op but "say"; any field not named above; a dot that is not in the material
 - more than ${GATE.claims} claims, a text of more than ${GATE.text} letters, or more than ${GATE.all} letters in all
 - an id that is neither in the material nor begun, with a kind and a name, in your answer
-- text that is already here with other names in it. Names are blanked before it is compared, so a sentence that would do for any place in any world is caught
+- text that is already here with other names in it. Names are blanked before it is compared, so a sentence that would do for any place in any world is caught: at least ${GATE.fresh / 10} in every 100 parts of it must be new
+- the same proposal again with other names in it, once ${GATE.alike} like it are waiting; anything at all, once ${GATE.waiting} of yours are waiting; and what stands on more than ${GATE.layers - 1} earlier proposal${GATE.layers === 2 ? '' : 's'} of yours that nobody has taken up
+- a list of patterns or of effects with more than ${LONGEST} in it
 - a claim that cannot be so: before its own cause, inside itself, or against what this world is founded on. One honest contradiction is welcome; two at once are not
 - a deed with no cost and no reason why it is free
 

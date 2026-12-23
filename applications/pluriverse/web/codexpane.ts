@@ -5,15 +5,13 @@ import type { CodexChapter, Entry, Sentence } from '../src/codex.js';
 import { idOf } from '../src/deeds.js';
 import type { Landed } from '../src/engine.js';
 import { placeOf, threads } from '../src/quests.js';
-import { again } from '../src/settle.js';
 import type { Act, Commit, Fact, Id, Modal, Op, Opening, Place, Pubkey, Span, UniverseId, Val, View } from '../src/types.js';
-import { factKey, inside, viewOf } from '../src/view.js';
 import { BODY_KINDS, CHAPTERS, CHAPTER_OF_KIND, FORMS, LIMITS, PREDICATES, STUFF, WORLD, asOf, filed, isRef } from '../src/vocab.js';
 import type { Predicate } from '../src/vocab.js';
 import type { App, Pane } from './app.js';
 import { PARTS as RULES, beginsWith, deskIs, doneWith, makeDesk } from './rules.js';
-import type { Desk, Kind, Wanted } from './rules.js';
-import { clarity } from './ui.js';
+import type { Desk, Kind, Rule, Wanted } from './rules.js';
+import { clarity, under } from './ui.js';
 import type { Child } from './ui.js';
 
 export interface CodexPane extends Pane {
@@ -25,6 +23,8 @@ export interface CodexPane extends Pane {
   /** How many leaves one has come through to this one, and the last of them again. */
   readonly behind: number;
   back(): void;
+  /** Something lies on the desk of this universe that has not been written into it. */
+  readonly half: boolean;
 }
 /** Where the book lies open. */
 type Leaf = { readonly at: 'front' | 'asks' | 'index' | 'desk' } | { readonly at: 'years'; readonly year?: number } | { readonly at: 'chapter' | 'entry'; readonly id: string };
@@ -137,26 +137,22 @@ const round = (n: number): number => Math.round(n * 10) / 10;
 /** How many keys this history is written in. One voice is not doubt, so then nothing is said about focus. */
 export const voicesIn = (view: View): number => new Set(view.facts.flatMap((f) => f.who)).size;
 
-/** Says the opposite of these commits in one more: what they said is taken back, and what they replaced is said again. The history keeps all of it. */
+/** Says the opposite of these commits, and tells of it: see the engine's own undo. */
 export function undo(app: App, u: UniverseId, commits: readonly Commit[]): void {
-  const { plv, ui } = app, first = commits[0]; if (!first) return;
-  const before = viewOf(plv.store, u, first.parents), now = plv.view(u), v = inside(now), all = commits.flatMap((c) => c.ops.map((o, i) => ({ o, dot: `${c.id}/${i}` })));
-  const over = new Set(all.flatMap(({ o }) => (o.op === 'say' || o.op === 'unsay' ? o.over ?? [] : []))), dots = all.filter(({ o, dot }) => o.op === 'say' && v.stands(dot) === true && ((o.over ?? []).length === 0 || !before.fact(factKey(o)))).map((x) => x.dot);
-  const ops: Op[] = before.facts.filter((f) => !now.fact(f.k) && f.dots.some((d) => over.has(d))).map((f) => again(inside(before), f)), founding = all.some(({ o }) => o.op === 'say' && o.axiom === true);
-  for (let i = 0; i < dots.length; i += LIMITS.over) ops.push({ op: 'unsay', over: dots.slice(i, i + LIMITS.over), ...(founding ? { ratify: u } : {}) });
-  if (ops.length > 0) app.land(plv.say(u, ops, { note: `Undone: ${commits[commits.length - 1]?.note ?? 'the last thing said'}`.slice(0, LIMITS.text) }));
-  ui.tell(ops.length > 0 ? 'Undone. The history keeps both.' : 'There is nothing left of that to undo.');
+  if (commits.length === 0) return;
+  const r = app.plv.undo(u, commits); if (r.commit) app.land(r);
+  app.ui.tell(r.commit ? 'Undone. The history keeps both.' : 'There is nothing left of that to undo.');
 }
 let nameless = true;
 /** Whoever makes something that carries a name is asked for theirs, once: they may leave it, and go on. */
-export async function signed(app: App): Promise<void> { if (!nameless) return; nameless = false; await app.callMe(); }
+export async function signed(app: App): Promise<void> { if (!nameless) return; nameless = false; /* What they were about to make is not lost for that. */ await app.callMe().catch(app.ui.wrong); }
 /** Begins a world of one's own, and stands in it. */
 export async function beginWorld(app: App): Promise<void> {
   const { ui, plv } = app, got = await ui.ask('Begin a world', [
     { id: 'name', label: 'What is it called?', need: true }, { id: 'inversion', label: 'What one thing is otherwise there, and never turned back?', long: true, need: true, hint: 'One sentence. Everything else follows from it.' },
     { id: 'question', label: 'What does this world keep asking?', hint: 'You may leave this until you know.' },
     { id: 'place', label: 'Where would you stand first?', hint: 'The name of a place. It is bare ground until you put something there.' },
-  ], 'Begin it', app.host.shelf.keeps ? 'It is yours from the first word, and stays on this device until you hand it on.' : 'It is yours from the first word. This page can keep nothing here, so save it to a file before you close it.');
+  ], 'Begin it', app.host.shelf.keeps ? `It is yours from the first word. It is kept ${app.host.shelf.where}, and goes to nobody else until you hand it on.` : 'It is yours from the first word. This page can keep nothing here, so save it to a file before you close it.');
   if (!got) return;
   await signed(app);
   const u = plv.begin({ name: got['name'] ?? '', inversion: got['inversion'] ?? '', ...(got['question'] ? { question: got['question'] } : {}), place: got['place'] || 'The first place' }); if (app.named) plv.signed(u);
@@ -176,10 +172,12 @@ export function landed(app: App, r: Landed, said: string, commits: readonly Comm
 /** Does an act by the page's one road, and offers to undo it where that can be done by saying the opposite. */
 export async function carryOut(app: App, a: Act): Promise<void> {
   const { store } = app.plv, had = new Set(store.commits.keys());
-  await app.act(a);
+  // What comes of it is told once, with the way to undo it where there is one. So the page itself is not to tell it.
+  await app.act({ ...a, means: a.expects.length > 0 ? a.means : '' });
   if (had.size < store.commits.size) app.ui.closeSheet();
   const c = store.heads(app.u).map((id) => store.commits.get(id)).find((x) => x && !had.has(x.id));
-  if (c && a.act !== 'fork' && a.act !== 'carry' && a.act !== 'converge' && c.ops.length > 0 && c.ops.every((o) => o.op === 'say' || o.op === 'unsay')) app.ui.tell(a.means, { tone: 'good', act: { label: 'Undo', run: () => { try { undo(app, app.u, [c]); } catch (e) { app.ui.wrong(e); } } } });
+  if (c && a.act !== 'fork' && a.act !== 'carry' && a.act !== 'converge' && c.ops.length > 0 && c.ops.every((o) => o.op === 'say' || o.op === 'unsay')) app.ui.tell(a.expects.length > 0 ? 'What you said there stands now.' : a.means, { tone: 'good', act: { label: 'Undo', run: () => { try { undo(app, app.u, [c]); } catch (e) { app.ui.wrong(e); } } } });
+  else if (a.expects.length === 0 && a.act !== 'walk' && had.size < store.commits.size) app.ui.tell(a.means, { tone: 'good' });
 }
 /** An act as a button with what will be so; one that is not ready says why, and is no button. */
 export function actLine(app: App, a: Act): HTMLElement {
@@ -498,7 +496,7 @@ export function makeCodex(app: App): CodexPane {
     ui.sheet(was ? cap(PREDICATES.get(p)?.label ?? p) : cap(name), [
       h('div', { class: 'form' }, d.el),
       h('details', { class: 'part', open }, h('summary', {}, 'When, and who says so'), sl.el),
-    ], { foot: [
+    ], { writes: under(`${cap(PREDICATES.get(p)?.label ?? p)}: ${name}`, `${app.u} ${s} ${p}`), foot: [
       ui.button(was ? 'Let it stand so' : 'Say it', () => write(`Said of ${name}.`, (pen) => {
         const o = d.read(pen), { t, in: scope, m } = sl.read(pen);
         if (o === undefined) throw new Refusal('needs-words', 'Nothing is written there.', was ? 'Write what is so, or take it back.' : 'Write something, or close this.');
@@ -518,21 +516,31 @@ export function makeCodex(app: App): CodexPane {
   /** Said of a rule in words, like of anything else. */
   const WORDY: ReadonlySet<string> = new Set(['name', 'says', 'stakes', 'broken', 'refuses', 'costless-because']);
   /** One for each universe, kept while others are read. */
-  const desks = new Map<UniverseId, { readonly want: Wanted; readonly desk: Desk }>();
+  const desks = new Map<UniverseId, { readonly want: Wanted; readonly desk: Desk }>(), DESK = 'desk/';
+  /** What lies on it is written down with every change, so that it is there again when the page has been closed. */
+  const putBy = (u: UniverseId): void => { const at = desks.get(u); app.halves.put(DESK + u, at?.desk.unsaid() ? JSON.stringify({ want: at.want, rule: at.desk.rule }) : null); };
+  const onDesk = (u: UniverseId): { readonly want: Wanted; readonly desk: Desk } | undefined => {
+    const had = desks.get(u), text = had ? null : app.halves.get(DESK + u); if (had || text === null) return had;
+    try { const { want, rule } = JSON.parse(text) as { readonly want: Wanted; readonly rule: Rule }; desks.set(u, { want, desk: deskOf(u, { ...want, rule }) }); } catch { app.halves.put(DESK + u, null); }
+    return desks.get(u);
+  };
   const lay = (want: Wanted): void => {
-    const u = app.u, had = desks.get(u); ui.closeSheet();
+    const u = app.u, had = onDesk(u); ui.closeSheet();
     if (had && had.desk.unsaid() && want.id !== undefined && want.id === had.want.id) { toDesk(); return; }
+    desks.set(u, { want, desk: deskOf(u, want) }); putBy(u); toDesk();
+    if (had?.desk.unsaid()) ui.tell('Something else was on the desk, and had not been written into the world.', { act: { label: 'Go back to it', run: () => { desks.set(u, had); putBy(u); if (app.u === u) toDesk(); } } });
+  };
+  const deskOf = (u: UniverseId, want: Wanted): Desk => {
     const mine = (): boolean => leaf.at === 'desk' && app.u === u && shown;
     const desk: Desk = makeDesk(app, want, {
-      redraw: () => { if (mine()) redraw(); }, seen, kept, landed: (r, said) => landed(app, r, said),
+      redraw: () => { if (desks.get(u)?.desk === desk) putBy(u); if (mine()) redraw(); }, seen, kept, landed: (r, said) => landed(app, r, said),
       leave: (id, kind) => {
-        const at = desks.get(u), left = at?.desk === desk && desk.unsaid(); if (at?.desk === desk) desks.delete(u);
+        const at = desks.get(u), left = at?.desk === desk && desk.unsaid(); if (at?.desk === desk) { desks.delete(u); putBy(u); }
         if (leaf.at === 'desk') { leaf = id !== undefined && plv.view(app.u).of(id).length > 0 ? { at: 'entry', id } : { at: 'chapter', id: CHAPTER_OF_KIND.get(kind) ?? 'premise' }; if (shown) { draw(); top(); } }
-        if (left && at) ui.tell('Put away. Nothing in the world was changed by it.', { act: { label: 'Take it up again', run: () => { desks.set(u, at); if (app.u === u) toDesk(); } } });
+        if (left && at) ui.tell('Put away. Nothing in the world was changed by it.', { act: { label: 'Take it up again', run: () => { desks.set(u, at); putBy(u); if (app.u === u) toDesk(); } } });
       },
     });
-    desks.set(u, { want, desk }); toDesk();
-    if (had?.desk.unsaid()) ui.tell('Something else was on the desk, and had not been written into the world.', { act: { label: 'Go back to it', run: () => { desks.set(u, had); if (app.u === u) toDesk(); } } });
+    return desk;
   };
   const toDesk = (): void => { if (leaf.at === 'desk') { redraw(); top(); } else go({ at: 'desk' }); };
   deskIs(lay);
@@ -575,7 +583,7 @@ export function makeCodex(app: App): CodexPane {
         name.el, ...first.map((x) => x.d.el), ...(later.length > 0 ? [h('details', { class: 'part' }, h('summary', {}, 'For the place'), h('div', { class: 'form' }, ...later.map((x) => x.d.el)))] : []));
     };
     lay();
-    ui.sheet(o.name ? `Say what ${o.name} is` : kinds.length === 1 ? `Begin ${an(kind0)}` : 'Begin an entry', [form], { foot: [ui.button('Begin it', () => {
+    ui.sheet(o.name ? `Say what ${o.name} is` : kinds.length === 1 ? `Begin ${an(kind0)}` : 'Begin an entry', [form], { writes: under(o.name ? `Say what ${o.name} is` : kinds.length === 1 ? `Begin ${an(kind0)}` : 'Begin an entry', app.u), foot: [ui.button('Begin it', () => {
       let made: Id | undefined; const typed0 = (): string => { const n = name.read({ entry: () => 'x' }); return typeof n === 'string' ? n : 'It'; };
       return write(() => `${cap(typed0())} is begun.`, (pen) => {
         const called = name.read(pen);
@@ -598,7 +606,7 @@ export function makeCodex(app: App): CodexPane {
 
   const take = (): void => {
     const c = plv.card(app.u), one = (title: string, says: string, text: string, file: string): HTMLElement => h('section', { class: 'part' }, h('h3', {}, title), h('p', { class: 'says' }, says), h('p', { class: 'meta' }, `${Math.ceil(text.split(/\s+/).length / 100) * 100} words or so, as plain text.`),
-      h('div', { class: 'row' }, ui.button('Save it', async () => { ui.tell(await app.host.save(file, text) ? `Saved as ${file}.` : 'This page could not save a file here. Copy it instead.'); }), ui.button('Copy it', async () => { ui.tell(await app.host.copy(text) ? 'Copied: the whole book.' : 'It would not copy. Open the text and copy it by hand.'); }, { kind: 'quiet' })),
+      h('div', { class: 'row' }, ui.button('Save it', () => app.file(file, text, { what: `${title}, as text`, said: `Saved as ${file}.` })), ui.button('Copy it', async () => { ui.tell(await app.host.copy(text) ? 'Copied: the whole book.' : 'It would not copy. Open the text and copy it by hand.'); }, { kind: 'quiet' })),
       h('details', {}, h('summary', {}, 'The text itself'), h('textarea', { class: 'raw', readonly: true, rows: '9', 'aria-label': title, value: text })));
     const stem = slug(c.name) || 'world';
     ui.sheet('Take the book', [
@@ -612,7 +620,7 @@ export function makeCodex(app: App): CodexPane {
     const read = (): void => {
       if (t.value.trim() === '') throw new Refusal('needs-words', 'There is no book there.', 'Paste it, or choose the file.');
       const u = app.u, view = plv.view(u), w = words(), { says, begins, unread, dropped } = plv.readBook(u, t.value), kinds = new Map(begins.map((x) => [x.s, x.kind])), heads = new Map(says.filter((x) => x.p === 'name' && typeof x.o === 'string').map((x) => [x.s, x.o as string]));
-      const told = (v: Val, p: string): string => setType(cut(typeof v === 'string' ? bareText(v) : w.value(v, p), 420));
+      const told = (v: Val, p: string, beside?: Val): string => setType(cut(typeof v === 'string' ? bareText(v) : w.value(v, p, beside === undefined ? [] : [beside]), 420));
       const name = (id: Id): string => cap(view.of(id).length > 0 ? w.name(id) : heads.get(id) ?? w.name(id));
       const old1 = says.filter((x) => !kinds.has(x.s)), left = unread.length, news = [begins.length > 0 ? many(begins.length, 'new entry', 'new entries') : '', old1.length > 0 ? many(old1.length, 'change') : ''].filter(Boolean).join(' and ');
       ui.sheet(says.length === 0 ? 'Nothing was changed' : cap(news), [
@@ -620,7 +628,7 @@ export function makeCodex(app: App): CodexPane {
         ...begins.map((x) => h('section', { class: 'part gain' }, h('h3', {}, cap(x.name)), x.kinds.length > 1 ? h('fieldset', { class: 'field' }, h('legend', {}, 'A new entry. What sort of thing is it?'), h('div', { class: 'sure' }, ...x.kinds.map((k) => h('label', {}, h('input', { type: 'radio', name: `kind-${x.s}`, checked: k === x.kind, onchange: () => { kinds.set(x.s, k); } }), an(k))))) : h('p', { class: 'meta' }, `A new entry: ${an(x.kind)}.`),
           ...says.filter((y) => y.s === x.s && y.p !== 'name' && y.p !== 'kind').map((y) => h('div', {}, y.p === 'says' ? null : h('p', { class: 'meta' }, cap(w.label(y.p))), h('p', { class: 'says' }, told(y.o, y.p)))))),
         says.length === 0 ? h('p', { class: 'note' }, unread.length > 0 ? 'What was written there could not be read as something said. It is below, with what to do.' : 'The book says just what the world says already.') : null,
-        h('ul', { class: 'list' }, ...old1.map((x) => { const was = x.was === undefined ? undefined : view.fact(x.was); return h('li', {}, h('p', { class: 'meta' }, `${name(x.s)}, ${w.label(x.p)}`), was ? h('p', { class: 'loss says struck' }, told(was.o, x.p)) : null, h('p', { class: 'gain says' }, told(x.o, x.p), x.t || x.in !== undefined ? h('span', { class: 'meta' }, ` ${[x.t ? w.years(x.t).trim() : '', x.in === undefined ? '' : w.scope(x.in)].filter(Boolean).join(', ')}`) : null)); })),
+        h('ul', { class: 'list' }, ...old1.map((x) => { const was = x.was === undefined ? undefined : view.fact(x.was); return h('li', {}, h('p', { class: 'meta' }, `${name(x.s)}, ${w.label(x.p)}`), was ? h('p', { class: 'loss says struck' }, told(was.o, x.p, x.o)) : null, h('p', { class: 'gain says' }, told(x.o, x.p, was?.o), x.t || x.in !== undefined ? h('span', { class: 'meta' }, ` ${[x.t ? w.years(x.t).trim() : '', x.in === undefined ? '' : w.scope(x.in)].filter(Boolean).join(', ')}`) : null)); })),
         left > 0 ? h('details', { class: 'part', open: true }, h('summary', {}, `${cap(many(left, 'thing'))} that could not be taken`), h('ul', { class: 'list' }, ...unread.map((x) => h('li', { class: 'meta' }, x)))) : null,
       ], { foot: [says.length > 0 ? ui.button(says.length === 1 ? 'Let it stand' : 'Let them stand', async () => {
         await signed(app);
@@ -631,7 +639,7 @@ export function makeCodex(app: App): CodexPane {
     };
     const give0 = (text: string): void => { give(); const x = document.querySelector<HTMLTextAreaElement>('.sheet textarea.raw'); if (x) x.value = text; };
     ui.sheet('Give it back', [h('p', { class: 'note' }, 'Paste the book you took to change, with what you wrote in it. You see every change before any of it is so.'), boxed('The book', undefined, t), file],
-      { foot: [ui.button('See what changed', read, { kind: 'main' }), ui.button('Choose the file', () => { file.click(); }, { kind: 'quiet' })] });
+      { writes: under('Give it back', app.u), foot: [ui.button('See what changed', read, { kind: 'main' }), ui.button('Choose the file', () => { file.click(); }, { kind: 'quiet' })] });
   };
 
   // ── figures ───────────────────────────────────────────────────────────────────────────
@@ -806,7 +814,7 @@ export function makeCodex(app: App): CodexPane {
     return [
       ...(telling === undefined ? [] : [telledLine()!]),
       blind === null ? null : h('p', { class: 'telling' }, blind),
-      h('p', { class: 'sc' }, c.how === 'root' ? (c.mine ? 'A world you keep' : 'A world') : c.how === 'fork' ? `A branch of ${listed(c.from.map((x) => plv.store.charters.get(x)?.name ?? 'something not met here'))}` : `Two made one: ${listed(c.from.map((x) => plv.store.charters.get(x)?.name ?? 'something not met here'))}`),
+      h('p', { class: 'sc' }, c.how === 'root' ? (c.mine ? 'A world you keep' : 'A world') : c.how === 'fork' ? `A branch of ${listed(c.from.map((x) => plv.store.charters.has(x) ? plv.title(x) : 'something not met here'))}` : `Two made one: ${listed(c.from.map((x) => plv.store.charters.has(x) ? plv.title(x) : 'something not met here'))}`),
       h('h1', {}, c.name), inversion ? h('p', { class: 'lede' }, ui.claim(setType(inversion), () => { const f = plv.view(u).of(WORLD, 'inversion')[0]; if (f) why({ text: inversion, facts: [f.k] }, WORLD); })) : h('p', { class: 'lede' }, 'Nobody has said yet what is otherwise here.'),
       c.how !== 'root' && c.why && c.why !== inversion ? h('p', { class: 'text', style: 'margin-top:12px' }, c.why) : null,
       premise?.lead || rest.length > 0 ? h('div', { class: 'rule', 'aria-hidden': 'true' }, '∗∗∗') : null,
@@ -834,23 +842,23 @@ export function makeCodex(app: App): CodexPane {
     return h('article', {}, h('header', {}, h('h2', {}, h('button', { type: 'button', onclick: () => entryAt(e.id) }, setType(cap(e.name)))), kindOf(e) && !e.denied ? h('span', { class: 'sc' }, kindOf(e)) : null), account(e, first), ...prose(only ? body.filter((s) => only.includes(s)) : body, e.id), more === '' ? null : h('p', { class: 'text' }, more), ...(e.kind === 'thread' && later.length > 0 ? folds(e, later).slice(0, 1) : []));
   };
   /** What nobody has written a word of: something to know of, at the end of a chapter, and not somewhere to be taken. */
-  const alsoHere = (es: readonly Entry[]): HTMLElement | null => {
+  const alsoHere = (es: readonly Entry[], before = 'Also here: '): HTMLElement | null => {
     if (es.length === 0) return null;
     const by = new Map<string, Entry[]>(); for (const e of es) { const l = by.get(e.name); if (l) l.push(e); else by.set(e.name, [e]); }
-    return h('p', { class: 'text also' }, 'Also here: ', ...[...by].flatMap(([name, l], i) => [i === 0 ? '' : ', ', link(l[0]!.id, name.replace(/^(The|A|An) (?=\S)/, (x) => x.toLowerCase())), ...(l.length > 1 ? [' (and ', ...l.slice(1).flatMap((e, n) => [n > 0 ? ', ' : '', link(e.id, 'another')]), ')'] : [])]), '.');
+    return h('p', { class: 'text also' }, before, ...[...by].flatMap(([name, l], i) => [i === 0 ? '' : ', ', link(l[0]!.id, name.replace(/^(The|A|An) (?=\S)/, (x) => x.toLowerCase())), ...(l.length > 1 ? [' (and ', ...l.slice(1).flatMap((e, n) => [n > 0 ? ', ' : '', link(e.id, 'another')]), ')'] : [])]), '.');
   };
   const kindOf = (e: Entry): string => { const own = CHAPTER_OF_KIND.get(e.kind), c = CHAPTERS.find((x) => x.id === own); return c && c.kinds.length < 2 ? '' : e.kind; };
   const chapter = (id: string): HTMLElement[] => {
     const all = book(), at = all.findIndex((c) => c.id === id), c = all[at]; if (!c) return front();
-    const kinds = CHAPTERS.find((x) => x.id === id)?.kinds ?? [], next = all[at + 1], prev = all[at - 1], told = c.entries.filter((e) => !e.bare), u = app.u, groups = id === 'things' ? rooms(plv.world(u, telling === undefined ? {} : { through: telling }), plv.view(u), plv.canon(u), told) : [];
+    const kinds = CHAPTERS.find((x) => x.id === id)?.kinds ?? [], next = all[at + 1], prev = all[at - 1], told = c.entries.filter((e) => !e.bare && !e.hushed), u = app.u, groups = id === 'things' ? rooms(plv.world(u, telling === undefined ? {} : { through: telling }), plv.view(u), plv.canon(u), told) : [];
     let first = true;
     return [
       telledLine(), h('p', { class: 'sc' }, `Chapter ${(ROMAN[at - 1] ?? '').toLowerCase()}`), h('h1', {}, c.title), h('p', { class: 'lede' }, c.about),
       ...(id === 'physics' ? [...c.entries.flatMap((e) => [...prose(e.body, e.id).map((p, i) => { if (i === 0) p.style.marginTop = '26px'; return p; }), ...folds(e, e.later)]), h('div', { class: 'row', style: 'margin-top:18px' }, ui.button('Turn a dial', () => ask(WORLD), { kind: 'quiet' }))]
         : groups.length > 1 ? groups.flatMap((g) => [h('h2', { class: 'sc' }, g.title), g.note === '' ? null : h('p', { class: 'telling', style: 'text-align:center;border:0;margin:12px 0 0;padding:0' }, g.note), ...g.entries.map((x) => { const y = inChapter(x.entry, first, x.body, x.more); first = false; return y; })])
-          : told.map((e) => { const x = inChapter(e, first); first = false; return x; })), alsoHere(c.entries.filter((e) => e.bare)),
+          : told.map((e) => { const x = inChapter(e, first); first = false; return x; })), alsoHere(c.entries.filter((e) => e.hushed), 'What these say is only found out later: '), alsoHere(c.entries.filter((e) => e.bare)),
       c.entries.length === 0 ? h('p', { class: 'text', style: 'margin-top:26px' }, 'Nothing is written here yet.') : null,
-      kinds.length > 0 ? h('div', { class: 'row', style: 'margin-top:30px' }, ui.button(c.entries.length > 0 ? 'Add to this chapter' : `Begin ${an(kinds[0]!)}`, () => begin(kinds)), desks.get(app.u)?.desk.unsaid() && kinds.some(isRule) ? ui.button('Go on with what is on the desk', toDesk, { kind: 'quiet' }) : null) : null,
+      kinds.length > 0 ? h('div', { class: 'row', style: 'margin-top:30px' }, ui.button(c.entries.length > 0 ? 'Add to this chapter' : `Begin ${an(kinds[0]!)}`, () => begin(kinds)), onDesk(app.u)?.desk.unsaid() && kinds.some(isRule) ? ui.button('Go on with what is on the desk', toDesk, { kind: 'quiet' }) : null) : null,
       turning(prev ? [prev.id === 'premise' ? 'Contents' : prev.title, prev.id === 'premise' ? { at: 'front' } : { at: 'chapter', id: prev.id }] : null, next ? [next.title, { at: 'chapter', id: next.id }] : null),
     ].filter((x): x is HTMLElement => x !== null);
   };
@@ -913,7 +921,7 @@ export function makeCodex(app: App): CodexPane {
         const world = plv.world(u, { year: at }), rule = new Map<Id, string[]>(), alive = world.facts.filter((f) => f.p === 'born' && typeof f.o === 'number' && f.o <= at && (world.get(f.s, 'died') === undefined || world.num(f.s, 'died') > at)).length;
         for (const f of world.facts) if (f.p === 'ruler' && isRef(f.o)) rule.set(f.o.ref, uniq([...(rule.get(f.o.ref) ?? []), w.name(f.s)]));
         then.textContent = `${[...rule].slice(0, 2).map(([id, over]) => `${cap(w.name(id))} rules ${listed(over)}. `).join('')}${alive > 0 ? `${cap(many(alive, 'person', 'people'))} in this book ${alive === 1 ? 'is' : 'are'} alive.` : ''}`;
-        go1.replaceChildren(...(where && blind === null ? [ui.button(at === now1 ? `Walk in ${w.name(where.id)} as it is` : `Walk in ${w.name(where.id)} as it was in ${at}`, () => app.enter(u, where.id, at === now1 ? {} : { year: at }), { kind: 'quiet' })] : []));
+        go1.replaceChildren(...(where && blind === null ? [ui.button(at === now1 ? `Walk ${w.at(where.id) === 'on' ? 'on' : 'in'} ${w.name(where.id)} as it is` : `Walk ${w.at(where.id) === 'on' ? 'on' : 'in'} ${w.name(where.id)} as it was in ${at}`, () => app.enter(u, where.id, at === now1 ? {} : { year: at }), { kind: 'quiet' })] : []));
       }, 90);
     };
     slider.addEventListener('input', () => set(Number(slider.value), true));
@@ -934,7 +942,7 @@ export function makeCodex(app: App): CodexPane {
     onScroll = null; const card = plv.card(app.u);
     if (telling !== undefined && !plv.tellings(app.u).some((t) => t.id === telling)) telling = undefined;
     if (leaf.at === 'entry' && plv.view(app.u).of(leaf.id).length === 0 && plv.view(app.u).to(leaf.id).length === 0) leaf = { at: 'front' };
-    if (leaf.at === 'desk' && !desks.has(app.u)) leaf = { at: 'front' };
+    if (leaf.at === 'desk' && !onDesk(app.u)) leaf = { at: 'front' };
     const all = book(), l = leaf, here = l.at === 'desk' ? CHAPTER_OF_KIND.get(desks.get(app.u)!.desk.kind) : l.at === 'chapter' ? l.id : l.at === 'entry' ? chapterOf(l.id)?.id : undefined, title = l.at === 'front' ? '' : l.at === 'desk' ? 'The desk' : l.at === 'entry' ? chapterOf(l.id)?.title ?? card.name : card.name;
     head.replaceChildren(h('div', {}, l.at === 'front' ? leaflink('Every universe', l).cloneNode(false) as HTMLElement : leaflink('Contents', { at: 'front' }), l.at === 'entry' && here ? h('button', { type: 'button', class: 'sc here', onclick: () => go({ at: 'chapter', id: here }) }, title) : h('span', { class: 'sc here' }, title), past.length > 0 && l.at !== 'front' ? h('button', { type: 'button', class: 'sc', onclick: back }, 'Back') : leaflink('Index', { at: 'index' })));
     if (l.at === 'front') head.firstElementChild!.firstElementChild!.replaceWith(plv.cards().length > 1 ? h('button', { type: 'button', class: 'sc', onclick: shelf }, 'Every universe') : h('span'));
@@ -955,10 +963,10 @@ export function makeCodex(app: App): CodexPane {
     show() { shown = true; if (drawn !== key()) redraw(); },
     hide() { shown = false; },
     refresh() { if (drawn !== key()) redraw(); },
-    get leaf() { return JSON.stringify(leaf); }, get behind() { return past.length; }, back,
+    get leaf() { return JSON.stringify(leaf); }, get behind() { return past.length; }, back, get half() { return onDesk(app.u)?.desk.unsaid() ?? false; },
     turnTo(text) {
       let x: { readonly at?: unknown; readonly id?: unknown; readonly year?: unknown }; try { x = JSON.parse(text) as typeof x; } catch { return; } if (typeof x !== 'object' || x === null) return;
-      const { at, id, year } = x; past.length = 0; if (at === 'front' || at === 'asks' || at === 'index') leaf = { at }; else if (at === 'years') leaf = { at, ...(typeof year === 'number' ? { year } : {}) }; else if ((at === 'chapter' || at === 'entry') && typeof id === 'string') leaf = { at, id }; else return; if (shown) { draw(); top(); }
+      const { at, id, year } = x; past.length = 0; if (at === 'front' || at === 'asks' || at === 'index') leaf = { at }; else if (at === 'desk') leaf = { at }; else if (at === 'years') leaf = { at, ...(typeof year === 'number' ? { year } : {}) }; else if ((at === 'chapter' || at === 'entry') && typeof id === 'string') leaf = { at, id }; else return; if (shown) { draw(); top(); }
     },
     open(id) { past.length = 0; leaf = id === undefined || id === WORLD ? { at: 'front' } : { at: 'entry', id }; if (shown) { draw(); top(); } },
   };

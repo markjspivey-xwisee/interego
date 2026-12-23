@@ -1,6 +1,6 @@
 /**
  * Arithmetic that gives the same answer on every machine. Integers, tables and stateless dice.
- * Nothing under src/ may call Math.sin, cos, tan, exp, log, pow, atan2, cbrt or random; a test reads the source for them.
+ * Nothing under src/ may call Math.sin, cos, tan, exp, log, pow, atan2, cbrt or random. No test looks for them: what tests compare is where a run ends.
  */
 
 /** Scale of the inner table. Finer than what sin1024 returns, so bearings near an axis are still told apart. */

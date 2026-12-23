@@ -20,7 +20,7 @@
   --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
   --t:max(14px,env(safe-area-inset-top));--r:max(16px,env(safe-area-inset-right));--b:max(8px,env(safe-area-inset-bottom));--l:max(16px,env(safe-area-inset-left));
   /* Where the instruments end, measured by ui.ts. */
-  --now:0px;--news:0px;--low:0px;--side:0px;
+  --now:0px;--news:0px;--lid:0px;--low:0px;--side:0px;
   /* A brush stroke, a dab and a torn edge, used as masks: the colour comes from what they are laid on. */
   --brush: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 60' preserveAspectRatio='none'%3e%3cpath fill-rule='evenodd' d='M9 9L20.1 6.6L31.2 5.2L42.3 7.1L53.4 7.3L64.4 6.3L75.5 6.8L86.6 5.4L97.7 5.6L108.8 5.6L119.9 6.6L131 7.5L142.1 6.3L153.1 5.9L164.2 3.5L175.3 3L186.4 3.2L197.5 4.9L208.6 6.4L219.7 6.4L230.8 6.8L241.9 5.5L252.9 5.2L264 4.4L275.1 3.6L286.2 4L297.3 3.1L308.4 2.7L319.5 2.9L330.6 2.5L341.6 2.9L352.7 3.9L363.8 4.6L374.9 6.9L386 8L395.4 10.5L393.9 11.5L388.9 12.4L396.1 14L394.3 15.3L387.6 15.9L390.7 17.4L390.3 18.6L387.1 19.2L390.6 20.2L389.8 21.8L387.3 22.6L392.6 24L392 25.3L387.6 26.2L393.4 27.5L392.1 29L387.2 29.6L391.4 31.1L390.8 32.3L386.7 33.2L390.2 34.5L389.5 36L386.8 36.6L393.5 37.7L392.4 39.4L387.3 39.9L395.9 41.4L394.7 42.9L388.3 43.4L390.4 45.1L390 46L386.8 46.9L389 48.3L388.7 49.7L387 50.3L395.4 51.6L394.1 53.4L387.5 53.8L386 54.7L374.9 54.7L363.8 55.2L352.7 54.8L341.6 54.9L330.6 54.3L319.5 55.4L308.4 55.4L297.3 56.5L286.2 56.4L275.1 55.9L264 55.5L252.9 56L241.9 55.7L230.8 56.1L219.7 55.9L208.6 55.5L197.5 54.9L186.4 55.1L175.3 55.1L164.2 55.4L153.1 54.7L142.1 55.5L131 54.7L119.9 54.2L108.8 54.9L97.7 55.2L86.6 54.4L75.5 55.4L64.4 55.4L53.4 55.4L42.3 55.4L31.2 56.5L20.1 55.2L9 53.1L8.5 52.7L7.1 51.5L6.9 49.5L8.5 47.7L4.7 46.9L4 44.7L7.9 42.6L4.3 41L3.7 39.7L7.9 37.4L5 36.7L4.2 34L7.1 32.2L3 31.4L2.3 29.3L8.4 27.2L3.9 25.9L3.2 24.7L8.7 22.2L7.6 21L7.4 19.1L7.7 17.1L5.5 15.8L4.9 14.5L7.9 12L5.1 10.7L4.4 8.6ZM371.5 45.2L381.9 44.5L388.8 45L381 46ZM374.3 25.7L390.1 24.4L400 25.3L388.8 26.9ZM382.4 26.8L398.3 25.9L400 26.5L397 27.6ZM361.8 37.3L371.1 36L377.3 36.9L370.4 38.6ZM372.1 41.6L384.3 40.8L392.4 41.4L383.3 42.5ZM376.7 13.6L389.3 12.9L397.6 13.4L388.2 14.3ZM383.9 38.8L401.2 37.4L400 38.4L399.8 40.2Z'/%3e%3c/svg%3e");
   --dab: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 12' preserveAspectRatio='none'%3e%3cpath fill-rule='evenodd' d='M6.3 2.2L13.3 0.6L20.3 0.8L27.3 1.2L34.3 1.5L41.3 0.9L48.3 1.1L55.2 1.2L62.2 1L69.2 0.9L76.2 0.8L83.2 0.8L90.2 1.4L92.6 3L92.4 3.6L91 4L93.9 4.6L93.4 5.3L91.2 5.6L94.1 6.3L93.7 6.9L91.5 7.4L93 8L92.6 8.8L90.7 9L93.9 9.6L93.5 10.4L90.7 10.8L90.2 10.6L83.2 11L76.2 11.1L69.2 10.8L62.2 11.2L55.2 11.2L48.3 10.9L41.3 11L34.3 10.9L27.3 10.9L20.3 10.7L13.3 10.7L6.3 10L5.5 10.5L3.9 9.9L3.7 8.9L6.1 8.2L4.7 7.6L4.5 6.7L5.9 6L5 5.4L4.9 4.7L6.2 3.6L5.3 3L5.2 2.1ZM85.2 4.5L88.8 3.4L91.2 4.2L88.5 5.6Z'/%3e%3c/svg%3e");
@@ -56,6 +56,8 @@ h2:focus-visible,.sheet-body:focus-visible{outline:none}
 #frame{position:fixed;inset:0;overflow:hidden;overflow:clip}
 #world{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;background:#1a232c;outline-offset:-4px}
 #panes,#sheets,#over{position:absolute;inset:0;pointer-events:none}
+/* A page of its own is laid over what the world says, and news over that. */
+#sheets{z-index:2}#news{z-index:3}
 #panes>.reads,#sheets>*,#now>*,#news,#offer>*,#bar button,#corner button{pointer-events:auto}
 /* A wash of ink behind the words at the top and the bottom, so that they read over snow as well as over night. */
 #over::before,#over::after{content:"";position:absolute;left:0;right:0;pointer-events:none}
@@ -80,7 +82,7 @@ h2:focus-visible,.sheet-body:focus-visible{outline:none}
 /* Which universe this is: one small line in the corner, always there. */
 #here{position:absolute;z-index:1;top:0;left:0;width:min(100% - var(--side),30rem);display:flex;align-items:flex-end;pointer-events:auto;touch-action:none;-webkit-user-select:none;user-select:none}
 #here[hidden]{display:none}
-.here-button{position:relative;min-width:0;flex:0 1 auto;text-align:left;min-height:calc(var(--t) + 30px);padding:calc(var(--t) - 2px) 12px 4px var(--l);font-size:.8125rem;line-height:1.3;letter-spacing:.01em;color:#d3cfc1;text-shadow:0 0 10px #0c1218}
+.here-button{position:relative;min-width:0;flex:0 1 16rem;text-align:left;min-height:calc(var(--t) + 30px);padding:calc(var(--t) - 2px) 12px 4px var(--l);font-size:.8125rem;line-height:1.3;letter-spacing:.01em;color:#d3cfc1;text-shadow:0 0 10px #0c1218}
 .here-names{display:block;position:relative;overflow:hidden;max-width:100%}
 .here-name,.here-other{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
 .here-other{position:absolute;left:0;top:0;visibility:hidden;border-bottom:1px solid #e8e2d24d}
@@ -88,15 +90,18 @@ h2:focus-visible,.sheet-body:focus-visible{outline:none}
 .here-names.going .here-name,.here-names.going .here-other{visibility:visible;max-width:none}
 .here-name{border-bottom:1px solid #e8e2d24d}.here-button:hover .here-name{border-bottom-color:currentColor;color:#fffaf0}
 #here:not([hidden])~#now{top:calc(var(--t) + 30px);padding-top:0}
-/* Its relatives: a dab of paint for each, and the one that is under one's feet is lit. */
+/* Its relatives: a dab of paint for each, and the one that is under one's feet is lit. The arrows stay where they are, however long the name and however many there are. */
 .kin{display:flex;align-items:flex-end;flex:none}.kin[hidden]{display:none}
 .kin-way,.ear{flex:none;display:flex;align-items:center;justify-content:center;gap:4px;min-width:44px;height:calc(var(--t) + 30px);padding:calc(var(--t) - 2px) 0 4px;color:#d3cfc1}
 .kin-way:hover,.ear:hover{color:#fffaf0}.kin-way svg,.ear svg{filter:drop-shadow(0 0 5px #0c1218)}
 .kin-way kbd{display:none;font:400 .75rem/1 var(--sans);opacity:.75;text-shadow:0 0 8px #0c1218}
-.kin-marks{display:flex;align-items:center;height:calc(var(--t) + 30px);padding:calc(var(--t) - 2px) 0 4px}
-.kin-marks i{--lit:0;width:12px;height:9px;background:color-mix(in srgb,#fff0cd calc(var(--lit)*100%),#d3cfc180);-webkit-mask:var(--dab) 0/100% 100%;mask:var(--dab) 0/100% 100%;transform:scale(calc(.72 + .5*var(--lit)))}
+.kin-marks{display:flex;align-items:center;justify-content:center;width:84px;height:calc(var(--t) + 30px);padding:calc(var(--t) - 2px) 0 4px}
+.kin-marks i{--lit:0;flex:0 1 12px;min-width:0;height:9px;background:color-mix(in srgb,#fff0cd calc(var(--lit)*100%),#d3cfc180);-webkit-mask:var(--dab) 0/100% 100%;mask:var(--dab) 0/100% 100%;transform:scale(calc(.72 + .5*var(--lit)))}
 .ear[aria-expanded=true]{color:#fff0cd}
-@media (max-width:640px){.turning .ear{display:none}}
+/* A small screen has less to spare for the marks than for the name. The arrows stay where they are while the world turns. */
+@media (max-width:640px){.turning .ear{visibility:hidden}.kin-marks{width:60px}}
+@media (max-width:380px){.kin-marks{width:36px}.here-button{padding-right:6px}}
+@media (max-width:340px){.kin-marks{width:30px}.here-button{padding-right:3px}}
 /* Whose word counts: it stands where the line at the top is, for as long as somebody asks. */
 #now.instead .now-button,#now.instead .soon{display:none}
 .ears{pointer-events:auto;max-width:26rem;text-shadow:0 0 12px #0c1218,0 0 4px #0c1218}
@@ -114,7 +119,7 @@ h2:focus-visible,.sheet-body:focus-visible{outline:none}
 #news p{font-size:.9375rem;line-height:1.42;text-wrap:pretty}
 .note-line[data-tone=good] p{color:#a9dccf}.note-line[data-tone=refused] p{color:#f2b39c}
 #news .word{margin:-4px 0;color:var(--ink)}
-.note-line.read p{display:none}
+.note-line .brief,.note-line.read .all{display:none}.note-line.read .brief{display:block}
 #frame:not([data-surface=walk]) .note-line.read,#frame.has-sheet .note-line.read{display:none}
 
 /* The world's own sentence. */
@@ -139,17 +144,21 @@ h2:focus-visible,.sheet-body:focus-visible{outline:none}
 #words p.foot{font:400 .9375rem/1.4 var(--sans);letter-spacing:0;margin-top:.7rem;color:#d3cfc1}
 #frame.tight[data-surface=walk]:has(#news.on) #now,#frame.tight[data-surface=walk]:has(#news.on) #here{opacity:0;visibility:hidden}#frame.tight[data-surface=walk] #news{top:var(--t)}
 #frame.worded #now,#frame.walled #now,#frame.hushed #news,#frame.worded:not(.alone) #offer .more,#frame.walled #offer .more{opacity:0;visibility:hidden}
+/* What it is about is still far off, and then there is nothing to be pressed either. */
+#frame.afar #words,#frame.afar #offer{opacity:0;transition:none}#frame.afar #bar-row{pointer-events:none}
 #frame.alone #here,#frame.alone #bar-row,#frame.alone #news{opacity:0;visibility:hidden}
 
 /* The bottom: the one big stroke, then the bar. */
 #low{position:absolute;z-index:1;left:0;right:var(--side);bottom:0;padding:0 var(--r) var(--b) var(--l);display:flex;flex-direction:column;align-items:flex-end;gap:6px}
 #offer{display:flex;flex-direction:column;align-items:flex-end;max-width:min(100%,24rem);gap:0}
 .big{position:relative;isolation:isolate;display:flex;align-items:center;gap:12px;min-height:64px;padding:17px 38px 17px 28px;color:#10171d;transition:transform .12s}
-.big::before{content:"";position:absolute;inset:0;z-index:-1;background:#ece6d6;-webkit-mask:var(--brush) 0/100% 100%;mask:var(--brush) 0/100% 100%}
+/* The higher it is, the more of it the rough edge takes, so the paint grows out past the words. */
+.big::before{content:"";position:absolute;inset:min(0px,7px - 11%) 0;z-index:-1;background:#ece6d6;-webkit-mask:var(--brush) 0/100% 100%;mask:var(--brush) 0/100% 100%}
 .big:hover::before{background:#fbf7ea}.big:active{transform:translateY(1px) scale(.985)}
 .big-words{display:block;min-width:0}
 .big-label{display:block;font:400 1.25rem/1.2 var(--serif);text-wrap:balance}
-.big-note{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:.8125rem;line-height:1.35;color:#3c4850;margin-top:2px;text-wrap:pretty}
+.big-note{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:6;overflow:hidden;font-size:.8125rem;line-height:1.35;color:#3c4850;margin-top:2px;text-wrap:pretty}
+.big-rest{display:none;font-size:.8125rem;line-height:1.35;color:#10171d;text-decoration:underline;text-underline-offset:3px;margin-top:3px}.big.cut .big-rest{display:block}
 .big.unready::before{background:#8d9498}.big.unready .big-note{color:#10171d}
 .big[aria-busy=true]::before,.btn[aria-busy=true]{opacity:.55}
 .big kbd{display:none;font:500 .75rem/1 var(--mono);border:1px solid #10171d80;border-radius:2px;padding:5px 7px}
@@ -158,7 +167,9 @@ h2:focus-visible,.sheet-body:focus-visible{outline:none}
 /* What does not fit in one row takes another, and no word is cut: letters may be twice as large as here, and a phone narrower than most. */
 #bar-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;align-self:stretch;gap:0 4px;min-height:44px;margin:0 -8px}
 #bar,#corner{display:flex;flex-wrap:wrap;align-items:center;min-width:0}
-#corner{justify-content:flex-end}#corner svg{display:block;margin:auto}#corner .unsaved{color:#f2b39c}
+#corner{justify-content:flex-end}#corner svg{display:block;margin:auto}#corner .unsaved,#corner .unkept{color:#f2b39c}
+/* Something is made and has no copy yet: a small dab of warm paint beside the word. */
+.owes::before{content:"";position:absolute;right:-3px;top:9px;width:11px;height:8px;background:#f5a21c;-webkit-mask:var(--dab) 0/100% 100%;mask:var(--dab) 0/100% 100%}
 #corner{margin-left:auto}
 #bar button,#corner button{position:relative;min-height:44px;min-width:44px;padding:0 7px;font-size:.9375rem;text-align:center;color:#e8e2d2;text-shadow:0 0 10px #0c1218;white-space:nowrap}
 #bar button{opacity:.8}#bar button:hover,#corner button:hover{opacity:1;color:#fffaf0}
@@ -173,6 +184,9 @@ h2:focus-visible,.sheet-body:focus-visible{outline:none}
 #frame[data-surface=codex] #low,#frame[data-surface=council] #low{background:var(--ground);border-top:1px solid var(--line)}
 #frame:not([data-surface=walk]) #now,#frame:not([data-surface=walk]) #offer,#frame:not([data-surface=walk]) #premise,#frame:not([data-surface=walk]) #stick{display:none}
 #frame:not([data-surface=walk]) #news{top:auto;bottom:calc(var(--low) + 10px)}
+/* What is read ends above the news, so that no line of it lies underneath. */
+@media (max-width:1179px){#frame[data-surface=codex]:has(#news.on .note-line:not(.read)) #panes,#frame[data-surface=council]:has(#news.on .note-line:not(.read)) #panes{background:var(--ground)}
+  #frame[data-surface=codex]:has(#news.on .note-line:not(.read)) .pane.reads,#frame[data-surface=council]:has(#news.on .note-line:not(.read)) .pane.reads{bottom:calc(var(--low) + var(--news) + 18px)}}
 
 #stick{position:absolute;left:0;top:0;opacity:0;transition:opacity .15s;pointer-events:none}
 #stick.on{opacity:1}
@@ -200,7 +214,7 @@ h2:focus-visible,.sheet-body:focus-visible{outline:none}
 .sheet.going{opacity:0;transform:translateY(24px)}
 @keyframes rise{from{transform:translateY(102%)}}
 .sheet-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:14px var(--r) 4px var(--l);touch-action:none}
-.sheet-head h2{font:400 1.5rem/1.2 var(--serif);padding-top:7px;text-wrap:balance;overflow-wrap:anywhere}
+.sheet-head h2{font:400 1.5rem/1.2 var(--serif);padding-top:7px;text-wrap:balance;overflow-wrap:break-word;min-width:0}
 .close{flex:none;text-align:right}
 .sheet-body{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:4px var(--r) 22px var(--l);-webkit-overflow-scrolling:touch}
 .sheet-foot{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:10px var(--r) max(12px,env(safe-area-inset-bottom)) var(--l);border-top:1px solid var(--line)}
@@ -210,7 +224,8 @@ h2:focus-visible,.sheet-body:focus-visible{outline:none}
   #frame.has-sheet #low,#frame.has-sheet #words,#frame.has-sheet #premise{visibility:hidden}
   #frame.has-sheet #news,#frame.has-sheet:not([data-surface=walk]) #news{bottom:auto;top:var(--t)}
   #frame.has-sheet:has(#news.on .note-line:not(.read)) #now,#frame.has-sheet:has(#news.on .note-line:not(.read)) #here{opacity:0;visibility:hidden}
-  #frame.has-sheet:has(#news.on .note-line:not(.read)) .sheet{max-height:min(100% - var(--news) - var(--t) - 6px,82%)}
+  /* There is room for news from the first, and what there was once is not taken back: a sheet that moved would put another line under the finger. */
+  .sheet{max-height:min(100% - max(var(--lid) + var(--t) + 6px,var(--now) + 24px),82%)}
   #frame.has-sheet[data-surface=codex] #sheets,#frame.has-sheet[data-surface=council] #sheets{background:#0c121873}
 }
 @media (min-width:700px),(max-height:500px){
@@ -231,7 +246,7 @@ h2:focus-visible,.sheet-body:focus-visible{outline:none}
 input[type=text],input[type=password],input[type=number],input[type=search],input:not([type]),textarea,select{width:100%;min-height:44px;background:transparent;border:0;border-bottom:1px solid var(--soft);border-radius:0;padding:8px 2px;font:400 1.0625rem/1.45 var(--serif);color:var(--ink)}
 input::placeholder,textarea::placeholder{color:var(--soft);opacity:1}
 textarea{display:block;resize:vertical;min-height:7rem;line-height:28px;padding:0 2px;background:repeating-linear-gradient(transparent 0 27px,var(--line) 27px 28px) local;border-bottom-color:var(--line)}
-textarea.raw{font:400 .8125rem/20px var(--mono);background:none;border:1px solid var(--line);padding:10px;word-break:break-all}
+textarea.raw{font:400 .8125rem/20px var(--mono);background:none;border:1px solid var(--line);padding:10px;overflow-wrap:anywhere}
 select{appearance:none;background:linear-gradient(45deg,transparent 50%,var(--soft) 50%) right 9px center/6px 6px no-repeat,linear-gradient(-45deg,transparent 50%,var(--soft) 50%) right 3px center/6px 6px no-repeat;padding-right:24px}
 option{background:var(--ground);color:var(--ink)}
 input:focus-visible,textarea:focus-visible,select:focus-visible{outline:none;border-bottom:2px solid var(--ink);padding-bottom:7px}
@@ -300,7 +315,7 @@ details[open]>summary::after{content:"Hide"}
 .tag small{display:block;font:400 .8125rem/1.3 var(--sans);color:#d3cfc1}
 button.tag{min-height:44px;min-width:44px}
 /* Over the world a name has a soft dark stroke behind it, whatever is painted there. */
-.tag.lit{isolation:isolate;padding:5px 12px}.tag.lit::before{inset:-3px -9px -4px}button.tag.lit::before{inset:4px -7px}
+.tag.lit{isolation:isolate;padding:5px 12px}.tag.lit::before{inset:-3px -9px -4px}button.tag.lit::before{inset:calc(4px - min(10px,100% - 44px)) -9px}
 /* What stands written on the face of a thing: pale letters in the soot of their own burning. */
 .borne{position:absolute;left:0;top:0;transform-origin:0 0;display:grid;place-items:center;isolation:isolate;color:#efe6d3;pointer-events:none}
 .borne::before{content:"";position:absolute;inset:-9% -11%;z-index:-1;background:radial-gradient(closest-side,#0d0b0ae6 45%,#0d0b0ab3 72%,#0d0b0a00)}
@@ -358,9 +373,36 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
   #low{flex-direction:row;align-items:flex-end;justify-content:space-between}
   #bar-row{align-self:flex-end;order:-1;flex:0 0 auto;margin:0 0 0 -8px}
   .now-text{font-size:1.0625rem}
-  .big{min-height:56px;padding-block:7px 8px}.big-label{font-size:1.125rem}
-  #premise{bottom:calc(var(--low) + 14px)}#words{bottom:calc(var(--low) + 8px)}#words p{font-size:1.25rem}#words.long p{font-size:1.0625rem}
+  .big{min-height:56px;padding-block:10px 11px}.big-label{font-size:1.125rem}
+  #premise{bottom:calc(var(--low) + 14px)}
+  /* What is read stands beside what it is about: over it there would be next to no picture left. */
+  #words{right:auto;width:clamp(210px,41%,24rem);max-width:none;margin:0;bottom:calc(var(--b) + 54px)}#words p{font-size:1.25rem}#words.long p{font-size:1.0625rem;line-height:1.28}#frame.alone #words{bottom:calc(var(--b) + 12px)}
+  #words::before{inset:-96px -110px -80px calc(var(--l)*-1);background:linear-gradient(90deg,#0c1218db,#0c1218c7 58%,#0c121800);-webkit-mask:linear-gradient(#0000,#000 100px);mask:linear-gradient(#0000,#000 100px)}
 }
+/* Held sideways, what is new stands to the right of the line at the top. Under it, it would lie over whoever walks. */
+@media (max-height:500px) and (min-width:640px){
+  #frame[data-surface=walk]:not(.has-sheet) #news{left:auto;right:0;top:var(--t);align-items:flex-end;max-width:max(15rem,calc(100% - 36rem))}
+  #frame.tight[data-surface=walk]:not(.has-sheet):has(#news.on) #now,#frame.tight[data-surface=walk]:not(.has-sheet):has(#news.on) #here{opacity:1;visibility:visible}
+  #frame[data-surface=walk]:not(.has-sheet) .note-line{padding:13px max(16px,env(safe-area-inset-right)) 15px 30px}
+  #frame[data-surface=walk]:not(.has-sheet) .note-line::before{inset:0 -30px 0 0;transform:scaleX(-1)}
+}
+/* The rest of a long note is read before it is done: see `offer`. */
+#frame.large .big-note{-webkit-line-clamp:4}
+/* Large letters on a small screen: a line or two of each thing, and the rest of it is scrolled where it stands. */
+#frame.cramped .now-text{font-size:min(1.25rem,24px);line-height:1.2}#frame.cramped .big-label{font-size:min(1.25rem,24px)}#frame.cramped .big-note,#frame.cramped .big-rest{font-size:min(.8125rem,20px)}#frame.cramped .big-note{-webkit-line-clamp:3}
+#frame.cramped #premise p,#frame.cramped #words p,#frame.cramped #words.long p{font-size:min(1.4375rem,28px)}#frame.cramped #premise h1,#frame.cramped #words h1,#frame.cramped #words p.foot,#frame.cramped #news p,#frame.cramped #news .word{font-size:min(.9375rem,23px)}
+#frame.cramped .big{min-height:48px;padding:9px 26px 10px 20px}#frame.cramped .note-line{padding:14px 26px 14px var(--l)}
+#frame.cramped #bar,#frame.cramped #corner{display:contents}#frame.cramped #bar-row{justify-content:flex-start;gap:0 6px}#frame.cramped #bar button,#frame.cramped #corner button{font-size:min(.9375rem,22px);padding:0 5px}
+#frame.cramped #now,#frame.cramped #news{max-height:calc(100% - var(--low) - var(--t) - 40px);overflow-y:auto;overscroll-behavior:contain}
+#frame.cramped #news.on{pointer-events:auto}
+#frame.cramped #premise,#frame.cramped #words{max-height:calc(100% - var(--low) - var(--t) - 24px);overflow-y:auto;overscroll-behavior:contain;bottom:calc(var(--low) + 8px)}
+#frame.cramped #premise.on,#frame.cramped #words.on{pointer-events:auto}#frame.cramped #words::before,#frame.cramped #premise::before{content:none}
+#frame.cramped #words{left:0;right:var(--side);max-width:none;padding:14px var(--r) 10px var(--l);background:linear-gradient(#0c121800,#0c1218d1 22px);box-shadow:0 0 0 100vmax #0c1218d1;clip-path:inset(0 0 -100vmax)}#frame.cramped #words.on~#here{opacity:0;visibility:hidden}
+#frame.cramped .sheet-body .says{font-size:min(1.25rem,29px);line-height:1.35}#frame.cramped .sheet-foot .btn{font-size:min(1rem,24px)}
+#frame.cramped .sheet-head h2{font-size:min(1.5rem,30px);padding-top:4px}#frame.cramped .sheet{max-height:min(100% - 16px,94%)}
+#frame.cramped.has-sheet #here,#frame.cramped.has-sheet #now{opacity:0;visibility:hidden}
+#frame.cramped .word.more{font-size:min(.9375rem,22px)}#frame.cramped .loom-head{font-size:min(.8125rem,18px)}#frame.cramped .loom-key{display:none}
+#frame.cramped .page h1{font-size:min(2rem,40px)}
 @media (hover:hover) and (pointer:fine){.big kbd,.kin-way kbd{display:block}}
 @media (max-width:379px){#bar button,#corner button{padding:0 4px;font-size:.875rem}#bar-row{gap:0}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition:none!important}}

@@ -7,7 +7,7 @@ import { canon } from './lens.js';
 import { lapse, worldOf } from './settle.js';
 import { frontOf, inTurn, ownLaws } from './multiverse.js';
 import { CHAPTER_OF_KIND, FORM, LIMITS, PREDICATES, WORLD, isRef } from './vocab.js';
-import { readConds, readEffects } from './deeds.js';
+import { LONGEST, readConds, readEffects } from './deeds.js';
 
 export interface LoadedPack { readonly pack: Pack; readonly universes: ReadonlyMap<string, UniverseId>; readonly open: { readonly u: UniverseId; readonly place: Id; readonly as: Id | null } }
 
@@ -56,7 +56,9 @@ function shaped(pack: Pack): Pack {
   return pack;
 }
 
-function build(store: Store, pack: Pack, hand: Hand): readonly Built[] {
+const atOnce = <T>(all: Generator<void, T>): T => { for (;;) { const x = all.next(); if (x.done) return x.value; } };
+/** Stops for a moment after each commit, for whoever has something else to do meanwhile. */
+function* build(store: Store, pack: Pack, hand: Hand): Generator<void, readonly Built[]> {
   const salt = sha256(canonical(pack)), out: Built[] = [], moments = new Map<string, readonly (readonly Hex[])[]>(), ids = new Map<string, UniverseId>(), tags = new Map<string, Dot>(), known = new Set(pack.voices);
   const speaker = (name: string, at: At): Keys => { if (!known.has(name)) hand.wrong(at, `${name} is not among the voices of this pack.`, 'Add the name to `voices`, or correct it.'); return voice(name); };
   for (const u of pack.universes) {
@@ -79,7 +81,7 @@ function build(store: Store, pack: Pack, hand: Hand): readonly Built[] {
     const stood: (readonly Hex[])[] = [heads];
     const past = store.closure(heads);
     const put = (body: Omit<CommitBody, 'v' | 'author' | 'parents'>, who: Keys): Hex => { const id = hand.commit({ parents: heads, ...body }, who); heads = [id]; past.add(id); commits++; return id; };
-    u.commits.forEach((c, n) => { write(u, c, n, charter, keeper, put, past); stood.push(heads); });
+    for (const [n, c] of u.commits.entries()) if (n in u.commits) { /* A list put together by hand may have a gap in it. */ write(u, c, n, charter, keeper, put, past); stood.push(heads); yield; }
     // Two histories that nobody has spoken over yet are still two; bringing them together is itself a saying.
     if (heads.length > 1) { put({ ops: [], note: u.why.slice(0, LIMITS.text), cause: 'love' }, keeper); stood[stood.length - 1] = heads; }
     moments.set(u.id, stood);
@@ -160,13 +162,15 @@ function build(store: Store, pack: Pack, hand: Hand): readonly Built[] {
  * and its universes are sealed at the heads the pack gives them; the salt is the sha256 of the pack, so a new edition is a new universe.
  * A `keeper` in a `leads-to` claim is written as that voice's public key, and a `place` as a reference. Throws a Refusal naming the op that is wrong.
  */
-export function loadPack(store: Store, pack: Pack): LoadedPack {
+export const loadPack = (store: Store, pack: Pack): LoadedPack => atOnce(loading(store, pack));
+/** The same a commit at a time. The store is given nothing until all of it is made, and then all of it at once. */
+export function* loading(store: Store, pack: Pack): Generator<void, LoadedPack> {
   shaped(pack);
   // Built to one side first, so that a pack with a mistake in it leaves nothing behind.
   const side = new Store(), g = grammarCommit();
   side.ingest({ commits: [g] });
   const take = (b: Parameters<Store['ingest']>[0]): void => { const r = side.ingest(b).refused[0]; if (r) throw new Refusal('not-taken', r.why, r.next); };
-  const built = build(side, pack, {
+  const built = yield* build(side, pack, {
     charter: (body, keys) => {
       const had = store.charters.get(charterId(body, keys)), c = had ?? makeCharter(body, keys);
       take({ charters: [c] });
@@ -215,11 +219,11 @@ export function checkPack(pack: Pack): readonly { readonly where: string; readon
   // Its commits are not signed: they are only read, and go no further than here.
   const store = new Store(), g = grammarCommit();
   store.commits.set(g.id, g);
-  const built = build(store, pack, {
+  const built = atOnce(build(store, pack, {
     charter: (body, keys) => { const c = makeCharter(body, keys); store.charters.set(c.id, c); return c; },
     commit: (body, keys) => { const parents = uniq(body.parents), id = commitId(body, keys.pub); store.commits.set(id, { ...body, v: 1, author: keys.pub, parents, id, sig: '' }); return id; },
     wrong: (at, says, next) => { note(place(at), `${says} ${next}`, true); },
-  });
+  }));
   const spoken = new Set(pack.universes.flatMap((u) => [u.keeper, ...u.commits.map((c) => c.by)]));
   for (const v of pack.voices) if (!spoken.has(v)) note('The pack', `${v} is listed as a voice and never speaks.`, false);
 
@@ -275,15 +279,16 @@ export function checkPack(pack: Pack): readonly { readonly where: string; readon
     }
     // A pattern that cannot be read is not waited for, or holds for everything, and nobody who plays it can tell why.
     const list = (v: Val | undefined): readonly Val[] => (Array.isArray(v) ? v as readonly Val[] : v === undefined ? [] : [v]), broken = (s: Id, what: string, v: Val | undefined, reads: (v: Val | undefined) => unknown, does: string): void => {
-      if (v === undefined || reads(v) !== null) return; const bad = list(v).find((x) => reads([x]) === null) ?? v;
-      note(at(s), `${what} is not ${does} this engine can read: ${canonical(bad).slice(0, 120)}. ${does === 'a pattern' ? 'A list of patterns must all hold; for one of several write any.' : 'Write what it sets, adds, gives or says.'}`, true);
+      if (v === undefined || reads(v) !== null) return; const bad = list(v).find((x) => reads([x]) === null);
+      if (bad === undefined && list(v).length > LONGEST) { note(at(s), `${what} has ${list(v).length} parts, and ${LONGEST} are the most that are read. None of it is read as it is. Say it in fewer.`, true); return; }
+      note(at(s), `${what} is not ${does} this engine can read: ${canonical(bad ?? v).slice(0, 120)}. ${does === 'a pattern' ? 'A list of patterns must all hold; for one of several write any.' : 'Write what it sets, adds, gives or says.'}`, true);
     };
     const pattern = (s: Id, what: string, v: Val | undefined): void => { broken(s, what, v, readConds, 'a pattern'); }, effect = (s: Id, what: string, v: Val | undefined): void => { broken(s, what, v, readEffects, 'an effect'); };
     for (const d of [...world.kind('deed'), ...world.kind('law')]) { pattern(d, 'What it is done to', world.get(d, 'on')); pattern(d, 'What it needs', world.get(d, 'needs-that')); effect(d, 'What it costs', world.get(d, 'costs')); effect(d, 'What it does', world.get(d, 'does')); }
     for (const f of view.facts) if (f.p === 'wants') pattern(f.s, 'What they want', fields(f.o)['that']); else if (f.p === 'tells') pattern(f.s, 'When they say what they tell', fields(f.o)['when']);
     for (const t of world.kind('thread')) {
       const lost = fields(world.get(t, 'lost')), steps = world.get(t, 'step');
-      list(steps).forEach((x, i) => { const s = fields(x), n = `What step ${i + 1}`; pattern(t, `${n} waits for`, s['done']); pattern(t, `${n} is undone by`, s['undone']); pattern(t, `${n} points at by`, fields(s['at'])['that']); if (typeof x !== 'string' && typeof s['text'] !== 'string') note(at(t), `Step ${i + 1} says nothing. Give it a text.`, true); });
+      list(steps).forEach((x, i) => { const s = fields(x), n = `What step ${i + 1}`; pattern(t, `${n} waits for`, s['done']); pattern(t, `${n} is undone by`, s['undone']); for (const g of list(s['gone'])) pattern(t, `${n} says why when`, fields(g)['when']); pattern(t, `${n} points at by`, fields(s['at'])['that']); if (typeof x !== 'string' && typeof s['text'] !== 'string') note(at(t), `Step ${i + 1} says nothing. Give it a text.`, true); });
       effect(t, 'What comes after it', world.get(t, 'after')); pattern(t, 'What loses it', lost['when']); effect(t, 'What losing it does', lost['then']);
       if (world.get(t, 'step') === undefined) note(at(t), 'It is a thread with no steps, so nobody can follow it.', true);
       if (world.get(t, 'stakes') !== undefined && world.get(t, 'after') === undefined && world.get(t, 'lost') === undefined) note(at(t), 'It has stakes, and nothing changes whether it is done or lost. Give it an after, or a lost.', true);

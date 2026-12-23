@@ -115,10 +115,11 @@ export function publishArgs(store: Store, u: UniverseId, me?: Pubkey): Record<st
 export function inPlaceOf(args: Record<string, unknown>, urls: readonly string[]): Record<string, unknown> {
   return urls.length === 0 ? args : { ...args, graph_content: `${String(args['graph_content'])}\n@prefix iep: ${iri(MODES)} .\n${iri(String(args['graph_iri']))} iep:supersedes ${urls.map(iri).join(', ')} .\n` };
 }
-/** The bundle inside published content, or null. Untrusted until ingested. */
+/** The bundle inside published content, or inside what was made for a pod's publish tool, or null. Untrusted until ingested. */
 export function bundleIn(content: string): Bundle | null {
   try {
-    for (const s of parseTrig(content).subjects) for (const [p, os] of s.properties) if (p === `${PLV_NS}bundle`) for (const o of os) if (o.kind === 'literal') return readBundle(o.value);
+    const made: unknown = content.trimStart().startsWith('{') && content.includes('"graph_content"') ? JSON.parse(content) : null, graph = typeof made === 'object' && made !== null && 'graph_content' in made && typeof made.graph_content === 'string' ? made.graph_content : content;
+    for (const s of parseTrig(graph).subjects) for (const [p, os] of s.properties) if (p === `${PLV_NS}bundle`) for (const o of os) if (o.kind === 'literal') return readBundle(o.value);
   } catch { /* Sealed to somebody else, or never one of ours. */ }
   return null;
 }

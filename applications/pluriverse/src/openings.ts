@@ -1,5 +1,5 @@
 /** What a world leaves unsaid, as questions with names in them. */
-import type { Canon, Cond, Fact, Id, Opening, Paradox, Pubkey, Val, View, World } from './types.js';
+import type { Canon, Cond, Fact, Id, Op, Opening, Paradox, Pubkey, Val, View, World } from './types.js';
 import type { Store } from './store.js';
 import { by, short, uniq, voiceOf } from './bytes.js';
 import { kin, sentence } from './codex.js';
@@ -23,6 +23,8 @@ const and = (xs: readonly string[], last = ' and '): string => (xs.length < 2 ? 
 const own = (s: string): string => (s.endsWith('s') ? `${s}'` : `${s}'s`);
 const bare = (s: string): string => s.toLowerCase().replace(/\s+/g, ' ').trim().replace(/^(?:the|an?) /, '');
 const short60 = (s: string): string => { const one = /^.*?[.!?](?=\s|$)/.exec(s)?.[0] ?? s; return one.length <= 90 ? one.replace(/\.$/, '') : `${one.slice(0, 87).replace(/\s+\S*$/, '')}...`; };
+/** A name that is a whole sentence, though it begins as a thing would: "The well is dry", "The ninth bell asks", and not "The burning of the rolls". */
+const SENTENCE = / (?:is|are|was|were|has|had) | [a-z]+[^s\W]s (?!of )|(?<! (?:the|an?|of|and|all|no|two|three|four|five|his|her|its|their)) [a-z]+[^s\W]s$/;
 const mapOf = (v: Val | undefined): Readonly<Record<string, Val>> | undefined => (typeof v === 'object' && v !== null && !Array.isArray(v) && !isRef(v) ? v as Readonly<Record<string, Val>> : undefined);
 
 /** Reads one view for what it leaves open. */
@@ -30,25 +32,31 @@ class Reader {
   /** Asserted by nobody in particular: what a question may take as so. */
   private readonly plain: readonly Fact[];
   readonly ids: readonly Id[];
+  /** The questions this world has given a sentence for, beside those every world has one for. */
+  private readonly worded: ReadonlySet<Val>;
   constructor(readonly store: Store, readonly world: World, readonly view: View, readonly canon: Canon) {
     this.plain = view.facts.filter((f) => f.m === 'Asserted' && f.in === undefined);
+    this.worded = new Set(view.facts.flatMap((f) => (f.p === 'phrase' && f.m === 'Asserted' ? mapOf(f.o)?.['p'] ?? [] : [])));
     this.ids = uniq(view.facts.filter((f) => f.m !== 'Counterfactual').map((f) => f.s)).filter((s) => s !== WORLD);
   }
   one(s: Id, p: string): Val | undefined { return this.view.of(s, p).find((f) => f.m === 'Asserted' && f.in === undefined)?.o ?? this.view.of(s, p)[0]?.o; }
+  /** Whether anybody has said what year it is. Where two have, each thing is in its own until that is settled: see World.yearOf. */
+  dated(): boolean { return this.view.of(WORLD, 'now').some((f) => f.m === 'Asserted' && f.in === undefined && typeof f.o === 'number'); }
   number(s: Id, p: string): number | undefined { const fs = this.view.of(s, p).filter((f) => f.m === 'Asserted' && f.in === undefined && typeof f.o === 'number'); return fs.length === 1 ? fs[0]?.o as number : undefined; }
   kind(s: Id): string { const o = this.one(s, 'kind'); return typeof o === 'string' ? o : ''; }
-  name(s: Id): string { const o = this.one(s, 'name'), k = this.kind(s), n = typeof o === 'string' ? o.trim() : inside(this.view).words.name(s); return (k === 'good' || k === 'species') && /^[A-Z][a-z]+(?:,? [a-z-]+)*$/.test(n) ? n.toLowerCase() : k === 'deed' || k === 'law' || k === 'thread' || (k === 'event' && !/^(?:the|an?) /i.test(n) && / [a-z]+s\b/.test(n)) ? `“${n}”` : n.replace(/^(The|A|An) (?=\S)/, (w) => w.toLowerCase()); }
+  name(s: Id): string { const o = this.one(s, 'name'), k = this.kind(s), n = typeof o === 'string' ? o.trim() : inside(this.view).words.name(s); return (k === 'good' || k === 'species') && /^[A-Z][a-z]+(?:,? [a-z-]+)*$/.test(n) ? n.toLowerCase() : k === 'deed' || k === 'law' || k === 'thread' || (k === 'event' && (/^(?:the|an?) /i.test(n) ? SENTENCE.test(n) : / [a-z]+s\b/.test(n))) ? `“${n}”` : n.replace(/^(The|A|An) (?=\S)/, (w) => w.toLowerCase()); }
   /** What somebody wrote, without its marks. */
   prose(t: string): string { return t.replace(/\[\[([^\]|]+)(?:\|([^\]]*))?\]\]/g, (_, id: string, words?: string) => words ?? this.name(id)); }
-  value(v: Val): string { return isRef(v) ? this.name(v.ref) : typeof v === 'string' ? this.prose(v) : inside(this.view).words.value(v); }
+  value(v: Val, p?: string, beside?: readonly Val[]): string { return isRef(v) ? this.name(v.ref) : typeof v === 'string' ? this.prose(v) : inside(this.view).words.value(v, p, beside); }
   chapter(s: Id): string { return s === WORLD ? 'premise' : CHAPTER_OF_KIND.get(this.kind(s)) ?? 'unfiled'; }
   refs(s: Id, p: string): readonly Id[] { return this.view.of(s, p).filter((f) => f.m === 'Asserted' && f.in === undefined).flatMap((f) => (isRef(f.o) ? [f.o.ref] : [])); }
   all(p: string): readonly Fact[] { return this.plain.filter((f) => f.p === p); }
   /** A claim as the book has it, without its full stop. */
   told(f: Fact): string { return sentence(this.world, this.view, this.canon, f).text.replace(/\.$/, ''); }
   several(s: Id): boolean { return this.kind(s) === 'people' || (['good', 'species'].includes(this.kind(s)) && /[^s]s$/.test(this.name(s))); }
-  where(scope: Id): string { return ['place', 'region', 'site'].includes(this.kind(scope)) ? `in ${this.name(scope)}` : `to ${this.name(scope)}`; }
+  where(scope: Id): string { return ['place', 'region', 'site'].includes(this.kind(scope)) ? `${inside(this.view).words.at(scope) ?? 'in'} ${this.name(scope)}` : `to ${this.name(scope)}`; }
 
+  private saying(d: string): Op | undefined { return this.store.commits.get(d.slice(0, 64))?.ops[Number(d.slice(65))]; }
   /** Everything that will not hold together and that nobody has let stand. */
   paradoxes(): Found[] { return this.view.open.filter((p) => !this.marks(p)).map((p) => ({ kind: 'paradox' as const, about: p.about ?? this.view.fact(p.facts[0] ?? '')?.s ?? WORLD, says: this.quarrel(p), press: p.facts.reduce((n, k) => n + (this.canon.get(k)?.w ?? 0), 0) })); }
   /** Whether all that is at odds is a mark a deed leaves, yes or no, under a word of this world's own: something the simulation keeps count by, and nobody's account of anything. */
@@ -67,18 +75,25 @@ class Reader {
     }
     if ((p.kind === 'clash' || p.kind === 'axiom') && fs.every((x) => x.s === f.s && x.p === f.p)) {
       const start = Math.max(...fs.map((x) => x.t?.[0] ?? -Infinity)), end = Math.min(...fs.map((x) => x.t?.[1] ?? Infinity)), when = start > -Infinity && end < Infinity ? `, from ${start} to ${end}` : start > -Infinity ? `, from ${start} on` : end < Infinity ? `, until ${end}` : '';
-      const texts = fs.some((x) => typeof x.o === 'string' && x.o.length > 24), sides = [...new Set(fs.slice(0, 4).map((x) => (typeof x.o === 'string' && (texts || /\s/.test(x.o)) ? `“${short60(this.prose(x.o))}”` : this.value(x.o))))], or = and(sides, ' or ');
+      const texts = fs.some((x) => typeof x.o === 'string' && x.o.length > 24), sides = [...new Set(fs.slice(0, 4).map((x) => (typeof x.o === 'string' && (texts || /\s/.test(x.o)) ? `“${short60(this.prose(x.o))}”` : this.value(x.o, x.p, fs.map((y) => y.o)))))], or = and(sides, ' or '), spots = uniq(fs.slice(0, 4).map((x) => inside(this.view).words.goes(x.o, x.p)));
       if (sides.length < 2) return cap(`${scope}${own(this.name(f.s))} ${inside(this.view).words.label(f.p)} is told in ${num(fs.length)} ways that begin alike. Which is it?`);
       const n = this.name(f.s), ask: Readonly<Record<string, string>> = {
-        ruler: `Who ruled ${n}${when}: ${or}?`, when: `When was ${n}: in ${or}?`, born: `When was ${n} born: in ${or}?`, died: `When did ${n} die: in ${or}?`, built: `When did ${n} begin: in ${or}?`, fell: `When did ${n} end: in ${or}?`, within: `Where is ${n}: in ${or}?`,
+        ruler: `Who ruled ${n}${when}: ${or}?`, when: `When was ${n}: in ${or}?`, born: `When was ${n} born: in ${or}?`, died: `When did ${n} die: in ${or}?`, built: `When did ${n} begin: in ${or}?`, fell: `When did ${n} end: in ${or}?`, within: `Where is ${n}: ${and(spots, ' or ')}?`,
         says: `Of ${n} it is said both ${and(sides)}. Who is telling it, and why?`, name: `Is it called ${or}?`, form: `Is ${n} a ${sides.join(' or a ')}?`, state: `Is ${n} ${or}?`, stuff: `Is ${n} made of ${or}?`, inversion: `Which is this world about: ${or}?`, maker: `Who made ${n}: ${or}?`, owner: `Whose is ${n}: ${or}?`, bears: `What is written on ${n}: ${or}?`,
       };
-      if (f.p === 'at') return `${cap(n)} is said to stand in ${num(fs.length)} places at once. Which is it, or were there always ${num(fs.length)}?`;
+      if (f.p === 'at') return `${cap(n)} is said to stand in ${num(fs.length)} places at once. Which is it?`;
+      // Where nobody has given a sentence for it there is only a label and an answer, and those are not read aloud as if somebody had said them.
+      if (!PREDICATES.has(f.p) && !this.worded.has(f.p)) return `Of ${n} there are ${num(sides.length)} answers to “${inside(this.view).words.label(f.p)}”: ${and(sides)}. Which is it?`;
       if (!PREDICATES.has(f.p)) return `${fs.slice(0, 3).map((x) => this.told(x)).join('. Or: ')}. Which is it?`;
       return cap(`${scope}${Object.hasOwn(ask, f.p) ? ask[f.p] as string : `what is ${own(n)} ${inside(this.view).words.label(f.p)}${when}: ${or}?`}`);
     }
     if (p.kind === 'denial') return `${this.told({ ...(fs.find((x) => x.m === 'Asserted') ?? f) })}: somebody says so, and somebody says it is not so. Who is right?`;
-    if (p.kind === 'ghost') return `One hand took this back while another was rewriting it: ${typeof f.o === 'string' && f.o.length > 24 ? `${this.name(f.s)}, “${short60(this.prose(f.o))}”` : this.told(f)}. Is it so, or was it let go?`;
+    // How a thing stands is one word that its world's laws go by. Alone it tells a reader nothing, so it is given with the word it took the place of.
+    if (p.kind === 'ghost' && f.p === 'state') {
+      const n = this.name(f.s), was = uniq(f.dots.flatMap((d) => { const o = this.saying(d); return o?.op === 'say' ? (o.over ?? []).flatMap((x) => { const b = this.saying(x); return b?.op === 'say' && b.p === f.p && !sameVal(b.o, f.o) ? [`“${this.value(b.o, b.p)}”`] : []; }) : []; })), now = `“${this.value(f.o, f.p)}”`;
+      return `${was.length > 0 ? `${cap(n)} used to be ${and(was, ' or ')}. By one account it is ${now} now` : `By one account ${n} is ${now}`}, and by another nobody says how it is any more. How does it stand?`;
+    }
+    if (p.kind === 'ghost') return `One hand took this back while another was rewriting it: ${typeof f.o === 'string' && f.o.length > 24 ? `${this.name(f.s)}, “${short60(this.prose(f.o))}”` : !PREDICATES.has(f.p) && !this.worded.has(f.p) ? `${inside(this.view).words.label(f.p)} of ${this.name(f.s)}, ${this.value(f.o)}` : this.told(f)}. Is it so, or was it let go?`;
     if (p.kind === 'rule') { const w = inside(this.view).words, said = `${cap(fs.map((x) => w.said({ s: x.s, p: x.p, o: x.o, ...(x.t ? { t: x.t } : {}) })).join(', and '))}.`, law = p.says.startsWith(said) ? p.says.slice(said.length) : ''; if (law !== '') return `${fs.map((x) => `${this.told(x)}.`).join(' ')}${law} Which has to give?`; }
     if (p.kind === 'cycle') return `${p.says} Where does it begin?`;
     if (p.kind === 'space') return `${p.says} Which was there first?`;
@@ -130,25 +145,25 @@ class Reader {
       });
     }
     // A world that has dated what happened in it, and never said what year it is.
-    if (this.number(WORLD, 'now') === undefined && this.plain.some((f) => f.p === 'when' && this.kind(f.s) === 'event')) out.push({ kind: 'loose-end', way: 'now', about: WORLD, press: 490, says: 'What year is it now?', asks: { s: WORLD, p: 'now' } });
+    if (!this.dated() && this.plain.some((f) => f.p === 'when' && this.kind(f.s) === 'event')) out.push({ kind: 'loose-end', way: 'now', about: WORLD, press: 490, says: 'What year is it now?', asks: { s: WORLD, p: 'now' } });
     // A telling that never disagrees with anything.
     for (const s of this.ids) {
       const told = this.view.facts.filter((f) => f.in === s && f.m === 'Asserted');
       if (['place', 'region', 'site'].includes(this.kind(s)) || (told.length === 0 && (this.kind(s) !== 'text' || this.one(s, 'teller') === undefined))) continue;
       if (told.some((f) => this.view.of(f.s, f.p).some((g) => g !== f && g.in !== s && g.m === 'Asserted' && overlap(f.t, g.t) && !sameVal(f.o, g.o)))) continue;
-      const teller = this.refs(s, 'teller')[0];
-      out.push({ kind: 'loose-end', way: 'telling', about: s, press: 100 + told.length, says: this.kind(s) === 'text' ? `${cap(this.name(s))} never disagrees with anything. What did ${teller === undefined ? 'whoever wrote it' : this.name(teller)} leave out, and who asked them to?` : `${cap(this.name(s))} tells it just as everybody does. What do they know to be otherwise?` });
+      const teller = this.refs(s, 'teller')[0], somebody = teller === undefined || ['person', 'people', 'faction', 'god', 'creature'].includes(this.kind(teller));
+      out.push({ kind: 'loose-end', way: 'telling', about: s, press: 100 + told.length, says: this.kind(s) === 'text' ? `${cap(this.name(s))} never disagrees with anything. ${somebody ? `What did ${teller === undefined ? 'whoever wrote it' : this.name(teller)} leave out, and who asked them to?` : `It comes from ${this.name(teller)}. What does it leave out, and who would know?`}` : `${cap(this.name(s))} tells it just as everybody does. What do they know to be otherwise?` });
     }
     return out;
   }
 
   consequences(): Found[] {
-    const out: Found[] = [], events = this.ids.filter((e) => this.kind(e) === 'event'), now = this.number(WORLD, 'now') === undefined ? Infinity : this.world.year;
+    const out: Found[] = [], events = this.ids.filter((e) => this.kind(e) === 'event'), dated = this.dated();
     for (const e of events) {
       if (this.view.of(e, 'led-to').some((f) => f.m !== 'Counterfactual') || this.view.to(e).some((f) => f.p === 'led-to' && f.m !== 'Counterfactual')) continue;
       if (!this.view.of(e, 'kind').some((f) => f.m === 'Asserted')) continue;
-      const who = this.refs(e, 'who').slice(0, 2).map((x) => this.name(x)), when = this.number(e, 'when'), n = cap(this.name(e)), dated = when === undefined || n.includes(String(when)) ? '' : String(when), titled = n.startsWith('“');
-      out.push({ kind: 'consequence', way: 'event', about: e, press: 200 + 20 * who.length + (when !== undefined && when < now ? 10 : 0), says: when !== undefined && when > now ? `${n} is set down for ${when}. What is bringing it on?` : `${titled ? `${dated === '' ? '' : `In ${when}: `}${n}. Nobody has said what brought it about` : `Nobody has said what brought about ${this.name(e)}${dated === '' ? '' : `, in ${when}`}`}, or what came of it. ${who.length > 0 ? `What did it cost ${and(who, ' or ')}?` : 'What is different because it happened?'}` });
+      const who = this.refs(e, 'who').slice(0, 2).map((x) => this.name(x)), when = this.number(e, 'when'), name = cap(this.name(e)), n = name.startsWith('“') ? name : `“${name}”`, now = dated ? this.world.yearOf(e) : Infinity, year = when === undefined || n.includes(String(when)) ? '' : `In ${when}: `;
+      out.push({ kind: 'consequence', way: 'event', about: e, press: 200 + 20 * who.length + (when !== undefined && when < now ? 10 : 0), says: when !== undefined && when > now ? `${n} is set down for ${when}. What is bringing it on?` : `${year}${n}. Nobody has said what brought it about, or what came of it. ${who.length > 0 ? `What did it cost ${and(who, ' or ')}?` : 'What is different because it happened?'}` });
     }
     // Two people whose wants cannot both come true, and nothing has yet happened between them.
     const wants = this.plain.filter((f) => f.p === 'wants').flatMap((f) => { const m = mapOf(f.o), that = m?.['that'] === undefined ? null : readConds(m['that']); return that && that.length > 0 ? [{ f, that, says: typeof m?.['says'] === 'string' ? m['says'] : undefined, strength: typeof m?.['strength'] === 'number' ? m['strength'] : 5 }] : []; }), met = new Set<string>();

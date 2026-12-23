@@ -8,27 +8,30 @@ import { condense, nightEyes, underwater } from '../splat/renderer.js';
 import type { Camera, Light, ObjectState } from '../splat/renderer.js';
 import { Refusal, WALKER } from '../src/bytes.js';
 import { inShort, sentence } from '../src/codex.js';
+import { pronounOf } from '../src/view.js';
 import type { Why } from '../src/codex.js';
-import { MARKER, SWORE, isTriple, isWay, narrated, parseDeed, readDeeds, tallied } from '../src/deeds.js';
-import type { Landed, Session } from '../src/engine.js';
-import { WADE, cellAt, middle, nearest, open, outline, seaAt, weightOf } from '../src/ground.js';
+import { MARKER, SWORE, isWay, named as namedIn, narrated, parseDeed, readDeeds, tallied } from '../src/deeds.js';
+import type { Landed, Session, Tried } from '../src/engine.js';
+import { away, WADE, cellAt, middle, nearest, open, outline, seaAt, weightOf } from '../src/ground.js';
 import { standing as asSworn } from '../src/place.js';
-import { nowLine, threads } from '../src/quests.js';
-import { record, stage } from '../src/replay.js';
-import { beingOf, visitorId } from '../src/sim.js';
+import { awaits, losing, lostBySettling, nowLine, threads } from '../src/quests.js';
+import { BACK, nowhere } from '../src/next.js';
+import { astray, record, stage } from '../src/replay.js';
+import { beingOf, inWords, visitorId } from '../src/sim.js';
 import { Walk } from '../src/together.js';
-import type { Act, Being, CastMember, Commit, Cond, Deed, Effect, Fact, Hex, Id, Intent, Offer, Percept, Place, PlayRecord, Pubkey, Sim, SimBeing, SimEvent, Site, UniverseId, V3, Val } from '../src/types.js';
-import { FORM, TICKS, isRef, scanOf } from '../src/vocab.js';
+import type { Act, Being, CastMember, Commit, Deed, Fact, Hex, Id, Intent, Offer, Percept, Place, PlayRecord, Pubkey, Sim, SimBeing, SimEvent, Site, UniverseId, V3, Val } from '../src/types.js';
+import { ENGINE, FORM, TICKS, WORLD, isRef, scanOf } from '../src/vocab.js';
 import type { App, Arrival, Pane, Quality } from './app.js';
-import { Eye, ROUND, between as upBetween, bulky, clamp, framing, mix, off, smooth, solidOf, toward } from './eye.js';
+import { Eye, ROUND, between as upBetween, bulky, clamp, framing, mix, off, smooth, solidOf, spotsOf, toward } from './eye.js';
 import type { Free, Solid } from './eye.js';
 import { signed } from './codexpane.js';
 import { bringing, rechecked, replayed } from './loom.js';
+import { PACKS } from '../packs/index.js';
 import { doneWith, openDesk } from './rules.js';
 import type { Left } from './shelf.js';
-import { alike, between, inOneLine, makeTurn, midway, otherwise, sightIn } from './turn.js';
-import type { Otherwise, Relative, Stood, Turn } from './turn.js';
-import { clarity } from './ui.js';
+import { alike, between, inOneLine, lookFor, makeTurn, midway, otherwise, reasonOf, sightIn } from './turn.js';
+import type { Apart, Otherwise, Relative, Side, Stood, Turn, View } from './turn.js';
+import { clarity, plain } from './ui.js';
 import type { Child } from './ui.js';
 
 /** Somewhere on the ground that a hand has pointed out: a long press, B on a keyboard (then it is a step in front of whoever walks), or files let go over the picture. */
@@ -52,13 +55,22 @@ export interface Grip {
   /** True when the key meant something to it. */
   key(code: string, shift: boolean): boolean;
 }
+/** A part of the picture, CSS px. */
+export interface Room { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number }
 export interface WalkPane extends Pane {
   /** Lends the place to a hand, or takes it back. */
   lend(g: Grip | null): void;
   /** Where whoever is driven stands, mm, and which way the eye looks, radians. */
   stance(): { readonly at: V3; readonly yaw: number } | null;
-  /** Whether a point, metres, is well inside the picture as it is now, with neither land nor a wall in front of it. */
-  sees(p: Vec3): boolean;
+  /** Where the ground, or the water over it, lies under a spot of the picture, CSS px. Millimetres; null where there is only sky. */
+  under(x: number, y: number): readonly [x: number, z: number] | null;
+  /**
+   * The picture as it will be when the eye has settled with what is in hand, a second or so after it was lent. Gives where a point, metres, is in it, CSS px: null when that
+   * is outside what is free, or behind the ground or a wall. `body`: it is only to be seen, and may stand behind the words at the top. Null when nobody stands anywhere.
+   */
+  settled(): ((p: Vec3, body?: boolean) => readonly [x: number, y: number] | null) | null;
+  /** The part of the picture that a hand has to itself: what it holds is over none of the rest. CSS px. */
+  room(): Room;
   /** More for a thing's card, asked for each time one opens. */
   cardAlso(fn: (id: Id) => Child | null): () => void;
   /** Whoever builds listens here. Until somebody does, a long press, B and a dropped file do nothing, and nothing says that they might. */
@@ -118,6 +130,8 @@ const BEAT = 0.3;
 const COMING = 1500, GOING = 900;
 /** A finger that moved less than this, for less than this long, has tapped. */
 const NUDGE = 11, BRIEF = 480;
+/** How much nearer the eye than they are boards and all that is on them are put in order, metres: more than half a stroke of the ground beneath them. */
+const BOARDS = 1.1;
 /** Where the thumb rests before the stick is pushed at all, and where it is pushed all the way, CSS px. */
 const REST = 9, FULL = 44;
 /** Headings the stick can ask for. Few enough that a steady thumb writes one line in the run's log and not a hundred. */
@@ -130,6 +144,8 @@ const listed = (xs: readonly string[]): string => (xs.length < 2 ? xs.join('') :
 const idOf = (v: Val | undefined): Id | null => (isRef(v) ? v.ref : typeof v === 'string' ? v : null);
 const isSite = (w: Site | Being): w is Site => 'stuff' in w;
 const same = (a: ArrayLike<number>, b: ArrayLike<number>): boolean => { if (a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
+/** Whether two places are one and the same with its land otherwise. */
+const relaid = (a: Place, b: Place): boolean => a.id === b.id && a.ground.n === b.ground.n && a.ground.cell === b.ground.cell;
 /** Whether two places lie on the same ground, so that what is painted of one will do for the other but for the bodies that differ. */
 function sameLand(a: Place, b: Place): boolean {
   const g = a.ground, k = b.ground;
@@ -149,6 +165,8 @@ interface Shown {
   drawn: number; goal: number;
   /** How thin it looks now, and how thin it is, for want of names: 0 solid .. 1. */
   airy: number; airs: number;
+  /** Of an account of what is told two ways: whether it has all the names it takes, and how much of that is to be seen by now, 0..1. */
+  stands: boolean; whole: number;
   /** Metres and radians. */
   x: number; y: number; z: number; turn: number;
   state: string;
@@ -163,6 +181,8 @@ interface Shown {
   /** It must be drawn once more. */
   due: boolean;
 }
+/** Small numbers in words, for the beginning of a line. */
+const COUNTS = ['no', 'one', 'two', 'three', 'four', 'five', 'six'];
 /** Forms with a part that turns or swings, and hulls, which answer the sea. */
 const LIVELY: ReadonlySet<string> = new Set(['bell', 'mill', 'wheel', 'waterwheel', 'windmill', 'dish', 'mast', 'boat', 'ship', 'rift', 'waystone', 'fire', 'flag', 'banner']);
 
@@ -205,7 +225,7 @@ interface Beyond {
   patches: ReadonlySet<string>;
   /** Water, sky or air are not the same either, so the place is painted whole again once one is there. */
   afresh: boolean;
-  readonly light: Light; readonly at: Standing | null; readonly all: readonly Otherwise[]; readonly says: (where: string) => string; /** What there is to say to whoever goes over. */ readonly tells: readonly string[];
+  readonly light: Light; readonly at: Standing | null; /** What is not the same there as here, to the eye as it is now. */ readonly unlike: () => Apart; readonly says: (where: string) => string; /** What there is to say to whoever goes over. */ readonly tells: readonly string[];
   /** How far everything was turned when it was drawn last; and one is on the way over. */
   share: number; landing: boolean;
 }
@@ -237,25 +257,25 @@ export function makeWalk(app: App): WalkPane {
   const words = (): ReturnType<typeof plv.words> => plv.words(live().u);
   const nameOf = (id: Id): string => { const s = live(), w = s.place.beings.find((b) => b.id === id) ?? s.place.sites.find((x) => x.id === id && !x.side?.out) ?? s.place.sites.find((x) => x.id === id); return id === me ? 'you' : w && isSite(w) && w.params['mark-of'] !== undefined ? MARKER : w?.name || s.place.exits.find((e) => e.to === id)?.name || (s instanceof Walk && s.walkers.find((x) => x.who === id)?.name) || s.sim.cast.find((c) => c.who === id)?.name || words().name(id); };
   const slot = (u: UniverseId, place: Id): string => `${u}|${place}`;
-  /** A walk that is only tried, with what was remembered before it: the world it is in is put back as it was written when it is over. */
-  let trial: { readonly u: UniverseId; readonly had: ReadonlyMap<string, Left>; readonly luggage: CastMember | null; /** Something of it had to be written down on the way: a moment was held, or another place gone to. */ written: boolean } | null = null;
+  /** A walk that is only tried, with what was remembered before it: when it is over the world stands as it stood before, with the walks that were kept in it and all that was built. */
+  let trial: { readonly of: Tried; readonly had: ReadonlyMap<string, Left>; readonly luggage: CastMember | null } | null = null;
   const putBack = (): UniverseId => {
-    const t = trial, s = session; if (!t) return app.u; trial = null; onwards.clear(); for (const [k, x] of t.had) onwards.set(k, x); luggage = t.luggage;
-    session = null; percept = null; if (s && t.written) plv.fresh(s.u);
-    return t.u;
+    const t = trial; if (!t) return app.u; trial = null; onwards.clear(); for (const [k, x] of t.had) onwards.set(k, x); luggage = t.luggage;
+    session = null; percept = null; return plv.leaveOff(t.of);
   };
   /** The story begins again: the walk so far is kept where walks are, and what it changed is not what one walks into. */
   async function anew(place?: Id): Promise<void> { ui.closeSheet(); await app.enter(live().u, place, { fresh: true, ...(trial ? { trying: true } : {}) }); }
   const remember = (u: UniverseId, on: Onward): void => { onwards.set(slot(u, on.place), { ...on, u, at: Date.now() }); const mine = on.cast.find((c) => c.who === me); if (mine) luggage = mine; };
 
+  /** What the clock of a universe says to whoever comes into one of its places now. It goes on whichever of them one is in, and to the same place in another universe one's own hour goes along. */
+  const clockIn = (u: UniverseId, place: Id): number => { const s = session; return Math.max(onwards.get(slot(u, place))?.clock ?? 0, s && (s.u === u || s.place.id === place) ? s.sim.state.tick : 0); };
   /** A session for where the app now points, with everyone where they were left, and the visitor with what they had. */
   function begin(o: Arrival, { u, place }: { readonly u: UniverseId; readonly place: Id } = app, bag = luggage): Session {
     // From the beginning is that for every place of the world, and for whatever one had picked up.
     if (o.fresh) { const home = plv.written(u); for (const k of [...onwards.keys()]) if ([u, home].some((x) => k.startsWith(slot(x, '')))) onwards.delete(k); luggage = null; }
     const had = o.fresh ? undefined : onwards.get(slot(u, place)), was = session, as = o.as ?? had?.as ?? me;
     const look = { place, as, ...(o.through === undefined ? {} : { through: o.through }), ...(o.year === undefined ? {} : { year: o.year }) };
-    // The clock of a universe goes on, whichever of its places one is in.
-    const clock = o.fresh ? 0 : Math.max(had?.clock ?? 0, was && (was.u === u || was.place.id === place) ? was.sim.state.tick : 0);
+    const clock = o.fresh ? 0 : clockIn(u, place);
     // Somebody who was put elsewhere since, or taken out, is not brought back to where the last run left them.
     const then = was && was.place.id === place && !o.fresh && !o.turning ? was : null, now = then ? plv.world(u) : null, put = (id: Id): boolean => then !== null && now !== null && (now.get(id, 'kind') !== then.world.get(id, 'kind') || JSON.stringify(now.get(id, 'at')) !== JSON.stringify(then.world.get(id, 'at')));
     const mine = as === me && !o.fresh ? bag : null, name = plv.who(key).name;
@@ -335,7 +355,7 @@ export function makeWalk(app: App): WalkPane {
     if (old || !moment?.shade) { late = old; off0 = null; } else if (late) { off0 ??= { t: tick - late.ago, at: tick }; late = tick - off0.at > 100 ? null : wentThen(s, off0.t + tick - off0.at); }
     if (mine) tread(s, mine);
   }
-  let late: ReturnType<Sim['late']> = null, off0: { readonly t: number; readonly at: number } | null = null;
+  let /** When the drawing of it was last brought up to where it is. */ lateAt = 0, late: ReturnType<Sim['late']> = null, off0: { readonly t: number; readonly at: number } | null = null;
   /** Where whoever walks was at a tick, from what is remembered of their way. */
   function wentThen(s: Session, t: number): typeof late {
     const l = s.sim.state.trail[s.who] ?? []; let i = l.length - 1; while (i > 0 && (l[i]?.[0] ?? 0) > t) i--; const e = l[i], n = l[i + 1]; if (!e || !late) return null;
@@ -371,35 +391,38 @@ export function makeWalk(app: App): WalkPane {
   const stateOf = (s: Session, w: Site | Being, facts?: Readonly<Record<string, readonly Val[]>>): string => {
     const v = (facts ?? s.sim.state.facts[w.id])?.['state']?.[0] ?? (isSite(w) ? w.params : w.look)['state'];
     if (isSite(w) && w.form === 'waystone') return s.world.get(w.id, 'leads-to') !== undefined ? 'held' : typeof v === 'string' ? v : '';
+    // Where it is the state itself that is told two ways, each account keeps its own.
+    if (isSite(w) && w.side?.out && typeof w.params['state'] === 'string' && s.place.sites.some((x) => x.id === w.id && !x.side?.out && x.params['state'] !== w.params['state'])) return w.params['state'];
     return typeof v === 'string' ? v : '';
   };
-  const statesOf = (s: Session): Record<Id, string> => Object.fromEntries([...s.place.sites, ...s.place.beings].map((w) => [w.id, stateOf(s, w)] as const).filter(([, v]) => v !== ''));
+  const statesOf = (s: Session): Record<Id, string> => Object.fromEntries([...s.place.sites.filter((w) => !w.side?.out), ...s.place.beings].map((w) => [w.id, stateOf(s, w)] as const).filter(([, v]) => v !== ''));
 
   const shownOf = (key: string, w: Site | Being, state: string, focus: number, born: number): Shown => ({
-    key, w, paint: paintOf(w), born, going: 0, drawn: focus, goal: focus, x: m(w.at[0]), y: m(w.at[1]), z: m(w.at[2]), turn: w.turn * TURN, state, held: null, airy: isSite(w) ? (w.thin ?? 0) / 1000 : 0, airs: isSite(w) ? (w.thin ?? 0) / 1000 : 0,
+    key, w, paint: paintOf(w), born, going: 0, drawn: focus, goal: focus, x: m(w.at[0]), y: m(w.at[1]), z: m(w.at[2]), turn: w.turn * TURN, state, held: null, airy: isSite(w) ? (w.thin ?? 0) / 1000 : 0, airs: isSite(w) ? (w.thin ?? 0) / 1000 : 0, stands: false, whole: 0,
     lively: !isSite(w) || LIVELY.has(w.form) || FORM.get(w.form)?.group === 'body' || (w.side !== undefined && w.side.of > 1), thin: 0, leaves: 0, due: true,
   });
   /** Whether anything on the screen may be waiting for a scan; what has been painted from one and still shows none of it; and the lines on an open card that tell how it goes. */
   let scansDue = false; const tried = new Set<string>(), telling = new Set<{ readonly at: HTMLElement; tell(): void }>();
-  /** Lays out a place to be painted, the ground at once and the rest as there is time. */
+  /** Lays out a place to be painted, as there is time: the ground first. */
   function lay(place: Place, density: number, o: { readonly into?: Painting; readonly uni?: number; readonly offset?: Vec3; readonly reach?: number; readonly plain?: boolean; readonly states?: Readonly<Record<Id, string>> } = {}): Scene {
-    const uni = o.uni ?? 0, rest = paintPlace(place, { density, uni, ...(o.states ? { states: o.states } : {}), ...(o.into ? { into: o.into } : {}) }), first = rest.next();
+    const uni = o.uni ?? 0, rest = paintPlace(place, { density, uni, ...(o.states ? { states: o.states } : {}), ...(o.into ? { into: o.into } : {}),
+      // The opening in a stone is a hand wide. Painted coarsely it would close, and there would be nothing to look through.
+      ...(uni === 0 ? { finer: (w: Site | Being): number => (isSite(w) && mouthOf(w.form, [1, 1, 1]) ? 1 : 0) } : {}) }), first = rest.next();
     due = true; scansDue = true;
     return { place, from: place, painting: first.value, uni, end: uni ? '@' + uni : '', density, bodies: new Map(), rest: first.done ? null : rest, under: null, offset: o.offset ?? [0, 0, 0], reach: o.reach ?? Infinity, plain: o.plain ?? false };
   }
   /** Paints one more thing. False when there is no more. */
   function paintNext(sc: Scene, now: number): boolean {
     if (!sc.rest) return false;
-    const r = sc.rest.next(), s = session, start = sc.from.start; due = true;
-    if (r.done) sc.rest = null;
+    const { version } = sc.painting, r = sc.rest.next(), s = session, start = sc.from.start;
+    if (r.done) sc.rest = null; else if (sc.painting.version === version) return true;
+    due = true;
     const by = new Map([...sc.from.sites, ...sc.from.beings].map((w) => [keyOf(w) + sc.end, w] as const));
     for (const b of sc.painting.bodies.values()) {
       if (b.uni !== sc.uni || (b.kind !== 'site' && b.kind !== 'being') || sc.bodies.has(b.key)) continue;
       const w = by.get(b.key); if (!w) continue;
       const state = s && sc.uni === 0 ? stateOf(s, w) : '';
-      sc.bodies.set(b.key, shownOf(b.key, w, state, w.focus, sc.plain ? 0 : now));
-      // The opening in a stone is a hand wide. Painted coarsely it would close, and there would be nothing to look through.
-      if (sc.uni === 0 && sc.density < 1 && isSite(w) && mouthOf(w.form, [1, 1, 1])) addBody(sc.painting, sc.from, w, { key: b.key, density: 1, uni: sc.uni, state });
+      const one = shownOf(b.key, w, state, w.focus, sc.plain ? 0 : now); sc.bodies.set(b.key, one); if (s && sc.uni === 0 && isSite(w) && w.side) { one.stands = stands(s, w); one.whole = one.stands ? 1 : 0; if (w.side.out && state !== '' && state !== w.params['state']) again(sc, one, state); }
       if (Math.hypot(w.at[0] - start[0], w.at[2] - start[2]) > sc.reach * 1000) sc.rest = null;
     }
     if (!sc.rest && sc === scene) { reconcile(sc, now); lampsDue = true; }
@@ -433,7 +456,9 @@ export function makeWalk(app: App): WalkPane {
     next = null; ghosts.length = 0; ghostly = null; falls.clear(); worn.clear(); cell = -1; heardBy = null; shut();
     tracks.clear(); snap(s, true);
     if (beyond && scene && s.u === beyond.to.u) landed(beyond, scene, s, now);
-    else if (scene && scene.uni === 0 && sameLand(scene.place, s.place)) {
+    else if (scene && scene.uni === 0 && (sameLand(scene.place, s.place) || (!scene.rest && !o.over && relaid(scene.place, s.place)))) {
+      // Where only the lie of the land is another, as when a bridge is put up, what has come stands on the old land while the new is painted behind it.
+      if (!sameLand(scene.place, s.place)) next = lay(s.place, FINE[app.quality], { plain: true, states: statesOf(s) });
       for (const b of scene.bodies.values()) if (b.key.startsWith('+') && b.key !== '+' + s.who && b.key !== '+late' && !b.going) b.going = now;
       // What was seen through the door has come already: only the rest of what is new takes its time.
       if (scene.rest) scene.place = s.place; else { const { plain } = scene; scene.plain = plain || o.seen === true; reconcile(scene, now); scene.plain = plain; }
@@ -490,14 +515,12 @@ export function makeWalk(app: App): WalkPane {
   function swap(now: number): void {
     const s = session, n = next; if (!s || !n) return;
     const was = scene; next = null; patched = false; shut(); scene = n; n.plain = true; reconcile(n, now); n.plain = false; body(s, n, now);
-    for (const b of n.bodies.values()) { b.born = 0; const old = was ? [...was.bodies.values()].find((x) => x.w.id === b.w.id && (!isSite(x.w) || !isSite(b.w) || x.w.side?.i === b.w.side?.i)) : undefined; if (old) { b.drawn = old.drawn; b.airy = old.airy; } }
+    for (const b of n.bodies.values()) { b.born = 0; const old = was ? [...was.bodies.values()].find((x) => x.w.id === b.w.id && (!isSite(x.w) || !isSite(b.w) || x.w.side?.i === b.w.side?.i)) : undefined; if (old) { b.drawn = old.drawn; b.airy = old.airy; b.whole = old.whole; } }
     ghosts.length = 0; ghostly = null; lampsDue = true; due = true; look(s);
   }
 
   // ── what is seen of it ──
-  let within = false, bare = false, spot: { readonly at: Vec3; readonly until: Id | null } | null = null, soonest: { readonly key: string; readonly from: number } | null = null, counted1: { readonly p: Percept; readonly soon: ReturnType<typeof counting> } | null = null, quest: ReturnType<typeof nowLine> | null = null, asked = false, step: { readonly done: readonly Cond[]; /** Whom or what it points at, by name. */ readonly to: Id | null; /** Everything it waits for, and everything that would undo what has been done for it. */ readonly turns: readonly Cond[] } | null = null;
-  /** Every entry spoken of in a condition. */
-  const refsIn = (v: unknown): readonly Id[] => (typeof v === 'string' ? [v] : Array.isArray(v) ? v.flatMap(refsIn) : v !== null && typeof v === 'object' ? Object.values(v).flatMap(refsIn) : []);
+  let within = false, bare = false, spot: { readonly at: Vec3; readonly until: Id | null } | null = null, soonest: { readonly key: string; readonly from: number } | null = null, quest: ReturnType<typeof nowLine> | null = null, asked = false;
   /** What can be known from where the visitor stands: taken in a few times a second, and after anything happens. */
   function sense(s: Session): void {
     percept = s.perceive(); look(s);
@@ -509,7 +532,6 @@ export function makeWalk(app: App): WalkPane {
     const q = bare && points.size > 0 ? { text: 'Nothing stands here yet. Put something down.' } : nowLine(percept.quests); if (q.text !== quest?.text) { asked = false; onway = false; } quest = q;
     // Where to go for it is where what comes first can be done, which is not always where the story points.
     const n = percept.next; if (!bare && n?.asked && n.how === 'go' && n.at) quest = { text: q.text, at: n.at, ...(n.on === undefined ? {} : { on: n.on }) };
-    const on = percept.quests.find((x) => !x.done), t = on?.from === 'thread' ? threads(s.world).find((x) => x.id === on.id) : undefined, i = on?.steps.findIndex((x) => !x.done) ?? -1; step = { done: t?.steps[i]?.done ?? [], to: idOf(t?.steps[i]?.at), turns: t ? [...(t.steps[i]?.done ?? []), ...t.steps.flatMap((x, k) => (k === i || on?.steps[k]?.done ? x.undone ?? [] : []))] : [] };
     // Somebody is wherever they are now, and not where the story left them.
     const them = quest.on === undefined || quest.on === s.who ? undefined : bodyOf(s, quest.on), sees1 = them && s.sim.seen(them.id, b.x, b.z); if (them && sees1 && quest.at) quest = { text: quest.text, at: [sees1.x, sees1.y, sees1.z], on: them.id };
   }
@@ -530,7 +552,7 @@ export function makeWalk(app: App): WalkPane {
       if (b.going) { b.going = 0; b.born = now; b.due = true; }
       if (seen && (m(seen.x) !== b.x || m(seen.y) !== b.y || m(seen.z) !== b.z)) { b.x = m(seen.x); b.y = m(seen.y); b.z = m(seen.z); b.turn = seen.turn * TURN; b.due = true; }
       const state = stateOf(s, b.w, seen?.facts); if (state !== b.state) { again(sc, b, state); lampsDue = true; }
-      settle(b, settled(b.w, new Set((seen?.facts['vouched'] ?? []).map(idOf)).size));
+      settle(b, settled(b.w, new Set((seen?.facts['vouched'] ?? []).map(idOf)).size)); if (b.w.side) b.stands = stands(s, b.w);
     }
     if (sc.rest || sc.uni !== 0) return;
     // Something made since the place was laid out has no body yet.
@@ -547,11 +569,17 @@ export function makeWalk(app: App): WalkPane {
   /** The names given here to an account that is not the one walked. */
   const sworeTo = (s: Session, w: Site): number => s.sim.state.beings.filter((b) => !w.names.includes(b.id) && (s.sim.state.facts[b.id]?.[SWORE] ?? []).some((v) => { const [id, k] = String(v).split('|'); return id === w.id && k !== undefined && w.facts.includes(k); })).length;
   /** The account not walked here gathers names too, when somebody gives it one. */
-  const named = (s: Session, b: Shown, w: Site): void => settle(b, settled(w, w.names.length + sworeTo(s, w)));
+  const named = (s: Session, b: Shown, w: Site): void => { settle(b, settled(w, w.names.length + sworeTo(s, w))); b.stands = stands(s, w); };
+  /** Whether whoever walks has sworn to an account, here. */
+  const mine1 = (s: Session, w: Site): boolean => (w.side?.out ? sworeIt(s, w) : sworn(s, w.id).includes(s.who) && ((s.sim.state.did[s.who] ?? []).includes(`vouch-together:${w.id}`) || !s.place.sites.some((x) => x.id === w.id && x.side?.out && sworeIt(s, x))));
+  /** Whether whoever walks has sworn to this very account of a thing, whichever others they have sworn to. */
+  const sworeIt = (s: Session, w: Site): boolean => w.names.includes(s.who) || (s.sim.state.facts[s.who]?.[SWORE] ?? []).some((v) => { const [id, k] = String(v).split('|'); return id === w.id && k !== undefined && w.facts.includes(k); });
+  /** Whether an account of what is told two ways has the names it takes to be firm. Where no number of names makes a thing firm, one's own is what one goes by. */
+  const stands = (s: Session, w: Site): boolean => { const need = w.params['mark-of'] === undefined ? s.place.dials.firm : 0; return need > 0 ? (w.side?.out ? w.names.length + sworeTo(s, w) : sworn(s, w.id).length) >= need : mine1(s, w); };
   function again(sc: Scene, b: Shown, state: string): void { repaint(sc.painting, sc.place, b.key, b.w, state); b.state = state; b.due = true; due = true; }
 
   // ── what has the screen for a while ──
-  /** Words to be read, something to be watched, or both. One is over before the next begins, and a tap ends any of them. */
+  /** Words to be read, something to be watched, or both. One is over before the next begins, and a tap ends any that asks nothing. */
   interface Moment {
     readonly words?: { readonly title?: string; readonly text: string; readonly foot?: string; readonly alone?: boolean };
     /** A thing whose own face the words are written on, where they fit there. */
@@ -566,9 +594,11 @@ export function makeWalk(app: App): WalkPane {
     /** Once it has been read. */
     readonly after?: () => void;
     /** Something else to do than to go on, a size smaller under it. */
-    readonly more?: { readonly label: string; readonly run: () => void };
+    readonly more?: { readonly label: string; readonly run: () => void; /** Why it is the first thing to do, where it is: going on is then the other. */ readonly first?: string };
     /** The world waits while it is up, if something in it is counting down. */
     readonly still?: boolean;
+    /** The world waits while it is looked at: whoever it is of would walk out of the picture. */
+    readonly held?: boolean;
     /** Whom it is of. When they walk off, the picture goes along. */
     readonly whom?: Id;
     /** Of what is told two ways, the account that this is about: it stands there whole for as long, and the other draws back. Both of them where `out` is null. */
@@ -577,6 +607,8 @@ export function makeWalk(app: App): WalkPane {
     readonly pan?: (v: Camera, dt: number) => Camera;
     /** Whose light is waited for: they have their name over them. */
     readonly shade?: boolean;
+    /** Things that have their names over them in this picture, because there is more than one to be told apart. */
+    readonly plates?: readonly { readonly w: Site; readonly text: string }[];
   }
   const moments: Moment[] = []; let moment: Moment | null = null, /** The size of the picture that it was set for. */ framed = '', count = 0, spent = 0, view: Camera | null = null, stood: readonly number[] | null = null, wall: { readonly quad: readonly Vec3[] } | null = null;
   /** What has a name more than it had, and does not firm until somebody is looking. */
@@ -586,33 +618,50 @@ export function makeWalk(app: App): WalkPane {
   const boxOf = (sel: string): DOMRect | null => { const r = document.querySelector(sel)?.getBoundingClientRect(); return r && r.height > 0 ? r : null; };
   /** The part of the picture that nothing is written over. */
   function clear(): Free {
-    const wide = canvas.clientWidth, high = canvas.clientHeight, alone = document.querySelector('#words.on, .walled') !== null, y = (v: number): number => 1 - (2 * v) / high, foot = boxOf('#words.on') ?? boxOf('#offer:not([hidden]) .big'), side = sideways() ? boxOf('#sheets .sheet:not(.going)') : null;
-    return { left: -0.84, right: side ? clamp((2 * side.left) / wide - 1.08, 0.1, 0.84) : 0.84, top: y(Math.max(56, ...(alone ? [] : [boxOf('#news.on')?.bottom ?? 0, boxOf('#now:not([hidden])')?.bottom ?? 0])) + 14), foot: y((foot?.top ?? high * 0.8) - 16) };
+    const wide = canvas.clientWidth, high = canvas.clientHeight, alone = document.querySelector('#words.on, .walled') !== null, y = (v: number): number => 1 - (2 * v) / high, read = boxOf('#words.on'), button = boxOf('#offer:not([hidden]) .big'), foot = lying() ? button : read ?? button, side = sideways() ? boxOf('#sheets .sheet:not(.going)') : null;
+    return { left: lying() && read ? clamp((2 * read.right) / wide - 0.94, -0.84, 0.3) : -0.84, right: side ? clamp((2 * side.left) / wide - 1.08, 0.1, 0.84) : 0.84, top: y(Math.max(56, ...(alone ? [] : [boxOf('#news.on')?.bottom ?? 0, boxOf('#now:not([hidden])')?.bottom ?? 0])) + 14), foot: y((foot?.top ?? high * 0.8) - 16) };
   }
+  /** Held sideways a phone has its words beside the picture, and not under it. */
+  const lying = (): boolean => canvas.clientHeight <= 500;
   const sideways = (): boolean => sheeted() && !(phone() && canvas.clientHeight > 500);
   const shape = (): { readonly fov: number; readonly aspect: number } => { const wide = canvas.clientWidth, high = canvas.clientHeight; return { fov: high > wide ? 1.12 : 0.88, aspect: wide / high }; };
   /** Small bodies that could stand in the way of a view, but for those it is of. */
   const about = (s: Session, but: readonly Id[]): { readonly at: Vec3; readonly wide: number; readonly tall: number }[] => s.sim.state.beings.filter((b) => !but.includes(b.id)).map((b) => ({ at: [m(b.x), m(b.y), m(b.z)] as Vec3, wide: 0.4, tall: 1.8 }));
   const land = (s: Session): Solid => { const g = s.place.ground; return solid(s, g.sea < -100_000 ? -Infinity : m(seaAt(g, s.place.dials, s.sim.state.tick).y)); };
+  /** Small things that stand about somebody and are high enough to hide them: a stone, a post, a stall. */
+  const posts = (s: Session, x: number, z: number): { readonly at: Vec3; readonly wide: number; readonly tall: number; readonly much: number }[] => s.place.sites.filter((w) => !w.side?.out && w.size[1] > 1000 && Math.max(w.size[0], w.size[2]) < 5000).flatMap((w) => { const far = Math.hypot(m(w.at[0]) - x, m(w.at[2]) - z); return far > 8 || far < 0.5 ? [] : [{ at: [m(w.at[0]), m(w.at[1]), m(w.at[2])] as Vec3, wide: Math.min(far - 0.32, m(Math.max(w.size[0], w.size[2])) / 2 + 0.2), tall: m(w.size[1]), much: 1.6 }]; });
   /** Two who stand together, from beside whoever is spoken to: the face of the one who speaks, and enough of the other to know that it is you. */
   function facing(them: Id): (free: Free) => Camera | null {
     return (free) => {
       const s = live(), a = bodyOf(s), b = bodyOf(s, them); if (!a || !b || Math.hypot(a.x - b.x, a.z - b.z) > 16_000) return null;
       const yaw = Math.atan2(b.x - a.x, a.z - b.z), low = b.act === 'fallen' || stateOf(s, s.place.beings.find((x) => x.id === them) ?? beingOf({ who: them }, s.place)) === 'asleep' ? 0.5 : 1.1;
       const near = Math.hypot(a.x - b.x, a.z - b.z) < 4500, side = shape().aspect < 1 ? 0.85 : 0.7;
-      return framing(land(s), [[m(b.x), m(b.y) + low + 0.75, m(b.z)], [m(b.x), m(b.y) + low - 0.45, m(b.z)], ...(near ? [[m(a.x), m(a.y) + 1.75, m(a.z)] as Vec3] : [])], { ...shape(), free, yaw: yaw + side, pitch: 0.08, least: near ? 3.1 : 3.4, from: m(a.y), things: [...about(s, [them, s.who]), { at: [m(a.x), m(a.y), m(a.z)], wide: 0.5, tall: 1.8, much: 3 }], round: 1.9 });
+      // Somebody is as wide as their shoulders, and more in a cloak: so each is taken a little outward, or the edge of the picture goes through them.
+      const apart = Math.max(1, Math.hypot(a.x - b.x, a.z - b.z)), ox = near ? ((b.x - a.x) / apart) * 0.45 : 0, oz = near ? ((b.z - a.z) / apart) * 0.45 : 0;
+      return framing(land(s), [[m(b.x) + ox, m(b.y) + low + 0.75, m(b.z) + oz], [m(b.x) + ox, m(b.y) + low - 0.45, m(b.z) + oz], ...(near ? [[m(a.x) - ox, m(a.y) + 1.75, m(a.z) - oz] as Vec3] : [])], { ...shape(), free, yaw: yaw + side, pitch: 0.08, least: near ? 3.1 : 3.4, from: m(a.y), things: [...about(s, [them, s.who]), ...posts(s, m(b.x), m(b.z)), { at: [m(a.x), m(a.y), m(a.z)], wide: 0.5, tall: 1.8, much: 3 }], round: 1.9, face: yaw });
     };
   }
+  /** Other things that could stand large in front of these: a jetty, a boat, a wall. Each as spots along it. */
+  const before1 = (s: Session, ws: readonly Site[], pts: readonly Vec3[]): { readonly at: Vec3; readonly wide: number; readonly tall: number; readonly much: number }[] => s.place.sites.filter((w) => !w.side?.out && !ws.some((x) => x.id === w.id) && Math.max(w.size[0], w.size[2]) > 1200 && pts.some((p) => Math.hypot(p[0] - m(w.at[0]), p[2] - m(w.at[2])) < 50)).flatMap((w) => {
+    const [hw, hd] = [m(w.size[0]) / 2, m(w.size[2]) / 2], along = hw >= hd, r = along ? hw : hd, n = Math.min(4, Math.ceil(r / 3)), t = w.turn * TURN, dx = along ? Math.cos(t) : -Math.sin(t), dz = along ? Math.sin(t) : Math.cos(t);
+    return Array.from({ length: n * 2 - 1 }, (_, i) => { const k = n === 1 ? 0 : ((i - n + 1) / (n - 1)) * (r - Math.min(hw, hd)); return { at: [m(w.at[0]) + dx * k, m(w.at[1]), m(w.at[2]) + dz * k] as Vec3, wide: Math.min(hw, hd) + 0.6, tall: m(w.size[1]) + 1, much: 0.7 }; });
+  });
   /** Things that stand, all of them in one picture, and whoever walks in it too if they are near. */
-  function inView(ws: readonly Site[]): (free: Free) => Camera | null {
+  function inView(all: readonly Site[]): (free: Free) => Camera | null {
+    // Several accounts of a thing on one spot are one thing to look at.
+    const [first1] = all, ws = first1 && all.every((w) => Math.hypot(w.at[0] - first1.at[0], w.at[2] - first1.at[2]) < 600) ? [first1] : all;
     return (free) => {
       const s = live(), a = bodyOf(s); if (!a || ws.length === 0) return null;
-      const pts = ws.flatMap((w): Vec3[] => { const [hw, hh, hd] = [m(w.size[0]) / 2, m(w.size[1]), m(w.size[2]) / 2], t = w.turn * TURN, along = hw >= hd, r = along ? hw : hd, dx = along ? Math.cos(t) : -Math.sin(t), dz = along ? Math.sin(t) : Math.cos(t), y = m(w.at[1]); return [[m(w.at[0]) + dx * r, y, m(w.at[2]) + dz * r], [m(w.at[0]) - dx * r, y, m(w.at[2]) - dz * r], [m(w.at[0]), y + Math.min(hh, 5), m(w.at[2])]]; });
-      const mid: Vec3 = [pts.reduce((k, p) => k + p[0], 0) / pts.length, 0, pts.reduce((k, p) => k + p[2], 0) / pts.length], far = Math.hypot(mid[0] - m(a.x), mid[2] - m(a.z)); if (far < 45 && ws.length === 1) pts.push([m(a.x), m(a.y), m(a.z)], [m(a.x), m(a.y) + 1.7, m(a.z)]);
-      const w = ws[0] as Site, slender = Math.max(w.size[0], w.size[2]) > 2.2 * Math.min(w.size[0], w.size[2]), from = Math.atan2(mid[0] - m(a.x), m(a.z) - mid[2]), axis = w.turn * TURN + (w.size[0] >= w.size[2] ? Math.PI / 2 : 0), end = Math.cos(off(axis, from)) >= 0 ? axis : axis + Math.PI;
+      // Of several long things on a tall screen the ends may run out of the picture: they are told apart by how they lie, and small they are only lines.
+      const { aspect } = shape(), pts = ws.flatMap((w) => spotsOf(w, ws.length > 1, aspect));
+      const mid: Vec3 = [pts.reduce((k, p) => k + p[0], 0) / pts.length, 0, pts.reduce((k, p) => k + p[2], 0) / pts.length], far = Math.hypot(mid[0] - m(a.x), mid[2] - m(a.z));
+      // Whoever is so far off that both would be small is left out of it. Whoever is in it is in it with both shoulders.
+      if (ws.length === 1 && far < clamp(3 * m(Math.max(...(ws[0] as Site).size)), 14, 45)) { const k = 0.4 / Math.max(0.1, far), x = m(a.x) + (m(a.x) - mid[0]) * k, z = m(a.z) + (m(a.z) - mid[2]) * k; pts.push([x, m(a.y), z], [x, m(a.y) + 1.7, z]); }
+      const w = ws[0] as Site, slender = Math.max(w.size[0], w.size[2]) > 2.2 * Math.min(w.size[0], w.size[2]), long = slender && Math.max(w.size[0], w.size[2]) > 8000, from = Math.atan2(mid[0] - m(a.x), m(a.z) - mid[2]), axis = w.turn * TURN + (w.size[0] >= w.size[2] ? Math.PI / 2 : 0), end = Math.cos(off(axis, from)) >= 0 ? axis : axis + Math.PI;
       // A long thing is looked at along itself on a tall screen, and more from the side on a wide one: so all of it is in the picture, and large.
-      const { aspect } = shape(), yaw = ws.length > 1 || !slender ? from : end + (off(from, end) >= 0 ? 1 : -1) * (aspect < 1 ? 0.42 : 0.85);
-      return framing(land(s), pts, { ...shape(), free, yaw, pitch: ws.length > 1 ? 0.34 : 0.24, least: 5, from: m(a.y) + 2, things: about(s, [s.who]), ...(ws.length > 1 ? { near: 1.6 } : {}) });
+      const yaw = ws.length > 1 || !slender ? from : end + (off(from, end) >= 0 ? 1 : -1) * (aspect < 1 ? 0.42 : 0.85);
+      // Room is left over the farthest of several, where its name goes.
+      return framing(land(s), pts, { ...shape(), free: ws.length > 1 ? { ...free, top: free.top - 0.2 } : free, yaw, /* Long ones lie on the land and are told apart from above. What hangs or stands is seen from where people are. */ pitch: ws.length === 1 ? 0.24 : long ? 0.36 : 0.1, least: 5, from: m(a.y) + 2, things: [...about(s, [s.who]), ...(ws.length > 1 ? before1(s, ws, pts) : far < 12 ? [{ at: [m(a.x), m(a.y), m(a.z)] as Vec3, wide: 0.35, tall: 1.8, much: 1.4 }] : [])], ...(long ? {} : { steep: ws.length > 1 ? 2 : 1.4 }), ...(ws.length > 1 ? { near: long ? 2.4 : 1.2 } : {}) });
     };
   }
   /** The face of a thing that whoever walks could read from: its four corners, from the top left as they see it, metres. Null where it has none that is large enough. */
@@ -638,27 +687,40 @@ export function makeWalk(app: App): WalkPane {
     const n = (x: number): string => x.toFixed(6); written.style.transform = `matrix3d(${[(b.x - a.x + g * b.x) / w, (b.y - a.y + g * b.y) / w, 0, g / w, (d.x - a.x + e * d.x) / t, (d.y - a.y + e * d.y) / t, 0, e / t, 0, 0, 1, 0, a.x, a.y, 0, 1].map(n).join(',')})`;
   }
   const queue = (...ms: readonly Moment[]): void => { moments.push(...ms); };
+  /** Somebody is on their way into a place, and what it says of itself is not on the screen yet. */
+  let coming = 0;
+  /** Whether what a world or a place says of itself is still to be seen, and be it only as it fades: nothing else is written over that. */
+  const premised = (): boolean => { const e = document.getElementById('premise'); return coming > 0 || (e !== null && getComputedStyle(e).visibility !== 'hidden'); };
+  /** The eye is still on its way back from a card that the world waited for. */
+  let backing = false;
+  /** What is about to run out waits for a card to be read, and then until one can see again where one stands, unless one has set off already. */
+  const paused = (): boolean => { if ((!eye.passing && eye.away === 0) || wants.length > 0 || push.x !== 0 || push.z !== 0) backing = false; return (moment?.still === true || (!moment && backing)) && percept?.soon.some((x) => x.ticks < 90 * TICKS) === true; };
+  /** The eye has a long way to go to what the words are about, and they wait until it is nearly there. */
+  let afar = false; const farOff = (on: boolean): void => { if (on !== afar) document.getElementById('frame')?.classList.toggle('afar', afar = on); };
   /** Ends what is up now, if anything is. */
   function onward(): void {
-    if (!moment) return; if (moment.wall || firming.size > 0) { wall = null; written.style.display = 'none'; ui.walled(false); } if (!moments.some((x) => x.view)) firming.clear();
-    const { after } = moment; moment = null; view = null; ui.words(null); after?.();
+    farOff(false); if (!moment) return; if (moment.wall || firming.size > 0) { wall = null; written.style.display = 'none'; ui.walled(false); } if (!moments.some((x) => x.view)) firming.clear();
+    const { after } = moment; backing = moment.still === true && view !== null; moment = null; view = null; ui.words(null); after?.();
   }
-  const goOn = (x: Moment): void => { const { more } = x; ui.offer({ label: 'Go on', run: onward, ...(more ? { more: { label: more.label, run: () => { onward(); more.run(); } } } : {}) }); };
+  const goOn = (x: Moment): void => { const { more } = x, on = (then?: () => void): void => { if (afar) return; onward(); then?.(); }, to = (): void => on(more?.run); if (more?.first !== undefined) { ui.offer({ label: more.label, note: more.first, run: to, more: { label: 'Go on', run: () => on() } }); return; } ui.offer({ label: 'Go on', run: () => on(), ...(more ? { more: { label: more.label, run: to } } : {}) }); };
   /** Begins the next, or ends the one that is up when it has been up long enough. */
   function staged(s: Session, now: number, dt: number): void {
     if (moment) {
       // What is being read elsewhere is not running out here.
-      if (!sheeted()) spent += dt * 1000;
+      if (afar && (!view || eye.away > 0.72)) farOff(false);
+      if (!sheeted() && !afar) spent += dt * 1000;
       // A phone turned over is another picture.
       const size = `${canvas.clientWidth} ${canvas.clientHeight}`; if (size !== framed) { framed = size; if (wall) { const { begin: _, ...again1 } = moment; moments.unshift(again1); moment = null; view = null; wall = null; written.style.display = 'none'; ui.walled(false); return; } if (view) { view = moment.view?.(clear()) ?? view; count++; } }
       if (view && (push.x !== 0 || push.z !== 0 || now - eye.touched < 200)) view = null;
       const them = view && moment.whom !== undefined ? bodyOf(s, moment.whom) : undefined;
       const me1 = them && bodyOf(s), gone = them && me1 && stood ? Math.max(Math.hypot(them.x - (stood[0] ?? 0), them.z - (stood[1] ?? 0)), Math.hypot(me1.x - (stood[2] ?? 0), me1.z - (stood[3] ?? 0))) : 0;
       if (them && me1 && gone > (them.act === 'walk' || me1.act === 'walk' ? 2600 : 700)) { stood = [them.x, them.z, me1.x, me1.z]; const to = moment.view?.(clear()); if (to) { view = to; count++; } }
-      if (spent < 700 || !(spent > moment.ms || moment.over?.() === true)) return;
+      // A card that another waits behind stays until it is put away: the next would come up under the finger that was meant for this one.
+      if (spent < 700 || moments.length > 0 || holding || !(spent > moment.ms || moment.over?.() === true)) return;
       onward();
     }
-    if (moments.length === 0 || opening || catching || crossing || beyond || grip || sheeted() || bodyOf(s)?.act === 'fallen') return;
+    if (moments.length === 0) entitle(s);
+    if (moments.length === 0 || opening || catching || crossing || beyond || grip || sheeted() || bodyOf(s)?.act === 'fallen' || premised()) return;
     moment = moments.shift() ?? null; if (!moment) return; count++; spent = 0; framed = `${canvas.clientWidth} ${canvas.clientHeight}`; moment.begin?.();
     const x = moment, face = x.wall ? faceOf(s, x.wall) : null, high = canvas.clientHeight;
     if (face && x.words) {
@@ -672,10 +734,11 @@ export function makeWalk(app: App): WalkPane {
     }
     ui.words(x.words ?? null); if (x.words) goOn(x);
     view = (face ? framing(land(s), face.quad, { ...shape(), free: clear(), yaw: face.yaw, pitch: 0.06, least: 3, from: m(bodyOf(s)?.y ?? 0), round: 0.6 }) : x.view?.(clear())) ?? null; const them = x.whom === undefined ? undefined : bodyOf(s, x.whom), me1 = bodyOf(s); stood = them && me1 ? [them.x, them.z, me1.x, me1.z] : null;
+    farOff(x.words !== undefined && view !== null && cam !== null && !ui.reducedMotion && Math.hypot(view.eye[0] - cam.eye[0], view.eye[2] - cam.eye[2]) > 30);
   }
 
   // ── a frame ──
-  const eye = new Eye(); let hourAt = -1e9, light: Light | null = null, first = 0, arrived = 0, cam: Camera | null = null, stats: ReturnType<typeof renderer.render> | null = null;
+  const eye = new Eye(); let hourAt = -1e9, light: Light | null = null, first = 0, arrived = 0, /** When the ground was last not there. */ mistAt = -1e9, cam: Camera | null = null, stats: ReturnType<typeof renderer.render> | null = null;
   const solid = (s: Session, sea: number): Solid => solidOf(s.place, sea, (id) => s.sim.state.things[id] !== undefined, (x, z) => landHigh(s.place, x, z));
   const hourOf = (s: Session, k: number): number => s.sim.hourAt(k - 1);
   /** Sets an object where it is, moved by as much as its place is. */
@@ -692,10 +755,16 @@ export function makeWalk(app: App): WalkPane {
   }
   /** How much of each account of one body there is, the one walked here and the others: they take turns, slowly. */
   const beat = (t: number, out: boolean): number => { const k = ui.reducedMotion ? 0.5 : 0.5 + 0.5 * Math.sin(t * ROUND * BEAT); return out ? 0.88 - 0.42 * k : 0.04 + 0.42 * k; };
+  /** The lights of the place as they burn now. An account that has its names gives its light, and one that makes room for it on the same spot gives none. */
+  function lampsNow(sc: Scene, s: Session): Light['lamps'] {
+    const all = [...sc.bodies.values()].filter((x) => isSite(x.w) || !x.key.startsWith('+')), outs = all.flatMap((x) => (isSite(x.w) && x.w.side?.out && x.stands ? [{ x, w: x.w }] : [])), dark = new Set(all.filter((x) => isSite(x.w) && !x.w.side?.out && !x.stands && outs.some((o) => o.w.id === x.w.id && Math.hypot(o.x.x - x.x, o.x.z - x.z) < 1.5)).map((x) => x.w.id));
+    const lit = lampsOf({ ...s.place, sites: s.place.sites.filter((w) => !dark.has(w.id)) }, Object.fromEntries(all.filter((x) => x.state !== '' && !(isSite(x.w) && x.w.side?.out)).map((x) => [x.w.id, x.state])));
+    return outs.length === 0 ? lit : [...lit, ...lampsOf({ ...s.place, sites: outs.map(({ w }) => { const { side: _, ...one } = w; return one; }) }, Object.fromEntries(outs.map(({ x }) => [x.w.id, x.state])))];
+  }
   /** The clock that wind, water, mist and turning sails go by. */
   const still = (t: number): number => (ui.reducedMotion ? t * 0.04 : t);
   function drawBodies(sc: Scene, s: Session, now: number, t: number, k: number, dt: number, at: Vec3, on: Id | null): void {
-    const r = moved(sc), calm = ui.reducedMotion, here = sc === scene, near = here || sc === beyond?.scene, turned = here && beyond && beyond.share > 0 ? beyond : null, gone: Shown[] = [], mine = tracks.get(s.who), feet: Vec3 = mine ? [mix(mine.x0, mine.x, k), mix(mine.y0, mine.y, k) + 1, mix(mine.z0, mine.z, k)] : at;
+    const r = moved(sc), calm = ui.reducedMotion, here = sc === scene, near = here || sc === beyond?.scene, turned = here && beyond && beyond.share > 0 ? beyond : null, gone: Shown[] = [], mine = tracks.get(s.who), feet: Vec3 = mine ? [mix(mine.x0, mine.x, k), mix(mine.y0, mine.y, k) + 1, mix(mine.z0, mine.z, k)] : at; let walls: Solid | null = null;
     const ordered = [...sc.bodies.values()].sort((a, b) => Number(a.held !== null) - Number(b.held !== null)), holders = new Set(ordered.map((b) => b.held));
     for (const b of ordered) {
       const drawn = sc.painting.bodies.get(b.key); if (!drawn) { gone.push(b); continue; }
@@ -706,7 +775,7 @@ export function makeWalk(app: App): WalkPane {
       // What somebody has just been given a name for waits until it is looked at, and then takes its time.
       const given = firming.has(b.w.id), wait = given && !(eye.away > 0.8);
       // What stands in both is on its way from how settled it is here to how settled it is there; and read with other ears it is as settled as those have it.
-      const there = turned?.both.get(b.key), said = here ? heardBy?.get(b.key) : undefined, goal = there ? mix(b.goal, there.focus, turned?.share ?? 0) : said?.focus ?? b.goal, airs = there ? mix(b.airs, there.thin, turned?.share ?? 0) : said?.thin ?? b.airs;
+      const there = turned?.both.get(b.key), said = here ? heardBy?.get(b.key) : undefined, goal = there ? mix(b.goal, there.focus, turned?.share ?? 0) : said?.focus ?? (near ? underFoot(b, feet) : b.goal), airs = there ? mix(b.airs, there.thin, turned?.share ?? 0) : said?.thin ?? b.airs;
       if (wait) { /* As it was. */ } else if (Math.abs(goal - b.drawn) > 1) { b.drawn = mix(b.drawn, goal, toward(dt, there || said ? 0.12 : given ? 0.9 : 0.55)); b.due = true; } else b.drawn = goal;
       if (wait) { /* As it was. */ } else if (Math.abs(airs - b.airy) > 0.003) { b.airy = mix(b.airy, airs, toward(dt, there || said ? 0.12 : given ? 0.9 : 0.55)); b.due = true; } else b.airy = airs;
       let p = { x: b.x, y: b.y, z: b.z, turn: b.turn }, act: SimBeing['act'] = 'still', speed = 0;
@@ -722,34 +791,68 @@ export function makeWalk(app: App): WalkPane {
       if (!b.due && !b.lively && come >= 1 && going >= 1 && !marked) continue;
       b.due = marked;
       const c = come < 1 || going < 1 ? (calm ? { dissolve: 1 - Math.min(come, going), focus: b.drawn / 1000, glow: 0 } : condense(Math.min(come, going), b.drawn / 1000)) : { dissolve: 0, focus: b.drawn / 1000, glow: isSite(b.w) && mouthOf(b.w.form, [1, 1, 1]) ? 0.3 : 0 };
-      const two = isSite(b.w) && b.w.side && b.w.side.of > 1 ? b.w.side : null, of = two && moment?.account?.id === b.w.id ? moment.account : null, clear1 = of ? smooth(eye.away) : 0, side = two ? mix(beat(t, two.out === true), of && (of.out === null || of.out === (two.out === true)) ? 0 : 0.9, clear1) : 0, told = of !== null && side < 0.3; if (of) b.due = true;
-      pose(r, drawn, { ...p, act, t: act === 'walk' || act === 'deed' ? t : still(t), speed, focus: c.focus ?? 1, dissolve: Math.max(c.dissolve ?? 0, 1 - (1 - side) * (1 - b.thin) * (1 - b.leaves)), glow: c.glow ?? 0, highlight: marked ? (calm ? 0.16 : 0.13 + 0.07 * Math.sin(t * 2.2)) : 0, holds: near && being && holders.has(b.w.id), ...(isSite(b.w) && b.w.side?.out && !told ? { ghost: Math.max(0.3, b.airy) } : b.key === HELD ? { ghost: 0.4 } : b.airy > 0 ? { thin: b.airy } : {}) });
+      const two = isSite(b.w) && b.w.side && b.w.side.of > 1 ? b.w.side : null, of = two && moment?.account?.id === b.w.id ? moment.account : null, clear1 = of ? smooth(eye.away) : 0;
+      // What has its names stands whole, on whichever side it is. Where both accounts stand on one spot, the one that has not makes room for it; and if both have, they take turns.
+      if (two && !wait) b.whole = Math.abs(Number(b.stands) - b.whole) < 0.004 ? Number(b.stands) : mix(b.whole, Number(b.stands), toward(dt, given ? 0.9 : 0.55));
+      const other = two ? ordered.find((x) => x !== b && isSite(x.w) && x.w.side?.paradox === two.paradox && Math.hypot(x.x - b.x, x.z - b.z) < 1.5 && !x.going) : undefined, turns = two && other ? 0.92 * smooth(1.6 * (calm ? (two.out ? 0 : 0.6) : 0.5 + (two.out ? -0.5 : 0.5) * Math.sin(t * ROUND * BEAT)) - 0.3) : 0;
+      const side = two ? mix(mix(Math.max(beat(t, two.out === true), 0.92 * (other?.whole ?? 0)), (other?.whole ?? 0) * turns, b.whole), !of ? 0 : of.out === null && other ? turns : of.out === null || of.out === (two.out === true) ? 0 : 0.9, clear1) : 0, told = of !== null && side < 0.3; if (of) b.due = true;
+      pose(r, drawn, { ...p, act, t: act === 'walk' || act === 'deed' ? t : still(t), speed, focus: c.focus ?? 1, dissolve: Math.max(c.dissolve ?? 0, 1 - (1 - side) * (1 - b.thin) * (1 - b.leaves)), glow: c.glow ?? 0, highlight: marked ? (calm ? 0.16 : 0.13 + 0.07 * Math.sin(t * 2.2)) : 0, holds: near && being && holders.has(b.w.id), ...(isSite(b.w) && b.w.side?.out && !told && b.whole < 1 ? { ghost: Math.max(0.3, b.airy) * (1 - b.whole) } : b.key === HELD ? { ghost: 0.4 } : b.airy > 0 ? { thin: b.airy } : {}) });
       // Grass and earth are painted in strokes longer than a step, which would lie over people's feet.
       // The coarser the paint, the longer they are. Whatever else could stand between the eye and whoever walks is drawn thin or draws the eye in, so they may come well forward.
-      const fore = !near || !(being || b.key === HELD) ? 0 : (b.w.id === s.who ? 2.5 : b.key === HELD ? 1.1 : 0.45) * (b.w.id !== s.who && sc.density < 0.5 ? 1.7 : 1); for (const x of drawn.parts) r.setObject(x.obj, { fore });
+      // Boards lie a hand above the ground or the water, so they come forward too, and whatever is on them with them.
+      // Those who stand behind a wall stay behind it.
+      const other1 = being && b.w.id !== s.who, up1 = !(being || b.key === HELD) ? 0 : (b.w.id === s.who ? 2.5 : b.key === HELD ? 1.1 : mix(0.45, 1.3, met(p, feet))) * (b.w.id !== s.who && sc.density < 0.5 ? 1.5 : 1);
+      const fore = !near ? 0 : ((isSite(b.w) && FORM.get(b.w.form)?.foot === 'deck') || borne(s.place, p) ? BOARDS : 0) + (other1 && up1 > 0.5 ? Math.min(up1, unwalled(walls ??= land(s), p, at)) : up1); for (const x of drawn.parts) r.setObject(x.obj, { fore });
     }
     for (const b of gone) { if (sc.painting.bodies.has(b.key)) { removeBody(sc.painting, b.key); due = true; } sc.bodies.delete(b.key); }
   }
+  /**
+   * How settled a thing is to be. Boards that hold are as clear as one's own feet to whoever is on them or about to be, for then they have been tried. So is anybody
+   * one is near enough to talk to: they are met. Whoever is in doubt, or short of names, stays as they are however near one comes.
+   */
+  function underFoot(b: Shown, feet: Vec3): number {
+    if (b.airs > 0 || b.goal >= 860) return b.goal;
+    if (!isSite(b.w)) return b.goal < 300 ? b.goal : Math.round(mix(b.goal, 860, met(b, feet)));
+    if (b.w.side || FORM.get(b.w.form)?.foot !== 'deck') return b.goal;
+    return Math.round(mix(b.goal, 860, smooth((4.5 - away(outline(b.w), feet[0] * 1000, feet[2] * 1000) / 1000) / 3)));
+  }
+  /** 1 where one is near enough to somebody to talk to them, 0 where they are only seen. */
+  const met = (p: { readonly x: number; readonly z: number }, feet: Vec3): number => smooth((13 - Math.hypot(p.x - feet[0], p.z - feet[2])) / 7);
+  /** How far one could come from here toward the eye before there is a wall, metres: no more is asked than two. */
+  const unwalled = (walls: Solid, p: { readonly x: number; readonly y: number; readonly z: number }, eye: Vec3): number => {
+    const l = Math.hypot(eye[0] - p.x, eye[2] - p.z) || 1; for (let d = 0; d < 2; d += 0.2) if (walls.wall(p.x + ((eye[0] - p.x) / l) * d, p.z + ((eye[2] - p.z) / l) * d) > p.y + 0.5) return Math.max(0, d - 0.3); return 2;
+  };
+  /** Whether a deck lies here. */
+  const borne = (place: Place, p: { readonly x: number; readonly z: number }): boolean => place.ground.kind[cellAt(place.ground, p.x * 1000, p.z * 1000)] === 3;
   /** How much of a body goes because the eye is as good as inside it. */
   const lens = (at: Vec3, x: number, y: number, z: number, wide: number, tall: number): number => (at[1] < y - 0.3 || at[1] > y + tall + 0.4 ? 0 : smooth((1.35 - (Math.hypot(x - at[0], z - at[2]) - wide)) / 0.6));
   function hides(b: Shown, tall: number, p: { readonly x: number; readonly y: number; readonly z: number }, at: Vec3, feet: Vec3, self: boolean): number {
-    if (self) return Math.max(eye.away === 0 && eye.near < 1.15 ? smooth((1.15 - eye.near) / 0.6) * 0.92 : 0, eye.away > 0 ? lens(at, p.x, p.y, p.z, 0.2, tall) : 0);
+    // With the eye backed up against one's own head one sees past it. Some of it would be strokes as wide as the glass.
+    if (self) return Math.max(eye.away === 0 && eye.near < (b.thin > 0.5 ? 1.1 : 0.9) ? 1 : 0, eye.away > 0 || eye.passing ? lens(at, p.x, p.y, p.z, 0.2, tall) : 0);
     const wide = isSite(b.w) ? m(Math.max(b.w.size[0], b.w.size[2])) / 2 : 0.35, dx = feet[0] - at[0], dz = feet[2] - at[2], l = dx * dx + dz * dz || 1;
     // Nobody's head is in front of the glass.
     const in1 = isSite(b.w) && wide > 1 ? 0 : lens(at, p.x, p.y, p.z, wide, tall); if (in1 >= 1 || eye.away > 0.3) return in1;
     if (isSite(b.w) && (weightOf(b.w) === 'loose' || tall < 0.9)) return in1;
     const u = clamp(((p.x - at[0]) * dx + (p.z - at[2]) * dz) / l, 0, 1), d = Math.hypot(p.x - at[0] - dx * u, p.z - at[2] - dz * u), y = mix(at[1], feet[1], u);
     if (u > 0.93 || d > wide + 0.35 || y > p.y + tall + 0.2) return in1;
-    // A house stops the eye. Nothing smaller does: it is seen through, and more so the nearer the eye is to it. Of somebody who stands there next to nothing is left.
+    // A house stops the eye. Nothing smaller does: it is seen through, and more so the nearer the eye is to it.
     if (isSite(b.w) && weightOf(b.w) === 'solid' && bulky(b.w)) return in1;
-    const near = Math.hypot(p.x - at[0], p.z - at[2]) - wide; return Math.max(in1, mix(isSite(b.w) ? 0.76 : 0.9, 0.97, 1 - smooth((near - 0.2) / 1.4)) * smooth((wide + 0.35 - d) / 0.35));
+    // Somebody is there or is next to gone. Half of a person is a smear, so whoever only brushes the line of sight stays as they are.
+    if (!isSite(b.w)) return Math.max(in1, d < (b.thin > 0.5 ? 0.62 : 0.46) - 0.12 * (1 - u) ? 0.96 : 0);
+    const near = Math.hypot(p.x - at[0], p.z - at[2]) - wide; return Math.max(in1, mix(0.76, 1, 1 - smooth((near - 0.6) / 1.4)) * smooth((wide + 0.35 - d) / 0.35));
   }
 
   /** Where the feet of whoever walks are to stand: just over the big button, or over a sheet that has come up from below. Measured now and then, for type may be any size. */
-  let foot = 0.6, footAt = -1e9;
+  let foot = 0.6, footAt = -1e9, /** How far to the left of the middle they are to stand, in halves of the picture. */ beside = 0, room: Room = { left: 0, top: 0, right: 0, bottom: 0 };
   function footing(now: number, high: number): number {
-    if (now - footAt < 250) return foot; footAt = now;
-    const sheet = high > 500 && phone() ? document.querySelector('#sheets .sheet:not(.going)') : null, button = document.querySelector('#words.on') ?? document.querySelector('#premise.on') ?? document.querySelector(grip ? '#offer:not([hidden])' : '#offer:not([hidden]) .big'), top = (sheet ?? button)?.getBoundingClientRect().top;
+    if (now - footAt < 250) return foot; footAt = now; beside = 0;
+    if (grip) {
+      // Held sideways a phone has the tools at the right, and whoever builds stands in the middle of what they leave free.
+      const wide = canvas.clientWidth, tray = boxOf('#offer:not([hidden])'), top = Math.max(56, boxOf('#now:not([hidden])')?.bottom ?? 0) + 6;
+      room = lying() && tray ? { left: 6, top, right: tray.left - 6, bottom: high - 44 } : { left: 6, top, right: wide - 6, bottom: (tray?.top ?? high * 0.7) - 2 };
+      if (lying() && tray) { beside = clamp(1 - tray.left / wide, 0, 0.5); return foot = 0.5; }
+    }
+    const sheet = high > 500 && phone() ? document.querySelector('#sheets .sheet:not(.going)') : null, button = (lying() ? null : document.querySelector('#words.on')) ?? document.querySelector('#premise.on') ?? document.querySelector(grip ? '#offer:not([hidden])' : '#offer:not([hidden]) .big'), top = (sheet ?? button)?.getBoundingClientRect().top;
     if (top !== undefined && top > 0) foot = clamp((top - 10) / (high / 2) - 1, sheet || grip ? 0 : 0.3, 0.8); return foot;
   }
   /** What a hand holds goes where the hand has it. It is painted again only when it looks different, and not more often than a frame or two can bear. */
@@ -787,11 +890,14 @@ export function makeWalk(app: App): WalkPane {
       const far = Math.max(0.3, Math.hypot(m(what.at[0]) - at.x, m(what.at[2]) - at.z)), to = Math.atan2(m(what.at[0]) - at.x, at.z - m(what.at[2])), axis = what.turn * TURN;
       eye.toFace(far > 9 ? to : mouthOf(what.form, [1, 1, 1]) ? (Math.cos(off(axis, eye.yaw)) >= 0 ? axis : axis + Math.PI) : to + clamp(0.8 / far, 0, 0.45) * (off(to, eye.yaw) > 0 ? -1 : 1), dt);
     }
-    staged(s, now, dt); if (view && moment?.pan && eye.away >= 1) view = moment.pan(view, dt); eye.hold(view, String(count), ui.reducedMotion);
-    cam = eye.follow({ feet: [at.x, at.y, at.z], up: b?.act === 'fallen' ? 0.7 : 1.42, going, pace: mine.pace, indoors: within, aside: sheet ? Math.tan(fov / 2) * (wide / high) * clamp(230 / (wide / 2), 0, 0.5) : 0, low: footing(now, high), fov, dt, now }, solid(s, dry ? -Infinity : m(seaMm)));
+    // Held up against whoever stands there by a post or a wall, it comes round to where it has room, unless a hand has only just put it there.
+    if (!glance && regard <= 0 && eye.away === 0 && !within && !beyond && b?.act !== 'walk' && b?.act !== 'fallen' && now - eye.touched > 2500 && now - easedAt > 1500) { easedAt = now; const y = eye.roomier(land(s)); if (y !== null) glanceAt(y); }
+    if (glance) { const d = off(glance.yaw, eye.yaw); if (eye.touched > glance.since || now - glance.since > 5000 || Math.abs(d) < 0.02 || b?.act === 'walk') glance = null; else { eye.yaw += clamp(d * 2.2, -1.5, 1.5) * dt; regard = 0; } }
+    const low = footing(now, high), side = sheet ? clamp(230 / (wide / 2), 0, 0.5) : beside; staged(s, now, dt); if (view && moment?.pan && eye.away >= 1) view = moment.pan(view, dt); eye.hold(view, String(count), ui.reducedMotion);
+    cam = eye.follow({ feet: [at.x, at.y, at.z], up: b?.act === 'fallen' ? 0.7 : 1.42, going, pace: mine.pace, indoors: within, aside: Math.tan(fov / 2) * (wide / high) * side, low, fov, dt, now }, solid(s, dry ? -Infinity : m(seaMm)));
     if (door) passing(s, door, now, dt);
     // The light.
-    const hour = hourOf(s, k); if (!light || lampsDue || now - hourAt > 400) { light = nightEyes(lightOf(s.place, hour, lampsOf(s.place, Object.fromEntries([...sc.bodies.values()].filter((x) => x.state !== '').map((x) => [x.w.id, x.state]))))); hourAt = now; lampsDue = false; }
+    const hour = hourOf(s, k); if (!light || lampsDue || now - hourAt > 400) { light = nightEyes(lightOf(s.place, hour, lampsNow(sc, s))); hourAt = now; lampsDue = false; }
     const lit0 = beyond ? between(light, beyond.light, lean) : light, deep = dry ? -1 : m(seaMm) - cam.eye[1], water = s.place.look.water, lit = deep > 0 ? underwater(lit0, deep, [water[0] / 255, water[1] / 255, water[2] / 255]) : lit0;
     // The land, and everyone on it.
     inHand(sc, now);
@@ -805,7 +911,10 @@ export function makeWalk(app: App): WalkPane {
     renderer.setWeather({ kind: (beyond && lean > 0.5 ? beyond.s : s).place.dials.weather, floor: solid(s, 0).floor(cam.eye[0], cam.eye[2], at.y), roofs: roofs(s.place) }, sc.uni);
     const to = spot?.at ?? (quest?.at ? [m(quest.at[0]), m(quest.at[1]), m(quest.at[2])] as Vec3 : null), far = to ? Math.hypot(to[0] - at.x, to[2] - at.z) : 0;
     const l = moment?.shade && late ? sc.bodies.get('+late') : undefined; if (l) renderer.setMark([l.x, l.y, l.z], { strength: 0.5 * smooth(eye.away), tall: 3 }); else renderer.setMark(to && far > 1.2 && !grip && !(eye.away > 0.2) && lean < 0.02 ? to : null, spot ? { strength: 0.8 * smooth((far - 1.2) / 2), tall: 2.2 } : { strength: (asked ? 1 : 0.55) * smooth((far - 1.2) / 5), tall: 14 });
-    stats = renderer.render(cam, ui.reducedMotion ? { ...lit, wind: 0 } : lit, slow);
+    // The land comes out of the mist whoever walks was already standing in.
+    if (!sc.painting.bodies.has('ground')) mistAt = now;
+    const mist = smooth(1 - (now - mistAt) / 1100), air = mist > 0 ? { ...lit, fogK: lit.fogK + 0.16 * mist * mist } : lit;
+    stats = renderer.render(cam, ui.reducedMotion ? { ...lit, wind: 0 } : air, slow);
     labels(s, at, on, now); if (wall || written.style.display !== 'none') lettering();
   }
   let roofy: { readonly place: Place; readonly roofs: { readonly at: Vec3; readonly turn: number; readonly half: readonly [number, number] }[] } | null = null;
@@ -818,7 +927,7 @@ export function makeWalk(app: App): WalkPane {
   /** Works at bringing back the runs that others kept of this place. True while there is more to do. */
   function haunt(s: Session, sc: Scene, now: number): boolean {
     if (sc.rest || sc.uni !== 0 || catching) return false;
-    if (!ghostly) ghostly = plv.store.inOrder(plv.store.closure(s.heads)).map((id) => plv.store.commits.get(id)).filter((c): c is Commit => c?.play !== undefined && c.play.place === s.place.id && c.author !== key && c.play.cast.some((x) => x.driver !== 'rule') && c.play.ticks > 60).slice(-2);
+    if (!ghostly) ghostly = plv.store.inOrder(plv.store.closure(s.heads)).map((id) => plv.store.commits.get(id)).filter((c): c is Commit => c?.play !== undefined && c.play.engine === ENGINE && c.play.place === s.place.id && c.author !== key && c.play.cast.some((x) => x.driver !== 'rule') && c.play.ticks > 60).slice(-2);
     const c = ghostly.shift();
     if (c?.play) {
       try {
@@ -837,6 +946,8 @@ export function makeWalk(app: App): WalkPane {
     if (g.steps.length / 5 >= g.ticks / 2) { g.sim = null; extra(sc, { ...g.being, id: g.who }, now, { key: '+run:' + g.commit.id, pale: 0.9 }); }
     return true;
   }
+  /** Brings a shade forward of the broad strokes of the ground round its feet, as everyone else is. */
+  const ahead = (b: { readonly parts: readonly { readonly obj: number }[] }): void => { for (const x of b.parts) renderer.setObject(x.obj, { fore: 1.6 }); };
   function shades(s: Session, sc: Scene, now: number, t: number, k: number, from: Vec3): void {
     for (const g of ghosts) {
       const b = sc.bodies.get('+run:' + g.commit.id), drawn = b && sc.painting.bodies.get(b.key); if (!b || !drawn) continue;
@@ -845,14 +956,15 @@ export function makeWalk(app: App): WalkPane {
       if (i < 0) continue;
       const fade = smooth(Math.min(u / 30, (g.ticks - u) / 30, 1)), pace = Math.hypot(to(0) - at(0), to(2) - at(2)) * 10, act = at(4);
       b.x = mix(at(0), to(0), f); b.y = mix(at(1), to(1), f); b.z = mix(at(2), to(2), f);
-      pose(renderer, drawn, { x: b.x, y: b.y, z: b.z, turn: at(3) + off(to(3), at(3)) * f, act: act === 3 ? 'fallen' : act === 2 ? 'deed' : pace > 0.2 ? 'walk' : 'still', t, speed: pace, focus: 620, ghost: 0.55, dissolve: 1 - 0.8 * (1 - b.leaves) * fade * (b.born ? smooth((now - b.born) / COMING) : 1) * (1 - lens(from, b.x, b.y, b.z, 0.35, 1.8)) });
+      pose(renderer, drawn, { x: b.x, y: b.y, z: b.z, turn: at(3) + off(to(3), at(3)) * f, act: act === 3 ? 'fallen' : act === 2 ? 'deed' : pace > 0.2 ? 'walk' : 'still', t, speed: pace, focus: 620, ghost: 0.55, dissolve: 1 - 0.8 * (1 - b.leaves) * fade * (b.born ? smooth((now - b.born) / COMING) : 1) * (1 - lens(from, b.x, b.y, b.z, 0.35, 1.8)) }); ahead(drawn);
     }
+    // It is told from whoever walks by the gold on it, and not by being faint: against snow or a pale sky nobody would see that it was there.
     const l = late, had = sc.bodies.get('+late'), mine = bodyOf(s), c = s.sim.cast.find((x) => x.who === s.who);
     if (l && mine && c && Math.hypot(l.x - mine.x, l.z - mine.z) > 2500 && !sc.rest) {
-      const b = had ?? extra(sc, { ...(s.place.beings.find((x) => x.id === s.who) ?? beingOf(c, s.place)) }, now, { key: '+late', pale: 0.3 }), drawn = sc.painting.bodies.get('+late'); if (!drawn) return;
-      const x = m(l.x), z = m(l.z), jump = Math.hypot(b.x - x, b.z - z) > 3, was: Vec3 = [b.x, b.y, b.z]; b.going = 0;
-      b.x = jump ? x : mix(b.x, x, 0.3); b.y = jump ? m(l.y) : mix(b.y, m(l.y), 0.3); b.z = jump ? z : mix(b.z, z, 0.3); b.turn = jump ? l.turn * TURN : b.turn + off(l.turn * TURN, b.turn) * 0.3;
-      pose(renderer, drawn, { x: b.x, y: b.y, z: b.z, turn: b.turn, act: l.act, t, speed: l.act === 'walk' && Math.hypot(b.x - was[0], b.z - was[2]) > 0.002 ? 3.4 : 0, focus: 640, ghost: 0.3, dissolve: 1 - 0.92 * (1 - b.leaves) * (1 - lens(from, b.x, b.y, b.z, 0.35, 1.8)) });
+      const b = had ?? extra(sc, { ...(s.place.beings.find((x) => x.id === s.who) ?? beingOf(c, s.place)) }, now, { key: '+late' }), drawn = sc.painting.bodies.get('+late'); if (!drawn) return;
+      const x = m(l.x), z = m(l.z), jump = Math.hypot(b.x - x, b.z - z) > 3, was: Vec3 = [b.x, b.y, b.z], q = toward(now - lateAt, 47); b.going = 0; lateAt = now;
+      b.x = jump ? x : mix(b.x, x, q); b.y = jump ? m(l.y) : mix(b.y, m(l.y), q); b.z = jump ? z : mix(b.z, z, q); b.turn = jump ? l.turn * TURN : b.turn + off(l.turn * TURN, b.turn) * q;
+      pose(renderer, drawn, { x: b.x, y: b.y, z: b.z, turn: b.turn, act: l.act, t, speed: l.act === 'walk' && Math.hypot(b.x - was[0], b.z - was[2]) > 0.002 ? 3.4 : 0, focus: 800, ghost: 0.08, highlight: 0.75, dissolve: 1 - 0.98 * (1 - b.leaves) * (1 - lens(from, b.x, b.y, b.z, 0.35, 1.8)) }); ahead(drawn);
     } else if (had && !had.going) had.going = now;
   }
 
@@ -895,10 +1007,10 @@ export function makeWalk(app: App): WalkPane {
     if (!near || door) return;
     const mouth = mouthOf(near.site.form, [m(near.site.size[0]), m(near.site.size[1]), m(near.site.size[2])]); if (!mouth) return;
     const far = plv.place(near.to, near.place), at: Vec3 = [m(near.site.at[0]), m(near.site.at[1]), m(near.site.at[2])], one = near.place === s.place.id && far.ground.n === s.place.ground.n && far.ground.cell === s.place.ground.cell;
-    const on = onwards.get(slot(near.to, near.place)), out = one ? null : landing(near.to, near.place, s.u, s.place.id) ?? far.start, start: V3 = out ?? near.site.at;
+    const out = one ? null : landing(near.to, near.place, s.u, s.place.id) ?? far.start, start: V3 = out ?? near.site.at;
     const offset: Vec3 = out ? [at[0] - m(out[0]), at[1] - m(out[1]), at[2] - m(out[2])] : [0, 0, 0];
     const sceneOf = lay({ ...far, start }, Math.min(BEYOND, sc.density), { into: sc.painting, uni: 1, offset, reach: DEEP, plain: true });
-    const { day, hour } = far.dials, clock = on?.clock ?? 0, h1 = day === 0 ? hour : ((((clock + Math.floor((hour * day) / 1000)) % day) + day) % day) * 1000 / day;
+    const { day, hour } = far.dials, clock = clockIn(near.to, near.place), h1 = day === 0 ? hour : ((((clock + Math.floor((hour * day) / 1000)) % day) + day) % day) * 1000 / day;
     const lamps = lampsOf(far).filter((l) => Math.hypot(l.at[0] + offset[0] - at[0], l.at[2] + offset[2] - at[2]) < DEEP).map((l) => ({ ...l, at: [l.at[0] + offset[0], l.at[1] + offset[1], l.at[2] + offset[2]] as Vec3 }));
     door = { site: near.site.id, to: near.to, place: near.place, scene: sceneOf, at: [at[0] + mouth.at[0], at[1] + mouth.at[1], at[2] + mouth.at[2]], turn: near.site.turn * TURN, half: mouth.half, shape: mouth.shape, light: nightEyes(lightOf(far, h1, lamps)), wide: 0 };
     renderer.setWeather({ kind: far.dials.weather, floor: at[1] }, 1);
@@ -918,6 +1030,13 @@ export function makeWalk(app: App): WalkPane {
     const self = shownFor(s.who), parts = self ? scene?.painting.bodies.get(self.key)?.parts ?? [] : [];
     for (const x of parts) renderer.setObject(x.obj, { door: Math.hypot(p[0] - d.at[0], p[2] - d.at[2]) < 1.6 ? 3 : 0 });
     if (was && Math.hypot(p[0] - was[0], p[2] - was[2]) > 0.001 && Math.hypot(p[0] - was[0], p[2] - was[2]) < 3 && renderer.crossed(was, p) === 1) void cross(d.site).catch(ui.wrong);
+  }
+  /** One has crossed on foot and stands where one stood. */
+  function arrivedBeside(was: Side, name: string, u0: UniverseId, s: Session): void {
+    const b = bodyOf(s); if (!b || s.u === u0) return; const at: V3 = [b.x, b.y, b.z], side = sideOf(s, new Set([me, s.who])), sight = sightIn(s.place); let apart = apartFrom(was, side, at, viewNow(b));
+    // The eye comes round as well to what is only just in the picture, at its edge.
+    const what = lookFor(apart, sight) ?? apart.things.find((x) => x.shown !== '' && !x.soft), yaw = what ? Math.atan2(what.to[0], -what.to[1]) : 0; if (what && Math.abs(off(yaw, eye.yaw)) > 0.3) { glanceAt(yaw); apart = apartFrom(was, side, at, viewNow(b, yaw)); }
+    landedOn = { u: s.u, from: name, apart, sight }; turn.arrived(u0, inOneLine(apart, sight, 'Here', name));
   }
   let crossing = false;
   /** Goes through a door, a stone or a way out. What was done here is kept first. */
@@ -940,8 +1059,11 @@ export function makeWalk(app: App): WalkPane {
         if (door) over = door.scene;
       }
       raised = null;
-      await app.enter(to, place, at ? { at } : {});
-    } finally { crossing = false; opening = null; over = null; }
+      // On the same spot of the same place, what is not the same is told as it is when the world turns, and the eye comes round to it where it is not in the picture.
+      const same = here && b && to !== s.u, eyes = new Set([me, s.who]), was = same ? { side: sideOf(s, eyes), name: plv.card(s.u).name } : null;
+      besides = was !== null; await app.enter(to, place, at ? { at, ...(same ? { beside: true } : {}) } : {});
+      if (was) arrivedBeside(was.side, was.name, left0 ?? s.u, live());
+    } finally { crossing = false; besides = false; opening = null; over = null; }
   }
   /** Raises a way into another universe a few steps ahead of the visitor. */
   function openRift(to: UniverseId): void {
@@ -979,20 +1101,68 @@ export function makeWalk(app: App): WalkPane {
     for (const b of sim.state.beings) { const c = known1.has(b.id) ? undefined : sim.cast.find((x) => x.who === b.id); if (c) put('+' + b.id, beingOf(c, place), '', null, [b.x, b.y, b.z, b.turn], { focus: 700 }); }
     return out;
   }
-  /** What belongs to the place, without whoever walks and whoever came along. */
-  const placed = (xs: ReadonlyMap<string, Standing>, s: Session): Standing[] => [...xs].filter(([key, q]) => q.w.id !== me && q.w.id !== s.who && (isSite(q.w) || !key.startsWith('+'))).map(([, q]) => q);
+  /**
+   * A universe as it stands round whoever walks in this run, to be held against another one: all that is really there, and so whoever came along with the run as well,
+   * whether or not the place has a body for them. `but` are those who look.
+   */
+  function sideOf(s: Session, but: ReadonlySet<Id>, stands = standsIn(s)): Side {
+    const facts = plv.view(s.u).facts, own = (id: Id): boolean => sworn(s, id).some((x) => x === s.who || x === me);
+    const stood = [...stands.values()].filter((q) => !but.has(q.w.id) && !(q.held !== null && but.has(q.held))).map((q): Stood => ({ w: q.w, state: q.state, at: q.at, held: q.held, thin: q.thin, ...(own(q.w.id) ? { mine: true } : {}) })), hour = hourOf(s, 1);
+    return { place: s.place, stood, light: nightEyes(lightOf(s.place, hour)), hour, knows: (id) => facts.some((f) => f.s === id || idOf(f.o) === id) };
+  }
+  /** What is otherwise in `b`. Somebody who came along with a run has no looks of their own there, and is who they are in the place all the same. */
+  function apartFrom(a: Side, b: Side, at: V3, view: View): Apart {
+    const like = (x: Side, y: Side): Side => { const known = new Map(y.place.beings.map((w) => [w.id, w])), here = new Set(x.place.beings.map((w) => w.id)); return { ...x, stood: x.stood.map((q) => (isSite(q.w) || here.has(q.w.id) ? q : { ...q, w: known.get(q.w.id) ?? q.w })) }; };
+    return otherwise(like(a, b), like(b, a), at, view);
+  }
+  /** The eye as it is, or as it would be if it came round whoever walks to look that way. */
+  function viewNow(b: { readonly x: number; readonly y: number; readonly z: number }, yaw?: number): View {
+    const { fov, aspect } = shape(), feet: Vec3 = [m(b.x), m(b.y), m(b.z)], c: Camera = cam && Math.hypot(cam.eye[0] - feet[0], cam.eye[2] - feet[2]) < 30 ? cam : (() => { const y = eye.yaw, back: Vec3 = [feet[0] - Math.sin(y) * 5, feet[1] + 2.4, feet[2] + Math.cos(y) * 5]; return { eye: back, at: [back[0] + Math.sin(y) * 6, back[1] - 0.6, back[2] - Math.cos(y) * 6], fov }; })();
+    if (yaw === undefined) {
+      // A sheet beside the picture has the eye a little to one side for as long as it is open. It is told of what one sees when that has closed.
+      const dx = c.at[0] - c.eye[0], dz = c.at[2] - c.eye[2], l = Math.hypot(dx, dz) || 1, by = ((feet[0] - c.eye[0]) * -dz + (feet[2] - c.eye[2]) * dx) / l, over = (p: Vec3): Vec3 => [p[0] - (dz / l) * by, p[1], p[2] + (dx / l) * by];
+      return { cam: { ...c, eye: over(c.eye), at: over(c.at) }, aspect };
+    }
+    const by = off(yaw, Math.atan2(c.at[0] - c.eye[0], c.eye[2] - c.at[2])), round1 = (p: Vec3): Vec3 => { const x = p[0] - feet[0], z = p[2] - feet[2]; return [feet[0] + x * Math.cos(by) - z * Math.sin(by), p[1], feet[2] + x * Math.sin(by) + z * Math.cos(by)]; };
+    return { cam: { ...c, eye: round1(c.eye), at: round1(c.at) }, aspect };
+  }
+  /** What was found otherwise where one has come to, for as long as the line at the top tells of it. */
+  let landedOn: { readonly u: UniverseId; readonly from: string; readonly apart: Apart; readonly sight: number } | null = null;
+  /** Where the eye comes round to by itself, unless a hand has it: a bearing, and until when. */
+  let easedAt = 0, glance: { readonly yaw: number; readonly since: number } | null = null;
+  const glanceAt = (yaw: number): void => { if (ui.reducedMotion) { eye.behind(yaw, eye.pitch); return; } glance = { yaw, since: performance.now() }; };
+  /** All that is not the same here as in the universe one has come from, what is largest in the picture first. Each leads the eye to it. */
+  function differs(): void {
+    const l = landedOn; if (!l) { whichWorld(); return; } const s = live(), c = plv.card(s.u), why = reasonOf(c.why), b = bodyOf(s), { things, wash } = l.apart;
+    const close = (): void => sheet.close(), all = things.filter((x) => !x.soft && (x.far <= l.sight || x.drawn > 0)).slice().sort((x, y) => Number(y.drawn > 0) - Number(x.drawn > 0) || y.drawn - x.drawn || y.worth - x.worth), like = (x: Otherwise): number => all.filter((y) => y.says === x.says).length - 1, rows = all.filter((x, i) => all.findIndex((y) => y.says === x.says) === i).slice(0, 14);
+    const sheet = ui.sheet(`Not as in ${l.from}`, [
+      why === '' ? null : h('p', { class: 'says' }, ...prose(why)), wash ? h('p', { class: 'note' }, `Over it all: ${wash.says}.`) : null,
+      rows.length === 0 ? h('p', { class: 'note' }, 'Everything within sight stands as it does there.') : h('ul', { class: 'list' }, ...rows.map((x) => h('li', {}, h('button', { type: 'button', class: 'way', onclick: () => { close(); if (b) glanceAt(Math.atan2(x.to[0], -x.to[1])); } }, h('span', { class: 'says' }, `${cap(x.says)}.`), h('span', { class: 'note' }, `${x.far < 1.5 ? 'Beside you' : `${Math.round(x.far)} metres off`}${x.side === null ? (x.far < 1.5 ? '' : ', ahead') : `, ${x.side}`}.${like(x) > 0 ? ` ${many(like(x), 'more', 'more')} like it.` : ''}`))))),
+      h('div', { class: 'acts' }, ui.button('This place in the others', () => { close(); whichWorld(); }, { kind: 'quiet' })),
+    ]);
+  }
+  /** The run one would have in another universe, on the spot where one stands. What one has with one, and which hour it is, go along. What was only tried does not. */
+  function runIn(s: Session, b: SimBeing, to: UniverseId): { readonly far: Session; /** Whoever is walked cannot be walked there. */ readonly lost: boolean; /** Where one stands there is water. */ readonly wet: boolean } {
+    const at: V3 = [b.x, b.y, b.z], { through, year } = s.world, bag = trial ? trial.luggage : s.onward().cast.find((c) => c.who === me) ?? luggage, knows = (id: Id): boolean => plv.view(to).facts.some((f) => f.s === id || idOf(f.o) === id);
+    const come = (as: Id, at1: V3 = at): Session => begin({ as, at: at1, turning: true, ...(through !== null && knows(through) ? { through } : {}), ...(year === plv.world(s.u).year ? {} : { year }) }, { u: to, place: s.place.id }, bag);
+    let far: Session, lost = false; try { far = come(s.who); } catch (e) { if (!(e instanceof Refusal) || s.who === me) throw e; far = come(me); lost = true; }
+    // Where there is water, one comes to stand where it stays dry, and not only as deep as one can wade.
+    const g = far.place.ground, cell = cellAt(g, b.x, b.z), wet = cell !== -1 && (g.y[cell] ?? 0) < seaAt(g, far.place.dials, far.sim.state.tick).y - WADE, up = wet ? upFrom(far, b) : null; if (up) far = come(far.who, [up[0], g.y[cellAt(g, ...up)] ?? 0, up[1]]);
+    return { far, lost, wet };
+  }
+  /** What is otherwise in such a run, held against this one, for whoever looks from here. */
+  function unlikeIn(s: Session, b: SimBeing, far: Session, here = standsIn(s), there = standsIn(far)): (v: View) => Apart {
+    const at: V3 = [b.x, b.y, b.z], who = new Set([me, s.who, far.who]), side0 = sideOf(s, who, here), side1 = sideOf(far, who, there), i = cellAt(s.place.ground, b.x, b.z), j = cellAt(far.place.ground, b.x, b.z), rise = i === -1 || j === -1 ? 0 : (far.place.ground.base[j] ?? 0) - (s.place.ground.base[i] ?? 0);
+    const low = `the ground you stand on lies ${many(Math.max(1, Math.round(Math.abs(rise) / 1000)), 'metre')} ${rise > 0 ? 'higher' : 'lower'}`, more: readonly Otherwise[] = Math.abs(rise) >= 700 ? [{ id: s.place.id, says: low, shown: low, far: 0, to: [0, 0], side: null, drawn: 0.002, worth: 0.3, soft: false }] : [];
+    return (v) => { const a = apartFrom(side0, side1, at, v); return more.length === 0 ? a : { ...a, things: [...a.things, ...more].sort((x, y) => y.drawn - x.drawn) }; };
+  }
   /** Stands the place as it is in another universe beside the one that is here, all of it still to gather, and gives the line about what is otherwise in it. */
   function bring(to: Relative): (where: string) => string {
     const s = live(), sc = scene, b = bodyOf(s); if (!sc || !b) throw new Refusal('nowhere', 'You are not in a place yet.', 'Walk into one first.');
     if (sheeted()) ui.closeSheet(); if (moment) onward(); spoken = null; spot = null; onway = false; hasty = false; push.x = 0; push.z = 0; if (b.act === 'walk') want({ do: 'stop' });
     const had = beyond; if (had && had.to.u === to.u && had.from === s && s.sim.state.tick - had.tick < 5 * TICKS && had.saw === standing(to.u) && (!had.at || Math.hypot(m(b.x) - had.at.x, m(b.z) - had.at.z) < 1.5)) return had.says;
     drop(); shut();
-    // What one has with one, and which hour it is, go along. What was only tried does not.
-    const at: V3 = [b.x, b.y, b.z], { through, year } = s.world, bag = trial ? trial.luggage : s.onward().cast.find((c) => c.who === me) ?? luggage, knows = (id: Id): boolean => plv.view(to.u).facts.some((f) => f.s === id || idOf(f.o) === id);
-    const come = (as: Id, at1: V3 = at): Session => begin({ as, at: at1, turning: true, ...(through !== null && knows(through) ? { through } : {}), ...(year === plv.world(s.u).year ? {} : { year }) }, { u: to.u, place: s.place.id }, bag);
-    let far: Session, lost = false; try { far = come(s.who); } catch (e) { if (!(e instanceof Refusal) || s.who === me) throw e; far = come(me); lost = true; }
-    // Where there is water, one comes to stand where it stays dry, and not only as deep as one can wade.
-    const g = far.place.ground, cell1 = cellAt(g, b.x, b.z), wet = cell1 !== -1 && (g.y[cell1] ?? 0) < seaAt(g, far.place.dials, far.sim.state.tick).y - WADE, up = wet ? upFrom(far, b) : null; if (up) far = come(far.who, [up[0], g.y[cellAt(g, ...up)] ?? 0, up[1]]);
+    const { far, lost, wet } = runIn(s, b, to.u), g = far.place.ground, cell1 = cellAt(g, b.x, b.z);
     const f = far.place, here = standsIn(s), there = standsIn(far), apart = new Set<string>(), both = new Map<string, { readonly focus: number; readonly thin: number; readonly to: Standing | null }>(), todo: (() => void)[] = [], coming: { readonly key: string; readonly q: Standing; readonly far: number }[] = [];
     for (const [key, q] of there) {
       const p = here.get(key), gap = p ? Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z) : Infinity;
@@ -1012,15 +1182,17 @@ export function makeWalk(app: App): WalkPane {
       const all = [...l.patches].map((k) => ({ k, far: (() => { const [i, j] = k.slice(3).split(',').map(Number); return Math.hypot(((i ?? 0) + 0.5) * 3.2 - m(b.x), ((j ?? 0) + 0.5) * 3.2 - m(b.z)); })() })).sort((x, y1) => x.far - y1.far).map((x) => x.k);
       for (let i = 0; i < all.length; i += 60) { const some = new Set(all.slice(i, i + 60)); y.todo.push(() => { addGround(sc.painting, f, some, { key: `ground${i === 0 ? '' : i}${THERE}`, density: sc.density }); }); }
     });
-    const seat = [...there].find(([, q]) => q.w.id === far.who)?.[1] ?? null, but = (xs: ReadonlyMap<string, Standing>): Standing[] => placed(xs, s).filter((q) => q.w.id !== far.who), rise = ((): number => { const i = cellAt(s.place.ground, b.x, b.z), j = cellAt(f.ground, b.x, b.z); return i === -1 || j === -1 ? 0 : (f.ground.base[j] ?? 0) - (s.place.ground.base[i] ?? 0); })();
-    const all = [...otherwise({ place: s.place, stood: but(here) }, { place: f, stood: but(there), knows }, at, sees())]; if (Math.abs(rise) >= 700) all.push({ id: s.place.id, says: `the ground you stand on lies ${many(Math.max(1, Math.round(Math.abs(rise) / 1000)), 'metre')} ${rise > 0 ? 'higher' : 'lower'}`, far: 0, to: [0, 0], side: null, worth: 0.3, soft: false });
-    all.sort((x, y) => y.worth - x.worth); const own = plv.card(s.u).name, sight = sightIn(s.place), says = (where1: string): string => inOneLine(all, sight, where1, own), tells: string[] = [];
+    const seat = [...there].find(([, q]) => q.w.id === far.who)?.[1] ?? null, own = plv.card(s.u).name, sight = sightIn(s.place), look = unlikeIn(s, b, far, here, there), tells: string[] = [];
+    // It is told of what the eye has in front of it, so when that has come round some way, or sees more or less to its sides, it is worked out again.
+    let known: { readonly yaw: number; readonly aspect: number; readonly apart: Apart } | null = null;
+    const unlike = (): Apart => { const v = viewNow(b), yaw = Math.atan2(v.cam.at[0] - v.cam.eye[0], v.cam.eye[2] - v.cam.at[2]); if (known && Math.abs(off(yaw, known.yaw)) < 0.3 && Math.abs(v.aspect / known.aspect - 1) < 0.1) return known.apart; known = { yaw, aspect: v.aspect, apart: look(v) }; return known.apart; };
+    const says = (where1: string): string => inOneLine(unlike(), sight, where1, own);
     // Where one stood there may be a wall, or water.
     const body1 = bodyOf(far);
     if (body1 && Math.hypot(body1.x - b.x, body1.z - b.z) > 700) { const on = cell1 === -1 ? undefined : f.sites[g.owner[cell1] ?? -1]; tells.push(on ? `${cap(on.name.replace(/\*/g, ''))} stands where you stood, so here you stand ${f.sites[g.owner[cellAt(g, body1.x, body1.z)] ?? -1]?.id === on.id ? 'on top of' : 'beside'} it.` : wet ? 'There is water where you stood, so here you stand on the nearest dry ground.' : 'There is no standing where you stood, so here you stand as near to it as there is.'); }
     if (lost) tells.push(`${cap(nameOf(s.who))} cannot be walked as in ${to.name}, so you stand there as yourself.`); if (trial) tells.push('That walk was only tried, so nothing of it is kept.');
     const lamps = lampsOf(f, Object.fromEntries([...there.values()].filter((q) => q.state !== '').map((q) => [q.w.id, q.state])));
-    beyond = { to, from: s, s: far, saw: standing(to.u), tick: s.sim.state.tick, scene: { ...sc, place: f, from: f, end: THERE, bodies, rest: null, under: null, plain: true }, apart, both, todo, ready: false, patches: new Set(), afresh: false, light: nightEyes(lightOf(f, hourOf(far, 1), lamps)), at: seat, all, says, tells, share: -1, landing: false };
+    beyond = { to, from: s, s: far, saw: standing(to.u), tick: s.sim.state.tick, scene: { ...sc, place: f, from: f, end: THERE, bodies, rest: null, under: null, plain: true }, apart, both, todo, ready: false, patches: new Set(), afresh: false, light: nightEyes(lightOf(f, hourOf(far, 1), lamps)), at: seat, unlike, says, tells, share: -1, landing: false };
     return says;
   }
   /** Lets go of it. */
@@ -1048,24 +1220,23 @@ export function makeWalk(app: App): WalkPane {
   }
   /** Goes over. Nothing is lost by it: what was done here is kept here, and turning back leads to it. */
   async function goOver(to: Relative): Promise<UniverseId | null> {
-    const y = beyond, s = live(), b = bodyOf(s); if (!y || !b || y.to.u !== to.u) return null; y.landing = true; left0 = s.u;
+    const y = beyond, s = live(), b = bodyOf(s); if (!y || !b || y.to.u !== to.u) return null; y.landing = true; left0 = s.u; const found = { u: to.u, from: plv.card(s.u).name, apart: y.unlike(), sight: sightIn(s.place) };
     // A scan that is not here yet is drawn as a plain form, and that is said where there is one.
     const plain = scansOf(y.scene.painting).filter((x) => x.key.endsWith(THERE) && x.shown === 0).length;
     try { await app.enter(to.u, s.place.id, { as: y.s.who, at: [b.x, b.y, b.z], turning: true, ...(y.s.world.through === null ? {} : { through: y.s.world.through }) }); } finally { y.landing = false; }
     if (beyond === y || session?.u !== to.u) return null;
+    landedOn = found;
     for (const x of [...y.tells, ...(plain === 0 ? [] : [`${plain === 1 ? 'One thing here is' : `${plain} things here are`} drawn from ${plain === 1 ? 'a scan' : 'scans'} that this device does not hold yet, so ${plain === 1 ? 'it has' : 'they have'} a plain shape for now.`])]) ui.tell(x);
     return left0;
   }
   let left0: UniverseId | null = null;
-  /** What is in the picture from side to side. */
-  const sees = (): { readonly yaw: number; readonly half: number } => { const { fov, aspect } = shape(); return { yaw: eye.yaw, half: Math.atan(Math.tan(fov / 2) * aspect) }; };
   const turn: Turn = makeTurn(app, {
     here() { const s = session, b = s && bodyOf(s); return s && b && !catching ? { u: s.u, place: s.place, at: [b.x, b.y, b.z], through: s.world.through, year: s.world.year } : null; },
     held() {
       const s = session, b = s && bodyOf(s); if (!s || !b || !scene || scene.uni !== 0 || asleep || app.surface !== 'walk' || opening || catching || crossing) return '';
       return grip ? 'Put down what you are holding first.' : b.act === 'fallen' ? 'You have to be on your feet to turn the world.' : b.act === 'deed' ? 'Let what you are doing be done first. It takes a moment.' : null;
     },
-    get full() { return grip !== null; }, bring, drop, cross: goOver, get ready() { return beyond?.ready ?? false; }, get touched() { return eye.touched; },
+    get full() { return grip !== null; }, get covered() { return document.querySelector('#frame.worded,#frame.walled,#frame.mute-chrome,#premise.on') !== null; }, read() { if (crossing || coming > 0) return; const f = untold; untold = null; f?.(); }, bring, drop, cross: goOver, get ready() { return beyond?.ready ?? false; }, get touched() { return eye.touched; },
     warm(u) { const s = session; if (s) try { plv.place(u, s.place.id); } catch (e) { if (!(e instanceof Refusal)) throw e; } },
     hear(place) { heardBy = new Map([...place.sites, ...place.beings].map((w) => [keyOf(w), { focus: w.focus, thin: isSite(w) ? (w.thin ?? 0) / 1000 : 0 }])); for (const b of scene?.bodies.values() ?? []) b.due = true; },
   });
@@ -1085,14 +1256,13 @@ export function makeWalk(app: App): WalkPane {
   const tag = h('div', { class: 'tag lit', style: `${bare1};white-space:normal;width:max-content;max-width:min(17rem,calc(100vw - 32px));text-wrap:balance`, 'aria-hidden': 'true' }), speech = h('div', { class: 'tag lit said', style: bare1, role: 'status' }), ways = h('div', { style: 'pointer-events:none' });
   el.append(ways, tag, speech);
   interface Spoken { readonly who: Id; readonly text: string; readonly at: number; readonly until: number; /** Somebody's own words, which those who live here do not talk over. */ readonly own: boolean; readonly told: boolean }
-  let spoken: Spoken | null = null, waits: Spoken | null = null, tagged = '', signs = new Map<string, HTMLButtonElement>(), tags = new Map<Id, HTMLElement>();
+  let spoken: Spoken | null = null, waits: Spoken | null = null, tagged = '', plated: readonly HTMLElement[] = [], signs = new Map<string, HTMLButtonElement>(), tags = new Map<Id, HTMLElement>();
   /** What those you walk with have said, which waits for as long as something else is being read. */
   const calls: (readonly [Id, string])[] = [];
   /**
    * What is said in passing, small, over whoever says it. It waits while something that was asked for is being read, and for whatever was said just before it;
-   * what has had to wait long is let go.
+   * what has had to wait long is let go. `told`: not words of theirs, but what can be seen of what they did, so no name goes before it.
    */
-  /** `told`: not words of theirs, but what can be seen of what they did, so no name goes before it. */
   const speak = (who: Id, text: string, own = false, told = false): void => {
     const now = performance.now(), one: Spoken = { who, text, at: now, own, told, until: now + (own ? 4600 : 2600) + text.length * 62 };
     if (!own && (moment?.words || (spoken && spoken.who !== who && now < spoken.until))) { waits = one; return; }
@@ -1113,12 +1283,14 @@ export function makeWalk(app: App): WalkPane {
    * put above what is there already, and is left out where there is no room for it.
    */
   function labels(s: Session, at: { readonly x: number; readonly y: number; readonly z: number }, on: Id | null, now: number): void {
-    const frame = canvas.clientWidth, side = sideways() ? boxOf('#sheets .sheet:not(.going)') : null, wide = side ? side.left : frame, news = boxOf('#news.on'), top = Math.max(parseFloat(getComputedStyle(document.getElementById('frame') as HTMLElement).getPropertyValue('--now')) || 60, news?.bottom ?? 0) + 4;
-    const waist = renderer.project([at.x, at.y + 1.05, at.z]), foot = Math.min(canvas.clientHeight * 0.72, waist.shown ? waist.y : Infinity, (boxOf('#offer:not([hidden]) .big')?.top ?? Infinity) - 8), quiet = moment !== null || grip !== null || view !== null || eye.away > 0 || turn.share > 0;
+    const frame = canvas.clientWidth, side = sideways() ? boxOf('#sheets .sheet:not(.going)') : null, wide = side ? side.left : frame, news = boxOf('#news.on'), read = moment ? boxOf('#words.on') : null, left = lying() && read ? read.right + 10 : 0;
+    // The line at the top makes room for what is being read, and so names may stand where it was.
+    const top = Math.max(read ? boxOf('#here')?.bottom ?? 48 : parseFloat(getComputedStyle(document.getElementById('frame') as HTMLElement).getPropertyValue('--now')) || 60, news?.bottom ?? 0) + 4;
+    const waist = renderer.project([at.x, at.y + 1.05, at.z]), foot = Math.min(canvas.clientHeight * 0.72, waist.shown && !(moment?.plates && eye.away > 0.6) ? waist.y : Infinity, (boxOf('#offer:not([hidden]) .big')?.top ?? Infinity) - 8), quiet = moment !== null || grip !== null || view !== null || eye.away > 0 || turn.share > 0;
     const taken: { x0: number; y0: number; x1: number; y1: number }[] = [];
     const write = (e: HTMLElement, x: number, y: number, show: boolean): boolean => {
       if (!show) { putAt(e, 0, 0, false); return false; } if (e.style.display === 'none') e.style.display = '';
-      const w = e.offsetWidth / 2 + 4, tall = e.offsetHeight, cx = clamp(x, w + 4, Math.max(w + 4, wide - w - 4)); let cy = clamp(y, top + tall, foot);
+      const w = e.offsetWidth / 2 + 4, tall = e.offsetHeight, cx = clamp(x, left + w + 4, Math.max(left + w + 4, wide - w - 4)); let cy = clamp(y, top + tall, foot);
       for (let i = 0; i < 4; i++) { const hit = taken.find((b) => cx + w > b.x0 && cx - w < b.x1 && cy > b.y0 && cy - tall < b.y1); if (!hit) break; cy = hit.y0 - 3; }
       if (cy - tall < top - 1 || foot - top < tall) { putAt(e, 0, 0, false); return false; }
       taken.push({ x0: cx - w, y0: cy - tall, x1: cx + w, y1: cy }); putAt(e, cx, cy, true); return true;
@@ -1145,10 +1317,20 @@ export function makeWalk(app: App): WalkPane {
       if (!e.isConnected) ways.append(e); write(e, v?.x ?? 0, v?.y ?? 0, seen(v) && spoken?.who !== c.who && on !== c.who && !moment?.words);
     }
     for (const e of was.values()) e.remove();
+    // Two of a kind in one picture each have their name. Where there is no room for one over the other they stand side by side, in the order of what they name.
+    const plates = eye.away > 0.6 ? moment?.plates ?? [] : [], old = plated, put1 = plates.map(({ w, text: said }, i) => {
+      const text = plain(said), e = old[i] ?? h('div', { class: 'tag lit', style: `${bare1};white-space:normal;width:max-content;max-width:${lying() ? 10 : 13}rem;text-wrap:balance` }), v = renderer.project([m(w.at[0]), m(w.at[1] + w.size[1]) + 1.2, m(w.at[2])]);
+      if (e.textContent !== text) e.textContent = text; if (!e.isConnected) ways.append(e); const show = seen(v); if (show && e.style.display === 'none') e.style.display = '';
+      return { e, x: v.x, y: v.y - 4, show, half: show ? e.offsetWidth / 2 + 6 : 0, tall: show ? e.offsetHeight + 3 : 0 };
+    });
+    plated = put1.map((x) => x.e); const [one = null, two = null] = put1.filter((x) => x.show).sort((a, b) => a.x - b.x);
+    if (one && two && put1.length === 2) { const lack = one.half + two.half - (two.x - one.x), upper = Math.min(one.y, two.y), lower = Math.max(one.y, two.y); if (lack > 0 && lower - upper < Math.max(one.tall, two.tall) && lower - one.tall - two.tall < top) { const most = wide - two.half, x0 = clamp(one.x - lack / 2, left + one.half, Math.max(left + one.half, most - one.half - two.half)); one.x = x0; two.x = Math.min(most, Math.max(two.x + lack / 2, x0 + one.half + two.half)); } }
+    for (const x of put1) write(x.e, x.x, x.y, x.show);
+    for (const e of old.slice(plated.length)) e.remove();
     // The ways out of here, written over the spot. The words are set each time: two places may both lead to a third, by roads of different names.
     const had = signs; signs = new Map();
-    const sign = (id: string, name: string, go: () => void, v: { readonly x: number; readonly y: number; readonly shown: boolean }, show: boolean): void => {
-      const key = `${s.place.id} ${id}`, b = had.get(key) ?? h('button', { class: 'tag lit', type: 'button', style: 'pointer-events:auto;display:none;white-space:normal;width:max-content;max-width:15rem;text-wrap:balance', onclick: go }); had.delete(key); signs.set(key, b);
+    const sign = (id: string, called: string, go: () => void, v: { readonly x: number; readonly y: number; readonly shown: boolean }, show: boolean): void => {
+      const key = `${s.place.id} ${id}`, name = plain(called), b = had.get(key) ?? h('button', { class: 'tag lit', type: 'button', style: 'pointer-events:auto;display:none;white-space:normal;width:max-content;max-width:15rem;text-wrap:balance', onclick: go }); had.delete(key); signs.set(key, b);
       if (b.textContent !== name) b.textContent = name; if (!b.isConnected) ways.append(b); write(b, v.x, v.y, show && !quiet && seen(v));
     };
     for (const e of s.place.exits.map((e) => ({ e, far: Math.hypot(m(e.at[0]) - at.x, m(e.at[2]) - at.z) })).filter((x) => x.far < 40).sort((x, y) => x.far - y.far)) sign(e.e.to, e.e.name, () => want({ do: 'deed', deed: 'cross', on: e.e.to }), renderer.project([m(e.e.at[0]), m(e.e.at[1]) + 2.1, m(e.e.at[2])]), on !== e.e.to);
@@ -1161,11 +1343,16 @@ export function makeWalk(app: App): WalkPane {
   /** What the big button is about, which is lit a little where it stands. */
   const calling = (): Id | null => (opening || grip || turn.to ? null : big ? big.on ?? null : quest?.on ?? null);
   const known = new WeakMap<Session['world'], ReadonlyMap<Id, Deed>>(), deedsOf = (w: Session['world']): ReadonlyMap<Id, Deed> => { let k = known.get(w); if (!k) { k = new Map(readDeeds(w).map((d) => [d.id, d])); known.set(w, k); } return k; };
-  const flat = (es: readonly Effect[]): readonly Effect[] => es.flatMap((e) => ('chance' in e ? [...flat(e.chance.then), ...flat(e.chance.else ?? [])] : [e]));
+  /** An offer as its button says it. Of what is told two ways it always says which account is meant: in the label where that is a word or two, and else under it. */
+  function worded(o: Offer): { readonly label: string; readonly note: string } {
+    const says = o.side?.says.trim() ?? '', short = says.replace(/[.\s]+$/, ''); if (says === '') return { label: o.name, note: o.why };
+    return short.split(/\s+/).length <= 3 ? { label: `${o.name}: ${short.charAt(0).toLowerCase()}${short.slice(1)}`, note: o.why } : { label: o.name, note: shutQuote(says) };
+  }
   /** What the story asks for that can be done from here, or what has to come before it: `next` in src/next.ts, which everybody who walks here goes by. */
   function askedFor(p: Percept): Offer | undefined {
     const n = p.next; if (!n?.asked || n.how !== 'do' || n.deed === undefined) return undefined;
-    return p.offers.find((o) => o.ready && o.deed === n.deed && o.on === n.on) ?? { deed: n.deed, ...(n.on === undefined ? {} : { on: n.on }), name: n.label, why: n.note, ready: true, far: 0 };
+    const o = p.offers.find((x) => x.ready && x.deed === n.deed && x.on === n.on); if (o && p.quests.find((q) => !q.done)?.id.startsWith(BACK)) return { ...o, name: n.label, why: n.note };
+    return o ?? { deed: n.deed, ...(n.on === undefined ? {} : { on: n.on }), name: n.label, why: n.note, ready: true, far: 0 };
   }
   // ── the tide ──
   /** The first moment within so many ticks when the sea will be too deep to stand in here, or null. mm. */
@@ -1197,14 +1384,14 @@ export function makeWalk(app: App): WalkPane {
   const mendLine = (o: Offer, done?: () => void): Child[] => { const x = mending(o); return x ? [ui.button(x.label, () => { done?.(); x.run(); }), h('p', { class: 'need' }, x.note)] : []; };
   const offerLine = (o: Offer, done?: () => void): Child[] => [
     h('div', { class: 'acts' },
-      ui.button(o.name, async () => { if (!o.ready) throw new Refusal('not-ready', o.need ?? 'That cannot be done now.', ''); done?.(); await perform(o); }, { kind: o.ready ? 'plain' : 'quiet', ...(o.why ? { title: o.why } : {}) }),
+      ui.button(worded(o).label, async () => { if (!o.ready) throw new Refusal('not-ready', o.need ?? 'That cannot be done now.', ''); done?.(); await perform(o); }, { kind: o.ready ? 'plain' : 'quiet', ...(o.why ? { title: o.why } : {}) }),
       // Of two accounts of one thing it is said which: the buttons read alike.
       h('p', { class: 'need' }, [o.side ? shutQuote(o.side.says) : o.ready ? o.why : '', o.ready ? '' : o.need ?? 'Not now.'].filter(Boolean).join(' ')), ...mendLine(o, done)),
   ];
   /** The stories that have been begun here, each of which can be walked again. */
   function begunHere(s: Session): HTMLElement[] {
     const l = along() ? [] : s.perceive().quests.filter((q) => q.from === 'thread' && q.steps.some((x) => x.done)); if (l.length === 0 && !trial) return [];
-    return [h('section', { class: 'part' }, h('h3', {}, l.length === 0 ? 'Trying it' : l.length === 1 ? 'The story' : 'The stories'), ...l.map((q) => h('p', { class: 'note' }, `${shutQuote(threadName(s, q.id))}: ${q.done ? 'it is done.' : `${q.steps.filter((x) => x.done).length} of ${many(q.steps.length, 'step')} done.`}`)),
+    return [h('section', { class: 'part' }, h('h3', {}, l.length === 0 ? 'Trying it' : l.length === 1 ? 'The story' : 'The stories'), ...l.map((q) => h('p', { class: 'note' }, `${shutQuote(threadName(s, q.id))}: ${q.done ? (s.sim.state.did[s.who] ?? []).includes(`${q.id}/lost`) ? 'it is lost here.' : 'it is done.' : `${q.steps.filter((x) => x.done).length} of ${many(q.steps.length, 'step')} done.`}`)),
       h('div', { class: 'acts' }, ui.button('From the beginning', () => anew(app.place)), h('p', { class: 'need' }, `Everybody is where they were written, and nothing has been done yet.${trial ? '' : ' This walk is kept.'}`)),
       trial ? h('div', { class: 'acts' }, ui.button('Leave off trying it', async () => { ui.closeSheet(); const { place } = app, u = putBack(); await app.enter(u, place); }), h('p', { class: 'need' }, 'You are back where you were before you tried it. Nothing you did since is kept.')) : null)];
   }
@@ -1212,7 +1399,7 @@ export function makeWalk(app: App): WalkPane {
   async function unsaid(x: NonNullable<Percept['quests'][number]['asks']>): Promise<void> {
     if (x.p === 'step') { openDesk(app, { kind: 'thread' }); return; }
     const { s, p } = x; if (s === undefined) return; if (p !== 'tells') { app.read(live().u, s); return; }
-    const name = cap(nameOf(s)), got = await ui.ask(`What will ${nameOf(s)} tell you?`, [{ id: 'says', label: 'In their own words', long: true, hint: 'More can be written for them in the Codex, and when each thing is said.' }], 'Let them say so', 'They say it to whoever talks to them. It is written down under your name.');
+    const name = cap(nameOf(s)), [is, them] = pronounOf(plv.world(live().u), s), got = await ui.ask(`What will ${nameOf(s)} tell you?`, [{ id: 'says', label: 'In their own words', long: true, hint: `More can be written for ${them} in the Codex, and when each thing is said.` }], `Let ${them} say so`, `${cap(is)} ${is === 'they' ? 'say' : 'says'} it to whoever talks to ${them}. It is written down under your name.`, `${live().u} ${s}`);
     if (got?.['says']?.trim()) app.land(plv.reply(live().u, { id: `gap:${s}`, kind: 'loose-end', about: s, chapter: '', says: '', worth: 0, asks: { s, p } }, got['says']), `${name} has something to tell now.`);
   }
   function everything(): void {
@@ -1224,17 +1411,33 @@ export function makeWalk(app: App): WalkPane {
   let onway = false, /** Seconds for which the eye still turns to what the button is about. Below nought: that begins when whoever walks has stopped. */ regard = 0, /** What the eye turns to instead, once somebody has said something of it. */ heeded: Id | null = null, /** Time is let go by until what is waited for has come, or anybody touches anything. */ hasty = false;
   /** What stands nearest to a spot that has no name of its own. */
   const hardBy = (s: Session, at: V3): string => { const w = s.place.sites.filter((x) => !x.side?.out && x.name !== '').map((x) => { const o = outline(x); return { x, d: Math.hypot(at[0] - o.x, at[2] - o.z) - Math.max(o.hw, o.hd) }; }).filter((x) => x.d < 6000).sort((a, b) => a.d - b.d || (a.x.id < b.x.id ? -1 : 1))[0]?.x; return w ? `By ${nameOf(w.id).replace(/^(?:An?|The) (?=\S)/, (a) => a.toLowerCase())}` : ''; };
+  /** What the way there goes over, where the line at the top speaks of it: the two are then seen to mean the same. */
+  const bridging = (s: Session, b: SimBeing, at: V3): string => {
+    const words = (quest?.text ?? '').toLowerCase(), dx = at[0] - b.x, dz = at[2] - b.z, l = dx * dx + dz * dz || 1;
+    const w = s.place.sites.find((x) => {
+      if (x.side?.out || FORM.get(x.form)?.foot !== 'deck' || x.id === quest?.on || !words.includes(x.form)) return false;
+      const u = ((x.at[0] - b.x) * dx + (x.at[2] - b.z) * dz) / l, o = outline(x), off1 = Math.hypot(b.x + dx * u - o.x, b.z + dz * u - o.z); return u > 0.1 && u < 0.9 && off1 < Math.max(o.hw, o.hd);
+    }); return w ? `${w.form === 'bridge' ? 'Over' : 'Along'} ${nameOf(w.id).replace(/^The (?=\S)/, 'the ')}` : '';
+  };
   /** How far the spot is and which way it lies from where the eye looks, in the fewest words. */
   function whereabouts(s: Session, b: SimBeing): string {
-    const { at, on } = quest ?? {}, exit = s.place.exits.find((e) => e.to === on || (at !== undefined && e.at[0] === at[0] && e.at[2] === at[2])), what = exit ? (isWay(exit.name) ? cap(exit.name) : `The way to ${exit.name.replace(/^The (?=\S)/, 'the ')}`) : on !== undefined && (shownFor(on) || s.place.beings.some((w) => w.id === on)) ? cap(nameOf(on)) : at ? hardBy(s, at) : ''; if (!at) return what.replace(/[.\s]+$/, '');
+    const { at, on } = quest ?? {}, exit = s.place.exits.find((e) => e.to === on || (at !== undefined && e.at[0] === at[0] && e.at[2] === at[2]));
+    // What a way out is called is written over it, and is quoted as it stands there. Only the name of a place can be gone to.
+    const plain1 = exit?.name.replace(/[.\s]+$/, '') ?? '', over = exit || !at ? '' : bridging(s, b, at), what = exit ? (!isWay(exit.name) && s.world.text(exit.to, 'name', '') === exit.name ? `The way to ${plain1.replace(/^The (?=\S)/, 'the ')}` : `The sign ${shutQuote(plain1)}`) : on !== undefined && (shownFor(on) || s.place.beings.some((w) => w.id === on)) ? cap(nameOf(on)) : at ? hardBy(s, at) : ''; if (!at) return what.replace(/[.\s]+$/, '');
     const far = Math.max(1, Math.round(Math.hypot(at[0] - b.x, at[2] - b.z) / 1000)), d = off(Math.atan2(at[0] - b.x, b.z - at[2]), eye.yaw), way = Math.abs(d) < 0.6 ? 'ahead' : Math.abs(d) > 2.3 ? 'behind you' : d > 0 ? 'to your right' : 'to your left';
-    return `${what ? `${what.replace(/[.\s]+$/, '')}, ` : ''}${many(far, 'metre')} ${way}`;
+    const goal = what.replace(/[.\s]+$/, ''); return `${over !== '' && goal.replace(/^By /, '') === over.replace(/^\S+ /, '') ? `${over}, ` : over !== '' && goal !== '' ? `${over}, to ${goal.replace(/^(?:The|An?|By) (?=\S)/, (x) => x.toLowerCase()).replace(/^by /, '')}, ` : goal ? `${goal}, ` : ''}${many(far, 'metre')} ${way}`;
+  }
+  /** Where to stand for something small that can be walked through: beside it, on the side one comes from, and not in the middle of it. mm. */
+  function shy(s: Session, b: SimBeing, on: Id | undefined, at: V3): readonly [number, number] {
+    const w = s.place.sites.find((x) => x.id === on && !x.side?.out), far = w ? Math.hypot(w.at[0] - b.x, w.at[2] - b.z) : 0; if (!w || far < 1400 || Math.max(w.size[0], w.size[2]) > 2400 || w.size[1] < 500 || Math.hypot(w.at[0] - at[0], w.at[2] - at[2]) > 400 || trodden(s, w)) return [at[0], at[2]];
+    const k = clamp(Math.max(w.size[0], w.size[2]) / 2 + 550, 700, 1250) / far, x = w.at[0] + (b.x - w.at[0]) * k, z = w.at[2] + (b.z - w.at[2]) * k, g = s.place.ground;
+    return open(g, x, z, seaAt(g, s.place.dials, s.sim.state.tick).y, () => true) ? [x, z] : [at[0], at[2]];
   }
   const toQuest = (): void => {
     const s = live(), q = quest, b = bodyOf(s); if (!q || !b) return; asked = true;
     const { at } = q, them = q.on === undefined ? undefined : bodyOf(s, q.on); onway = true;
     // Somebody who walks about is gone to wherever they are by then.
-    if (them && at && q.on === them.id) want({ do: 'go', to: them.id }); else if (at) want({ do: 'go', to: [Math.round(at[0]), Math.round(at[2])] }); else if (q.on !== undefined) want({ do: 'go', to: q.on });
+    if (them && at && q.on === them.id) want({ do: 'go', to: them.id }); else if (at) { const [x, z] = shy(s, b, q.on, at); want({ do: 'go', to: [Math.round(x), Math.round(z)] }); } else if (q.on !== undefined) want({ do: 'go', to: q.on });
   };
   // ── those one walks with ──
   const withWho = h('button', { type: 'button', class: 'word', onclick: () => { try { those(); } catch (e) { ui.wrong(e); } } }), sayIt = h('button', { type: 'button', class: 'word', onclick: () => { void sayAloud().catch(ui.wrong); } }, 'Say something'), withRow = h('div', { style: 'display:none;flex-wrap:wrap;gap:0 18px;width:fit-content', role: 'group', 'aria-label': 'Those you walk with' }, withWho, sayIt);
@@ -1247,8 +1450,8 @@ export function makeWalk(app: App): WalkPane {
   }
   async function sayAloud(): Promise<void> {
     const w = along(); if (!w) return; const names = listed(mates(w).filter((x) => x.here).map((x) => x.name));
-    const got = await ui.ask('Say something', [{ id: 'words', label: 'Your words', need: true, hint: 'Up to 200 letters.' }], 'Say it', `${cap(names)} will see it over your head for a moment. It is in no history, and nobody keeps it.`); if (!got) return;
-    const words = (got['words'] ?? '').trim().slice(0, 200); w.say(words); speak(w.who, words, true);
+    const got = await ui.ask('Say something', [{ id: 'words', label: 'Your words', need: true, hint: 'Up to 200 letters.' }], 'Say it', `${cap(names)} will see it over your head for a moment. It is in no history, and nobody keeps it.`, undefined, (x) => { const n = (x['words'] ?? '').length; if (n > 200) throw new Refusal('too-long', `That is ${n} letters.`, 'Say it in 200, or in two goes.'); }); if (!got) return;
+    const words = got['words'] ?? ''; w.say(words); speak(w.who, words, true);
   }
   function those(): void {
     const w = along(); if (!w) return;
@@ -1258,32 +1461,9 @@ export function makeWalk(app: App): WalkPane {
       h('p', { class: 'note' }, 'Whoever is not heard for six seconds is lost to the others. Then each goes on in a world of their own.'),
     ], { foot: [ui.button('End it for all of us', () => { sheet.close(); w.finishTogether(); }, { kind: 'main' }), ui.button('Go my own way', async () => { sheet.close(); await app.goAlone('You go on by yourself from where you stand.'); }, { kind: 'quiet' })] });
   }
-  const parts = (c: Cond): readonly Cond[] => ('any' in c ? c.any.flatMap(parts) : 'not' in c ? parts(c.not) : [c]);
-  /**
-   * What the present step has to wait for, or be in time for: the law that will bring it about by itself, or undo it, and when. A law that takes a little away
-   * each time counts for as long as there is something left.
-   */
-  function counting(s: Session, p: Percept): { readonly key: string; readonly text: string; readonly ticks: number } | null {
-    const laws = [...deedsOf(s.world).values()], asked = (step?.turns ?? []).flatMap(parts), about = new Set(asked.flatMap((c) => refsIn(c))), out: { readonly law: string; readonly on: Id; readonly ticks: number }[] = [];
-    const over = (c: Cond): readonly [string, string, number | null] | null => (isTriple(c) ? [String(c[0]), c[1], null] : 'atLeast' in c ? [c.atLeast[0], c.atLeast[1], c.atLeast[2] - 1] : 'atMost' in c ? [c.atMost[0], c.atMost[1], c.atMost[2]] : null);
-    // What a law waits for in its turn is waited for as well: news comes when the light has.
-    const wants = [...asked.map((c) => ({ c, loose: false })), ...laws.filter((d) => d.every !== undefined && flat(d.then).some((e) => { const x = 'set' in e ? e.set : 'also' in e ? e.also : null; return x !== null && asked.some((c) => over(c)?.[1] === x[1]); })).flatMap((d) => [...d.on, ...d.when].flatMap(parts).map((c) => ({ c, loose: true })))];
-    for (const x of p.soon) {
-      const law = laws.find((d) => d.name === x.name && d.every !== undefined); if (!law) continue;
-      for (const e of flat(law.then)) {
-        const y = 'set' in e ? e.set : 'also' in e ? e.also : 'drop' in e ? e.drop : 'add' in e ? e.add : null; if (!y) continue; const [a, pred, v] = y, it = a === '?it' || a === '?me' ? x.on : a;
-        const hit = wants.map(({ c, loose }) => ({ o: over(c), loose })).find(({ o, loose }) => o !== null && o[1] === pred && (o[0] === it || (o[0] === '?me' && it === s.who) || (loose && o[0].startsWith('?') && about.has(it))))?.o; if (!hit) continue;
-        const by1 = 'add' in e && typeof v === 'number' ? v : 0, has = s.sim.state.facts[it]?.[pred]?.[0], left = typeof has === 'number' && by1 !== 0 && hit[2] !== null ? Math.max(1, Math.ceil((hit[2] - has) / by1)) : 1;
-        out.push({ law: x.name, on: it, ticks: x.ticks + (left - 1) * (law.every ?? 0) }); break;
-      }
-    }
-    const first = out.sort((a, b) => a.ticks - b.ticks)[0]; if (!first || first.ticks > 90 * TICKS) return null;
-    const like = [...new Set(out.filter((x) => x.law === first.law && x.ticks === first.ticks).map((x) => nameOf(x.on)))];
-    return { key: `${first.law} ${like.join()}`, text: `${cap(like.length > 3 ? `${like.slice(0, 2).join(', ')} and ${like.length - 2} more` : listed(like))}: ${first.law.slice(0, 1).toLowerCase()}${first.law.slice(1)}`, ticks: first.ticks };
-  }
   /** What this universe is, and the ways from here to the others. */
   function whichWorld(): void {
-    const s = live(), c = plv.card(s.u), keepers = c.keepers.map((k) => (plv.who(k.key).kind === 'you' ? 'you' : k.name)), close = (): void => sheet.close(), line = c.inversion || c.why, { here, without } = turn.kin(), others = here.filter((x) => x.u !== s.u), hand = matchMedia('(hover:hover) and (pointer:fine)').matches;
+    const s = live(), c = plv.card(s.u), keepers = c.keepers.map((k) => { const { kind, mark } = plv.who(k.key); return kind === 'you' ? 'you' : k.name.includes(mark) ? k.name : `${k.name} (${mark})`; }), close = (): void => sheet.close(), line = c.inversion || c.why, { here, without } = turn.kin(), others = here.filter((x) => x.u !== s.u), hand = matchMedia('(hover:hover) and (pointer:fine)').matches;
     const rows1 = others.map((x) => ({ x, says: h('span', { class: 'note' }, 'Reading it.') }));
     const sheet = ui.sheet(c.name, [
       line ? h('p', { class: 'says' }, ...prose(line)) : null,
@@ -1299,13 +1479,10 @@ export function makeWalk(app: App): WalkPane {
     // Each is read when there is time for it, and the sheet stands there meanwhile.
     const read1 = (i: number): void => { const r = rows1[i]; if (!r || !r.says.isConnected) return; r.says.textContent = unlikeHere(s, r.x); setTimeout(() => { read1(i + 1); }, 30); }; setTimeout(() => { read1(0); }, 60);
   }
-  /** What is otherwise in a relative of this universe, in one line, from where whoever walks stands. */
+  /** What is otherwise in a relative of this universe, in one line, from where whoever walks stands: what it would be if one turned to it now. */
   function unlikeHere(s: Session, x: Relative): string {
     const b = bodyOf(s), y = beyond; if (!b) return ''; if (y?.to.u === x.u) return y.says('There');
-    try {
-      const f = plv.place(x.u, s.place.id), world = plv.world(x.u), stood = [...f.sites, ...f.beings].map((w): Stood => { const v = isSite(w) && w.form === 'waystone' && world.get(w.id, 'leads-to') !== undefined ? 'held' : (isSite(w) ? w.params : w.look)['state']; return { w, state: typeof v === 'string' ? v : '', at: w.at, held: null }; }), facts = plv.view(x.u).facts;
-      return inOneLine(otherwise({ place: s.place, stood: placed(standsIn(s), s).filter((q) => !q.held) }, { place: f, stood: stood.filter((q) => q.w.id !== s.who), knows: (id) => facts.some((c) => c.s === id || idOf(c.o) === id) }, [b.x, b.y, b.z], sees()), sightIn(s.place), 'There', plv.card(s.u).name);
-    } catch (e) { if (e instanceof Refusal) return e.message; throw e; }
+    try { return inOneLine(unlikeIn(s, b, runIn(s, b, x.u).far)(viewNow(b)), sightIn(s.place), 'There', plv.card(s.u).name); } catch (e) { if (e instanceof Refusal) return e.message; throw e; }
   }
   /** What was put down last, while it is still what one is busy with. */
   let fresh1: { readonly id: Id; readonly until: number } | null = null;
@@ -1318,12 +1495,11 @@ export function makeWalk(app: App): WalkPane {
     ui.here(catching ? null : { name: plv.card(s.u).name, run: whichWorld });
     if (grip && !opening && !catching) { big = null; grip.frame(now); return; }
     const p = percept, b = bodyOf(s); if (!p || !b) return;
-    if (counted1?.p !== p) counted1 = { p, soon: counting(s, p) };
-    const { soon: next1 } = counted1, left = next1 ? Math.max(0, next1.ticks - (s.sim.state.tick - p.tick)) : 0;
+    const next1 = p.due ?? null, left = next1 ? Math.max(0, next1.ticks - (s.sim.state.tick - p.tick)) : 0;
     if (!next1) soonest = null; else if (soonest?.key !== next1.key || left > soonest.from) soonest = { key: next1.key, from: Math.max(left, 10 * TICKS) };
     const seconds = Math.ceil(left / TICKS);
     const { line } = turn, both = turn.halfway;
-    ui.now(line !== null ? { text: line, go: whichWorld, below: true } : quest ? { text: quest.text, ...(there(b) ? {} : { go: toQuest, below: served }), ...(next1 && soonest ? { soon: { text: `${next1.text} in ${seconds} s`, left: clamp(left / soonest.from, 0, 1), grave: seconds <= 10 } } : {}) } : party ? { text: `You are walking with ${listed(mates(party).filter((x) => x.here).map((x) => x.name))}.` } : null);
+    ui.now(line !== null ? { text: line, ...(turn.landed && landedOn?.u === s.u ? { go: differs, goes: 'What else is different' } : { go: whichWorld, below: true }) } : quest ? { text: quest.text, ...(there(b) ? {} : { go: toQuest, below: served }), ...(next1 && soonest ? { soon: { text: `${next1.text} in ${seconds} s`, left: clamp(left / soonest.from, 0, 1), grave: seconds <= 10 } } : {}) } : party ? { text: `You are walking with ${listed(mates(party).filter((x) => x.here).map((x) => x.name))}.` } : null);
     if (turn.to) { big = null; const { to } = turn; ui.offer(both ? { label: `Go over to ${to.name}`, ...(s.changed && !trial ? { note: 'What you have done here is kept.' } : {}), run: () => { both.on(); }, more: { label: `Stay in ${plv.card(s.u).name}`, run: () => { both.back(); } } } : null); return; }
     if (moment) { big = null; if (!holding) goOn(moment); return; }
     // What was walked for can be done from here: that is far enough.
@@ -1361,13 +1537,13 @@ export function makeWalk(app: App): WalkPane {
     }
     const out = (o: Offer): Place['exits'][number] | undefined => s.place.exits.find((e) => e.to === o.on), n = p.next, called = askedFor(p), ready = p.offers.filter((o) => o.ready);
     // What the story asks for, then what is at hand, then what undoes something, and the way out only when that is where the story goes.
-    const others = (but: Offer | null): { more?: { label: string; run: () => void } } => { const l = p.offers.filter((o) => o !== but && !(o.deed === 'look' && o.on === but?.on)), one = l[0]; return l.length === 0 || !one ? {} : { more: l.length === 1 && one.ready ? { label: `Or ${one.name.slice(0, 1).toLowerCase()}${one.name.slice(1)}`, run: () => { void perform(one); } } : { label: `${many(l.length, 'other thing')} to do here`, run: everything } }; };
+    const others = (but: Offer | null): { more?: { label: string; run: () => void } } => { const l = p.offers.filter((o) => o !== but && !(o.deed === 'look' && o.on === but?.on)), one = l[0]; return l.length === 0 || !one ? {} : { more: l.length === 1 && one.ready ? { label: `Or ${worded(one).label.slice(0, 1).toLowerCase()}${worded(one).label.slice(1)}`, run: () => { void perform(one); } } : { label: `${many(l.length, 'other thing')} to do here`, run: everything } }; };
     // Nothing that is asked for can be done from here: the button goes to where it can. The rest of what there is to do waits for whoever has just come to have done something.
     going = n?.asked === true && n.how === 'go' && quest !== null;
     served = going || called !== undefined;
     if (going) {
-      big = null; const way = `${n?.note ? `${n.note} ` : ''}${whereabouts(s, b)}`, moving = onway && b.act === 'walk';
-      ui.offer(moving ? { label: 'On the way', note: `${way ? `${way}. ` : ''}Press to stop`, run: () => { onway = false; want({ do: 'stop' }); } } : { label: 'Take me there', ...(way ? { note: way } : {}), run: toQuest, ...(begun || p.offers.some((o) => o.deed === 'settle') ? others(null) : {}) }); return;
+      big = null; const whither1 = whereabouts(s, b), comma = whither1.indexOf(', '), /* What has just been named is not named again. */ way = !n?.note ? whither1 : `${n.note} ${comma > 0 && n.note.startsWith(whither1.slice(0, comma)) ? whither1.slice(comma + 2) : whither1}`, moving = onway && b.act === 'walk';
+      ui.offer(moving ? { label: 'On the way', note: `${way ? `${way}. ` : ''}Press to stop`, run: () => { onway = false; want({ do: 'stop' }); } } : { label: n?.label ?? 'Take me there', ...(way ? { note: way } : {}), run: toQuest, ...(begun || p.offers.some((o) => o.deed === 'settle') ? others(null) : {}) }); return;
     }
     // What comes by itself is waited for, and the time until then need not be sat through.
     if (n?.asked && n.how === 'wait' && !bare) {
@@ -1390,28 +1566,31 @@ export function makeWalk(app: App): WalkPane {
     const wet = wetted.wet && !under, first = mending(best);
     // What is refused is not offered over and over: the button goes on to what mends it.
     if (first) { ui.offer({ label: first.label, note: `${best.need ?? ''} ${first.note}`.trim(), run: first.run, ...others(null) }); return; }
-    ui.offer({ label: best.name, note: wet ? 'The water would be over you before it was done. Wait for the tide to fall.' : !best.ready ? best.need ?? 'Not now.' : best.side ? shutQuote(best.side.says) : best.why, ready: best.ready && !wet, run: () => (under ? undefined : perform(best)), ...others(best) });
+    const said = worded(best);
+    ui.offer({ label: said.label, note: wet ? 'The water would be over you before it was done. Wait for the tide to fall.' : !best.ready ? best.need ?? 'Not now.' : said.note, ready: best.ready && !wet, run: () => (under ? undefined : perform(best)), ...others(best) });
   }
 
   // ── what is heard ──
   const byMe = (s: Session, id: Id, reach: number): boolean => { const b = bodyOf(s), o = bodyOf(s, id) ?? null, t = s.sim.state.things[id], x = o?.x ?? t?.[0], z = o?.z ?? t?.[2]; return b !== undefined && x !== undefined && z !== undefined && Math.hypot(x - b.x, z - b.z) < reach * 1000; };
   function hear(s: Session, es: readonly SimEvent[]): void {
-    const lines: string[] = [], last: string[] = [], turns: NonNullable<SimEvent['world']>[] = [], party = new Set(s instanceof Walk ? mates(s).map((x) => x.who) : []), me1 = s.who, given = new Map<Id, string | undefined>(); let no = false;
+    const lines: string[] = [], /** What is seen of a deed that has words of its own. */ scenes: string[] = [], last: string[] = [], turns: NonNullable<SimEvent['world']>[] = [], party = new Set(s instanceof Walk ? mates(s).map((x) => x.who) : []), me1 = s.who, given = new Map<Id, string | undefined>(), waiting = moments.length; let no = false;
     for (const e of es) {
       const mine = e.who === me1, text = e.text ?? ''; 
       if (e.kind === 'said') {
         // What is said to whoever asked, or came to meet somebody, has the screen until it has been read. So have the last words of a story.
         if (e.hold !== undefined && mine) last.push(text); else if (e.hold !== undefined && e.on === me1) answer(s, e.who, text, e.hold);
-        else if (mine) lines.push(text); else if (e.on === me1 || byMe(s, e.who, 9)) speak(e.who, text, false, narrated(e));
+        else if (mine) (narrated(e) ? scenes : lines).push(text); else if (e.on === me1 || byMe(s, e.who, 9)) speak(e.who, text, false, narrated(e));
         continue;
       }
       if (e.kind === 'bears') { if (e.on !== undefined && (mine || byMe(s, e.who, 12))) bears(s, e.on, text, e.hold); continue; }
-      if (e.kind === 'undone') { if (mine) { no = true; queue({ words: { title: threadName(s, e.deed), text }, ms: long(text, e.hold), still: true }); } continue; }
+      if (e.kind === 'undone') { if (mine) { no = true; queue({ words: { title: threadName(s, e.deed), text }, ...seenIn(s, text, [], true), ms: long(text, e.hold), still: true }); } continue; }
       if (e.kind === 'ended') continue;
       // Whoever has nothing to say has not been given words, and it is the one who asks that can give them.
       if (e.mute && mine && e.on !== undefined) { const s1 = e.on; ui.tell(text, { act: { label: 'Say what they tell', run: () => { void unsaid({ s: s1, p: 'tells' }).catch(ui.wrong); } } }); continue; }
       // A name given by you, or by somebody you had asked or stand beside, is seen to do what it does.
-      if (e.kind === 'world' && e.world?.act === 'vouch' && e.world.on !== undefined && (mine || (byMe(s, e.world.on, 30) && sworn(s, e.world.on).includes(me1)))) given.set(e.world.on, e.world.to);
+      if (e.kind === 'world' && e.world?.act === 'vouch' && e.world.on !== undefined && (mine || (byMe(s, e.world.on, 60) && sworn(s, e.world.on).includes(me1)))) given.set(e.world.on, e.world.to);
+      // Of those who live here only the deed is heard, for the name is not one that is kept.
+      if (!mine && e.kind === 'did' && e.on !== undefined && parseDeed(e.deed ?? '').base === 'vouch' && byMe(s, e.on, 60) && sworn(s, e.on).includes(me1)) given.set(e.on, parseDeed(e.deed ?? '').arg ?? undefined);
       // What somebody you walk with has done is news; what those who live here do goes by itself.
       if (!mine) { if (text && byMe(s, e.who, 60) && (e.kind === 'changed' || (e.kind === 'did' && e.deed !== 'look' && e.deed !== 'talk' && party.has(e.who)))) lines.push(cap(text)); continue; }
       if (e.kind === 'world' && e.world) turns.push(e.world);
@@ -1421,32 +1600,90 @@ export function makeWalk(app: App): WalkPane {
     }
     if (no) sound.play('refuse'); else if (turns.length === 0 && es.some((e) => e.who === me1 && e.kind === 'did' && e.deed !== 'look' && e.deed !== 'talk')) sound.play(es.some((e) => e.who === me1 && e.on !== undefined && shownFor(e.on)?.w.form === 'bell') ? 'bell' : 'deed');
     const own = lines.filter((l, i) => l !== '' && lines.indexOf(l) === i), told = own.filter((l) => own.length === 1 || !l.startsWith('Done: ')).slice(0, 3).join(' ');
-    const shown = [...given].map(([id, to]) => counted(s, id, to)).some((x) => x), ended = es.filter((e) => e.kind === 'ended' && e.who === me1), back = lookedBack(s, es, told);
+    const played = scenes.join(' '), shown = [...given].map(([id, to]) => counted(s, id, to)).some((x) => x), ended = es.filter((e) => e.kind === 'ended' && e.who === me1), back = lookedBack(s, es, played || told);
     // What opens a sheet is told on it, where it is not in the way.
     const sheet = turns.some((w) => w.act === 'converge' || w.act === 'settle');
     // What somebody was brought to say is heard out like anything else that is said to whoever asked.
     const brought = !no && /["“][^"”]{40,}/.test(told) ? es.find((e) => e.who === me1 && e.kind === 'did' && e.on !== undefined && e.on !== me1 && bodyOf(s, e.on) !== undefined)?.on : undefined;
+    if (played !== '' && !back) { if (no || sheet) ui.tell(played); else { const n = moments.length; seenDone(s, played, es.find((e) => e.who === me1 && e.kind === 'did')?.on); /* The deed comes before what is written or said because of it. */ if (n > waiting) moments.splice(waiting, 0, ...moments.splice(n)); } }
     if (brought !== undefined && !sheet && !shown && !back) answer(s, brought, told, Math.round((long(told) * TICKS) / 1000));
     else if (told && !sheet && !shown && !back) { if (ended.length > 0 && !no) queue({ words: { text: told }, ms: long(told) }); else ui.tell(told, no ? { tone: 'refused' } : {}); }
-    for (const e of ended) ending(e.text ?? '', last.join(' '));
+    // A moment is held only once that has been answered, and what is told of that comes before the end of the story it ends.
+    const close = (): void => { for (const e of ended) ending(e.text ?? '', last.join(' '), [...es.filter((x) => x.kind === 'did' && x.who === me1).flatMap((x) => (x.on === undefined ? [] : [x.on])), ...lastOf(s, e.deed)]); };
+    if (ended.length > 0 && turns.some((w) => w.act === 'branch' && w.on !== undefined)) endlater = close; else close();
     for (const w of turns) try { turned(s, w, told); } catch (e) { ui.wrong(e); }
     if (!council && percept?.quests.some((q) => q.from === 'thread' && q.done)) { council = true; app.reveal('council'); }
+  }
+  const acted = new Set<string>();
+  /** What comes of a deed that has words of its own is a scene: it has the card, with the eye on whoever it is about, or on what it was done to. Seen a second time it is only news. */
+  function seenDone(s: Session, text: string, on: Id | undefined): void {
+    if (acted.has(text)) { ui.tell(text); return; } acted.add(text);
+    const seen = seenIn(s, text, on === undefined ? [] : [on]); onway = false;
+    queue({ words: { text }, ...seen, ms: long(text), still: true });
+  }
+  /**
+   * Whoever or whatever words are about, as the picture they are read over: somebody near, or a thing that stands here. `on`: whom and what they come from, the
+   * likeliest first. `last`: they are the last words of a story, and what they call by its whole name may be some way off if it is large.
+   */
+  function seenIn(s: Session, text: string, on: readonly Id[], last = false): Pick<Moment, 'whom' | 'view' | 'held'> {
+    const b = bodyOf(s), far = (x: SimBeing): number => (b ? Math.hypot(x.x - b.x, x.z - b.z) : 1e9), named1 = (x: SimBeing): boolean => { const n = nameOf(x.id).replace(/^The /, ''), first = n.split(' ')[0] ?? n; return text.includes(n) || (/^\p{Lu}.{2}/u.test(first) && text.split(/[^\p{L}'’-]+/u).includes(first)); };
+    const near = s.sim.state.beings.filter((x) => x.id !== s.who && far(x) < 9000).sort((x, y) => far(x) - far(y) || (x.id < y.id ? -1 : 1)), [he] = near.map((x) => ({ x, is: cap(pronounOf(s.world, x.id)[0]) })).filter(({ is }) => (is === 'He' || is === 'She') && new RegExp(`\\b${is}\\b`).test(text));
+    const from = on.map((id) => near.find((x) => x.id === id)).find((x) => x !== undefined), called = near.find(named1), shown1 = (x: SimBeing): Pick<Moment, 'whom' | 'view' | 'held'> => ({ whom: x.id, view: facing(x.id), held: true });
+    // The last words are about what they name, and only then about whoever the last deed was done to.
+    const them = last ? called ?? he?.x : from ?? called ?? he?.x; if (them) return shown1(them);
+    // What was used up is not there any more. What the words speak of may be.
+    const last1 = (x: Site): string => nameOf(x.id).split(' ').pop()?.toLowerCase() ?? '', gap = (x: Site): number => (b ? Math.hypot(x.at[0] - b.x, x.at[2] - b.z) : 1e9), reach = (x: Site): number => (last ? clamp(3 * Math.max(...x.size), 14_000, 45_000) : 9000), here = s.place.sites.filter((w) => !w.side?.out && w.name !== '');
+    // Somebody of whom only a likeness or their light is there is still whom it is about.
+    const like = /\b(?:He|She|They)\b/.test(text) ? here.filter((w) => w.form === 'person' && gap(w) < 14_000).sort((x, y) => gap(x) - gap(y))[0] : undefined;
+    // Unless the last words begin with a thing by its whole name: then it is what they are about.
+    if (like && !(last && here.some((w) => w !== like && gap(w) < reach(w) && text.startsWith(cap(nameOf(w.id)))))) return { view: inView([like]) };
+    // What can be picked up is only there to be seen if it lies where it did.
+    const lies = (w: Site): boolean => { const at = s.sim.state.things[w.id]; return weightOf(w) !== 'loose' || (at !== undefined && Math.hypot(at[0] - w.at[0], at[2] - w.at[2]) < 300 && !s.sim.state.beings.some((x) => x.carries.includes(w.id))); };
+    // Its whole name says more than a word of it, which something nearer may share.
+    const whole = (w: Site): boolean => { const n = nameOf(w.id); return text.includes(n) || text.includes(cap(n)); };
+    const of = on.map((id) => here.find((w) => w.id === id && (!last || gap(w) < reach(w)) && lies(w))).find((w) => w !== undefined), told = here.filter((w) => gap(w) < reach(w) && ((last && text.includes(cap(nameOf(w.id)))) || (gap(w) < 9000 && last1(w).length > 2 && new RegExp(`\\b(?:${last1(w).replace(/[^a-z0-9]/g, '.')}|${w.form})\\b`, 'i').test(text)))).sort((x, y) => Number(whole(y)) - Number(whole(x)) || gap(x) - gap(y))[0], site = last ? told ?? (from ? undefined : of) : of ?? told;
+    return site ? { view: inView([site]) } : from ? shown1(from) : {};
   }
   const threadName = (s: Session, id: Id | undefined): string => threads(s.world).find((t) => t.id === id)?.name ?? '';
   /** Somebody speaks to you: the eye goes to their face, and their words stand under them until they have been read. */
   function answer(s: Session, who: Id, text: string, hold: number): void {
     waits = null; if (spoken && !spoken.own) spoken = null; if (onway) want({ do: 'stop' }); onway = false;
-    const name = cap(nameOf(who)); queue({ words: text.startsWith(name) ? { text } : { title: name, text }, whom: who, view: facing(who), ms: long(text, hold), still: true });
+    const name = cap(nameOf(who)); queue({ words: text.startsWith(name) ? { text } : { title: name, text }, whom: who, view: facing(who), ms: long(text, hold), still: true, after: byHand });
+  }
+  /** Whether whoever is here has walked or looked about by hand, on this device. */
+  let handy = ((): boolean => { try { return localStorage.getItem('plv.hands') === '1'; } catch { return false; } })(), untell: (() => void) | null = null;
+  const handed = (): void => { if (handy) return; handy = true; untell?.(); untell = null; try { localStorage.setItem('plv.hands', '1'); } catch { /* It is only known until the page goes. */ } };
+  /** That one can walk and look by oneself: told once, when somebody has spoken and there is time for it, to whoever has done neither. */
+  function byHand(): void {
+    if (handy || untell) return; try { localStorage.setItem('plv.hands', '1'); } catch { /* It is told again another time. */ }
+    const off1 = ui.tell(matchMedia('(hover:hover) and (pointer:fine)').matches ? 'The keys W, A, S and D walk, and dragging with the mouse looks about.' : 'Your thumb walks on the left and looks on the right.', { stay: true, seen: () => { untell = () => undefined; } }); untell = off1; setTimeout(off1, 14_000);
   }
   /** Words have come to stand on something. They are read where they stand, if that is large enough to be read from. */
   function bears(s: Session, on: Id, text: string, hold: number | undefined): void {
     const site = s.place.sites.find((w) => w.id === on && !w.side?.out); onway = false;
     queue({ words: { title: cap(nameOf(on)), text }, ...(site ? { wall: site, view: inView([site]) } : {}), ms: long(text, hold) + 1500, still: true, begin: () => sound.play('write', Math.min(3, 0.8 + text.length / 60)) });
   }
+  /** Whether it is something one walks on. */
+  const trodden = (s: Session, site: Site): boolean => { const at = s.place.sites.indexOf(site); return s.place.ground.kind.some((k, c) => k === 3 && s.place.ground.owner[c] === at); };
+  /** What is told of a thing by one account of it: in the words it was given, or in the ones that tell it from the other. */
+  const toldAs = (place: Place, w: Site): string => { if (w.side?.says) return w.side.says; const of = place.sites.filter((x) => x.id === w.id && x.side); return of.length > 1 && w.side ? inWords(w, of).replace(/[.\s]+$/, '').replace(/^./, (x) => x.toLowerCase()) : ''; };
+  /** Names over things that are told apart in one picture: what each is called, or where they are called alike what is said of each. */
+  function platesOf(ws: readonly Site[]): Moment['plates'] {
+    const same = new Set(ws.map((w) => nameIn(w))).size < ws.length;
+    // Of two in one spot the words under them say it all.
+    return ws.length < 2 || ws.some((w, i) => ws.some((x, k) => k < i && Math.hypot(w.at[0] - x.at[0], w.at[2] - x.at[2]) < 600)) ? undefined : ws.map((w) => { const says = (same && session ? toldAs(session.place, w) : '').split(/(?<=[.!?]) /)[0]?.replace(/[.\s]+$/, '') ?? ''; return { w, text: says === '' ? cap(nameIn(w)) : w.side?.says ? shutQuote(says) : `${cap(nameIn(w))}: ${says}` }; });
+  }
+  const nameIn = (w: Site): string => (w.side?.out ? w.name : nameOf(w.id));
   /** One name more on something that bears people: it is seen whole, from where there is room for it, as it firms. `to`: the account sworn to, where there is more than one. False when it has nothing to show for a name. */
   function counted(s: Session, id: Id, to?: string): boolean {
-    const need = s.place.dials.firm, of = s.place.sites.filter((w) => w.id === id), site = (to === undefined ? undefined : of.find((w) => w.facts.includes(to))) ?? of.find((w) => !w.side?.out); if (!site || need === 0 || site.params['mark-of'] !== undefined) return false;
-    const out = site.side?.out === true, n = out ? site.names.length + sworeTo(s, site) : sworn(s, id).length, at = s.place.sites.indexOf(site), deck = s.place.ground.kind.some((k, c) => k === 3 && s.place.ground.owner[c] === at), more = need - n;
+    const need = s.place.dials.firm, of = s.place.sites.filter((w) => w.id === id), site = (to === undefined ? undefined : of.find((w) => w.facts.includes(to))) ?? of.find((w) => !w.side?.out); if (!site || site.params['mark-of'] !== undefined || (need === 0 && !(site.side && site.side.of > 1 && mine1(s, site)))) return false;
+    // Where no number of names makes a thing firm, an oath is seen to do what it does all the same: that account of it is the one that stands.
+    if (need === 0) {
+      const v = plv.view(s.u), told = v.paradoxes.find((x) => x.id === site.side?.paradox)?.facts[site.side?.i ?? 0], f = told === undefined ? undefined : v.fact(told);
+      const with1 = uniqueOf((f?.who ?? []).filter((x) => x !== key).map((x) => cap(plv.who(x).name))), says = toldAs(s.place, site);
+      queue({ words: { title: cap(nameOf(id)), text: `${says === '' ? '' : site.side?.says ? shutQuote(says) : `${cap(says)}.`} You swear to it${with1.length > 0 ? `, and so ${with1.length === 1 ? 'does' : 'do'} ${listed(with1)}` : ''}. In this world it stands so for you.`.trim() }, view: inView([site]), account: { id, out: site.side?.out === true }, ms: 5800 }); return true;
+    }
+    const out = site.side?.out === true, n = out ? site.names.length + sworeTo(s, site) : sworn(s, id).length, deck = trodden(s, site), more = need - n;
     firming.add(id); queue({ words: { title: cap(nameOf(id)), text: `${site.side?.says ? `${shutQuote(site.side.says)} ` : ''}It has ${tallied(n, need)}. ${out ? '' : n >= need ? (deck ? 'It will bear you now.' : 'It stands firm.') : `${cap(more === 1 ? 'one' : String(more))} more, and it ${deck ? 'will bear you' : 'stands firm'}.`}`.trim() }, view: inView([site]), ...(site.side ? { account: { id, out } } : {}), ms: 5800, begin: () => { firming.add(id); } }); return true;
   }
   /**
@@ -1458,25 +1695,57 @@ export function makeWalk(app: App): WalkPane {
     // Where they set off from is what is looked at: their light may still be on its way there.
     const way = s.sim.state.trail[s.who] ?? []; let i = way.length - 1; while (i >= 0 && way[i]?.[5] !== 1) i--; while (i >= 0 && way[i]?.[5] === 1) i--;
     const e0 = way[i], from: Vec3 = e0 ? [m(e0[1]), m(e0[2]), m(e0[3])] : [m(l.x), m(l.y), m(l.z)], yaw = Math.atan2(from[0] - m(b.x), m(b.z) - from[2]);
+    // What they turned to set off stands right by them, and is not to hide them, nor where they come past.
+    const beside = posts(s, from[0], from[2]);
     queue({ words: { text: told }, shade: true, ms: 40_000, over: () => !late || (off0 !== null && s.sim.state.tick - off0.at > 4.6 * TICKS),
       // They come past, and the eye goes round after them: toward where whoever looks is standing.
       pan: (v, dt) => {
-        const dx = late ? m(late.x) - v.eye[0] : 0, dz = late ? m(late.z) - v.eye[2] : 0, x = v.at[0] - v.eye[0], z = v.at[2] - v.eye[2], far = Math.hypot(x, z), have = Math.atan2(x, -z); if (!off0 || Math.hypot(dx, dz) < 1) return v;
-        const a = have + off(Math.atan2(dx, -dz), have) * toward(dt, 0.22); return { ...v, at: [v.eye[0] + Math.sin(a) * far, v.at[1], v.eye[2] - Math.cos(a) * far] };
+        // Where it is drawn, and not where it is by now.
+        const l1 = scene?.bodies.get('+late'), dx = late && l1 ? l1.x - v.eye[0] : 0, dz = late && l1 ? l1.z - v.eye[2] : 0, x = v.at[0] - v.eye[0], z = v.at[2] - v.eye[2], far = Math.hypot(x, z), have = Math.atan2(x, -z); if (!off0 || Math.hypot(dx, dz) < 1) return v;
+        const { fov, aspect } = shape(), aim = Math.atan2(dx, -dz) - (lying() ? Math.atan(((clear().left + 0.84) / 2) * Math.tan(fov / 2) * aspect) : 0), a = have + off(aim, have) * toward(dt, 0.05); return { ...v, at: [v.eye[0] + Math.sin(a) * far, v.at[1], v.eye[2] - Math.cos(a) * far] };
       },
-      view: (free) => framing(land(s), [[from[0], from[1], from[2]], [from[0], from[1] + 1.9, from[2]]], { ...shape(), free, yaw: yaw + 0.35, pitch: 0.12, least: 6.5, from: from[1], things: about(s, []), round: 1.2 }) });
+      view: (free) => framing(land(s), [[from[0], from[1], from[2]], [from[0], from[1] + 1.9, from[2]]], { ...shape(), free, yaw: yaw + 0.6, pitch: 0.12, least: 6.5, from: from[1], things: [...about(s, []), ...beside], round: 1.6 }) });
     return true;
   }
-  /** A story is over. That has the screen to itself, and whatever is next waits to be asked for. */
-  function ending(is: string, words: string): void {
-    const foot = [words ? is : '', trial ? 'Nothing of it is kept.' : ''].filter((x) => x !== '').join(' ');
-    queue({ words: { text: words || is, ...(foot ? { foot } : {}), alone: true }, ms: Infinity, begin: () => sound.play('end'), ...(along() ? {} : { more: { label: 'From the beginning', run: () => { void anew(app.place).catch(ui.wrong); } } }) });
+  /** The stories whose names have been told. */
+  const titled = new Set<Id>();
+  /** A story opens with its name, as a world does with its premise: when nothing else is being read, and before any of it is done. */
+  function entitle(s: Session): void {
+    const q = percept?.quests.find((x) => !x.done); if (!q || q.from !== 'thread' || titled.has(q.id) || q.id.startsWith(BACK) || grip || moment || moments.length > 0 || opening || catching || crossing || beyond || turn.to || along() || sheeted() || premised()) return;
+    titled.add(q.id); if (q.steps.some((x) => x.done)) return;
+    const name = threadName(s, q.id) || q.title, says = s.world.text(q.id, 'says', '').trim(); queue({ words: { title: 'A story', text: name, ...(says === '' ? {} : { foot: says }) }, ms: long(`${name} ${says}`) });
   }
+  /** The worlds that came with the page and are not the one that whoever walks is in, or a branch of it. */
+  function elsewhere(): readonly ReturnType<typeof plv.card>[] {
+    const home = new Set<UniverseId>(), up = (u: UniverseId): void => { if (home.has(u)) return; home.add(u); for (const f of plv.store.charters.get(u)?.from ?? []) up(f.u); }; up(app.u);
+    return PACKS.flatMap((p) => plv.cards().find((c) => c.name === p.title && c.how === 'root' && c.sealed && !home.has(c.u)) ?? []);
+  }
+  /** Where one might go when a story is over. */
+  function whither(worlds: ReturnType<typeof elsewhere>): void {
+    const sheet = ui.sheet('Where to now', [
+      ...worlds.map((c) => h('div', { class: 'acts' }, ui.button(c.name, async () => { sheet.close(); await app.enter(c.u); }), h('p', { class: 'need' }, c.inversion || c.why))),
+      h('div', { class: 'acts' }, ui.button('From the beginning', () => anew(app.place), { kind: 'quiet' }), h('p', { class: 'need' }, 'The world you are in, with nothing done in it yet. This walk is kept.')),
+    ]);
+  }
+  /** What was last looked at as several things in one picture, which is what a story ends on if it ends with that. */
+  let pictured: { readonly place: Id; readonly ids: readonly Id[]; readonly at: number } | null = null;
+  /** Whom and what the last step of a story is about, people first. */
+  const lastOf = (s: Session, id: Id | undefined): readonly Id[] => { const step = threads(s.world).find((t) => t.id === id)?.steps.at(-1); return step ? [...awaits(step, { values: (e, p) => s.world.all(e, p) }), ...(step.done ?? []).flatMap(namedIn)].filter((x) => x !== s.who) : []; };
+  /** A story is over. That has the screen to itself, and whatever is next waits to be asked for. */
+  function ending(is: string, words: string, on: readonly Id[]): void {
+    const foot = [words ? is : '', trial ? 'Nothing of it is kept.' : ''].filter((x) => x !== '').join(' ');
+    // A story that is lost here and not in a moment one held leads back there, and the card says so.
+    const s0 = live(), back = along() ? undefined : s0.perceive(), n = back?.quests[0]?.id.startsWith(BACK) ? back.next : undefined, worlds = elsewhere().filter((c) => ![...onwards.keys()].some((k) => k.startsWith(slot(c.u, ''))));
+    const last = pictured && pictured.place === s0.place.id && performance.now() - pictured.at < 60_000 ? s0.place.sites.filter((w) => !w.side?.out && pictured?.ids.includes(w.id)) : [], plates = platesOf(last); pictured = null;
+    queue({ words: { text: words || is, ...(foot ? { foot } : {}), alone: true }, ms: Infinity, ...(last.length > 1 ? { view: inView(last), ...(plates ? { plates } : {}) } : seenIn(s0, words, on, true)), begin: () => sound.play('end'), ...(along() ? {} : n ? { more: { label: n.label, first: n.note, run: () => { const s = live(); sense(s); const o = percept ? askedFor(percept) : undefined; if (o) void perform(o); else toQuest(); } } } : worlds.length > 0 && !trial ? { more: { label: worlds.length === 1 ? 'Another world' : `${cap(COUNTS[worlds.length] ?? String(worlds.length))} other worlds`, run: () => { whither(worlds); } } } : { more: { label: 'From the beginning', run: () => { void anew(app.place).catch(ui.wrong); } } }) });
+  }
+  /** The end of a story that waits until what was done has been answered. */
+  let endlater: (() => void) | null = null;
   /** Something done in the place that is about the history of it. */
   function turned(s: Session, w: NonNullable<SimEvent['world']>, told: string): void {
     if (w.act === 'vouch') { sound.play('vouch', Math.max(1, sworn(s, w.on ?? '').length)); return; }
     if (w.on === undefined) return;
-    const { on } = w, alone = (what: string, go: (id: Id) => void): void => { void app.goAlone(what).then((yes) => { if (yes) go(on); }).catch(ui.wrong); };
+    const { on } = w, alone = (what: string, go: (id: Id) => void): void => { void app.goAlone(what).then((yes) => { if (yes) go(on); }).catch(ui.wrong).finally(() => { const end = endlater; endlater = null; end?.(); }); };
     if (w.act === 'branch') alone('You are about to hold this moment, as a world of its own.', hold);
     else if (w.act === 'cross') void cross(w.on).catch(ui.wrong);
     else if (w.act === 'converge') alone('You are about to bring two worlds together.', together);
@@ -1496,13 +1765,20 @@ export function makeWalk(app: App): WalkPane {
    */
   function risen(was: Session, s: Session): boolean {
     const need = s.place.dials.firm, count = (x: Session, w: Site): number => (w.side?.out ? w.names.length + sworeTo(x, w) : sworn(x, w.id).length), apart = (a: V3, b: V3): number => Math.hypot(a[0] - b[0], a[2] - b[2]);
-    const then = (w: Site): Site | undefined => was.place.sites.filter((x) => apart(x.at, w.at) < 600 && x.form === w.form).sort((x, y) => Number(y.id === w.id) - Number(x.id === w.id))[0], all = s.place.sites.filter((w) => w.params['mark-of'] === undefined && w.name !== '');
-    const up = all.filter((w) => { const x = then(w), n = count(s, w); return x !== undefined && (need > 0 ? n >= need && (count(was, x) < need || (x.side !== undefined && !w.side)) : x.side !== undefined && !w.side); }); if (up.length === 0) return false;
+    // The other of two that were one stands a little aside if it would stand in the first.
+    const split = (x: Site, w: Site): boolean => w.id.startsWith(`${x.id}~`) && !was.place.sites.some((y) => y.id === w.id);
+    const then = (w: Site): Site | undefined => was.place.sites.filter((x) => (apart(x.at, w.at) < 600 || split(x, w)) && x.form === w.form).sort((x, y) => Number(y.id === w.id) - Number(x.id === w.id))[0], all = s.place.sites.filter((w) => w.params['mark-of'] === undefined && w.name !== '' && !w.side?.paradox.startsWith('passed:'));
+    const up = all.filter((w) => { const x = then(w), n = count(s, w); return x !== undefined && (need > 0 ? n >= need && (count(was, x) < need || (x.side !== undefined && !w.side)) : x.side !== undefined && (!w.side || (w.side.of > 1 && sworeIt(s, w) && !was.place.sites.some((y) => y.id === w.id && toldAs(was.place, y) === toldAs(s.place, w) && sworeIt(was, y)) && all.some((y) => y !== w && y.id === w.id && sworeIt(s, y))))); }); if (up.length === 0) return false;
     // The other account of it, and what the other account has become, belong in the same picture.
-    const ws = [...new Set([...up, ...all.filter((w) => (need === 0 || count(s, w) >= need) && up.some((x) => (w.side && x.side?.paradox === w.side.paradox) || (then(x)?.side && then(x)?.side?.paradox === then(w)?.side?.paradox)))])].slice(0, 4);
+    const ws = [...new Set([...up, ...all.filter((w) => (need === 0 ? !w.side || sworeIt(s, w) : count(s, w) >= need) && up.some((x) => (w.side && x.side?.paradox === w.side.paradox) || (then(x)?.side && then(x)?.side?.paradox === then(w)?.side?.paradox)))])].slice(0, 4);
     const called = [...new Set(ws.map((w) => nameOf(w.id)))], each = ws.map((w) => ({ w, n: count(s, w) })), same = each.every((x) => x.n === each[0]?.n), holds = ws.length === 1 ? 'It holds.' : ws.length === 2 ? 'Both hold.' : 'All of them hold.';
     const text = need === 0 ? (ws.length === 1 ? 'It stands as it is, and nobody says otherwise.' : 'Both of them stand.') : `${ws.length === 1 ? 'It has' : same ? `${ws.length === 2 ? 'Each' : 'Every one'} has` : each.map((x) => `${tallied(x.n, need)} for ${x.w.side?.says ? shutQuote(x.w.side.says.replace(/[.]$/, '')) : nameOf(x.w.id)}`).join(', ')}${ws.length === 1 || same ? ` ${tallied(each[0]?.n ?? 0, need)}` : ''}. ${holds}`;
-    for (const w of ws) firming.add(w.id); queue({ words: { title: cap(listed(called)), text: cap(text) }, view: inView(ws), ...(ws[0]?.side ? { account: { id: ws[0].id, out: ws.length > 1 ? null : ws[0].side.out === true } } : {}), ms: 7000, begin: () => { for (const w of ws) firming.add(w.id); } }); return true;
+    // What was one thing told two ways and is two things now: that is what has changed, and the picture says the rest.
+    const parted = ws.length > 1 && ws.every((w) => !w.side) && ws.some((w) => then(w)?.side), alike1 = ws.every((w) => w.form === ws[0]?.form), number = cap(COUNTS[ws.length] ?? String(ws.length)), plates = platesOf(ws);
+    const says = parted ? `${number} ${alike1 ? `${ws[0]?.form ?? 'thing'}s` : 'things'} now, ${called.length === ws.length ? 'each with its own name' : 'and nobody has to choose'}. ${need === 0 ? 'Both of them stand.' : holds}`
+      : need === 0 && ws.length > 1 && ws.every((w) => toldAs(s.place, w) !== '') ? `${cap(listed(ws.map((w) => (w.side?.says ? shutQuote(w.side.says) : toldAs(s.place, w)))))}${ws.every((w) => w.side?.says) ? '' : '.'} You swore to both, and here both stand.` : cap(text);
+    if (ws.length > 1) pictured = { place: s.place.id, ids: ws.map((w) => w.id), at: performance.now() };
+    for (const w of ws) firming.add(w.id); queue({ words: { title: cap(listed(called)), text: says }, view: inView(ws), ...(plates ? { plates } : {}), ...(ws[0]?.side ? { account: { id: ws[0].id, out: ws.length > 1 ? null : ws[0].side.out === true } } : {}), ms: 7000, begin: () => { for (const w of ws) firming.add(w.id); } }); return true;
   }
   /** What is told two ways now and was not, before two worlds were one: both accounts of it are looked at, and the button goes on from there. */
   function torn(was: Session, s: Session, quiet: boolean): void {
@@ -1532,6 +1808,7 @@ export function makeWalk(app: App): WalkPane {
     for (const k of keys) { const d = DOWN[k]; if (d) { x += d[0]; y += d[1]; } }
     // Whoever walks on from halfway walks on where they were.
     if (turn.to) { if (Math.hypot(x, y) > 0.3) turn.halfway?.back(); x = 0; y = 0; }
+    if (keys.size > 0 && Math.hypot(x, y) > 0) handed();
     const force = Math.min(1, Math.hypot(x, y)) * (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 0.45 : 1);
     if (force < 0.02) { push.x = 0; push.z = 0; push.held = false; heading = null; level = 0; return; }
     const step = ROUND / HEADINGS, a = eye.yaw + Math.atan2(x, y), up = [0.34, 0.74], down = [0.24, 0.64];
@@ -1549,7 +1826,7 @@ export function makeWalk(app: App): WalkPane {
     const s = session, c = cam; if (!s || !c) return null;
     const g = s.place.ground, f: Vec3 = [c.at[0] - c.eye[0], c.at[1] - c.eye[1], c.at[2] - c.eye[2]], l = Math.hypot(...f), F = f.map((v) => v / l) as [number, number, number], flat = Math.hypot(F[0], F[2]) || 1, R: Vec3 = [-F[2] / flat, 0, F[0] / flat], U: Vec3 = [-R[2] * F[1], R[2] * F[0] - R[0] * F[2], R[0] * F[1]];
     const t = Math.tan(c.fov / 2), a = ((2 * x) / canvas.clientWidth - 1) * t * (canvas.clientWidth / canvas.clientHeight), b = (1 - (2 * y) / canvas.clientHeight) * t, d: Vec3 = [F[0] + R[0] * a + U[0] * b, F[1] + U[1] * b, F[2] + R[2] * a + U[2] * b];
-    const over = (k: number): number | null => { const i = cellAt(g, (c.eye[0] + d[0] * k) * 1000, (c.eye[2] + d[2] * k) * 1000); return i === -1 ? null : c.eye[1] + d[1] * k - m((g.kind[i] === 3 ? g.y[i] : g.base[i]) ?? 0); };
+    const over = (k: number): number | null => { const i = cellAt(g, (c.eye[0] + d[0] * k) * 1000, (c.eye[2] + d[2] * k) * 1000); return i === -1 ? null : c.eye[1] + d[1] * k - Math.max(m(g.sea), m((g.kind[i] === 3 ? g.y[i] : g.base[i]) ?? 0)); };
     let was = 0; for (let k = 0.6; k < 120; k += 0.1 + k * 0.02) {
       const h = over(k); if (h === null) { if (was > 0) return null; continue; }
       if (h <= 0) { let lo = was || k - 0.1, hi = k; for (let n = 0; n < 8; n++) { const mid = (lo + hi) / 2; if ((over(mid) ?? 1) > 0) lo = mid; else hi = mid; } return [Math.round((c.eye[0] + d[0] * hi) * 1000), Math.round((c.eye[2] + d[2] * hi) * 1000)]; }
@@ -1594,6 +1871,8 @@ export function makeWalk(app: App): WalkPane {
   /** A tap: a thing opens its card, the ground is walked to. */
   function tap(x: number, y: number): void {
     const s = session, sc = scene; if (!s || !sc || turn.to) return;
+    // Beside words that are up, a tap means that they have been read, once they can have been. It sends nobody walking behind them.
+    if (moment?.words && !grip) { if (spent > 900 && moment.ms < 1e6 && !moment.more) onward(); return; }
     if (grip) { const to = groundUnder(x, y); if (to) { grip.grasp(); grip.drag(to[0], to[1]); grip.rest(); } return; }
     const hit = renderer.pick(x, y), owner = hit && sc.painting.whose(hit.obj), exact = owner && sc.bodies.get(owner.key), b = exact && !vast(exact) ? exact : under(sc, x, y, hit ? hit.at : null) ?? exact;
     if (hit && owner && !b && owner.uni !== sc.uni && door) { inspect(door.site); return; }
@@ -1638,6 +1917,7 @@ export function makeWalk(app: App): WalkPane {
         if (a.kind === 'pinch') { eye.zoom(pair.far / Math.max(20, far)); pair.far = far; ui.stick(null); return; }
       }
     }
+    if ((c.kind === 'look' || c.kind === 'stick') && c.far > 24) handed();
     if (c.kind === 'look' && c.far > 5) { const k = e.pointerType === 'mouse' ? 0.0042 : 0.0062; eye.look(dx * k, dy * k * 0.72, now); }
     if (c.kind === 'stick') {
       // The stick comes along behind a thumb that has gone past its edge, so turning back is felt at once.
@@ -1746,22 +2026,22 @@ export function makeWalk(app: App): WalkPane {
       ...(marker ? [] : said.length > 0 ? said.slice(0, 3).map((x) => h('p', { class: 'says' }, ...prose(x))) : [h('p', { class: 'says' }, self && id === me ? 'You came here from somewhere else. What you do in this place is written down under your name.' : seen || (why.some((y) => y.fact.p === 'kind') ? '' : 'Nobody has said what this is yet.'))].filter((x) => x.textContent !== '')),
       ...(alive ? [] : (s.sim.state.facts[id]?.['bears'] ?? s.world.all(id, 'bears')).filter((x): x is string => typeof x === 'string' && x !== '').slice(0, 1).map((x) => h('p', { class: 'says' }, 'It says: ', shutQuote(x)))),
       drawnFrom(id),
-      p.carries.length > 0 && self ? h('p', { class: 'note' }, `You are carrying ${listed(p.carries.map((c) => c.name))}.`) : null,
-      sees && sees.ago > 2 * TICKS ? h('p', { class: 'note' }, `What you see of it left it ${Math.round(sees.ago / TICKS)} seconds ago.`) : null,
+      p.carries.length > 0 && self ? h('p', { class: 'note' }, `You are carrying ${listed(p.carries.map((c) => midway(c.name).replace(/,$/, '')))}.`) : null,
+      sees && sees.ago > 2 * TICKS ? h('p', { class: 'note' }, (([them]) => `What you see of ${them} left ${them} ${Math.round(sees.ago / TICKS)} seconds ago.`)([s.world.text(id, 'kind') === 'person' ? pronounOf(s.world, id)[1] : 'it'])) : null,
       others.length > 0 && paradox !== undefined ? h('div', { class: 'pair' }, ...[site, ...others].filter((x): x is Site => x?.side?.paradox === paradox).map((x, i) => h('div', { class: x.side?.out ? 'side out' : 'side' }, h('p', { class: 'says' }, x.side?.says ?? dis?.sides[i] ? shutQuote(x.side?.says ?? dis?.sides[i] ?? '') : cap(x.name)), h('p', { class: 'meta' }, x.side?.out ? 'The account you are not standing in.' : 'The account you are standing in.', need > 0 && x.names.length > 0 ? ` Sworn to by ${listed(x.names.map(nameOf))}.` : '')))) : null,
-      site && need > 0 && !marker ? h('p', { class: names.length >= need ? 'note' : 'note wait' }, names.length === 0 ? `Nobody stands behind it. It takes ${many(need, 'name')} to hold.` : `${cap(listed(names.map(nameOf)))} ${names.length === 1 && names[0] !== me ? 'stands' : 'stand'} behind it: ${names.length} ${names.length === 1 ? 'name' : 'names'} of ${need}. ${names.length >= need ? 'It holds.' : 'It will not hold you.'}`) : null,
+      site && need > 0 && !marker ? h('p', { class: names.length >= need ? 'note' : 'note wait' }, names.length === 0 ? `Nobody stands behind it. It takes ${many(need, 'name')} to hold.` : `${cap(listed(names.map(nameOf)))} ${names.length === 1 && names[0] !== me ? 'stands' : 'stand'} behind it: ${names.length > need ? `${names.length} names, and it takes ${need}` : `${names.length} ${names.length === 1 ? 'name' : 'names'} of ${need}`}. ${names.length >= need ? 'It holds.' : trodden(s, site) ? 'It will not hold you.' : `It is only half there until ${need - names.length === 1 ? 'one more does' : `${need - names.length} more do`}.`}`) : null,
       one && !self && speakers.length > 0 && !marker && s.world.focusOf(id) < 1000 ? h('p', { class: 'note' }, `Only ${speakers.includes(plv.me.pub) ? 'you have' : `${plv.who(speakers[0] ?? '').name} has`} said so yet. It sharpens when somebody else does.`) : null,
       !one && !self && speakers.length > 0 ? h('div', { class: 'row' }, ui.focus(s.world.focusOf(id), speakers.length)) : null,
       ...offers.flatMap((o) => offerLine(o, close)),
       paradox !== undefined && !offers.some((o) => o.deed === 'settle') ? h('div', { class: 'acts' }, ui.button('Ways to settle it', () => dispute(paradox))) : null,
       voice1 ? h('div', { class: 'acts' }, ui.button('I say so too', async () => { close(); await agree(voice1, id); }, { title: voice1.means })) : null,
       far > 4 && at && !self ? h('div', { class: 'acts' }, ui.button('Go there', () => { close(); want({ do: 'go', to: id }); }), h('p', { class: 'need' }, `${Math.round(far)} metres away.`)) : null,
-      mate ? h('p', { class: 'note' }, `Somebody else decides what ${mate.you ? 'you do' : 'they do'}: ${mate.name}, who signs as ${plv.who(mate.by).mark}, and walks here with you.`) : null,
-      alive && !self && !mate && !along() && ['person', 'creature'].includes(s.world.text(id, 'kind')) ? h('div', { class: 'acts' }, ui.button(`Walk as ${nameOf(id)}`, async () => { close(); await app.enter(u, s.place.id, { as: id }); }), h('p', { class: 'need' }, 'You go on as them, with what they carry and what they want.')) : null,
+      mate ? h('p', { class: 'note' }, `Somebody else decides what ${mate.you ? 'you do' : (([is]) => (is === 'they' ? 'they do' : `${is} does`))(pronounOf(s.world, id))}: ${mate.name}, who signs as ${plv.who(mate.by).mark}, and walks here with you.`) : null,
+      alive && !self && !mate && !along() && ['person', 'creature'].includes(s.world.text(id, 'kind')) ? h('div', { class: 'acts' }, ui.button(`Walk as ${nameOf(id)}`, async () => { close(); await app.enter(u, s.place.id, { as: id }); }), h('p', { class: 'need' }, (([is, them]) => `You go on as ${them}, with what ${is} ${is === 'they' ? 'carry' : 'carries'} and what ${is} ${is === 'they' ? 'want' : 'wants'}.`)(pronounOf(s.world, id)))) : null,
       s.who !== me && (self || id === me) ? h('div', { class: 'acts' }, ui.button('Be yourself again', async () => { close(); await app.enter(u, s.place.id, { as: me, ...here }); })) : null,
-      differs.length > 0 || s.world.through !== null ? h('div', { class: 'row' }, ...differs.map((t) => ui.button(`See it as ${t.name} has it`, async () => { close(); await app.enter(u, s.place.id, { as: s.who, through: t.id, ...here }); }, { kind: 'quiet' })), s.world.through !== null ? ui.button('See it as it is', async () => { close(); await app.enter(u, s.place.id, { as: s.who, ...here }); }, { kind: 'quiet' }) : null) : null,
+      differs.length > 0 || s.world.through !== null ? h('div', { class: 'row' }, ...differs.map((t) => ui.button(`See it as ${midway(t.name).replace(/,$/, '')} has it`, async () => { close(); await app.enter(u, s.place.id, { as: s.who, through: t.id, ...here }); }, { kind: 'quiet' })), s.world.through !== null ? ui.button('See it as it is', async () => { close(); await app.enter(u, s.place.id, { as: s.who, ...here }); }, { kind: 'quiet' }) : null) : null,
       whyBox,
-      !self && !marker && (site || alive) ? h('div', { class: 'row' }, ui.button('What can be done with it', () => { close(); doneWith(app, id); }, { kind: 'quiet' })) : null,
+      !self && !marker && (site || alive) ? h('div', { class: 'row' }, ui.button(`What can be done with ${s.world.text(id, 'kind') === 'person' ? pronounOf(s.world, id)[1] : 'it'}`, () => { close(); doneWith(app, id); }, { kind: 'quiet' })) : null,
       ...[...more].map((f) => f(id)),
       acts.length > 0 ? h('details', { class: 'part' }, h('summary', {}, 'Change it, or take it elsewhere'), h('div', { class: 'acts' }, ...acts.flatMap((a): Child[] => [actButton(a), h('p', { class: 'need' }, a.ready ? a.means : a.need ?? '')]), ui.button(`Read about ${self && id === me ? 'yourself' : nameOf(id)} in the Codex`, () => { close(); app.read(u, id); }, { kind: 'quiet' }))) : null,
     ]);
@@ -1771,28 +2051,31 @@ export function makeWalk(app: App): WalkPane {
     card(id);
   }
 
-  /** Both sides of a dispute in the words of whoever holds them, and the ways it can be settled, each with what it comes to. */
   /** Why two things that are said cannot both be so. The two themselves are read as sentences of the Codex, and not as what the one is of the other. */
   function apart(u: UniverseId, paradox: string, says: string, whole = false): string {
     const view = plv.view(u), p = view.paradoxes.find((x) => x.id === paradox), facts = (p?.facts ?? []).map((k) => view.fact(k)).filter((f): f is Fact => f !== undefined); if (!p || (p.kind !== 'clash' && p.kind !== 'rule') || facts.length < 2) return says;
     const why = p.kind === 'rule' ? /[.] ([^.]+[.])$/.exec(p.says)?.[1] : undefined, end = [facts.length === 2 ? 'Both cannot be so.' : 'They cannot all be so.', why].filter((x) => x !== undefined).join(' ');
     return whole && facts.length < 4 ? `${facts.map((f) => read(u, f)).join(' ')} ${end}` : end;
   }
-  const read = (u: UniverseId, f: Fact): string => sentence(plv.world(u), plv.view(u), plv.canon(u), f).text;
+  const read = (u: UniverseId, f: Fact): string => { const t = sentence(plv.world(u), plv.view(u), plv.canon(u), f).text; /* Of the world one stands in its name need not be said. */ return f.s === WORLD ? t.replace(/^[^:.]{1,80}: (?=It is )/, '') : t; };
+  /** Both sides of a dispute in the words of whoever holds them, and the ways it can be settled, each with what it comes to. */
   function dispute(paradox: string, told = ''): void {
     const u = session?.u ?? app.u, view = plv.view(u), p = view.paradoxes.find((x) => x.id === paradox); if (!p) throw new Refusal('settled', 'That is not in dispute here any more.', 'Look at it again: somebody has settled it.');
     const w = plv.words(u), facts = p.facts.map((k) => view.fact(k)).filter((f): f is Fact => f !== undefined), acts = plv.acts(u, { paradox }).filter((a) => a.act === 'settle');
-    const own = (f: Fact): string | undefined => session?.place.sites.find((q) => q.side?.paradox === paradox && q.facts.includes(f.k) && q.side.says !== undefined)?.side?.says, quoted = facts.every((f) => own(f) !== undefined), name = facts[0] ? w.name(facts[0].s) : 'this';
+    const own = (f: Fact): string | undefined => session?.place.sites.find((q) => q.side?.paradox === paradox && q.facts.includes(f.k) && q.side.says !== undefined)?.side?.says, quoted = facts.every((f) => own(f) !== undefined), name = facts[0] ? facts[0].s === WORLD ? `this world’s ${w.label(facts[0].p)}` : w.name(facts[0].s) : 'this';
     const way = (a: Act, label: string, means: string): Child[] => [ui.button(label, async () => { const was = plv.view(app.u).hash; before = session; try { await app.act(a.expects.length > 0 ? a : { ...a, means: '' }); } finally { before = null; } if (plv.view(app.u).hash === was) return; sheet.close(); sound.play('settle'); /* What it comes to has just been read on the sheet, and is seen where it stands. */ if (a.expects.length === 0 && app.u === u && !moment && moments.length === 0) ui.tell(a.how === 'stand' ? 'It is let stand, in your name.' : 'Settled, in your name.', { tone: 'good' }); }), h('p', { class: 'need' }, a.ready ? means : a.need ?? '')];
     // Each account has its own way of winning beside it, in the words of whoever gives it.
     const beside = (f: Fact): Act | undefined => { const i = p.facts.indexOf(f.k); return acts.find((a) => a.how === 'choose' && a.side === i); }, rest = acts.filter((a) => !facts.some((f) => beside(f) === a));
     // The engine puts the ways that keep every account in front when people have sworn to more than one. They are what is shown then, and the rest is a tap behind.
     const first = acts.findIndex((a) => a.how === 'choose'), lead = first > 0;
+    // The account itself stands above its button. Of what the engine says of choosing it, only what follows from it is told there.
     const account = (f: Fact): string => { const x = own(f); return x ? shutQuote(x) : read(u, f); }, so = 'What the others said stays in the history, and can be taken up again.';
+    // Whoever would lose the story they are in by it is told so before they choose.
+    const ends = ((s: Session | null): string => { if (!s) return ''; const on = s.place.sites.find((q) => q.side?.paradox === paradox)?.id ?? facts[0]?.s ?? '', did = s.sim.state.did[s.who] ?? [], t = lostBySettling(on, s.who, s.place.id, s.world, did, nowhere(s.world, s.who, did)); return t ? losing(t) : ''; })(session);
     const sheet = ui.sheet(`Two accounts of ${name}`, [
-      told ? h('p', { class: 'note' }, told) : null,
+      told ? h('p', { class: 'note' }, told) : null, ends ? h('p', { class: 'note' }, ends) : null,
       h('p', { class: 'says' }, quoted ? 'Both cannot be so, and both are sworn to.' : apart(u, p.id, p.says)),
-      facts.length > 1 ? h('div', { class: 'pair' }, ...facts.map((f) => { const a = lead ? undefined : beside(f); return h('div', { class: 'side' }, h('p', { class: 'says' }, account(f)), h('p', { class: 'meta' }, 'Said by ', ...names(f.who), '.', w.years(f.t) ? ` ${cap(w.years(f.t))}.` : ''), a ? h('div', { class: 'acts' }, ...way(a, 'It is so', so)) : null); })) : null,
+      facts.length > 1 ? h('div', { class: 'pair' }, ...facts.map((f) => { const a = lead ? undefined : beside(f); return h('div', { class: 'side' }, h('p', { class: 'says' }, account(f)), h('p', { class: 'meta' }, 'Said by ', ...names(f.who), '.', w.years(f.t) ? ` ${cap(w.years(f.t))}.` : ''), a ? h('div', { class: 'acts' }, ...way(a, f.m === 'Counterfactual' ? 'It is not so' : 'It is so', /What the others said .*$/s.exec(a.means)?.[0] ?? so)) : null); })) : null,
       p.held ? h('p', { class: 'note' }, 'Somebody has let this stand: both are kept, against each other, on purpose.') : null,
       (lead ? acts.slice(0, first) : rest).length > 0 ? h('section', { class: 'part' }, lead ? null : h('h3', {}, 'Or neither one alone'), h('div', { class: 'acts' }, ...(lead ? acts.slice(0, first) : rest).flatMap((a) => way(a, a.label, a.means)))) : acts.length === 0 ? h('p', { class: 'note' }, 'There is nothing to be done about it from here.') : null,
       lead ? h('details', { class: 'part' }, h('summary', {}, 'Or choose one of them, or another account'), h('div', { class: 'acts' }, ...acts.slice(first).flatMap((a) => way(a, a.label, a.means)))) : null,
@@ -1809,10 +2092,10 @@ export function makeWalk(app: App): WalkPane {
       out,
     ], { foot: [ui.button('Check it', async () => {
       const so = h('span', {}); out.replaceChildren(h('p', { class: 'note' }, 'Doing it again, from the same beginning, with the same inputs.', so));
-      const v = await rechecked(plv, id, (n) => { so.textContent = ` ${Math.floor((n * 100) / Math.max(1, r.ticks))} in a hundred.`; }, () => !out.isConnected); if (!v) return;
+      const v = await rechecked(plv, id, ({ ticks, of }) => { so.textContent = ` ${Math.floor((ticks * 100) / Math.max(1, of))} in a hundred.${of > r.ticks ? ' The walks before it are done again as well.' : ''}`; }, () => !out.isConnected); if (!v) return;
       const fine = v.result === 'same';
       out.replaceChildren(...replayed(ui, v, r, c.author).filter((x): x is Node => x instanceof Node),
-        ...(fine && !mine ? [ui.button('I replayed this too', () => { const l = plv.attest(u, id); ui.closeSheet(); app.land(l, `Said, under your name: ${who.name}'s walk comes out as they say.`); })] : []));
+        ...(fine && !mine && !v.unproved.some(astray) ? [ui.button('I replayed this too', () => { const l = plv.attest(u, id); ui.closeSheet(); app.land(l, `Said, under your name: ${who.name}'s walk comes out as they say.`); })] : []));
     }, { kind: 'main' })] });
   }
 
@@ -1820,6 +2103,7 @@ export function makeWalk(app: App): WalkPane {
   let saw = '', visits = 0;
   /** What the place is read from: the history, and whom this reader counts. */
   const standing = (u: UniverseId): string => `${plv.view(u).hash} ${JSON.stringify(plv.lens)}`;
+  let /** One goes through a stone and comes out on the same spot. */ besides = false, /** What is told only when the line about where one has come to has been read: it would lie over the picture that is about. */ untold: (() => void) | null = null;
   function keep(note?: string): UniverseId {
     hurry(); const s = session; if (!s) return app.u;
     // Of a run that others are in, one's own part is known when it has come to its end, and not before.
@@ -1828,24 +2112,37 @@ export function makeWalk(app: App): WalkPane {
     remember(r.u, on); push.sx = 0; push.sz = 0;
     session = plv.play(r.u, { place: on.place, as: on.as, clock: on.clock, cast: on.cast, year, ...(through === null ? {} : { through }) }); saw = standing(r.u);
     present(session, now, { plain: true });
-    if (r.commit && trial) trial.written = true;
     if (r.commit && !trial) {
       const { id } = r.commit, home = plv.written(r.u), surer = plv.attested(r.u, id), so = r.beside ? `What you did is kept beside ${plv.card(home).name}, which stands as you wrote it.` : r.forked ? 'What you did is kept. You go on in a copy of this world that is your own.' : `Kept in ${plv.card(r.u).name}.`;
-      if (beyond?.landing) ui.tell(`What you did is kept in ${plv.card(r.u).name}. Turn back, and it is as you left it.`, { tone: 'good', act: { label: 'See it', run: () => runCard(id) } });
+      if (beyond?.landing || besides) untold = () => { ui.tell(`What you did is kept in ${plv.card(r.u).name}. ${left0 === r.u ? 'Turn back, and it is as you left it.' : ''}`.trim(), { tone: 'good', act: { label: 'See it', run: () => runCard(id) } }); };
       else ui.tell(surer === null ? so : `${so} ${surer}`, { tone: 'good', act: r.beside ? { label: 'Let this be how it begins', run: () => { app.land(plv.converge(home, r.u), `${plv.card(home).name} begins this way now, for you and for whoever you give it to.`); } } : { label: 'See it', run: () => runCard(id) } });
     }
     return r.u;
   }
   async function arrive(o: Arrival = {}): Promise<void> {
-    if (o.trying) trial = { u: app.u, had: new Map(onwards), luggage, written: false };
+    // Whoever asked for it says what the place is as soon as this is over, and until then nothing else has the screen.
+    coming++; try { await arriving(o); } finally { setTimeout(() => { coming--; }); }
+  }
+  async function arriving(o: Arrival): Promise<void> {
+    if (o.tried) trial = { of: o.tried, had: new Map(onwards), luggage };
     const now = performance.now(), was = session, from = was && bodyOf(was); if (was && !catching && !o.fresh) remember(was.u, was.onward());
-    if (o.turning && was) left0 = was.u;
+    if ((o.turning || o.beside) && was) left0 = was.u; glance = null;
     catching = null; wants.length = 0; push.sx = 0; push.sz = 0; push.held = false;
     let s: Session;
-    if (o.along) { s = o.along; turnsAt = -1; } else if (o.turning && beyond?.landing && beyond.saw === standing(app.u) && !(beyond.from instanceof Walk)) s = beyond.s; else if (o.run) { const r = o.run; s = plv.play(r.u, { place: r.place, cast: r.cast, ...(r.part === undefined ? {} : { as: r.part }), clock: r.clock, year: r.year, ...(r.through === undefined ? {} : { through: r.through }) }); } else s = begin(o);
+    if (o.along) { s = o.along; turnsAt = -1; } else if (o.turning && beyond?.landing && beyond.saw === standing(app.u) && !(beyond.from instanceof Walk)) s = beyond.s; else if (o.run) { const r = o.run; s = plv.play(r.u, { place: r.place, cast: r.cast, ...(r.part === undefined ? {} : { as: r.part }), clock: r.clock, year: r.year, ...(r.through === undefined ? {} : { through: r.through }) }); } else {
+      // The very first place is laid out on its own, and whoever is in it comes after that.
+      if (!was && !scene && o.through === undefined && o.year === undefined) { plv.place(app.u, app.place); await new Promise<void>((ok) => { setTimeout(ok); }); }
+      s = begin(o);
+    }
+    // The first world of all takes a while to read. A tap made meanwhile is heard before its land is laid out.
+    if (!was && !scene) await new Promise<void>((ok) => { setTimeout(ok); });
     session = s; saw = standing(s.u); arrived = now; owed = 0; light = null; percept = null; quest = null; spot = null; spoken = null; soonest = null; big = null; within = false;
     // Pictures of a place one has left are not to be had any more. What a story ended with is still to be read.
-    if (was?.place.id !== s.place.id) { if (moment?.view || moment?.wall) onward(); moments.splice(0, moments.length, ...moments.filter((x) => x.words?.alone)); }
+    // What was still to be shown of the universe one has crossed out of is not so in this one.
+    if (o.beside) firming.clear();
+    if (was?.place.id !== s.place.id || o.beside || o.fresh) { if (moment && (o.fresh || !moment.words?.alone || moment.view)) onward(); moments.splice(0, moments.length, ...moments.filter((x) => !o.fresh && x.words?.alone).map(({ view: _, plates: _1, ...x }) => x)); }
+    // Whoever begins again is told the names of the stories again, and sees what they do as if for the first time.
+    if (o.fresh) { titled.clear(); acted.clear(); }
     if (before?.place.id === s.place.id && !o.run) torn(before, s, risen(before, s));
     const b = bodyOf(s), gap = over?.offset, seen = over !== null && over.place.id === s.place.id, through = seen && !(scene && scene.uni === 0 && sameLand(scene.place, s.place)) ? over : null;
     if (through && gap && b) { eye.shift([-gap[0], -gap[1], -gap[2]]); through.offset = [0, 0, 0]; through.place = s.place; for (const x of through.bodies.values()) x.due = true; shut(true); renderer.setUniverse(1 - through.uni, 0, undefined, null); renderer.setUniverse(through.uni, 1, undefined, null); }
@@ -1857,13 +2154,19 @@ export function makeWalk(app: App): WalkPane {
       const q = thing ? { at: thing } : quest as ReturnType<typeof nowLine> | null, back = s.place.exits.find((e) => e.to === was?.place.id)?.at, to = q?.at && back && q.at[0] === back[0] && q.at[2] === back[2] ? undefined : q?.at, aim = to && Math.hypot(to[0] - b.x, to[2] - b.z) > 3000 ? Math.atan2(to[0] - b.x, b.z - to[2]) : null;
       // Where somebody has said which way a place is looked at from where one begins, it is looked at so, as long as what there is to do is in that picture, or is somewhere else altogether.
       const chosen = facing !== undefined && begins && (aim === null || Math.abs(off(aim, facing * TURN)) < 0.24 || s.place.exits.some((e) => e.at[0] === to?.[0] && e.at[2] === to[2])) ? facing * TURN : null;
-      eye.behind(chosen ?? (aim === null ? b.turn * TURN : aim + 0.2), canvas.clientHeight > canvas.clientWidth ? 0.3 : 0.19);
+      const dip = canvas.clientHeight > canvas.clientWidth ? 0.3 : 0.19;
+      if (chosen !== null) eye.behind(chosen, dip); else {
+        // Nothing that stands about is to be between the eye and whoever has just come in.
+        const { fov, aspect } = shape(), near = (x: number, z: number): boolean => Math.hypot(m(x) - m(b.x), m(z) - m(b.z)) < 14;
+        const things = [...s.place.sites.filter((w) => near(w.at[0], w.at[2]) && w.size[1] >= 900 && !w.side?.out && !bulky(w) && s.sim.state.things[w.id] !== undefined).map((w) => ({ at: [m(w.at[0]), m(w.at[1]), m(w.at[2])] as const, wide: m(Math.max(w.size[0], w.size[2])) / 2, tall: m(w.size[1]) })), ...s.sim.state.beings.filter((x) => x.id !== s.who && near(x.x, x.z)).map((x) => ({ at: [m(x.x), m(x.y), m(x.z)] as const, wide: 0.35, tall: 1.8 }))];
+        eye.comeIn(aim === null ? b.turn * TURN : aim + 0.2, dip, { feet: [m(b.x), m(b.y), m(b.z)], up: 1.42, going: null, pace: 0, indoors: within, aside: 0, low: foot, fov, dt: 9, now: 0 }, land(s), to ? [m(to[0]), m(to[1]), m(to[2])] : null, things, aspect);
+      }
     }
     const { wind, weather, tide } = s.place.dials; sound.place({ wind, sea: s.place.ground.sea > -100_000 && (tide > 0 || s.place.ground.base.some((y, i) => i % 7 === 0 && y < s.place.ground.sea - 600)), weather });
     const r = o.run;
     if (r && r.ticks > 0) await new Promise<void>((done) => { catching = { run: r, log: r.log, ticks: r.ticks, at: 0, i: 0, done }; if (document.hidden) hurry(); });
     // The ground is on the screen before anyone is told that this is the place.
-    if (o.trying) ui.tell('You are only trying it. Nothing you do on this walk is kept.', { act: { label: 'Keep it after all', run: () => { trial = null; } } });
+    if (o.tried) ui.tell('You are only trying it. Nothing you do on this walk is kept.', { act: { label: 'Keep it after all', run: () => { if (trial?.of === o.tried && o.tried) { trial = null; plv.keepTried(o.tried); } } } });
     await new Promise<void>((done) => { const n = ++visits; let left = 2; const wait = (): void => { if (--left <= 0 || n !== visits) done(); else requestAnimationFrame(wait); }; requestAnimationFrame(wait); setTimeout(done, 1200); });
   }
 
@@ -1896,7 +2199,19 @@ export function makeWalk(app: App): WalkPane {
     offerAlso(fn) { rows.add(fn); return () => { rows.delete(fn); }; },
     lend(g) { letGo(); turn.shut(); grip = g; for (const b of scene?.bodies.values() ?? []) b.due = true; },
     stance() { const s = session, b = s && bodyOf(s); return b ? { at: [b.x, b.y, b.z], yaw: eye.yaw } : null; },
-    sees(p) { const s = session, e = cam?.eye, q = renderer.project(p), wide = canvas.clientWidth, high = canvas.clientHeight; return !s || !e || (q.shown && q.x > 30 && q.x < wide - 30 && q.y > high * 0.16 && q.y < high * 0.6 && upBetween(land(s), e, p, p[1]) <= 0); },
+    under: (x, y) => groundUnder(x, y),
+    settled() {
+      const s = session, b = s && bodyOf(s); if (!s || !b) return null;
+      footAt = -1e9; const wide = canvas.clientWidth, high = canvas.clientHeight, low = footing(performance.now(), high), { fov, aspect } = shape(), th = Math.tan(fov / 2), solid1 = land(s);
+      const c = eye.settled({ feet: [m(b.x), m(b.y), m(b.z)], up: 1.42, going: null, pace: 0, indoors: within, aside: th * aspect * beside, low, fov, dt: 9, now: 0 }, solid1);
+      const d = [c.at[0] - c.eye[0], c.at[1] - c.eye[1], c.at[2] - c.eye[2]] as const, l = Math.hypot(...d), F: Vec3 = [d[0] / l, d[1] / l, d[2] / l], flat = Math.hypot(F[0], F[2]) || 1, R: Vec3 = [-F[2] / flat, 0, F[0] / flat], U: Vec3 = [-R[2] * F[1], R[2] * F[0] - R[0] * F[2], R[0] * F[1]];
+      return (p, body = false) => {
+        const v = [p[0] - c.eye[0], p[1] - c.eye[1], p[2] - c.eye[2]] as const, on = (a: Vec3): number => v[0] * a[0] + v[1] * a[1] + v[2] * a[2], z = on(F); if (z < 0.5) return null;
+        const x = (1 + on(R) / (z * th * aspect)) * (wide / 2), y = (1 - on(U) / (z * th)) * (high / 2);
+        return x > room.left && x < room.right && y > (body ? 24 : room.top) && y < room.bottom && upBetween(solid1, c.eye, p, p[1]) <= 0.15 ? [x, y] : null;
+      };
+    },
+    room: () => room,
     cardAlso(fn) { more.add(fn); return () => { more.delete(fn); }; },
     say(who, text) { calls.push([who, text]); if (calls.length > 6) calls.shift(); },
     arrive, keep, inspect, dispute, openRift,
@@ -1907,10 +2222,10 @@ export function makeWalk(app: App): WalkPane {
       // What a sheet covers waits for whoever is reading it, and nobody is anywhere while they are between two places.
       else if (along()) owed = clamp(now - beaten, 0, TICK * 0.999);
       // Nor while the world turns: it stops for that when whoever walks has come to a stand.
-      else if (!opening && !(turn.to && bodyOf(s)?.act !== 'walk') && !(phone() && sheeted()) && !(moment?.still && percept?.soon.some((x) => x.ticks < 90 * TICKS))) { steer(now); owed = Math.min(owed + dt * 1000, MOST * TICK); while (owed >= TICK) { owed -= TICK; const was = session; run(1); if (session !== was) { owed = 0; break; } } }
+      else if (!opening && !(turn.to && bodyOf(s)?.act !== 'walk') && !(phone() && sheeted()) && !(moment?.held && view) && !paused()) { steer(now); owed = Math.min(owed + dt * 1000, MOST * TICK); while (owed >= TICK) { owed -= TICK; const was = session; run(1); if (session !== was) { owed = 0; break; } } }
       if (hasty && session === s) { const until = performance.now() + 10; while (hasty && session === s && performance.now() < until) { if (push.x !== 0 || push.z !== 0 || moment || percept?.next?.how !== 'wait') { hasty = false; break; } run(1); } }
-      if (turn.halfway) steer(now); turn.frame(now, dt); idle(s, now);
-      if (session) { /* What the hand is waiting for has a good part of a frame, however long those are here. */ work(now, beyond?.todo.length ? clamp(gap * 0.4, 22, 400) : scene.rest ? 9 : 5); suit(session, now); tend(session, now); if (worn.size > 0 && now - wornAt > 4000 && !scene.rest && !next && scene.uni === 0) { wornAt = now; if (wear(scene.place, worn, scene.painting)) { scene.under?.again(worn.keys()); due = true; } worn.clear(); } }
+      if (turn.halfway) steer(now); if (scene.painting.bodies.has('ground')) turn.frame(now, dt); idle(s, now);
+      if (session) { /* What the hand is waiting for has a good part of a frame, however long those are here, and so has the ground, before which there is nothing to see. */ work(now, beyond?.todo.length ? clamp(gap * 0.4, 22, 400) : scene.rest ? (scene.painting.bodies.has('ground') ? 9 : clamp(gap * 0.75, 30, 240)) : next ? clamp(gap * 0.35, 8, 120) : 5); suit(session, now); tend(session, now); if (worn.size > 0 && now - wornAt > 4000 && !scene.rest && !next && scene.uni === 0) { wornAt = now; if (wear(scene.place, worn, scene.painting)) { scene.under?.again(worn.keys()); due = true; } worn.clear(); } }
       resting(now); showStick(); draw(now, catching ? 1 : owed / TICK, dt); if (session) controls(session, now);
     },
     step(n) { live(); steer(performance.now()); run(n); owed = 0; if (session) sense(session); },

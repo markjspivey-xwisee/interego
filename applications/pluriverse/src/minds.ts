@@ -1,6 +1,6 @@
 /** How a being that nobody drives decides what to do: its wants, and the same deeds anyone else has, on what it can see and nothing more. */
 import type { Cond, Deed, Effect, Id, Intent, Percept, Val } from './types.js';
-import { asked, attempt, byItself, changes, idOf, imagine, isTriple, named, progress, satisfy } from './deeds.js';
+import { asked, attempt, byItself, changes, idOf, imagine, isTriple, named, parseDeed, progress, satisfy } from './deeds.js';
 import type { Bind, Field, House } from './deeds.js';
 import { cos1024, dist, sin1024 } from './fixed.js';
 import { isRef } from './vocab.js';
@@ -24,7 +24,16 @@ export interface Mind {
   /** Its own dice, 0..n-1. */
   roll(stream: number, n: number): number;
   readonly home: readonly [number, number] | null;
+  /** How far from home it strolls while somebody is on the way to it, mm. Null when nobody is. */
+  readonly stays?: number | null;
+  /** Whether a want of its own is what a walker's story waits for now, and whether something done, `after` it, would bring that about. Nobody is held back from it. */
+  readonly serves?: (want: Cond) => boolean;
+  readonly brings?: (deed: Deed, arg: string | null, on: Id | null) => boolean;
+  /** It is wanted for something and stands still for it: only what the story waits for is a reason to go. */
+  readonly held?: boolean;
 }
+/** What it has decided on, and whether that is for the sake of what a walker's story waits for. */
+export interface Choice { readonly intent: Intent; readonly serves: boolean }
 
 /** Saying what it wants, out loud, at the thing it is about or to somebody who is near. No one is offered this; it is what a mind does when it cannot have its way. */
 export const TELL: Deed = { id: 'tell', name: 'Say what you want', on: [], when: [], pays: [], then: [], takes: 6, reach: 3, cause: 'chance', why: '' };
@@ -59,6 +68,8 @@ class Planner {
     const p = this.spot.get(a), q = this.spot.get(b);
     return p && q ? dist(p[0], p[1], q[0], q[1]) : null;
   }
+  /** mm from a spot to something it can see, and nought to what it cannot. */
+  apart(id: Id, to: readonly [number, number]): number { const p = this.spot.get(id); return p ? dist(p[0], p[1], to[0], to[1]) : 0; }
   bind(it: Id | null = null): Bind { return { '?me': { ref: this.who }, '?place': { ref: this.p.place }, ...(it === null ? {} : { '?it': { ref: it } }) }; }
   holds(c: Cond, f: Field = this.field): number { return progress([c], this.bind(), f); }
 
@@ -123,22 +134,32 @@ function affords(e: Effect): Cond[] {
  * atLeast want if it adds one of the values. It never lowers a stronger want of its own to serve a weaker one. A want with no `that` is something it says,
  * not something it does. With nothing to do it keeps near home, visits, looks at things. Null: keep on as it is.
  */
-export function decide(who: Id, p: Percept, mind: Mind): Intent | null {
-  const plan = new Planner(who, p, mind), wants = [...mind.wants].sort((a, b) => b.strength - a.strength);
-  const going = p.doing !== 'standing';
+export function decide(who: Id, p: Percept, mind: Mind): Choice | null {
+  const plan = new Planner(who, p, mind), plainly = (intent: Intent | null): Choice | null => intent && { intent, serves: false }, wants = [...mind.wants].sort((a, b) => b.strength - a.strength);
+  const going = p.doing !== 'standing', tooFar = (id: Id): boolean => mind.stays != null && mind.home !== null && plan.apart(id, mind.home) > (mind.stays <= SENT_FOR ? 6000 : 20_000);
   for (const w of wants) {
     const c = w.that;
     if (!c || plan.holds(c) >= 1000) continue;
     const above = wants.filter((x) => x.that && x.strength > w.strength).map((x) => ({ c: x.that as Cond, now: plan.holds(x.that as Cond) }));
     const step = plan.toward([c], plan.bind(), 3, (after) => above.every((x) => x.now === 0 || plan.holds(x.c, after) >= x.now), w.on);
-    if (step) return step.deed === 'go' ? { do: 'go', to: step.on as Id } : { do: 'deed', deed: step.deed, ...(step.on === null ? {} : { on: step.on }) };
+    const to = step && parseDeed(step.deed), d = to && mind.deeds.find((x) => x.id === to.base), forIt = step !== null && (mind.serves?.(c) === true || (d != null && mind.brings?.(d, to?.arg ?? null, step.on) === true));
+    // Somebody who is being sent for, or will be, does not set out for something far from where they are to be found, unless that is what is waited for.
+    if (step && !forIt && (mind.held === true || (step.on !== null && tooFar(step.on)))) continue;
+    if (step) return { intent: step.deed === 'go' ? { do: 'go', to: step.on as Id } : { do: 'deed', deed: step.deed, ...(step.on === null ? {} : { on: step.on }) }, serves: forIt };
+    if (mind.held === true) continue;
     // It cannot have its way, so it goes to where the trouble is and says so, while there is anybody who has not heard it.
     const where = named(c).find((id) => id !== who && plan.ids.includes(id));
-    if (w.says !== undefined && where !== undefined && mind.lately(TELL.id, where) === null && mind.unsaid(where)) return { do: 'deed', deed: TELL.id, on: where };
+    if (w.says !== undefined && where !== undefined && !tooFar(where) && mind.lately(TELL.id, where) === null && mind.unsaid(where)) return plainly({ do: 'deed', deed: TELL.id, on: where });
   }
-  return going ? null : idle(plan, wants);
+  if (mind.held === true) return null;
+  // Whoever is about to be asked for is to be found where they are said to be.
+  if (going && mind.stays != null && mind.home && p.doing === 'walking' && strays(p, mind.home, mind.stays)) return plainly({ do: 'go', to: mind.home });
+  return going ? null : plainly(idle(plan, wants));
 }
 
+/** How far from home whoever is being sent for strolls, mm. */
+export const SENT_FOR = 1500;
+const strays = (p: Percept, home: readonly [number, number], most: number): boolean => dist(p.at[0], p.at[2], home[0], home[1]) > most;
 /** Nothing to be done: it keeps near home, visits, looks at things. */
 function idle(plan: Planner, wants: readonly Want[]): Intent | null {
   const { who, p, mind } = plan;
@@ -155,6 +176,7 @@ function idle(plan: Planner, wants: readonly Want[]): Intent | null {
   const says = wants.some((w) => w.says !== undefined && (!w.that || plan.holds(w.that) < 1000));
   const hearer = says ? folk.find((s) => s.far <= 5 && mind.lately(TELL.id, s.id) === null && mind.unsaid(s.id)) : undefined;
   if (hearer && mind.roll(2, 3) > 0) return { do: 'deed', deed: TELL.id, on: hearer.id };
+  if (mind.stays != null) return away > mind.stays ? { do: 'go', to: home } : !night && mind.roll(1, 100) < 25 ? about(home[0], home[1], Math.max(1, mind.stays - 1000)) : null;
   if (away > (night ? 3000 : 14_000)) return { do: 'go', to: home };
   if (night) return null;
   const r = mind.roll(1, 100);

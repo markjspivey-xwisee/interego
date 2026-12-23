@@ -1,5 +1,5 @@
 /** What the parts of the page share. Types and nothing else. */
-import type { Landed, Pluriverse, Session } from '../src/engine.js';
+import type { Landed, Pluriverse, Session, Tried } from '../src/engine.js';
 import type { SplatRenderer } from '../splat/renderer.js';
 import type { Channel, Peer } from '../src/fed.js';
 import type { Scans } from '../src/scans.js';
@@ -7,7 +7,7 @@ import type { Together, Walk } from '../src/together.js';
 import type { Act, Hex, Id, PlayRecord, Pubkey, SimEvent, UniverseId, V3 } from '../src/types.js';
 import type { Host } from './host.js';
 import type { Sound } from './sound.js';
-import type { Ui } from './ui.js';
+import type { Drafts, Ui } from './ui.js';
 
 export type Surface = 'walk' | 'loom' | 'codex' | 'council';
 export type Quality = 'low' | 'medium' | 'high';
@@ -18,10 +18,10 @@ export interface Pane {
   /** Called once a frame while shown. main.ts owns the only requestAnimationFrame loop. */
   frame?(now: number): void;
 }
-/** How one comes into a place. `at` is where you stood; if the ground there is not open you are put at the nearest open cell. `run`: a run that was not kept, replayed first so that it goes on. `along`: a walk that others are in, which is taken as it stands. `fresh`: from the beginning; otherwise from where the last run in that universe and place left everyone (Session.onward). `trying`: only to see how it goes, and nothing of it is kept. `turning`: the world has turned under one's feet, and is on the screen already. */
-export interface Arrival { readonly as?: Id; readonly at?: V3; readonly through?: Id; readonly year?: number; readonly fresh?: boolean; readonly trying?: boolean; readonly turning?: boolean; readonly run?: PlayRecord; readonly along?: Walk }
+/** How one comes into a place. `at` is where you stood; if the ground there is not open you are put at the nearest open cell. `run`: a run that was not kept, replayed first so that it goes on. `along`: a walk that others are in, which is taken as it stands. `fresh`: from the beginning; otherwise from where the last run in that universe and place left everyone (Session.onward). `trying`: only to see how it goes, and nothing of it is kept. `tried`: that trial as the engine began it, which app.enter fills in. `turning`: the world has turned under one's feet, and is on the screen already. */
+export interface Arrival { readonly as?: Id; readonly at?: V3; readonly through?: Id; readonly year?: number; readonly fresh?: boolean; readonly trying?: boolean; readonly tried?: Tried; readonly turning?: boolean; /** One has crossed on the spot, and is told there what is not the same. */ readonly beside?: boolean; readonly run?: PlayRecord; readonly along?: Walk }
 /** A channel this page has joined, with both that run over it: one that gives and is given universes, and one by which people walk together. */
-export interface Road { readonly name: string; readonly channel: Channel; readonly peer: Peer; readonly together: Together }
+export interface Road { /** Where it was joined, when that is a relay somebody named. */ readonly at?: string; readonly name: string; readonly channel: Channel; readonly peer: Peer; readonly together: Together }
 /** What somebody else kept of a walk you were in, in a universe of theirs, and which where you are does not hold yet. */
 export interface Part { readonly commit: Hex; readonly u: UniverseId; readonly by: Pubkey; readonly name: string }
 /** Built by main.ts, which delegates inspect, dispute, openRift and keep to the walk pane. */
@@ -45,7 +45,9 @@ export interface App {
    * Crosses into a universe; keeps the current run first. `at` is where you stood: the far side is drawn in the same coordinates, and if the ground there is not
    * open you are put at the nearest open cell.
    */
-  enter(u: UniverseId, place?: Id, o?: { readonly as?: Id; readonly at?: V3; readonly through?: Id; readonly year?: number; readonly fresh?: boolean; readonly trying?: boolean; readonly turning?: boolean }): Promise<void>;
+  enter(u: UniverseId, place?: Id, o?: { readonly as?: Id; readonly at?: V3; readonly through?: Id; readonly year?: number; readonly fresh?: boolean; readonly trying?: boolean; readonly turning?: boolean; readonly beside?: boolean }): Promise<void>;
+  /** Whether something has never been told on this device, by a name of your own choosing; asked so, it has been from then on, unless you only want to know. */
+  first(what: string, onlyAsk?: boolean): boolean;
   /** Walks the world you are in again from the beginning, as it was written: at `place`, or where you are. */
   anew(place?: Id): Promise<void>;
   /** Turns the page to a universe without walking in it, and opens the Codex: at an entry there, or at its first page. Keeps the current run first. Works for a universe with nowhere to stand. */
@@ -58,7 +60,9 @@ export interface App {
   onScan(fn: (hash: Hex, hung: boolean) => void): () => void;
   /** Live company: one for each channel this page has joined. */
   readonly company: readonly Road[];
-  join(name: string, channel: Channel): Peer;
+  join(name: string, channel: Channel, at?: string): Peer;
+  /** The relay that was joined last here, by its address, or null. */
+  readonly relayed: string | null;
   /** Stops listening to a channel, and closes it. */
   quit(r: Road): void;
   /** The walk you are in with others, for as long as anybody else is in step. Nothing may take you out of it without your word: ask goAlone first. */
@@ -77,6 +81,12 @@ export interface App {
   owing(): readonly string[] | null;
   /** Gives a universe to everybody on a channel with you, once the reader has been told who that is and what in it looks like a secret, and has said yes. */
   give(u: UniverseId): Promise<void>;
+  /** Hands a text over as a file and tells `said`. Where that cannot be done, or nobody can know whether it was, the text is laid open to be copied, and nothing is claimed. `what`: what it is, in a word or two. */
+  file(name: string, text: string, o: { readonly what: string; readonly said: string; readonly note?: string }): Promise<void>;
+  /** Copies a text and tells `said`; and lays it open where the page may not reach the clipboard. */
+  copy(text: string, o: { readonly what: string; readonly said: string }): Promise<void>;
+  /** What is only half made, by a name of your own choosing. It outlives the page, on this device. Take it away once it is made. */
+  readonly halves: Drafts;
   /** The sheet about your key: save it, or use one you saved. */
   openKey(): void;
   /** Opens the card for an entity: what it is, how settled, why it is here, what can be done. */

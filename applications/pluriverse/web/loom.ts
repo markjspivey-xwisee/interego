@@ -6,19 +6,24 @@
  */
 import type { Card, Landed } from '../src/engine.js';
 import type { Strand } from '../src/multiverse.js';
-import type { Act, Dot, Fact, Hex, Place, PlayRecord, Preview, Pubkey, UniverseId } from '../src/types.js';
+import type { Act, Dot, Fact, Hex, Id, Place, PlayRecord, Preview, Pubkey, UniverseId } from '../src/types.js';
 import type { Pluriverse } from '../src/engine.js';
-import { TICKS, scanOf } from '../src/vocab.js';
-import { Refusal } from '../src/bytes.js';
-import { gist } from '../src/codex.js';
+import { TICKS, WORLD, scanOf } from '../src/vocab.js';
+import { Refusal, uniq } from '../src/bytes.js';
+import { gist, sentence } from '../src/codex.js';
+import { bringsAbout, changes } from '../src/deeds.js';
+import { twoWays } from '../src/multiverse.js';
+import { astray, outright } from '../src/replay.js';
+import type { Progress } from '../src/replay.js';
 import { writeBundle } from '../src/fed.js';
 import { bundleIn } from '../src/pod.js';
-import { beginsAt } from '../src/quests.js';
+import { nowhere } from '../src/next.js';
+import { beginsAt, losing, lostBySettling } from '../src/quests.js';
 import { PACKS } from '../packs/index.js';
 import { weight } from '../src/scans.js';
 import { Cloud, KIND, coarser, dice, facing, fbm3, litCopy, mix3, mulQ, quatM, unit } from '../splat/cloud.js';
 import type { Vec3 } from '../splat/cloud.js';
-import { lampsOf, lightOf, paintPlace, poseAll } from '../splat/paint.js';
+import { keyOf, lampsOf, lightOf, paintPlace, poseAll } from '../splat/paint.js';
 import type { Painting } from '../splat/paint.js';
 import { condense } from '../splat/renderer.js';
 import type { Light, ObjectState } from '../splat/renderer.js';
@@ -126,7 +131,7 @@ export function* bake(place: Place, quality: Quality): Generator<void, Baked> {
   // Which part each body goes into, where it stands, and how much larger than life it has to be to be seen from here.
   const whole = new Map<string, { readonly part: number; readonly at: Vec3; readonly k: number }>();
   for (const w of [...small.sites, ...small.beings]) {
-    const site = 'stuff' in w, side = site && w.side && w.side.of > 1 ? w.side.i : -1, key = side >= 0 ? `${w.id}~${side}` : w.id, long = site ? Math.max(...w.size) / 1000 : 1.7, sure = site ? w.focus : 1000;
+    const site = 'stuff' in w, side = site && w.side && w.side.of > 1 ? w.side.i : -1, key = keyOf(w), long = site ? Math.max(...w.size) / 1000 : 1.7, sure = site ? w.focus : 1000;
     whole.set(key, { part: side >= 0 ? 3 + (side & 1) : sure < 280 ? 2 : sure < 560 ? 1 : 0, at: [w.at[0] / 1000, w.at[1] / 1000, w.at[2] / 1000], k: Math.min(2.5, Math.max(1.2, 2.55 - long * 0.12)) });
   }
   const g = place.ground, sea = (g.sea + place.dials.tide * 0.45) / 1000, half = g.n / 2, heightAt = (x: number, z: number): number => { const i = Math.min(g.n - 1, Math.max(0, Math.floor((x * 1000) / g.cell + half))), j = Math.min(g.n - 1, Math.max(0, Math.floor((z * 1000) / g.cell + half))); return Math.max(g.base[j * g.n + i]! / 1000, sea); };
@@ -223,7 +228,7 @@ function knot(c: Cloud, at: Vec3, obj: number, hue: Vec3, play: boolean, rand: n
 
 const FOV = 0.72, SEEN_DOWN = 0.4;
 const NIGHT: Light = { sun: unit([-0.5, 0.75, 0.45]), sunColour: [0.9, 0.86, 0.78], sky: [0.5, 0.56, 0.68], ground: [0.16, 0.18, 0.24], fog: [0.036, 0.055, 0.078], fogK: 0.0021, skyHigh: [0.022, 0.032, 0.055], skyLow: [0.04, 0.062, 0.086], wind: 0.25, lamps: [] };
-interface Tagged { readonly tag: HTMLButtonElement; readonly go: () => void; at: Vec3; /** The button, and the height of what is written in it. */ w: number; h: number; text: number; slot: number }
+interface Tagged { readonly tag: HTMLButtonElement; readonly go: () => void; at: Vec3; /** The button, and the height of what is written in it. */ w: number; h: number; text: number; slot: number; /** A line from the name to what it names, for when there is no room right beside it, and a mark to tap where there is room for neither. */ tie: HTMLElement; mark: HTMLButtonElement }
 /** Something on a thread that can be asked about: a commit, or where one universe left another or came into it. */
 interface Bead { readonly at: Vec3; readonly u: UniverseId; readonly commit: Hex; readonly join: Strand['joins'][number] | null }
 interface Isle extends Tagged { readonly u: UniverseId; readonly obj: number; /** What it is painted from; empty while it is only a dark shape. */ key: string; dirty: boolean; there: boolean; from: Vec3; to: Vec3; way: number; moved: number; born: number; lit: number; set: string; words: string }
@@ -251,7 +256,7 @@ export function reaches(app: Pick<App, 'company' | 'plv'>, roads: readonly Road[
 // ── what a replay shows ─────────────────────────────────────────────────────────────────
 
 /** Does somebody's run again while the page goes on being drawn. A long one takes a while, and whoever sent it chose how long it is. `gone`: whether nobody waits for it any more. */
-export async function rechecked(plv: Pluriverse, commit: Hex, tell: (ticks: number) => void, gone: () => boolean): Promise<ReturnType<Pluriverse['verify']> | null> {
+export async function rechecked(plv: Pluriverse, commit: Hex, tell: (at: Progress) => void, gone: () => boolean): Promise<ReturnType<Pluriverse['verify']> | null> {
   const run = plv.verifying(commit);
   for (;;) {
     await new Promise((ok) => setTimeout(ok)); if (gone()) return null;
@@ -261,11 +266,12 @@ export async function rechecked(plv: Pluriverse, commit: Hex, tell: (ticks: numb
 /** What came of doing somebody's run again, and what had to be taken on their word. The same wherever a run can be checked. */
 export function replayed({ h }: Ui, v: ReturnType<Pluriverse['verify']>, play: PlayRecord, author: Pubkey): Child[] {
   const fine = v.result === 'same', cast = play.cast.filter((m) => m.driver !== 'rule' && (m.by === undefined || m.by === author)), by = cast.some((m) => m.driver === 'model') ? cast.some((m) => m.driver === 'person') ? 'people and models' : 'a model' : cast.length > 0 ? 'a person' : 'nobody, the world went by its own rules';
-  // Who drove is told once, in the sentence above. A name whose key has not signed is another matter, and comes first.
-  const trust = v.unproved.filter((x) => !x.startsWith('Who chose') || x.includes('has not signed')).sort((a, b) => Number(b.includes('has not signed')) - Number(a.includes('has not signed')));
+  // Who drove is told once, in the sentence above. A name whose key has not signed is another matter, and comes first; and so is somebody of that world whom the author walked.
+  const known = v.unproved.filter(outright), trust = v.unproved.filter((x) => !outright(x) && (!x.startsWith('Who chose') || x.includes('has not signed'))).sort((a, b) => Number(b.includes('has not signed')) - Number(a.includes('has not signed')));
   return [
     h('p', { class: fine ? 'ok' : v.result === 'different' ? 'no' : 'wait' }, fine ? `Replayed ${play.ticks.toLocaleString('en')} ticks: same ending, ${play.to.slice(0, 4)}…` : v.why),
     fine ? h('p', { class: 'note' }, `This shows these inputs lead here. It does not show who chose them; the author says: ${by}.`) : null,
+    ...known.map((x) => h('p', { class: astray(x) ? 'no' : 'note' }, x)),
     ...trust.slice(0, 6).map((x) => h('p', { class: 'note' }, `Taken on trust: ${x}`)), trust.length > 6 ? h('details', {}, h('summary', {}, `${trust.length - 6} more taken on trust`), ...trust.slice(6).map((x) => h('p', { class: 'note' }, x))) : null,
   ];
 }
@@ -297,42 +303,80 @@ const turned = (f: Fact, claim: string): string => {
 const PHYSICS: ReadonlySet<string> = new Set(['light', 'firm', 'word', 'tide', 'day', 'fade', 'weather', 'wind']);
 /** A claim as a line of a list: whoever's words it ends in have ended it already. */
 const ended = (s: string): string => (/[.!?…”"]$/.test(s) ? s : `${s}.`);
+/** The places there are, by universe, as they are before something is done. */
+export const placesNow = (plv: Pluriverse): ReadonlyMap<UniverseId, readonly Id[]> => new Map(plv.cards().map((c) => [c.u, c.places.map((p) => p.id)]));
+/**
+ * The place that something done to `u` has begun, and that is now in `at`. What is done to a world that is not one's own begins a branch, or goes on in the one there is, and all the
+ * places of `u` are in that too. The new one is in neither.
+ */
+export const begun = (plv: Pluriverse, had: ReturnType<typeof placesNow>, u: UniverseId, at: UniverseId): { readonly id: Id; readonly name: string } | undefined => { const old = [...had.get(u) ?? [], ...had.get(at) ?? []]; return plv.card(at).places.find((p) => !old.includes(p.id)); };
 /** What it would come to if one universe came into another. It is told in the same words on the Loom and at a stone in the place. `yes` does it, with whatever was allowed. */
 export function bringing(app: App, u: UniverseId, v: UniverseId): { readonly title: string; readonly body: readonly Child[]; /** What there is to say once it is done. */ readonly after: string; yes(): Landed } {
   const { plv, ui } = app, { h } = ui, p: Preview = plv.preview(u, v), a = plv.card(u), b = plv.card(v), wa = plv.words(u), wb = plv.words(v), physics = p.turns.filter((f) => PHYSICS.has(f.p)), other = p.turns.filter((f) => !PHYSICS.has(f.p)), allowed = new Set<Dot>(), turns = new Set(p.turns.map((f) => f.k));
   const [more, gone] = [gist(plv.view(v), p.gained.filter((f) => !turns.has(f.k))), gist(plv.view(u), p.lost.map((x) => x.fact))], gained = [...other, ...more.told], lost = gone.told, smaller = (n: number): Child => (n > 0 ? h('p', { class: 'meta' }, `And ${many(n, 'smaller thing')}: where things stand, what people are dressed in, how it all works.`) : null);
-  const asks = p.asks.map((x) => { const box = h('input', { type: 'checkbox', onchange: () => { if (box.checked) allowed.add(x.dot); else allowed.delete(x.dot); tally(); } }); return { x, box }; }), told = h('p', { class: 'meta', role: 'status' }), tally = (): void => { told.textContent = allowed.size === 0 ? 'All of it is left out unless you allow it.' : `${allowed.size} of ${asks.length} allowed.`; }; tally();
+  // What speaks only of things this world has no word of is one line, and is let in unless somebody would rather not.
+  const hush = new Set(p.quiet), box0 = h('input', { type: 'checkbox', checked: true }), n0 = p.quiet.length;
+  const asks = p.asks.filter((x) => !hush.has(x.dot)).map((x) => { const box = h('input', { type: 'checkbox', onchange: () => { if (box.checked) allowed.add(x.dot); else allowed.delete(x.dot); tally(); } }); return { x, box }; }), told = h('p', { class: 'meta', role: 'status' }), tally = (): void => { told.textContent = allowed.size === 0 ? 'All of it is left out unless you allow it.' : `${allowed.size} of ${asks.length} allowed.`; }; tally();
   const all = asks.length > 3 ? h('button', { type: 'button', class: 'word', onclick: () => { const on1 = allowed.size < asks.length; for (const { x, box } of asks) { box.checked = on1; if (on1) allowed.add(x.dot); else allowed.delete(x.dot); } all!.textContent = on1 ? 'Leave all of it out' : 'Allow all of it'; tally(); } }, 'Allow all of it') : null;
-  const first = [...physics.map((f) => turned(f, wb.claim(f))), ...p.names.map((x) => x.says)], quiet = gained.length + lost.length + p.opened.length + p.healed.length === 0, small = more.smaller + gone.smaller;
+  const years = p.years ? [`It is the year ${p.years.here} in ${a.name}, and ${p.years.there} in ${b.name}. Everything stays in the year of the world it came from, until somebody settles which year it is.`] : [];
+  const first = [...years, ...physics.map((f) => turned(f, wb.claim(f))), ...p.names.map((x) => x.says)], { differ, stopped } = twoWays(p.opened);
+  // What a law does is news, and its name alone does not tell it.
+  const laws = p.gained.flatMap((f) => { if (f.p !== 'does' || f.m !== 'Asserted' || !plv.world(v).kind('law').includes(f.s)) return []; const s = sentence(plv.world(v), plv.view(v), plv.canon(v), f).text; return s.startsWith('Then ') ? [`“${wb.capital(wb.name(f.s))}”: ${s}`] : s.includes('Then ') ? [s] : []; });
+  const tales = p.gained.flatMap((f) => (f.p === 'kind' && f.o === 'thread' && f.m === 'Asserted' ? [`“${wb.capital(wb.name(f.s))}”`] : []));
+  const quiet = gained.length + lost.length + laws.length + tales.length + p.opened.length + p.healed.length === 0, rest = Math.max(0, more.smaller - laws.length - tales.length), small = rest + gone.smaller;
+  // The days and the tides stay as they are only where nothing that comes, goes or is disputed speaks of them. What one of its people says of them is theirs, and turns nothing.
+  const spots = new Set(plv.world(u).kind('place')), dial = (f: Fact): boolean => PHYSICS.has(f.p) && f.m !== 'Hypothetical', moved = [...p.gained, ...p.lost.map((x) => x.fact)].filter((f) => dial(f) && f.in === undefined && !turns.has(f.k)), torn = new Set(p.opened.flatMap((x) => x.facts)), wide = moved.filter((f) => f.s === WORLD), two = new Set(wide.filter((f) => torn.has(f.k)).map((f) => f.p)), all1 = [...two].map((q) => `the ${wa.label(q)}`), spot = moved.filter((f) => spots.has(f.s)), some1 = uniq(spot.map((f) => wa.name(f.s))), does = p.gained.some((f) => changes(bringsAbout(f.p, f.o)).some((q) => PHYSICS.has(q)));
+  // One value in another's place is no dispute.
+  const other1 = uniq(wide.map((f) => f.p)).filter((q) => !two.has(q)).flatMap((q) => { const g = p.gained.find((f) => f.p === q && f.s === WORLD && f.m === 'Asserted'), l = p.lost.find((x) => x.fact.p === q && x.fact.s === WORLD)?.fact; return g && l ? [`${wa.capital(`the ${wa.label(q)}`)} would be ${wb.value(g.o, q)}, and not ${wa.value(l.o, q)}.`] : g ? [turned(g, wb.claim(g))] : l ? [`It would no longer be said here: ${ended(wa.claim(l))}`] : []; });
+  // A dispute that ends may be what a story is about. Whoever is in the middle of it is told so before, as where they settle it by hand.
+  const s0 = app.session, did = s0?.u === u ? s0.sim.state.did[s0.who] ?? [] : [], ends = s0?.u === u ? uniq(p.healed.flatMap((x) => { const on = plv.view(u).fact(x.facts[0] ?? '')?.s, t = on === undefined ? null : lostBySettling(on, s0.who, s0.place.id, s0.world, did, nowhere(s0.world, s0.who, did)); return t ? [losing(t, 'this')] : []; })) : [];
+  const news = [...first, ...other1], steady = all1.length > 0 ? `${a.name} would be told two ways about ${listed(all1)}.` : some1.length > 0 ? `${wa.capital(listed(uniq(spot.map((f) => `the ${wa.label(f.p)}`))))} would be otherwise in ${some1.length > 4 ? `${some1.slice(0, 4).join(', ')} and elsewhere` : listed(some1)}.` : does ? `The days, the tides and the light of ${a.name} stay as they are until somebody or something turns them: what comes over can.` : `The days, the tides and the light of ${a.name} stay as they are.`;
   return {
     title: `If ${b.name} came into ${a.name}`,
     body: [
-      ...(first.length > 0 ? first : [p.strangers ? 'Two histories with nothing in common would become one.' : `The days, the tides and the light of ${a.name} stay as they are.`]).map((x) => h('p', { class: 'lede' }, x)),
+      ...(news.length > 0 ? news : [p.strangers ? 'Two histories with nothing in common would become one.' : steady])
+        .flatMap((x, i) => [h('p', { class: 'lede' }, x), i === 0 && p.way ? h('p', { class: 'lede' }, `A way will open from ${wa.name(p.way.from)} to ${wb.name(p.way.to)}, and you can walk from the one world into the other.`) : null]),
       h('p', { class: 'note' }, a.mine ? `Both histories become one in ${a.name}. ${b.name} stays as it is.` : `You do not keep ${a.name}, so this happens in a branch of your own. Both of these stay as they are.`),
-      quiet ? h('p', { class: 'note' }, small > 0 ? `${first.length > 0 ? 'Nothing else changes but' : 'They say the same things but for'} ${many(small, 'small thing')}, such as where something stands.` : first.length > 0 ? 'Nothing else changes.' : 'They say the same things. What comes over is who said them.') : null,
-      asks.length > 0 ? h('div', { class: 'part' }, h('h3', {}, `What ${b.name} asks to change about how things are read`), told, h('div', { class: 'pick' }, ...asks.slice(0, 40).map(({ x, box }) => h('label', {}, box, h('span', {}, `Allow: ${x.says.replace(/^Asks (for|that) /, (_, w: string) => (w === 'for' ? '' : 'that '))}`)))), all) : null,
-      p.opened.length > 0 ? part(ui, `${many(p.opened.length, 'thing')} would be told two ways`, true, h('p', { class: 'note' }, 'Both accounts are kept, side by side, until somebody settles them.'), some(ui, p.opened.map((x) => x.says), 'opens', 4)) : null,
-      p.healed.length > 0 ? part(ui, `${many(p.healed.length, 'dispute')} would be over`, true, some(ui, p.healed.map((x) => x.says), 'heals', 4)) : null,
-      gained.length > 0 ? part(ui, `${many(gained.length, 'claim')} would be gained`, p.opened.length === 0, some(ui, gained.map((f) => ended(wb.claim(f))), 'gain'), smaller(more.smaller)) : null,
+      quiet ? h('p', { class: 'note' }, small > 0 ? `${news.length > 0 ? 'Nothing else changes but' : 'They say the same things but for'} ${many(small, 'small thing')}, such as where something stands.` : news.length > 0 ? 'Nothing else changes.' : 'They say the same things. What comes over is who said them.') : null,
+      differ.length > 0 ? part(ui, `${many(differ.length, 'thing')} would be told two ways`, true, h('p', { class: 'note' }, 'Both accounts are kept, side by side, until somebody settles them.'), some(ui, differ.map((x) => x.says), 'opens', 4)) : null,
+      stopped.length > 0 ? part(ui, `${many(stopped.length, 'thing')} one side has stopped saying`, false, h('p', { class: 'note' }, 'The other side still says so. Both stand until somebody settles them.'), some(ui, stopped, 'opens', 4)) : null,
+      p.healed.length > 0 ? part(ui, `${many(p.healed.length, 'dispute')} would be over`, true, some(ui, p.healed.map((x) => x.says), 'heals', 4), ...ends.map((x) => h('p', { class: 'note wait' }, x))) : null,
+      asks.length > 0 ? h('div', { class: 'part' }, h('h3', {}, `What ${b.name} asks to change about how things are read`), told, h('div', { class: 'pick' }, ...asks.slice(0, 40).map(({ x, box }) => h('label', {}, box, h('span', {}, x.says.replace(/^Asks (for|that|to) /, (_, w: string) => (w === 'to' ? 'Allow it to ' : w === 'for' ? 'Allow: ' : 'Allow: that ')), x.bears === undefined ? null : h('span', { class: 'meta', style: 'display:block' }, x.bears))))), all) : null,
+      n0 > 0 ? h('div', { class: 'pick' }, h('label', {}, box0, h('span', {}, `${n0 === 1 ? 'One rule' : many(n0, 'rule')} about things only ${b.name} speaks of ${n0 === 1 ? 'comes' : 'come'} with it. ${n0 === 1 ? 'It changes' : 'They change'} nothing that is said here.`))) : null,
+      gained.length > 0 ? part(ui, `${many(gained.length, 'claim')} would be gained`, p.opened.length === 0, some(ui, gained.map((f) => ended(wb.claim(f))), 'gain'), smaller(rest)) : null,
+      tales.length > 0 ? part(ui, `${tales.length === 1 ? 'A story' : many(tales.length, 'story', 'stories')} would come with it`, tales.length < 4, h('p', { class: 'note' }, `${tales.length === 1 ? 'It' : 'They'} can be followed here, and what comes about at the end of ${tales.length === 1 ? 'it' : 'one'} comes about here.`), some(ui, tales, 'gain')) : null,
+      laws.length > 0 ? part(ui, `${many(laws.length, 'law')} would come with it`, laws.length < 4, some(ui, laws, 'gain')) : null,
       lost.length > 0 ? part(ui, `${many(lost.length, 'claim')} would no longer stand`, false, some(ui, lost.map((f) => ended(wa.claim(f))), 'loss'), smaller(gone.smaller)) : null,
-      p.newKeys.length > 0 ? h('p', { class: 'meta' }, `${many(p.newKeys.length, 'new voice')} would be heard: ${listed(p.newKeys.slice(0, 8).map((k) => plv.who(k).name))}${p.newKeys.length > 8 ? ' and others' : ''}.`) : null,
+      p.newKeys.length > 0 ? h('p', { class: 'meta' }, `${many(p.newKeys.length, 'new voice')} would be heard: ${p.newKeys.length > 8 ? `${p.newKeys.slice(0, 8).map((k) => plv.who(k).name).join(', ')} and others` : listed(p.newKeys.map((k) => plv.who(k).name))}.`) : null,
     ],
     after: `The two are one now. ${p.opened.length > 0 ? 'What they disagree about stands side by side.' : p.held.length > 0 ? 'What was told two ways in both of them still is.' : 'They agree about everything.'}`,
-    yes: () => plv.converge(u, v, allowed.size > 0 ? { ratify: [...allowed] } : {}),
+    yes: () => plv.converge(u, v, { ratify: [...(box0.checked ? p.quiet : []), ...allowed] }),
   };
 }
 
 export interface LoomPane extends Pane {
   /** What it would come to if one universe came into another, with the button that does it. */
   preview(into: UniverseId, from: UniverseId): void;
+  /** Who can be heard, and what is given to them. */
+  company(): void;
+  /** Tells again of what has come and has not been looked at, for whoever loaded the page before they could answer. */
+  arrivals(): void;
 }
+/** What has come from somebody and has not been looked at, by id. True: the word of it was put away, and only the Loom still says so. */
+const CAME = 'came';
 export function makeLoom(app: App): LoomPane {
   const { plv, ui, host } = app, { h } = ui, now = (): number => performance.now();
   const el = h('section', { class: 'pane', 'aria-label': 'Loom' }), tags = h('div', { style: 'position:absolute;inset:0;pointer-events:none' });
   const count = h('button', { type: 'button', class: 'word more', onclick: () => { ui.closeSheet(); chosen = null; aim(true); } });
+  /** Written down with what is half written, so that it is known after a reload too. */
+  const came = (): Readonly<Record<UniverseId, boolean>> => { try { const v: unknown = JSON.parse(app.halves.get(CAME) ?? '{}'); return typeof v === 'object' && v !== null ? v as Record<UniverseId, boolean> : {}; } catch { return {}; } };
+  const cameAre = (all: Readonly<Record<UniverseId, boolean>>): void => { const us = Object.entries(all).filter(([u]) => plv.store.charters.has(u)); app.halves.put(CAME, us.length > 0 ? JSON.stringify(Object.fromEntries(us)) : null); };
+  const looked = (u: UniverseId): void => { const all = came(); if (all[u] !== undefined) cameAre(Object.fromEntries(Object.entries(all).filter(([x]) => x !== u))); };
+  /** It stands until somebody has answered it. */
+  const tellOf = (u: UniverseId, says: string): void => { ui.tell(says, { tone: 'good', stay: true, brief: `${plv.card(u).name} has come.`, seen: () => { cameAre(Object.fromEntries(Object.entries(came()).map(([x]) => [x, true]))); }, act: { label: 'See it on the Loom', run: () => { app.go('loom'); choose(u); } } }); };
   /** What a newcomer wants to know of all this first: how many worlds there are to go to, and which. */
-  const worlds = h('p', { class: 'meta', style: 'color:#e8e2d2;margin:-2px 0 0' });
-  const key = h('p', { class: 'meta', style: 'color:#c9c5b8;margin:2px 0 0' }, h('span', { style: 'color:#f5a21c' }, 'amber'), ' where one parted, ', h('span', { style: 'color:#949eff' }, 'blue'), ' where two became one. Tap a knot to read why.');
+  const worlds = h('p', { class: 'meta loom-head', style: 'color:#e8e2d2;margin:-2px 0 0' });
+  const key = h('p', { class: 'meta loom-key', style: 'color:#c9c5b8;margin:2px 0 0' }, h('span', { style: 'color:#f5a21c' }, 'amber'), ' where one parted, ', h('span', { style: 'color:#949eff' }, 'blue'), ' where two became one. Tap a knot to read why.');
   const head = h('div', { style: 'position:absolute;left:0;top:0;padding:var(--t) 0 6px var(--l);text-shadow:0 0 10px #0c1218,0 0 4px #0c1218;max-width:min(100%,38rem);pointer-events:none' }, h('div', { class: 'row', style: 'gap:0 clamp(8px,3.4vw,20px);pointer-events:auto;width:max-content;max-width:100%' }, count,
     h('button', { type: 'button', class: 'word more', onclick: () => openList() }, 'List'), h('button', { type: 'button', class: 'word more', onclick: () => openTake() }, 'Take one in'), h('button', { type: 'button', class: 'word more', onclick: () => { void beginWorld(app).catch(ui.wrong); } }, 'Begin a world'), h('button', { type: 'button', class: 'word more', onclick: () => openCompany() }, 'Company')), worlds, key);
   /** Round the knot that is being told of. */
@@ -341,7 +385,12 @@ export function makeLoom(app: App): LoomPane {
 
   /** A name over the picture, on a soft dark ground of its own. A finger that comes down on one may go on to turn the Loom, so taps are told apart with the canvas's own hands; a click is for keys and readers. */
   const HALO = 'pointer-events:auto;touch-action:none;background:radial-gradient(closest-side,#0a1017e0 0%,#0a1017a8 58%,#0a101700 100%)';
-  const label = (go: () => void, ...inside: Child[]): Tagged => { const t: Tagged = { tag: h('button', { type: 'button', class: 'tag', hidden: true, style: HALO, onclick: () => { if (now() - tapped > 700) go(); } }, ...inside), go, at: [0, 0, 0], w: 0, h: 0, text: 0, slot: 0 }; tags.append(t.tag); names.set(t.tag, t); return t; };
+  const label = (go: () => void, ...inside: Child[]): Tagged => { const t: Tagged = { tag: h('button', { type: 'button', class: 'tag', hidden: true, style: HALO, onclick: () => { if (now() - tapped > 700) go(); } }, ...inside), go, at: [0, 0, 0], w: 0, h: 0, text: 0, slot: 0,
+    tie: h('div', { hidden: true, 'aria-hidden': 'true', style: 'position:absolute;left:0;top:-.75px;height:1.5px;transform-origin:0 50%;background:#e8e2d2b8;box-shadow:0 0 4px #0c1218' }),
+    mark: h('button', { type: 'button', class: 'tag', style: 'pointer-events:auto;touch-action:none;width:44px;height:44px;padding:0;place-items:center', onclick: () => { if (now() - tapped > 700) go(); } }, h('span', { 'aria-hidden': 'true', style: 'width:11px;height:11px;border:2px solid #e8e2d2;border-radius:50%;background:#0c1218b0;box-shadow:0 0 5px #0c1218' })) };
+    t.mark.style.display = 'none'; tags.append(t.tie, t.mark, t.tag); names.set(t.tag, t).set(t.mark, t); return t; };
+  /** Puts a name away, with its line and its mark. */
+  const away = (i: Tagged): void => { i.tag.hidden = i.tie.hidden = true; i.mark.style.display = 'none'; };
   const names = new Map<Element, Tagged>(); let tapped = -1e9;
   /** Where every thread begins. It has a name too, when there is room for one. */
   const origin = label(() => openOrigin(), h('small', {}, 'where they all begin'));
@@ -403,11 +452,13 @@ export function makeLoom(app: App): LoomPane {
 
   const measure = (): void => {
     const graph = plv.loom(), then = now(); strands = graph.strands; met = graph.met;
+    // Of a world of the page's own, one more that only its name has come of, as from an older copy of this page, is nothing to go to. What grew from it holds its past, and says where it is from.
+    const hollow = new Map(strands.filter((s) => s.tips.length === 0 && s.u !== app.u).flatMap((s) => { const k = s.keepers[0], plain = plv.store.charters.get(s.u)?.name ?? s.name, own = strands.filter((x) => x.u !== s.u && plv.store.sealed(x.u) && plv.store.charters.get(x.u)?.name === plain); return own.length === 0 ? [] : [[s.u, k === undefined || own.some((x) => x.keepers[0] === k) ? `another printing of ${plain}` : `another ${plain} (${plv.who(k).mark})`] as const]; })); strands = strands.filter((s) => !hollow.has(s.u)); met = met.filter(([a, b]) => !hollow.has(a) && !hollow.has(b));
     laid = layOut(strands, depthOf, wide ? WIDE : TALL, columns);
     origin.at = laid.source; app.renderer.setObject(number('one'), { m: [1, 0, 0, 0, 0, 1, 0, origin.at[1], 0, 0, 1, 0] });
     // Two of one name are told apart by whose they are.
     const twice = new Map<string, number>(); for (const s of strands) twice.set(s.name, (twice.get(s.name) ?? 0) + 1);
-    called.clear(); for (const s of strands) {
+    called.clear(); for (const [u, name] of hollow) called.set(u, name); for (const s of strands) {
       const k = s.keepers[0], alike = twice.get(s.name)! > 1 && k !== plv.me.pub && !plv.store.sealed(s.u) ? strands.filter((x) => x.u !== s.u && x.name === s.name) : [];
       // A world that came with the page keeps its name. The same world as an earlier or a later copy of the page has it says that it is that.
       called.set(s.u, k === undefined || alike.length === 0 ? s.name : alike.some((x) => plv.store.sealed(x.u) && x.keepers[0] === k) ? `${s.name}, another printing` : `${s.name}, by ${plv.who(k).mark}`);
@@ -423,12 +474,14 @@ export function makeLoom(app: App): LoomPane {
         blank(u).forEach((p, n) => { const from = scene.n; scene.append(p); scene.obj.fill(obj + n, from, scene.n); }); changed = true;
       } else { if (dist(i.to, x.at) > 0.01) { i.from = i.at; i.to = x.at; i.moved = then; } i.way = x.way; i.dirty = true; }
       const c = plv.card(u), small = [u === app.u ? 'you are here' : c.mine ? 'yours' : '', (called.get(u) ?? c.name).slice(c.name.length).replace(/^, /, ''), x.s.tips.length > 1 ? `spoken from ${x.s.tips.length} places` : '', x.s.tips.length === 0 ? 'only its name' : ''].filter(Boolean).join(', '), words = `${c.name}\n${small}`;
-      if (words !== i.words) { i.words = words; i.w = 0; i.tag.replaceChildren(c.name, ...(small ? [h('small', {}, small)] : [])); }
+      if (words !== i.words) { i.words = words; i.w = 0; i.mark.title = c.name; i.mark.setAttribute('aria-label', c.name); i.tag.replaceChildren(c.name, ...(small ? [h('small', {}, small)] : [])); }
     }
     const pattern = JSON.stringify([[...laid.hung.values()].map((x) => [x.s.u, x.s.tips, x.at.map(Math.round), x.s.knots.length, x.s.joins.length]), met]);
     if (pattern !== woven) { woven = pattern; weave(laid); if (!first && !free) aim(true); }
     count.textContent = `See all ${strands.length}`; count.title = 'Stand back until every universe can be seen';
-    const roots = toVisit().map((s) => s.name); worlds.textContent = roots.length === 0 ? '' : roots.length === 1 ? `A world to visit: ${roots[0]!}.` : `${COUNTS[roots.length] ?? roots.length} worlds to visit: ${listed(roots)}.`;
+    // What somebody was given comes first, until they have looked at it.
+    looked(app.u); const given = came(), came1 = strands.filter((x) => given[x.u] !== undefined).map((x) => plv.card(x.u).name), new1 = came1.length === 0 ? '' : `${listed(came1.slice(0, 3))}${came1.length > 3 ? ' and others' : ''} ${came1.length === 1 ? 'has' : 'have'} come. `;
+    const roots = toVisit().map((s) => s.name); worlds.textContent = new1 + (roots.length === 0 ? '' : roots.length === 1 ? `A world to visit: ${roots[0]!}.` : `${COUNTS[roots.length] ?? roots.length} worlds to visit: ${listed(roots)}.`);
     first = false;
   };
   /** The worlds that came with the page and began by themselves, in the order they came. */
@@ -609,23 +662,25 @@ export function makeLoom(app: App): LoomPane {
     }
     const e: Eye = { ...eye, yaw: eye.yaw + drift }, from = eyeAt(e), { back } = axes(e); app.renderer.render({ eye: from, at: add(from, back, -1), fov: FOV }, NIGHT, t / 1000);
     if (t - labelled > 30) { labelled = t; name(b, from); }
-    if (companyBody?.isConnected && t - companyAt > 1000) { companyAt = t; tellCompany(); }
+    if (companyBody?.isConnected && t - companyAt > 1000 && performance.now() - pressedAt > 900) { companyAt = t; tellCompany(); }
   };
   /** Names that go first because they found no room when they went last. */
   let early: ReadonlySet<Tagged> = new Set(), retried = 0;
   /** How many points of thread lie in each small square of the picture. A name keeps off them where it can. */
   const CELL = 14; let grid = new Uint8Array(0), cols = 0;
   const crossed = (b: Box): number => { let n = 0; for (let y = Math.max(0, Math.floor(b.y0 / CELL)); y <= b.y1 / CELL; y++) for (let x = Math.max(0, Math.floor(b.x0 / CELL)); x <= Math.min(cols - 1, b.x1 / CELL); x++) n += grid[y * cols + x] ?? 0; return n; };
+  /** Further off, all round, for a name that finds no room beside its island. */
+  const FURTHER = [30, 58, 88] as const, AROUND = [[0, -1], [0, 1], [1, 0], [-1, 0], [0.75, -0.8], [-0.75, -0.8], [0.75, 0.8], [-0.75, 0.8]] as const;
   /** Where what is new lies over the picture. No name is put under it. */
   const noted = (): readonly Box[] => { const e = document.querySelector('#news.on'); if (!e) return []; const r = e.getBoundingClientRect(), at = el.getBoundingClientRect(); return [{ x0: r.left - at.left, y0: r.top - at.top, x1: r.right - at.left, y1: r.bottom - at.top }]; };
-  /** Names go where there is room, over the island they belong to if it can be: first what is chosen, where you are, then whatever is nearest. One that would lie over another waits. */
+  /** Names go where there is room, beside the island they belong to if it can be, and tied to it by a line if not: first what is chosen, where you are, then whatever is nearest. None lies on another name or another island; what has no room for its name has a mark to tap. */
   const name = (b: Box, from: Vec3): void => {
     const f = size().h / 2 / Math.tan(FOV / 2), taken: Box[] = [...(head.hidden ? [] : [{ x0: 0, y0: 0, x1: head.offsetWidth, y1: headHigh }]), ...noted()], out: { i: Tagged; x: number; y: number; r: number; deep: number; rank: number }[] = [], time = now();
-    const see = (i: Tagged, r: number, first1: number, there: boolean): void => { const p = app.renderer.project(i.at), deep = dist(from, i.at); if (there && p.shown && p.x > b.x0 - 10 && p.x < b.x1 + 10 && p.y > b.y0 - 10 && p.y < b.y1 + 10) out.push({ i, x: p.x, y: p.y, r: (r * f) / deep, deep, rank: first1 * 1e4 + deep - (i.tag.hidden ? 0 : 12) }); else i.tag.hidden = true; };
+    const see = (i: Tagged, r: number, first1: number, there: boolean): void => { const p = app.renderer.project(i.at), deep = dist(from, i.at); if (there && p.shown && p.x > b.x0 - 10 && p.x < b.x1 + 10 && p.y > b.y0 - 10 && p.y < b.y1 + 10) out.push({ i, x: p.x, y: p.y, r: (r * f) / deep, deep, rank: first1 * 1e4 + deep - (i.tag.hidden ? 0 : 12) }); else away(i); };
     cols = Math.ceil(size().w / CELL) + 1; const cells = cols * (Math.ceil(size().h / CELL) + 1); if (grid.length !== cells) grid = new Uint8Array(cells); else grid.fill(0);
     for (const q of lines) { const p = app.renderer.project(q); if (!p.shown || p.x < 0 || p.y < 0 || p.x >= size().w || p.y >= size().h) continue; const k = Math.floor(p.y / CELL) * cols + Math.floor(p.x / CELL); if (grid[k]! < 3) grid[k]!++; }
     if (marked && time > marked.until) marked = null; const m = marked && app.renderer.project(marked.bead.at); ring.hidden = !m?.shown; if (m?.shown) ring.style.transform = `translate(${Math.round(m.x)}px,${Math.round(m.y)}px)`;
-    const visit = new Set(toVisit().map((s) => s.u)); for (const i of isles.values()) see(i, R, chosen?.includes(i.u) ? 0 : i.u === app.u ? 1 : visit.has(i.u) ? 1.5 : 2, time - i.moved > 900);
+    const visit = new Set(toVisit().map((s) => s.u)); for (const i of isles.values()) see(i, R, chosen?.includes(i.u) ? 0 : i.u === app.u ? 1 : visit.has(i.u) || plv.store.charters.get(i.u)?.keepers.includes(plv.me.pub) ? 1.5 : 2, time - i.moved > 900);
     see(origin, 3, 3, !chosen);
     const disc = ({ x, y, r }: { x: number; y: number; r: number }): Box => ({ x0: x - r * 0.72, y0: y - r * 0.4, x1: x + r * 0.72, y1: y + r * 0.42 }), known = out.filter((o) => o.i !== origin), discs = known.map(disc);
     if (chosen) taken.push(...out.filter((o) => o.rank < 9000).map(disc));
@@ -640,12 +695,13 @@ export function makeLoom(app: App): LoomPane {
         if (!i.w) { i.tag.hidden = false; Object.assign(i.tag.style, wide ? { whiteSpace: '', maxWidth: '' } : { whiteSpace: 'normal', textWrap: 'balance', maxWidth: '7.4rem' }); i.w = i.tag.offsetWidth; i.h = i.tag.offsetHeight; i.text = Math.max(20, i.h - 8); if (i.h <= 44) i.text = 22; }
         // Over it, under it, beside it, then further off. A name stays where it is unless somewhere else is a good deal better.
         const w = i.w, high = i.h, up = r * 0.6 + i.text / 2, low = r * 0.86 + i.text / 2, out1 = r * 0.8 + w / 2 - 6, own = disc(o); let best: Box | null = null, least = Infinity, slot = i.slot;
-        const spots: readonly (readonly [number, number])[] = [[0, -up], [0, low], [out1, 0], [-out1, 0], [w * 0.3, -up], [-w * 0.3, -up], [w * 0.3, low], [-w * 0.3, low], [out1 * 0.8, -up * 0.75], [-out1 * 0.8, -up * 0.75], [out1 * 0.8, low * 0.75], [-out1 * 0.8, low * 0.75], [0, -up - 24], [0, low + 24], [w * 0.35, -up - 24], [-w * 0.35, -up - 24], [w * 0.35, low + 24], [-w * 0.35, low + 24]];
+        const spots: readonly (readonly [number, number])[] = [[0, -up], [0, low], [out1, 0], [-out1, 0], [w * 0.3, -up], [-w * 0.3, -up], [w * 0.3, low], [-w * 0.3, low], [out1 * 0.8, -up * 0.75], [-out1 * 0.8, -up * 0.75], [out1 * 0.8, low * 0.75], [-out1 * 0.8, low * 0.75], [0, -up - 24], [0, low + 24], [w * 0.35, -up - 24], [-w * 0.35, -up - 24], [w * 0.35, low + 24], [-w * 0.35, low + 24], ...FURTHER.flatMap((k) => AROUND.map(([ax, ay]) => [ax * (r * 0.8 + w / 2 - 6 + k * 0.7), ay * (r * 0.6 + i.text / 2 + k)] as const))];
         spots.forEach(([dx, dy], n) => {
           const x0 = Math.max(b.x0 + 4, Math.min(b.x1 - 4 - w, x + dx - w / 2)), y0 = Math.max(b.y0 + 2, Math.min(b.y1 - 2 - high, y + dy - high / 2)), box: Box = { x0, y0, x1: x0 + w, y1: y0 + high }, off = Math.abs(x0 + w / 2 - x - dx) + Math.abs(y0 + high / 2 - y - dy);
           if (off > 60 || full.some((q) => meets(q, box))) return;
           const words: Box = { x0: x0 + 8, x1: x0 + w - 8, y0: y0 + (high - i.text) / 2, y1: y0 + (high + i.text) / 2 };
-          const bad = n * 2 + off * 0.6 + crossed(words) * 1.1 + (meets(own, words) ? 5 : 0) + discs.reduce((t, q, k) => t + (known[k] !== o && meets(q, words) ? 26 : 0), 0) - (n === i.slot ? 12 : 0);
+          if (discs.some((q, k) => known[k] !== o && meets(q, words))) return;
+          const bad = Math.min(n, 18) * 2 + (n < 18 ? 0 : 8 + Math.hypot(dx, dy) * 0.25) + off * 0.6 + crossed(words) * 1.1 + (meets(own, words) ? 5 : 0) - (n === i.slot ? 12 : 0);
           if (bad < least) { least = bad; best = box; slot = n; }
         });
         const got = best as Box | null; if (got) { full.push(got); at.set(i, { box: got, slot }); } else missed.push(i);
@@ -655,7 +711,14 @@ export function makeLoom(app: App): LoomPane {
     let done = put(early);
     // Where some found no room, others may have taken what little there was for them. Every so often they are let go first, and that is kept if it leaves fewer out.
     if (done.missed.length > 0 && time - retried > 400) { retried = time; const more = new Set([...early, ...done.missed]), then = put(more); if (then.missed.length < done.missed.length) { done = then; early = more; } }
-    for (const { i } of out) { const g = done.at.get(i); i.tag.hidden = !g; if (g) { i.slot = g.slot; i.tag.style.transform = `translate(${Math.round(g.box.x0)}px,${Math.round(g.box.y0)}px)`; } }
+    for (const { i, x, y, r } of out) {
+      const g = done.at.get(i); i.tag.hidden = !g; i.mark.style.display = g || i === origin ? 'none' : 'grid';
+      if (!g) { i.tie.hidden = true; i.mark.style.transform = `translate(${Math.round(x - 22)}px,${Math.round(y - 22)}px)`; continue; }
+      i.slot = g.slot; i.tag.style.transform = `translate(${Math.round(g.box.x0)}px,${Math.round(g.box.y0)}px)`;
+      // From the nearest edge of what is written to the edge of the island. A name that lies right by it needs none.
+      const inset = (g.box.y1 - g.box.y0 - i.text) / 2, px = Math.max(g.box.x0 + 8, Math.min(g.box.x1 - 8, x)), py = Math.max(g.box.y0 + inset, Math.min(g.box.y1 - inset, y)), far1 = Math.hypot(x - px, y - py), long = far1 - r * 0.45;
+      i.tie.hidden = i === origin || long < Math.max(14, r * 0.8); if (!i.tie.hidden) { i.tie.style.width = `${Math.round(long)}px`; i.tie.style.transform = `translate(${Math.round(px)}px,${Math.round(py)}px) rotate(${Math.atan2(y - py, x - px).toFixed(3)}rad)`; }
+    }
   };
 
   // ── what is said of a universe ──
@@ -679,6 +742,7 @@ export function makeLoom(app: App): LoomPane {
   const choose = (u: UniverseId): void => { try { openCard(u); } catch (e) { refused(e); } };
 
   function openCard(u: UniverseId): void {
+    looked(u);
     const c = plv.card(u), s = strands.find((x) => x.u === u), acts = plv.acts(u), of = (k: Act['act']): readonly Act[] => acts.filter((a) => a.act === k), walks = of('walk'), others = strands.filter((x) => x.u !== u), begins = c.places.length > 0 ? beginsAt(plv.world(u)) : null, main = walks.find((a) => a.on === begins) ?? walks[0], fork = of('fork')[0], share = of('share')[0];
     const parting = s?.joins.find((j) => (j.kind === 'fork' || j.kind === 'converge') && j.into === s.knots[0]?.commit);
     const how = c.how === 'fork' ? ['Parted from ', ...joined(c.from), '.'] : c.how === 'converge' ? [...joined(c.from), ' became one here.'] : ['It began by itself, from nothing but the grammar every world shares.'];
@@ -692,15 +756,17 @@ export function makeLoom(app: App): LoomPane {
       c.sealed ? h('p', { class: 'note' }, 'The keys of its voices are public phrases, so this page holds it still. Change anything in it and a branch of your own begins.') : c.public ? h('p', { class: 'note' }, 'Its keys are public. Anyone can change it.') : null,
       h('p', { class: 'meta' }, u === app.u ? 'You are here. ' : '', `${counts.join(', ')}.`),
       (s?.tips.length ?? 0) > 1 ? h('p', { class: 'note' }, `It has been spoken from ${s!.tips.length} places at once and is not tied together yet. The next thing its keeper says here ties it.`) : null,
-      view ? h('div', { class: 'part' }, h('h3', {}, 'What others ask to change about how it is read'), h('ul', { class: 'list' }, ...view.asks.slice(0, 12).map((a) => asked(u, a)))) : null,
       h('div', { class: 'acts' }, ...walks.filter((a) => a !== main).flatMap((a) => doing(a)), ...acts.filter((a) => a.act === 'say' || a.act === 'propose').flatMap((a) => doing(a)),
         u !== app.u && app.session ? ui.button('Open a way to it where I stand', () => { app.openRift(u); }, { title: 'A rift is raised beside you, and this universe shows through it.' }) : null),
       others.length > 0 ? part(ui, 'With another universe', true, h('p', { class: 'note' }, 'Compare them, bring one into the other, or let two strangers touch.'), h('ul', { class: 'list' }, ...ranked(u, others).map((x) => h('li', {}, h('button', { type: 'button', class: 'word', style: 'display:block;width:100%;text-decoration:none', onclick: () => { try { openPair(u, x.u); } catch (e) { refused(e); } } }, h('span', { class: 'says' }, x.name), h('span', { class: 'meta', style: 'display:block' }, relation(u, x.u))))))) : null,
+      view ? askedOf(u, view.asks) : null,
       runs.length > 0 ? part(ui, `${many(runs.length, 'run')} walked here and nearby`, false, h('ul', { class: 'list' }, ...runs.slice(-20).reverse().map((r) => runLine(u, r)))) : null,
-      history.length > 0 ? part(ui, `Its own ${many(history.length, 'commit')}`, false, h('p', { class: 'note' }, 'Nothing said is ever taken out. To go back, begin a branch from an earlier moment.'), historyOf(u, history)) : null,
+      history.length > 0 ? part(ui, `${cap1(many(history.length, 'commit'))} of its own`, false, h('p', { class: 'note' }, 'Nothing said is ever taken out. To go back, begin a branch from an earlier moment.'), historyOf(u, history)) : null,
       part(ui, 'Hand it on', false, h('div', { class: 'acts' },
         ui.button('Copy this universe', () => openCopy(u)), c.places.length > 0 ? ui.button('Take this place as splats', () => takeAway(app, u), { title: 'A file that splat viewers and other tools open.' }) : null, ...(elsewhere ? doing(elsewhere) : share ? doing(share) : []),
-        host.pod ? ui.button('Keep it in my pod', async () => { const r = await host.pod!.publish(plv.publishArgs(u), (there) => { plv.takeIn(there); return plv.publishArgs(u); }); ui.tell(r.says, { tone: r.ok ? 'good' : 'refused' }); }) : null)),
+        host.pod ? ui.button('Keep it in my pod', async () => { const r = await host.pod!.publish(plv.publishArgs(u), (there) => { plv.takeIn(there); return plv.publishArgs(u); }); ui.tell(r.says, { tone: r.ok ? 'good' : 'refused' }); }) : null),
+        c.commits === 0 ? null : h('p', { class: 'note' }, `This universe is an Interego descriptor: signed commits in a graph that any pod can hold and any agent can read. ${host.pod ? 'Keep it in my pod puts it in yours, where your other devices and your agents find it.' : 'Opened inside Claude, with an Interego connector, this page also puts it straight into your pod, where your other devices and your agents find it.'}`),
+        c.commits === 0 ? null : h('div', { class: 'acts' }, ui.button('Copy it as a descriptor', () => descriptor(u), { title: 'As Turtle, with every signed commit in it. Take one in reads it back.' }))),
       c.sealed || u === app.u ? null : part(ui, 'Let go of it', false, h('p', { class: 'note' }, `It is taken off this device, with every branch of it that you do not keep. Nobody who is here with you can give it back to you unasked. ${c.mine ? 'You keep this one: unless you gave it to somebody or saved it, it is lost for good.' : 'Whoever has it still has it, and you can take it in again from a copy.'}`),
         h('div', { class: 'acts' }, ui.button('Let go of it', async () => {
           if (c.mine && !await ui.ask(`Let go of ${c.name}?`, [], 'Let go of it', 'What you made in it goes with it. If nobody else has it, nothing can bring it back.')) return;
@@ -725,14 +791,20 @@ export function makeLoom(app: App): LoomPane {
         app.land(l, waits ? `You have allowed it. ${wants(Math.max(1, now1.takes - now1.who.size))}` : 'It counts here now.'); openCard(u);
       }))]));
   };
+  /** What others ask to change, a few at a time. It comes after what is there to be done and seen. */
+  const askedOf = (u: UniverseId, asks: ReturnType<Pluriverse['view']>['asks']): HTMLElement => {
+    const list = h('ul', { class: 'list' }, ...asks.slice(0, 4).map((a) => asked(u, a))); let at = 4; const left = (): string => `${many(asks.length - at, 'more', 'more')}`;
+    const more = asks.length > at ? h('button', { type: 'button', class: 'word', onclick: () => { list.append(...asks.slice(at, at += 12).map((a) => asked(u, a))); if (at >= asks.length) more?.remove(); else if (more) more.textContent = left(); } }, left()) : null;
+    return part(ui, `${many(asks.length, 'change')} others ask for in how it is read`, asks.length < 4, list, more);
+  };
   function openOrigin(): void {
     const kinds = laid?.families.length ?? 0;
     lay('Where they all begin', [], [h('p', { class: 'lede' }, 'Every universe starts from one commit, and it is the same one everywhere.'),
       h('p', { class: 'says' }, 'It says only what has to hold wherever anything is said at all: nothing lies inside itself, nobody dies before they are born, what led to a thing did not come after it. It names no world and no people.'),
       h('p', { class: 'note' }, `That is why two strangers can be read side by side, and brought together, without anyone having planned it. ${kinds > 1 ? `The ${many(strands.length, 'universe')} here come from ${kinds} beginnings that knew nothing of each other.` : ''}`)]);
   }
-  const family = (u: UniverseId): number => laid?.hung.get(u)?.family ?? -1;
-  const kin = (a: UniverseId, b: UniverseId): boolean => a !== b && family(a) === family(b);
+  /** Whether the two have a past in common, by their histories: a thread that joins two on the picture may be somebody's merge of one into a branch of the other. */
+  const kin = (a: UniverseId, b: UniverseId): boolean => a !== b && plv.store.heads(a).length > 0 && plv.store.heads(b).length > 0 && !plv.strangers(a, b);
   /** Those it parted from and those that parted from it come first, then the rest of its family, then strangers. */
   const ranked = (u: UniverseId, xs: readonly Strand[]): readonly Strand[] => { const near = (x: Strand): number => { const me = strands.find((s) => s.u === u); return me?.joins.some((j) => j.from === x.u) || x.joins.some((j) => j.from === u) ? 0 : kin(u, x.u) ? 1 : 2; }; return [...xs].sort((a, b) => near(a) - near(b) || a.lane - b.lane); };
   const relation = (u: UniverseId, v: UniverseId): string => {
@@ -744,7 +816,7 @@ export function makeLoom(app: App): LoomPane {
   const historyOf = (u: UniverseId, all: readonly Strand['knots'][number][]): HTMLElement => {
     const line = (k: Strand['knots'][number]): HTMLElement => h('li', {}, h('p', { class: 'says' }, k.note || 'Said without a word about why.'), h('p', { class: 'meta' }, plv.who(k.author).name, k.play ? ', walking there' : '', `. ${plv.cause(k.commit)} `, h('span', { class: 'id', title: 'Its mark in the history' }, k.commit.slice(0, 8))),
       ui.button('Begin a branch from here', async () => {
-        const got = await ui.ask('A branch from an earlier moment', [{ id: 'name', label: 'What is it called?', need: true }, { id: 'why', label: 'What is otherwise there?' }], 'Begin it', `It has everything ${nameOf(u)} had up to "${k.note.slice(0, 80)}", and nothing that came after.`);
+        const got = await ui.ask('A branch from an earlier moment', [{ id: 'name', label: 'What is it called?', need: true }, { id: 'why', label: 'What is otherwise there?' }], 'Begin it', `It has everything ${nameOf(u)} had up to "${k.note.slice(0, 80)}", and nothing that came after.`, `${u} ${k.commit}`);
         if (got) await app.enter(plv.fork(u, { name: got['name']!, ...(got['why'] ? { why: got['why'] } : {}), at: [k.commit] }));
       }, { kind: 'quiet' }));
     const list = h('ul', { class: 'list' }, ...all.slice(0, 8).map(line)); let at = 8; const more = all.length > 8 ? h('button', { type: 'button', class: 'word', onclick: () => { list.append(...all.slice(at, at += 30).map(line)); if (at >= all.length) more?.remove(); } }, 'Earlier ones') : null;
@@ -759,8 +831,8 @@ export function makeLoom(app: App): LoomPane {
       said.textContent = t.why ?? (t.same ? `The same steps in ${n} come to the same ending. Nothing that differs there was in their way.` : `The same steps in ${n} part from it after ${clock(t.partsAt ?? 0)}. ${t.differs.slice(0, 3).map((d) => `${w.capital(w.name(d.s))}, ${w.label(d.p)}: ${d.here || 'nothing'} here, ${d.there || 'nothing'} there.`).join(' ')}`);
     };
     return h('li', {}, h('p', { class: 'says' }, r.note || 'A run.'), h('p', { class: 'meta' }, `${plv.who(r.author).name}, in ${r.name}`, play ? `, ${clock(play.ticks)}` : ''), h('div', { class: 'row' },
-      ui.button('Check it', async () => { said.textContent = 'Replaying…'; const v = await rechecked(plv, r.commit, (n) => { said.textContent = `Replaying… ${clock(n)}${play ? ` of ${clock(play.ticks)}` : ''}`; }, () => !said.isConnected); if (!v) return; if (play) said.replaceChildren(...replayed(ui, v, play, r.author).filter((x): x is Node => x instanceof Node)); else said.textContent = v.why; }),
-      r.u !== u ? ui.button(`The same steps in ${nameOf(u)}`, () => same(u)) : strands.some((x) => kin(u, x.u)) ? ui.button('The same steps elsewhere', async () => { const got = await ui.ask('The same steps in another universe', [{ id: 'to', label: 'In which?', need: true, options: strands.filter((x) => kin(u, x.u)).map((x) => ({ value: x.u, label: x.name })) }], 'Walk them there', 'Every step is taken again exactly as it was, and you are told where the two runs part.'); if (got) await same(got['to']!); }) : null), said);
+      ui.button('Check it', async () => { said.textContent = 'Replaying…'; const v = await rechecked(plv, r.commit, ({ ticks, of }) => { said.textContent = `Replaying${play && of > play.ticks ? ' this and the walks before it' : ''}… ${clock(ticks)} of ${clock(of)}`; }, () => !said.isConnected); if (!v) return; if (play) said.replaceChildren(...replayed(ui, v, play, r.author).filter((x): x is Node => x instanceof Node)); else said.textContent = v.why; }),
+      r.u !== u ? ui.button(`The same steps in ${nameOf(u)}`, () => same(u)) : strands.some((x) => kin(u, x.u)) ? ui.button('The same steps elsewhere', async () => { const got = await ui.ask('The same steps in another universe', [{ id: 'to', label: 'In which?', need: true, options: strands.filter((x) => kin(u, x.u)).map((x) => ({ value: x.u, label: x.name })) }], 'Walk them there', 'Every step is taken again exactly as it was, and you are told where the two runs part.', `${u} ${r.commit}`); if (got) await same(got['to']!); }) : null), said);
   };
 
   // ── two universes ──
@@ -781,9 +853,8 @@ export function makeLoom(app: App): LoomPane {
     ]);
   }
   async function touching(a: Act, u: UniverseId, v: UniverseId): Promise<void> {
-    const had = new Set(plv.cards().flatMap((c) => c.places.map((p) => `${c.u} ${p.id}`)));
-    await app.act(a);
-    const at = plv.card(u).mine ? u : app.u, seam = plv.card(at).places.find((p) => !had.has(`${at} ${p.id}`)); if (!shown || !seam) return;
+    const had = placesNow(plv); await app.act(a);
+    const at = plv.card(u).mine ? u : app.u, seam = begun(plv, had, u, at); if (!shown || !seam) return;
     refresh(); lay(seam.name, [at, v], [h('p', { class: 'lede' }, `${seam.name} is where ${nameOf(at)} and ${nameOf(v)} touch.`), h('p', { class: 'says' }, 'It lies in neither and answers to both. What either world never said about itself, the other says there: its light, its tides, what it takes for a thing to hold.')],
       [ui.button(`Walk in ${seam.name}`, () => app.enter(at, seam.id), { kind: 'main' }), ui.button('Stay on the Loom', () => { ui.closeSheet(); }, { kind: 'quiet' })]);
   }
@@ -796,6 +867,12 @@ export function makeLoom(app: App): LoomPane {
   }
 
   // ── handing on and taking in ──
+  /** The universe as what is published to a pod: a graph that describes it, with the signed commits inside. It is copied, and nothing is sent. */
+  async function descriptor(u: UniverseId): Promise<void> {
+    const text = String(plv.publishArgs(u)['graph_content']), kb = `${Math.max(1, Math.round(text.length / 1024)).toLocaleString('en')} KB`, name = `${nameOf(u).normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'universe'}.ttl`;
+    if (await host.copy(text)) { ui.tell(`Copied ${nameOf(u)} as an Interego descriptor, ${kb} of Turtle. A pod can hold it as it is, and Take one in reads it back.`, { tone: 'good' }); return; }
+    await app.file(name, text, { what: `${nameOf(u)}, as an Interego descriptor`, said: `This page could not reach the clipboard, so it is saved as ${name}, ${kb}. Take one in reads it back.` });
+  }
   function openCopy(u: UniverseId): void {
     // A walk of one's own in a world of one's own starts where it was left. What is given to a friend starts where it was written to.
     const home = plv.written(u), walk = home !== u; const c = plv.card(u), m = plv.manifest([u]), standing = (): UniverseId => plv.clean(u, `${c.name}, as it stands`);
@@ -804,12 +881,12 @@ export function makeLoom(app: App): LoomPane {
     const give = async (w: UniverseId): Promise<void> => {
       const text = `${nameOf(w)}, a universe in Pluriverse. Open Pluriverse${page}, choose Everything, then the Loom, then Take one in, and paste all of this there.\n\n${writeBundle(plv.exportShort([w]))}`;
       if (await host.copy(text)) { ui.tell(`Copied, ${kb(text)}. It begins with a line that tells whoever gets it what to do.${whoever}`, { tone: 'good' }); return; }
-      lay(`${nameOf(w)}, as text`, [w], [h('p', { class: 'note' }, 'This page could not reach the clipboard. Select it all and copy it by hand.'), h('textarea', { class: 'raw', readonly: true, rows: '10', 'aria-label': 'The universe as text', value: text, onfocus: (e: Event) => (e.target as HTMLTextAreaElement).select() })]);
+      lay(`${nameOf(w)}, as text`, [w], [h('p', { class: 'note' }, 'This page could not reach the clipboard. Select it all and copy it by hand.'), h('textarea', { class: 'raw', readonly: true, rows: '10', 'aria-label': 'The universe as text', value: text, onfocus: (e: Event) => (e.target as HTMLTextAreaElement).select() }), h('div', { class: 'acts' }, h('button', { type: 'button', class: 'word', onclick: () => openCopy(w) }, `Back to copying ${nameOf(w)}`))]);
     };
     /** A file always holds all of it, so that it can be read by a page that came with other worlds, or none. */
     const keep = async (w: UniverseId): Promise<void> => {
       const text = plv.copyText([w]), name = `${nameOf(w).normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'universe'}.json`;
-      if (await host.save(name, text)) ui.tell(`${name}, ${kb(text)}, with all of its past. Whoever gets it drops it on this page, or chooses it under Take one in.${whoever}`, { tone: 'good' }); else ui.tell('It was not saved. Copy it as text instead.', { tone: 'refused' });
+      await app.file(name, text, { what: `${nameOf(w)}, as text`, said: `${name}, ${kb(text)}, with all of its past. Whoever gets it drops it on this page, or chooses it under Take one in.${whoever}`, note: `It is ${kb(text)}, with all of its past. Whoever gets it pastes it under Take one in, in the Loom.${whoever}` });
     };
     lay(`Copy ${c.name}`, [u], [
       walk ? h('p', { class: 'says' }, `This is ${nameOf(home)} with what you did on your walks there. Whoever has it begins where you left off. To let them begin at the beginning, give them ${nameOf(home)}.`) : null,
@@ -821,6 +898,7 @@ export function makeLoom(app: App): LoomPane {
         plv.shared().includes(u) ? null : h('p', { class: 'note' }, `Your page hands over ${m.scans.files === 1 ? 'the file' : 'the files'} only while ${c.name} is being given out, and it is not.`), plv.shared().includes(u) ? null : h('div', { class: 'row' }, ui.button('Give it out', async () => { await app.give(u); if (plv.shared().includes(u)) openCopy(u); }))) : null,
       m.alarms.length > 0 ? h('div', { class: 'part' }, h('h3', { class: 'no' }, 'Look at these before you hand it to anyone'), some(ui, m.alarms, 'opens', 8)) : null,
       m.takenBack.length > 0 ? h('div', { class: 'part' }, h('h3', {}, 'Taken back since, and still in the history'), h('p', { class: 'note' }, 'Whoever has the copy can read these.'), some(ui, m.takenBack, 'struck', 5), h('p', { class: 'note' }, 'A copy of only what stands leaves these out. It will say that all of this is yours, and no longer who said what.')) : h('p', { class: 'note' }, 'Nothing in it has been taken back.'),
+      h('div', { class: 'acts' }, h('button', { type: 'button', class: 'word', onclick: () => choose(u) }, `Back to ${c.name}`)),
     ], [walk ? ui.button(`Copy ${nameOf(home)} instead`, () => openCopy(home), { kind: 'main' }) : null, ui.button(walk ? 'Copy all of this' : 'Copy all of it', () => give(u), walk ? {} : { kind: 'main' }), ui.button('Save it as a file', () => keep(u)), m.takenBack.length > 0 ? ui.button('Copy only what stands', async () => { const w = standing(); refresh(); await give(w); }, { title: 'Begins a new universe, under your key, that says what still stands and nothing else, and copies that.' }) : null]);
   }
   function openTake(): void {
@@ -853,9 +931,11 @@ export function makeLoom(app: App): LoomPane {
     if (r.lacks) { refresh(); throw new Refusal('leans', `It goes on from ${listed(r.lacks)} as another copy of this page has ${r.lacks.length === 1 ? 'it' : 'them'}, and that is not what is here.`, 'Ask whoever sent it to save it as a file: a file leaves out nothing.'); }
     refresh();
     if (n + r.added.heads + r.added.charters === 0) { ui.tell(trouble || 'You have all of that already.', trouble ? { tone: 'refused' } : {}); return; }
-    const came = n === 0 ? 'You had all of its past already.' : `${many(n, 'new commit')}, every one checked.`;
-    ui.tell(`${fresh.length > 0 ? `${listed(fresh.slice(0, 3).map((c) => c.name))}${fresh.length > 3 ? ' and others' : ''}. ` : ''}${came}${trouble ? ` ${trouble}.` : ''}`, { tone: trouble ? 'refused' : 'good', ...(shown || !fresh[0] ? {} : { act: { label: 'See it on the Loom', run: () => { app.go('loom'); choose(fresh[fresh.length - 1]!.u); } } }) });
-    const last = fresh[fresh.length - 1]; if (last && shown) { ui.closeSheet(); chosen = [last.u]; aim(true); setTimeout(() => { if (shown && chosen?.[0] === last.u) choose(last.u); }, ui.reducedMotion ? 0 : 3600); }
+    const past = n === 0 ? 'You had all of its past already.' : `${many(n, 'new commit')}, every one checked.`;
+    if (fresh.length > 0) cameAre({ ...came(), ...Object.fromEntries(fresh.map((c) => [c.u, false])) }); const newest = fresh[fresh.length - 1], says = `${fresh.length > 0 ? `${listed(fresh.slice(0, 3).map((c) => c.name))}${fresh.length > 3 ? ' and others' : ''}. ` : ''}${past}${trouble ? ` ${trouble}.` : ''}`;
+    if (newest && !shown && !trouble) tellOf(newest.u, says); else { ui.tell(says, { tone: trouble ? 'refused' : 'good' }); if (newest && !shown) tellOf(newest.u, `${newest.name} has come.`); }
+    if (fresh.length > 0) app.reveal('loom'); if (shown) measure();
+    if (newest && shown) { ui.closeSheet(); chosen = [newest.u]; aim(true); setTimeout(() => { if (shown && chosen?.[0] === newest.u) choose(newest.u); }, ui.reducedMotion ? 0 : 3600); }
   }
   /** Where an asking stands, in words. The universe may still be on its way here. */
   const whereIs = (u: UniverseId, place: string): string => { const c = plv.cards().find((x) => x.u === u), p = c?.places.find((x) => x.id === place); return c ? `${p ? `${p.name}, in ` : ''}${c.name}` : 'a universe that is on its way to you'; };
@@ -881,11 +961,12 @@ export function makeLoom(app: App): LoomPane {
     const asks = r.together.asks(), mine = asks.find((a) => a.yours);
     return [
       ...asks.filter((a) => !a.yours).map((a) => h('div', { class: 'acts' }, h('p', { class: 'says' }, `${cap1(a.name)} asks who will walk with them in ${whereIs(a.u, a.place)}.`),
-        a.joined ? h('p', { class: 'note' }, a.need === null ? 'You have said you will come. It begins in a moment.' : `You have said you will come. ${a.need} It is on its way.`) : null,
-        a.joined ? ui.button('Stay here after all', () => { r.together.withdraw(); told1(); }, { kind: 'quiet' }) : ui.button('Go with them', async () => { await app.come(r, a.id); told1(); }, { kind: 'main' }))),
-      mine ? h('div', { class: 'acts' }, h('p', { class: 'says' }, `You have asked who will walk with you in ${whereIs(mine.u, mine.place)}.`), h('p', { class: 'note' }, mine.coming.length === 0 ? 'Nobody has said yes yet. You go there by yourself as soon as somebody has.' : `${cap1(names(mine.coming))} will come. ${mine.want - mine.coming.length} more, and you set out.`),
+        a.cannot !== null ? h('p', { class: 'note' }, a.cannot) : a.joined ? h('p', { class: 'note' }, a.need === null ? 'You have said you will come. It begins in a moment.' : `You have said you will come. ${a.need} It is on its way.`) : null,
+        a.cannot !== null ? null : a.joined ? ui.button('Stay here after all', () => { r.together.withdraw(); told1(); }, { kind: 'quiet' }) : ui.button('Go with them', async () => { await app.come(r, a.id); told1(); }, { kind: 'main' }))),
+      mine ? h('div', { class: 'acts' }, h('p', { class: 'says' }, `You have asked who will walk with you in ${whereIs(mine.u, mine.place)}.`), h('p', { class: 'note' }, mine.coming.length === 0 ? 'Nobody has said yes yet. The walk begins as soon as somebody has.' : `${cap1(names(mine.coming))} will come. ${mine.want - mine.coming.length} more, and you set out.`),
         mine.coming.length > 0 ? ui.button('Set out now', () => { r.together.begin(); }, { kind: 'main' }) : null, ui.button('Ask no longer', () => { r.together.withdraw(); told1(); }, { kind: 'quiet' }))
         : here && !asks.some((a) => a.joined) && app.session ? h('div', { class: 'acts' }, ui.button('Walk together', () => askOut(r), { kind: asks.length > 0 ? 'quiet' : 'main' }), h('p', { class: 'need' }, `Ask them to step in beside you in ${whereIs(app.session.u, app.session.place.id)}.`)) : null,
+      r.channel.up?.() !== false && r.peer.stats().here.length > 0 && r.peer.stats().here.every((x) => x.by === plv.me.pub) ? h('p', { class: 'note' }, 'That is you, in another window with the same key. To walk together, open this page in another browser or on another device, or have somebody else come.') : null,
     ];
   };
   const companyLines = (): Child[] => {
@@ -893,7 +974,7 @@ export function makeLoom(app: App): LoomPane {
     const here = app.company.map((r) => { const s = r.peer.stats(); return { r, n: r.name, s: r.channel.up?.() === false ? { ...s, here: [] } : s }; }), given = plv.shared(), parts = app.along ? [] : app.parts(), owing = app.along ? null : app.owing(), files = new Map(plv.scans(given).map((x) => [x.hash, x.bytes])), scans = { files: files.size, bytes: [...files.values()].reduce((a, b) => a + b, 0) }, spoilt = app.scans.refused().length, lent = [...new Set(app.company.flatMap((r) => r.together.lending() ?? []))];
     return [
       here.length === 0 ? h('p', { class: 'says' }, 'This page has no way to hear anyone at the moment. Copy a universe and hand it over instead.') : null,
-      owing ? h('div', { class: 'part' }, h('p', { class: 'says' }, `Your part of the walk with ${listed(owing)} is in ${nameOf(app.u)}, and they cannot have it until you give it out.`), h('div', { class: 'acts' }, ui.button('Give it out', async () => { await app.give(app.u); told1(); }, { kind: 'main' }))) : null,
+      owing ? h('div', { class: 'part' }, h('p', { class: 'says' }, `Your part of the walk with ${listed(owing)}${plv.card(app.u).mine ? ` is in ${nameOf(app.u)}, and they` : ' is only here, and they'} cannot have it until you give it out.`), h('div', { class: 'acts' }, ui.button('Give it out', async () => { if (app.session?.changed && !app.along) app.keep(); await app.give(app.u); told1(); }, { kind: 'main' }))) : null,
       ...parts.map((p) => h('div', { class: 'part' }, h('p', { class: 'says' }, `${cap1(p.name)}’s part of a walk you were in is here, in ${nameOf(p.u)}. ${cap1(nameOf(app.u))} does not hold it yet.`), h('div', { class: 'acts' }, ui.button('See the two together', () => openPreview(app.u, p.u))))),
       ...here.map(({ r, n, s }) => h('div', { class: 'part' }, h('h3', {}, n), r.channel.up?.() === false ? h('p', { class: 'need no', role: 'status' }, 'This relay cannot be reached. Trying again.') : s.here.length === 0 ? h('p', { class: 'note' }, 'Nobody is here yet.') : null,
         s.here.length === 0 ? null : h('ul', { class: 'list' }, ...s.here.map((x) => {
@@ -902,13 +983,13 @@ export function makeLoom(app: App): LoomPane {
             ...[...left].filter(([u]) => plv.store.heads(u).length > 0).slice(0, 5).map(([u, at]) => h('p', { class: 'meta' }, `No longer gives out ${nameOf(u)}. What you have of it is as of ${hour(at)}.`)));
         })),
         ...[...seen].filter(([k, x]) => k.startsWith(`${n} `) && !s.here.some((y) => k === `${n} ${y.by}`) && Date.now() - x.last < 12 * 3600e3).slice(-6).map(([, x]) => h('p', { class: 'meta' }, `${cap1(x.name)} was here until ${hour(x.last)}.`)),
-        s.refused.length > 0 ? h('p', { class: 'need no' }, `${s.refused.length} things that came were refused: ${s.refused[0]!.why}`) : null, ...walkLines(r),
+        s.refused.length > 0 ? h('p', { class: 'need no' }, `${s.refused.length === 1 ? 'One thing that came was' : `${s.refused.length} things that came were`} refused: ${s.refused[0]!.why}`) : null, ...walkLines(r),
         host.channels.some((c) => c.channel === r.channel) ? null : h('div', { class: 'row' }, ui.button('Leave this channel', async () => { if (app.along && r.together.walk === app.along && !await app.goAlone('You are about to leave the channel you walk over.')) return; app.quit(r); told1(); }, { kind: 'quiet' })))),
       h('div', { class: 'part' }, h('h3', {}, 'What you give out'), h('p', { class: 'note' }, given.length === 0 ? (lent.length > 0 ? `Only ${listed(lent.map(nameOf))}, for your walk together, and until it is over.` : 'Nothing yet. Nobody is given anything until you say so.') : 'Whoever is here is given these, with all of their past, and whatever is said in them next.'), scans.files > 0 ? h('p', { class: 'note' }, `${scans.files === 1 ? 'The file of one scan goes' : `The files of ${scans.files} scans go`} with them, ${weight(scans.bytes)}, to whoever asks while you are here.`) : null, spoilt > 0 ? h('p', { class: 'note' }, `${spoilt === 1 ? 'A file that was sent for a scan was' : `${spoilt} files that were sent for scans were`} not what had been asked for, and ${spoilt === 1 ? 'was' : 'were'} thrown away.`) : null,
         h('div', { class: 'pick' }, ...strands.filter((x) => x.tips.length > 0 && (given.includes(x.u) || plv.card(x.u).mine)).map((x) => { const box = h('input', { type: 'checkbox', checked: given.includes(x.u), onchange: () => { void (async () => { if (box.checked) await app.give(x.u); else { plv.share(x.u, false); for (const r of app.company) r.peer.hello(); ui.tell(`${nameOf(x.u)} is given out no longer. Whoever has it keeps what they have.`); } })().catch(refused).finally(() => { box.checked = plv.shared().includes(x.u); told1(); }); } }); return h('label', {}, box, h('span', {}, nameOf(x.u))); }))),
     ];
   };
-  let companySaid = '';
+  let companySaid = '', /** When a finger last came down on it: what is under a finger is not drawn afresh before it has been pressed. */ pressedAt = -1e9;
   /** Who has been here while this page was open, when they were last heard, and what they gave out and do so no longer. */
   const seen = new Map<string, { readonly name: string; readonly last: number; readonly gives: readonly UniverseId[]; readonly stopped: ReadonlyMap<UniverseId, number> }>();
   const hour = (at: number): string => new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -923,19 +1004,20 @@ export function makeLoom(app: App): LoomPane {
   /** Who is here changes by itself. It is written again only when it has. */
   const tellCompany = (): void => { const said = JSON.stringify([[...seen].map(([k, x]) => [k, [...x.stopped]]), app.company.map((c) => [c.name, c.channel.up?.(), c.together.lending(), c.peer.stats().here, c.peer.stats().waiting, c.together.asks(), c.together.walk === app.along]), app.along?.walkers.map((x) => x.here), app.u, app.parts(), app.owing(), plv.shared(), strands.length]); if (!companyBody || said === companySaid) return; companySaid = said; const at = document.activeElement; if (at instanceof HTMLInputElement && companyBody.contains(at) && companyBody.childElementCount > 0) at.blur(); companyBody.replaceChildren(...companyLines().filter((x): x is Node => x instanceof Node)); };
   function openCompany(): void {
-    companyBody = h('div', { class: 'those' }); companySaid = '';
+    companyBody = h('div', { class: 'those', onpointerdown: () => { pressedAt = performance.now(); } }); companySaid = '';
     lay('Company', [], [h('p', { class: 'note' }, 'Anyone on the same channel is given what you give out, and you are given what they do. Between your own tabs nothing leaves this device. Whoever runs anything else that carries it, a relay for one, can read what passes through, and could keep it. Everything that comes is checked, and stands beside what is yours.'), companyBody],
-      host.relay ? [ui.button('Join a relay', async () => { const got = await ui.ask('Join a relay', [{ id: 'at', label: 'Its address', need: true, hint: 'It begins with wss://, or with ws:// when it runs on this machine. A relay repeats to everyone else what each one sends. Whoever runs it can read all of that, and could keep it.' }], 'Join'); if (!got) return; const r = await host.relay!(got['at']!); app.join(r.name, r.channel); companySaid = ''; tellCompany(); ui.tell(`Joined ${r.name}.`, { tone: 'good' }); })] : []);
+      host.relay ? [ui.button('Join a relay', async () => { const met: { r?: Awaited<ReturnType<NonNullable<typeof host.relay>>>; off?: boolean } = {}; const got = await ui.ask('Join a relay', [{ id: 'at', label: 'Its address', need: true, ...(app.relayed === null ? {} : { value: app.relayed }), hint: 'It begins with wss://, or with ws:// when it runs on this machine and the browser lets this page reach it. A relay repeats to everyone else what each one sends. Whoever runs it can read all of that, and could keep it.' }], 'Join', undefined, undefined, async (x) => { const r = await host.relay!(x['at']!); if (met.off) r.channel.close?.(); else met.r = r; }), { r } = met; if (!got || !r) { met.off = true; r?.channel.close?.(); return; } app.join(r.name, r.channel, got['at']!); companySaid = ''; tellCompany(); ui.tell(`Joined ${r.name}.`, { tone: 'good' }); })] : []);
     for (const c of app.company) c.peer.hello(); lookRound(); tellCompany();
   }
   function openList(): void {
-    const at = laid; if (!at) return; const visit = toVisit(), rank = (g: readonly UniverseId[]): number => { const n = visit.findIndex((s) => g.includes(s.u)); return n < 0 ? 99 : n; };
+    const at = laid; if (!at) return; const visit = toVisit(), held = strands.filter((s) => plv.card(s.u).mine).map((s) => s.u).sort((a, b) => Number(b === app.u) - Number(a === app.u)), rank = (g: readonly UniverseId[]): number => { const n = visit.findIndex((s) => g.includes(s.u)); return n < 0 ? 99 : n; };
     const entry = (u: UniverseId, head1: boolean): HTMLElement => {
       const c: Card = plv.card(u), says = head1 ? c.inversion || c.why : c.why, notes = [u === app.u ? 'you are here' : '', c.mine ? 'yours' : '', c.how === 'fork' ? `parted from ${listed(c.from.map(nameOf))}` : c.how === 'converge' ? `${listed(c.from.map(nameOf))} became one` : ''].filter(Boolean).join(', ');
       return h('button', { type: 'button', class: 'word', style: 'display:block;width:100%;text-decoration:none', onclick: () => choose(u) }, h('span', { style: head1 ? 'display:block;font:400 1.375rem/1.3 var(--serif)' : 'display:block;font:400 1.125rem/1.35 var(--serif)' }, nameOf(u)), says ? h('span', { class: 'note', style: 'display:block' }, says) : null, notes ? h('span', { class: 'meta', style: 'display:block' }, cap1(notes)) : null);
     };
     lay('Every universe here', [], [
       visit.length > 1 ? h('p', { class: 'lede' }, `There are ${COUNTS[visit.length]?.toLowerCase() ?? visit.length} worlds to visit, ${listed(visit.map((s) => s.name))}, and others that grew out of them.`) : null,
+      held.length > 0 ? h('section', { class: 'part' }, h('h3', {}, 'What you keep'), h('ul', { class: 'list' }, ...held.map((u) => h('li', {}, entry(u, false))))) : null, held.length > 0 ? h('section', { class: 'part' }, h('h3', {}, 'All of them, by what they grew from')) : null,
       ...[...at.families].sort((a, b) => rank(a) - rank(b)).map((g) => { const root = visit.find((s) => g.includes(s.u))?.u ?? g.find((u) => plv.store.charters.get(u)?.how === 'root') ?? g[0]!, rest = g.filter((u) => u !== root); return h('section', { class: 'part' }, entry(root, true), rest.length > 0 ? h('ul', { class: 'list', style: 'margin-left:18px' }, ...rest.map((u) => h('li', {}, entry(u, false)))) : null); }),
     ]);
   }
@@ -950,7 +1032,8 @@ export function makeLoom(app: App): LoomPane {
   document.addEventListener('paste', (e) => { const on1 = e.target as Element | null, text = e.clipboardData?.getData('text/plain') ?? ''; if (on1?.closest?.('input,textarea,[contenteditable]') || !/"plv"\s*:\s*1\b/.test(text)) return; e.preventDefault(); void takeIn(text).catch(refused); });
   let said = '';
   return {
-    el, refresh, frame, preview(into, from) { refresh(); openPreview(into, from); },
+    el, refresh, frame, preview(into, from) { refresh(); openPreview(into, from); }, company() { refresh(); openCompany(); },
+    arrivals() { const us = Object.entries(came()).filter(([u, told]) => !told && u !== app.u && plv.store.charters.has(u)).map(([u]) => u), u = us[us.length - 1]; if (u !== undefined) tellOf(u, `${listed(us.slice(-3).map((x) => plv.card(x).name))}${us.length > 3 ? ' and others' : ''} ${us.length === 1 ? 'has' : 'have'} come, and you have not looked at ${us.length === 1 ? 'it' : 'them'} yet.`); },
     show() {
       if (shown) return; shown = true; said = canvas.getAttribute('aria-label') ?? ''; canvas.setAttribute('aria-label', 'Every universe as an island on a thread. Arrow keys turn it, plus and minus come nearer; the List has them all in words.');
       for (const [k, f] of on) { canvas.addEventListener(k, f as EventListener, { passive: false }); if (k !== 'keydown') tags.addEventListener(k, f as EventListener, { passive: false }); } fingers.clear(); chosen = null; marked = null; side.of = ''; diving = null; touched = now(); wide = size().w / Math.max(1, size().h) > 0.95; companyBody = null;
@@ -958,6 +1041,6 @@ export function makeLoom(app: App): LoomPane {
       // One comes up out of the place one was in, and sees what it hangs on.
       const here = laid?.hung.get(app.u); if (here && !ui.reducedMotion) { [eye.x, eye.y, eye.z] = here.at; eye.dist = 42; eye.pitch = 0.62; }
     },
-    hide() { if (!shown) return; shown = false; canvas.setAttribute('aria-label', said); for (const [k, f] of on) { canvas.removeEventListener(k, f as EventListener); tags.removeEventListener(k, f as EventListener); } fingers.clear(); for (const i of isles.values()) i.tag.hidden = true; origin.tag.hidden = true; },
+    hide() { if (!shown) return; shown = false; canvas.setAttribute('aria-label', said); for (const [k, f] of on) { canvas.removeEventListener(k, f as EventListener); tags.removeEventListener(k, f as EventListener); } fingers.clear(); for (const i of names.values()) away(i); },
   };
 }

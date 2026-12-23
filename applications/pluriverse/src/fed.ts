@@ -1,7 +1,7 @@
 /** Sync between people who never agreed on a server: any channel that carries text will do. */
 import { Refusal, by, canonical, checkCharter, checkHead, newKeys, sha256, short, uniq } from './bytes.js';
 import { die } from './fixed.js';
-import type { Bundle, Charter, Commit, Head, Hex, IngestReport, Pubkey, UniverseId } from './types.js';
+import type { Bundle, Called, Charter, Commit, Head, Hex, IngestReport, Pubkey, UniverseId } from './types.js';
 import type { Store } from './store.js';
 import { schnorrSign, schnorrVerify } from '@interego/core/crypto';
 
@@ -399,7 +399,7 @@ export class Peer {
 /** JSON, a line to each thing in it, so that two copies can be compared by eye and no program has to break a line where it hurts. */
 export function writeBundle(b: Bundle): string {
   const part = (k: 'charters' | 'heads' | 'commits'): string => `"${k}":[${b[k].map((x) => `\n${canonical(x)}`).join()}]`;
-  return `{"plv":1,${b.leans ? `"leans":${canonical(b.leans)},\n` : ''}${part('charters')},\n${part('heads')},\n${part('commits')}}\n`;
+  return `{"plv":1,${b.leans ? `"leans":${canonical(b.leans)},\n` : ''}${part('charters')},\n${part('heads')},\n${part('commits')}${b.names && b.names.length > 0 ? `,\n"names":[${b.names.map((x) => `\n${canonical(x)}`).join()}]` : ''}}\n`;
 }
 const OPENS = /\{\s*"(?:plv|charters|heads|commits)"\s*:/g;
 /** Where the object that begins at `from` ends, or -1. */
@@ -419,11 +419,11 @@ const closes = (text: string, from: number): number => {
  * Lines a mail program quoted or broke are put back. Nothing in it has been checked yet: that is for Store.ingest.
  */
 export function readBundle(text: string): Bundle {
-  const none = (): Refusal => new Refusal('no-bundle', 'There is no universe in that text.', 'Paste the whole of what "Copy this universe" gave.');
+  const none = (): Refusal => new Refusal('no-bundle', 'There is no universe in that text.', 'Give the whole of it: what "Copy this universe" gave on a page, or the file that export or publish wrote on the command line.');
   if (typeof text !== 'string') throw none();
   if (text.length > 4 * QUEUED) throw new Refusal('too-large', 'That is more text than can be read here at once.', 'Ask for one universe at a time.');
   // No line of a bundle is broken inside a name or a word, so a break and the marks a mail program puts after it carry nothing.
-  const flat = text.replace(/\r?\n(?:[ \t]*>[ \t]?)*/g, ''), out = { charters: [] as unknown[], heads: [] as unknown[], commits: [] as unknown[] }, on = new Set<Hex>(), of = new Set<string>();
+  const flat = text.replace(/\r?\n(?:[ \t]*>[ \t]?)*/g, ''), out = { charters: [] as unknown[], heads: [] as unknown[], commits: [] as unknown[], names: [] as unknown[] }, on = new Set<Hex>(), of = new Set<string>();
   let found = 0, cut = false, newer = false, at = 0;
   // Text can be made to look like the start of a bundle a great many times. A few false starts are enough.
   for (let tries = 0; tries < 32; tries++) {
@@ -438,10 +438,10 @@ export function readBundle(text: string): Bundle {
     if (!raw(b) || b['plv'] === undefined) continue;
     if (b['plv'] !== 1) { if (typeof b['plv'] === 'number') newer = true; continue; }
     at = end + 1; found++;
-    for (const k of ['charters', 'heads', 'commits'] as const) for (const x of list(b[k])) out[k].push(x);
+    for (const k of ['charters', 'heads', 'commits', 'names'] as const) for (const x of list(b[k])) out[k].push(x);
     const leans = b['leans']; if (raw(leans)) { for (const x of ids(leans['on'], IDS)) on.add(x); for (const x of list(leans['of']).slice(0, OFFERS)) if (typeof x === 'string') of.add(x.slice(0, 120)); }
   }
-  if (found > 0) return { plv: 1, charters: out.charters as Charter[], heads: out.heads as Head[], commits: out.commits as Commit[], ...(on.size > 0 ? { leans: { on: [...on], of: [...of] } } : {}) };
+  if (found > 0) return { plv: 1, charters: out.charters as Charter[], heads: out.heads as Head[], commits: out.commits as Commit[], ...(out.names.length > 0 ? { names: out.names as Called[] } : {}), ...(on.size > 0 ? { leans: { on: [...on], of: [...of] } } : {}) };
   if (newer) throw new Refusal('newer', 'This was written by a newer copy of the engine than this one.', 'Load the page again, or ask for it in version 1 of the format.');
   if (cut) throw new Refusal('cut-off', 'There is the beginning of a universe in that text, and not all of it.', 'Copy it again from the first bracket to the last. If it is too long for where it was sent, send it as a file.');
   throw none();

@@ -4,11 +4,14 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Script } from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { sha256, voice } from '../src/bytes.js';
 import { Pluriverse } from '../src/engine.js';
 import { verifyPlay } from '../src/replay.js';
 import { plainText, PAGE, renderPage } from '../tools/page.js';
+
+// Nothing here is judged by the clock. This stops only what would never end, on a machine with other work to do.
+vi.setConfig({ testTimeout: 60_000 });
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url)), html = await renderPage();
 const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1] ?? '', markup = html.replace(script, '');
@@ -19,7 +22,7 @@ const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1] ?? '', markup = htm
 interface Touched { send(method: string, params: Record<string, unknown>): Promise<unknown> }
 interface Tab {
   goto(url: string): Promise<unknown>; evaluate(code: string): Promise<unknown>; waitForFunction(code: string, arg: null, o: { timeout: number; polling: number }): Promise<unknown>;
-  waitForTimeout(ms: number): Promise<void>; addInitScript(code: string): Promise<void>;
+  waitForTimeout(ms: number): Promise<void>; addInitScript(code: string): Promise<void>; frames(): Tab[]; url(): string;
   on(what: 'pageerror', f: (e: Error) => void): void; on(what: 'request', f: (r: { url(): string }) => void): void; on(what: 'console', f: (m: { type(): string; text(): string }) => void): void;
 }
 interface Window1 { newPage(): Promise<Tab>; newCDPSession(p: Tab): Promise<Touched> }
@@ -48,6 +51,16 @@ describe('the page as a file', () => {
     expect(html.match(/<\/script/gi)).toHaveLength(1); expect(html.match(/<script/gi)?.length).toBeGreaterThanOrEqual(1);
     expect(markup.match(/<script/gi)).toHaveLength(1); expect(script).not.toContain('<!--'); expect(script.length).toBeGreaterThan(100_000);
     expect(() => new Script(script)).not.toThrow();
+  });
+
+  it('names whoever wrote the code in it, with their copyright and their terms', () => {
+    const head = /^\s*\/\*!([^]*?)\*\//.exec(script)?.[1] ?? '', one = (s: string): string => s.replace(/^ \* ?/gm, '').replace(/[\u201c\u201d]/g, '"').replace(/\s+/g, ' ').trim(), kept = one(head), from = new Set([...script.matchAll(/^ *\/\/ (?:.*\/)?node_modules\/((?:@[^/\n]+\/)?[^/\n]+)\//gm)].map((m) => m[1] as string));
+    // The bundler writes above each file where it is from.
+    expect(from.size).toBeGreaterThan(1); expect([...from]).toContain('@noble/curves');
+    for (const name of ['', ...from]) {
+      const said = readFileSync(join(ROOT, '../..', name === '' ? '' : `node_modules/${name}`, 'LICENSE'), 'utf8'), by = said.split('\n').filter((l) => /^copyright/i.test(l)), terms = said.slice(said.search(/^(?:Permission is hereby|This is free)/m));
+      expect(kept).toContain(name === '' ? 'Interego' : name); for (const l of by) expect(kept).toContain(one(l)); expect(kept, `the terms of ${name}`).toContain(one(terms));
+    }
   });
 
   it('is text to whatever reads the tree, and nothing in it passes for somebody\'s key', () => {
@@ -120,7 +133,7 @@ describe('the page in a browser', () => {
       const own = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`, tab = await b.newContext({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true, deviceScaleFactor: 1, reducedMotion: 'reduce' }), p = await tab.newPage(), hand = await tab.newCDPSession(p);
       const errors: string[] = [], asked: string[] = [];
       p.on('pageerror', (e) => { errors.push(e.message); }); p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); }); p.on('request', (r) => { if (!/^(?:data|blob):/.test(r.url())) asked.push(r.url()); });
-      const ask = async <T>(code: string): Promise<T> => await p.evaluate(code) as T, until = (code: string, timeout = 30_000): Promise<unknown> => p.waitForFunction(code, null, { timeout, polling: 100 });
+      const ask = async <T>(code: string): Promise<T> => await p.evaluate(code) as T, until = (code: string, timeout = 60_000): Promise<unknown> => p.waitForFunction(code, null, { timeout, polling: 100 });
       const points = (at: readonly (readonly [number, number])[]): { x: number; y: number }[] => at.map(([x, y]) => ({ x, y })), touch = (type: string, at: readonly (readonly [number, number])[]): Promise<unknown> => hand.send('Input.dispatchTouchEvent', { type, touchPoints: points(at) });
       // Down and up are sent together: each is answered after a frame, and a frame drawn like this takes longer than a tap.
       const tap = async (element: string): Promise<void> => {
@@ -164,6 +177,39 @@ describe('the page in a browser', () => {
         // The same run with its last step left out does not pass for it.
         expect(verifyPlay(other.store, { ...c, play: { ...c.play!, log: c.play!.log.slice(0, -1) } }).result).toBe('different');
       }
+    } finally { await b.close(); server.closeAllConnections(); server.close(); }
+  }, 240_000);
+
+  it('takes an answer in a frame that allows neither forms nor files, and does not say that a file was saved', async ({ skip }) => {
+    if (typeof found === 'string') { skip(`Not tried: ${found}.`); return; }
+    const server = createServer((q, r) => { r.setHeader('content-type', 'text/html; charset=utf-8'); r.end(q.url === '/in' ? html : '<!doctype html><iframe sandbox="allow-scripts allow-same-origin" src="/in" style="width:380px;height:700px"></iframe>'); }); await new Promise<void>((ok) => { server.listen(0, '127.0.0.1', ok); });
+    const b = await found.chromium.launch({ executablePath: found.path, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+    try {
+      const p = await (await b.newContext({ viewport: { width: 400, height: 720 }, reducedMotion: 'reduce' })).newPage(); await p.addInitScript(`localStorage.setItem('plv.fine', '6')`); await p.goto(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`);
+      const at = p.frames().find((f) => f.url().endsWith('/in'))!, until = (code: string): Promise<unknown> => at.waitForFunction(code, null, { timeout: 90_000, polling: 100 }), press = (says: string): string => `[...${SHEET}.querySelectorAll('button')].find((e) => e.innerText.trim() === '${says}').click()`;
+      await until('window.__plv && __plv.ready'); await at.evaluate('void __plv.app.callMe()'); await until(`${SHEET}?.querySelector('input')`); await at.evaluate(`${SHEET}.querySelector('input').value = 'Ada'; ${press('Call me that')}`); await until('__plv.app.named');
+      await at.evaluate('__plv.app.openKey()'); await until(`${SHEET}?.innerText.includes('Save the key')`); await at.evaluate(press('Save the key')); await until(`${SHEET}?.querySelector('textarea')?.value.includes('Ada')`);
+      expect(await at.evaluate(`document.querySelector('#news').innerText`)).not.toMatch(/Saved/);
+
+      // What is half written about one world is not put under the same question about another, and is there when the first is asked again.
+      await until('__plv.app.plv.cards().length > 1'); const [one, two] = await at.evaluate('__plv.app.plv.cards().slice(0, 2).map((c) => c.u)') as string[], fork = (u: string): Promise<unknown> => at.evaluate(`(() => { const a = __plv.app; while (a.ui.sheets > 0) a.ui.closeSheet(); void a.act(a.plv.acts('${u}').find((x) => x.act === 'fork')); })()`), field = `${SHEET}?.querySelector('input')`, held = (): Promise<unknown> => at.evaluate(`${field}.value`);
+      await fork(one!); await until(field); await at.evaluate(`(() => { const e = ${field}; e.value = 'Half of a name'; e.dispatchEvent(new Event('input', { bubbles: true })); })()`); await p.waitForTimeout(300);
+      await at.evaluate('window.before = true; setTimeout(() => { location.reload(); })'); await until(`!window.before && window.__plv && __plv.ready && [${JSON.stringify(one)}, ${JSON.stringify(two)}].every((u) => __plv.app.plv.cards().some((c) => c.u === u))`);
+      await fork(two!); await until(field); expect(await held()).toBe(''); await fork(one!); await until(field); expect(await held()).toBe('Half of a name');
+      // Nor is it thrown away by whoever puts the sheet away by hand.
+      await at.evaluate(`${SHEET}.querySelector('.sheet-head .close').click()`); await until(`!${SHEET}`); await fork(one!); await until(field); expect(await held()).toBe('Half of a name'); await at.evaluate('while (__plv.app.ui.sheets > 0) __plv.app.ui.closeSheet()'); await until(`!${SHEET}`);
+
+      // A warning that is too long for the button in large letters is read whole before anything is done.
+      const long = 'It cannot be undone, and somebody will miss it. '.repeat(8).trim(), big = `document.querySelector('#offer .big')`;
+      await at.evaluate(`(() => { const { ui } = __plv.app, real = ui.offer; ui.offer = () => {}; document.documentElement.style.fontSize = '32px'; window.put = (note, label = 'Burn it') => real({ label, note, run: () => { window.burnt = (window.burnt ?? 0) + 1; } }); put(${JSON.stringify(long)}); })()`);
+      await until(`${big}.classList.contains('cut')`); await p.waitForTimeout(1000); await at.evaluate(`${big}.click()`); await until(SHEET); expect(await at.evaluate(`[window.burnt ?? 0, ${SHEET}.innerText.includes(${JSON.stringify(long)})]`)).toEqual([0, true]);
+      await at.evaluate(press('Burn it')); await until('window.burnt === 1'); await until(`!${SHEET}`); await at.evaluate(`put('It is gone.')`); await until(`!${big}.classList.contains('cut')`);
+      // A finger that came down before the button said something else meant what it said before, however late a slow page hears of it.
+      const touch = (then: string): string => `(() => { const b = ${big}, wait = (ms) => { for (const t = performance.now(); performance.now() - t < ms;); }; b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); ${then} b.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })); return window.burnt; })()`;
+      await p.waitForTimeout(700); expect(await at.evaluate(touch(`put('', 'Burn the other'); wait(700);`))).toBe(1); await p.waitForTimeout(900); expect(await at.evaluate(touch(''))).toBe(2);
+      // A ship's name is leaned on where that can be, and is without its stars where it cannot.
+      expect(await at.evaluate(`(() => { put('The *Punctual* comes in', 'Board the *Punctual*'); return [__plv.app.ui.h('p', {}, 'Hand on the *Punctual*, 5*6*7').innerHTML, ${big}.innerText.includes('*')]; })()`)).toEqual(['Hand on the <em>Punctual</em>, 5*6*7', false]);
+      expect(await at.evaluate('[...__plv.errors]')).toEqual([]);
     } finally { await b.close(); server.closeAllConnections(); server.close(); }
   }, 240_000);
 });

@@ -681,7 +681,7 @@ function decking(k: Kit, w: number, d: number, y: number, c: Vec3, at: (z: numbe
   for (let i = 0; i < n; i++) {
     const z = ((i + 0.5) / n - 0.5) * d; if (!at(z)) continue;
     const ragged = !at(z - bd * 1.6) || !at(z + bd * 1.6), l = w / 2 + 0.07 * k.r() - (ragged ? w * 0.45 * k.r() : 0), off = ragged ? (k.r() - 0.5) * w * 0.35 : 0.04 * (k.r() - 0.5), tone = vary(k.r, mix3(c, [0.62, 0.58, 0.52], 0.12 + 0.25 * k.r()), 0.13), yaw = ragged ? 0.12 * (k.r() - 0.5) : 0.012 * (k.r() - 0.5), run = unit([1, 0, yaw]), m = max(2, round((2 * l) / (0.8 * g)));
-    for (let j = 0; j < m; j++) { const hl = (l / m) * 1.42, x = clamp(((j + 0.5) / m) * 2 * l - l, -l + hl * 0.9, l - hl * 0.9) + off, worn = 0.22 * clamp(1 - abs(x) / (w * 0.32)); mark(k, [x, y - 0.004 - 0.008 * k.r(), z + x * yaw], UP, run, hl, bd * 0.6, vary(k.r, mix3(tone, [0.78, 0.72, 0.62], worn), 0.05, 0.01), { hard: 14 }); }
+    for (let j = 0; j < m; j++) { const hl = (l / m) * 1.42, x = clamp(((j + 0.5) / m) * 2 * l - l, -l + hl * 0.9, l - hl * 0.9) + off, worn = 0.22 * clamp(1 - abs(x) / (w * 0.32)); mark(k, [x, y - 0.004 - 0.008 * k.r(), z + x * yaw], UP, run, hl, bd * 0.52, vary(k.r, mix3(tone, [0.78, 0.72, 0.62], worn), 0.05, 0.01), { hard: 14 }); }
     for (const e of [-1, 1]) { mark(k, [off + e * (l - bd * 0.4), y - 0.003, z + e * l * yaw], UP, run, bd * 0.56, bd * 0.5, times(tone, 1.04), { hard: 14 }); mark(k, [off + e * (l + 0.01), y - 0.05, z + e * l * yaw], [e, 0, 0], [0, 0, 1], bd * 0.5, 0.055, times(tone, 0.85), { hard: 14 }); if (k.g < 1.4) mark(k, [e * (w / 2 - 0.2), y + 0.008, z], UP, [0, 0, 1], 0.022, 0.022, IRON, { hard: 14 }); }
     // Under each board its own shade, broader than the board, so no water shows between one and the next.
     for (const e of [-1, 0, 1]) mark(k, [off + e * l * 0.6, y - 0.045, z + e * l * 0.6 * yaw], UP, run, l * 0.42, bd * 0.95, times(tone, 0.6), { hard: 14 }, [off, y, z]);
@@ -693,6 +693,9 @@ function decking(k: Kit, w: number, d: number, y: number, c: Vec3, at: (z: numbe
 const DEEP = 2.6;
 /** How wide a deck is drawn, m. The ground that holds is in squares of half a metre, so one can stand a little past the width it was given: the boards and the rails go out as far. */
 const decked = (w: number): number => max(1.2, w) + 0.5;
+
+/** How far in from the edge the long beams of a deck lie, m. Farther in, whoever looked along the boards would see their ends stand up through them. */
+const SILL = 0.03;
 
 const bridge: Painter = (b) => {
   const [w0, h, d] = b.size, w = decked(w0), broken = min(0.9, amount(b, 'broken', 'ruin')), style = styleOf(b), c = b.stuff(), gap = (d / 2) * broken, on = (z: number): boolean => abs(z) >= gap, wood = times(c, 0.78), k = kit(b, box(w, 0.2, d, [0, h - 0.24, 0]), (w * d) / 40, -DEEP), hw = w / 2;
@@ -708,7 +711,7 @@ const bridge: Painter = (b) => {
   }
   decking(k, w, d, h, c, on);
   const bays = max(2, round(d / 3.4)), low = -DEEP;
-  for (const e of [-1, 1]) for (const [a, z] of broken ? [[-d / 2, -gap - 0.1], [gap + 0.1, d / 2]] as const : [[-d / 2, d / 2]] as const) if (z - a > 0.4) beam(k, [e * (hw - 0.28), h - 0.26, a], [e * (hw - 0.28), h - 0.26, z], 0.16, 0.24, wood, { long: 0.7 / k.g });
+  for (const e of [-1, 1]) for (const [a, z] of broken ? [[-d / 2, -gap - 0.1], [gap + 0.1, d / 2]] as const : [[-d / 2, d / 2]] as const) if (z - a > 0.4) beam(k, [e * (hw - SILL), h - 0.2, a], [e * (hw - SILL), h - 0.2, z], 0.13, 0.24, wood, { long: 0.7 / k.g });
   for (let i = 0; i <= bays; i++) {
     const z = (i / bays - 0.5) * (d - 0.5), gone = !on(z), lean = broken ? 0.1 * (k.r() - 0.5) : 0; if (gone && k.r() < 0.35) continue;
     const top = gone ? h - 0.5 - 1.1 * k.r() : h - 0.1;
@@ -724,7 +727,7 @@ const pier: Painter = (b) => {
   const [w0, h, d] = b.size, w = decked(w0), c = b.stuff(), broken = min(0.9, amount(b, 'broken', 'ruin')), gap = (d / 2) * broken, on = (z: number): boolean => !broken || abs(z) >= gap, k = kit(b, box(w, 0.2, d, [0, h - 0.24, 0]), (w * d) / 34, -DEEP), hw = w / 2, wet = mix3(c, [0.2, 0.2, 0.16], 0.45);
   decking(k, w, d, h, c, on);
   const bays = max(2, round(d / 2.8));
-  for (const e of [-1, 1]) for (const [a, z] of broken ? [[-d / 2, -gap], [gap, d / 2]] as const : [[-d / 2, d / 2]] as const) if (z - a > 0.4) beam(k, [e * (hw - 0.3), h - 0.26, a], [e * (hw - 0.3), h - 0.26, z], 0.15, 0.22, times(c, 0.75), { long: 0.7 / k.g });
+  for (const e of [-1, 1]) for (const [a, z] of broken ? [[-d / 2, -gap], [gap, d / 2]] as const : [[-d / 2, d / 2]] as const) if (z - a > 0.4) beam(k, [e * (hw - SILL), h - 0.19, a], [e * (hw - SILL), h - 0.19, z], 0.13, 0.22, times(c, 0.75), { long: 0.7 / k.g });
   for (let i = 0; i <= bays; i++) {
     const z = (i / bays - 0.5) * (d - 0.4), tall = (i + abs(b.seed)) % 2 === 0; if (!on(z) && k.r() < 0.4) continue;
     for (const e of [-1, 1]) {

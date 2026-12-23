@@ -14,10 +14,11 @@ fork. There is a command line, and a bridge with the same acts as affordances.
 
 Agents propose from six seats. A proposal is `Hypothetical` until a person takes
 it up, and has to pass a gate. The two sentences that flooded an earlier world
-of the same author get 2 of 532 proposals through it; the control, which is the
-shipped worlds' own claims, passes at 98.9 to 99.6 per cent.
+of the same author get 2 of 532 proposals through it. The control is the shipped
+worlds' own entries, offered in the order they were written: 98.4 to 99.1 per
+cent pass, if names that are only written further on are forgiven.
 
-It has not met a live pod or relay, and the one test that opens the page is
+It has not met a live pod or relay, and the two tests that open the page are
 skipped where there is no Chromium. The README lists the rest of what is not
 there.
 

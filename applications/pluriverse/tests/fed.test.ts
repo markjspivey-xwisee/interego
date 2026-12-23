@@ -22,7 +22,8 @@ import type { Channel } from '../src/fed.js';
 import { converge, fork, found, say } from '../src/multiverse.js';
 import { loadPack } from '../src/pack.js';
 import { PLV_IRI, PLV_NS, bundleIn, headIri, latticeIri, publishArgs, universeIri, universeTurtle } from '../src/pod.js';
-import { project, record, stage } from '../src/replay.js';
+import { nowLine } from '../src/quests.js';
+import { project, record, setOutAs, stage } from '../src/replay.js';
 import { Scans, apart, hashOf as nameOf, inMemory, scansIn } from '../src/scans.js';
 import type { Cupboard } from '../src/scans.js';
 import { createSim, standWith } from '../src/sim.js';
@@ -30,11 +31,14 @@ import { Store } from '../src/store.js';
 import type { Offence, Together, Walk } from '../src/together.js';
 import { viewOf } from '../src/view.js';
 import { LIMITS } from '../src/vocab.js';
-import { findPod, scanShelf, zipped } from '../web/host.js';
+import { comesDown, findPod, overRoom, scanShelf, zipped } from '../web/host.js';
 import type { Shelf } from '../web/host.js';
-import { Keeping, openShelf, readKept, unite } from '../web/shelf.js';
-import type { Kept } from '../web/shelf.js';
-import type { Bundle, Commit, Fact, Id, Intent, Keys, Op, Pack, PackOp, PlayRecord, SimEvent, UniverseId, Val, View } from '../src/types.js';
+import { Keeping, byHand, openShelf, readKept, unite } from '../web/shelf.js';
+import type { Kept, Last, Page } from '../web/shelf.js';
+import type { Bundle, Commit, Fact, Id, Intent, Keys, Op, Pack, PackOp, Percept, PlayRecord, SimEvent, UniverseId, Val, View } from '../src/types.js';
+
+// Nothing here is judged by the clock. This stops only what would never end, on a machine with other work to do.
+vi.setConfig({ testTimeout: 60_000 });
 
 // Everybody in these tests lives in one process, and signs and checks the same few things over and over: it is most of what they cost. Every signature is still made and
 // every one is still checked, by the real functions, and once: signing checks what it has signed before it gives it out, so that answer is kept, and so is every other.
@@ -318,6 +322,56 @@ describe('a universe as text', () => {
     // A second name takes the place of the first, and does not stand beside it.
     a.rename('Wren Tull'); a.signed(u); expect(read()).toBe('Wren Tull');
   });
+  it('carries what each keeper calls themselves, by their own word, and reads without it', () => {
+    const me = newKeys('Orrin'), a = new Pluriverse(me), u = a.begin({ name: 'Low Kiln', inversion: 'Salt remembers.' }), b = a.export([u]), called = (x: Partial<Bundle>): string => { const c = new Pluriverse(newKeys('Pell')); c.takeIn(JSON.stringify(x)); return c.who(me.pub).name; };
+    expect(called(b)).toBe('Orrin'); expect(new Pluriverse(BEN).who(me.pub).kind).toBe('says so'); const { names, ...old } = b; expect(names).toHaveLength(1); expect(called(old)).toBe('someone');
+    // Nobody can say it for another, or move it to one, and whoever hands it on hands on what was said.
+    const [mine] = names as NonNullable<Bundle['names']>, mal = newKeys('Mal'); expect(called({ ...old, names: [{ ...mine!, name: 'A liar' }] })).toBe('someone'); expect(called({ ...old, names: [{ by: me.pub, name: 'A liar', n: 9, sig: schnorrSign(sha256('A liar'), mal.priv) }] })).toBe('someone');
+    const c = new Pluriverse(BEN); expect(c.import({ ...old, names: [{ ...mine!, name: 'A liar' }] }).refused).toHaveLength(1); c.takeIn(a.copyText([u])); expect(called(c.export([u]))).toBe('Orrin');
+    a.rename('Orrin Vale'); c.takeIn(a.copyText([u])); expect(c.who(me.pub).name).toBe('Orrin Vale'); c.import(b); expect(c.who(me.pub).name, 'the later one counts').toBe('Orrin Vale');
+    // A page keeps what it was told.
+    const kept: Kept = { plv: 1, bundle: b, gives: {}, bar: [], left: {}, runs: {} }, there = unite(kept, { ...kept, bundle: a.export([u]) }); expect(readKept(JSON.stringify(there))?.bundle.names?.map((x) => x.name)).toEqual(['Orrin Vale']);
+  });
+  it('goes by a name that says whose it is, whatever it says of itself and however it is written', () => {
+    const mal = newKeys('Mallory'), b = new Pluriverse(newKeys('Ann')), root = b.load(packs[0] as Pack).open.u, name = b.card(root).name, mark = b.who(mal.pub).mark; let n = 0;
+    const called = (said: string, keys: Keys = mal): string => { const s = new Store(), c = found(s, keys, { name: said, salt: String(n++), public: true }); say(s, keys, c.id, [S('@world', 'inversion', 'x')]); expect(b.import(s.bundle([c.id])).refused).toEqual([]); return b.title(c.id); };
+    expect(called(name)).toBe(`${name}, by ${mark}`); expect(called(`Your ${name}`)).toBe(`${name}, by ${mark}`); expect(called(`Ann’s ${name}`)).toBe(`Ann’s ${name}, by ${mark}`);
+    for (const x of [name.replace('o', '\u043e'), `${name}.`, `${name} (yours)`, `Y\u043eur ${name}`]) { expect(x).not.toBe(name); expect(called(x), x).toContain(`, by ${mark}`); }
+    // Anybody can sign with the key of a voice that came with the page.
+    const quill = b.store.commits.get(b.store.heads(root)[0] as string)?.author as string, phrase = b.who(quill).name; expect(called(name, voice(phrase))).toBe(`${name}, by ${b.who(quill).mark}`);
+    expect(called('Low Kiln')).toBe('Low Kiln'); expect(b.title(root)).toBe(name);
+    // A mark at the end of a word may be a letter or only a mark, and the names of your own worlds are as much yours as those everybody has.
+    b.begin({ name: 'The winter quay', inversion: 'Rain falls up.' }); for (const x of [`${name}!`, `${name}?!`, `${name}|`, 'The winter quay', 'The winter quay!']) expect(called(x), x).toBe(`${x}, by ${mark}`);
+    // Nor does a mark of its own making stand for the true one.
+    for (const x of ['Low Kiln, by Ann', `Low Kiln (${b.who(ANN.pub).mark})`, 'Low Kiln, by 9fa6\u2026b375']) expect(called(x), x).toBe(`${x}, by ${mark}`);
+    for (const x of ['Debtwater, as you walked it.', 'Debtwater, as you walked it!', 'Debtwater, as y\u043eu walked it (2)']) expect(called(x), x).toMatch(/^Debtwater, as somebody else walked it( \(2\))?$/);
+  });
+  it('a name with a mark in it that is not the mark of its key gets the true one', () => {
+    for (const name of ['Ann (9fa6\u2026b375)', 'Ann 9fa6..b375', 'Ann [9fa6b375]']) { const k = newKeys(name), a = new Pluriverse(k), u = a.begin({ name: 'Theirs', inversion: 'Salt remembers.' }), b = new Pluriverse(BEN); b.takeIn(a.copyText([u])); expect(b.who(k.pub).name).toBe(`${name} (${b.who(k.pub).mark})`); }
+    for (const name of ['Ann (Leeds)', 'Bede', 'Ann of the Two Wells']) { const k = newKeys(name), a = new Pluriverse(k), u = a.begin({ name: 'Theirs', inversion: 'Salt remembers.' }), b = new Pluriverse(BEN); b.takeIn(a.copyText([u])); expect(b.who(k.pub).name).toBe(name); }
+  });
+  it('a walk is told to others as the walk of whoever walked it', () => {
+    const a = new Pluriverse(newKeys('Mara')), b = new Pluriverse(newKeys('Odran')), u = a.begin({ name: 'Debtwater', inversion: 'Salt remembers.', place: 'The Quay' }), w = a.fork(u, { name: 'Debtwater, as you walked it' });
+    b.takeIn(a.copyText([w])); expect(a.title(w)).toBe('Debtwater, as you walked it'); expect(b.title(w)).toBe('Debtwater, as Mara walked it'); const m = b.add(w, { kind: 'person', name: 'Ro' }).u;
+    expect([b.title(m), b.card(m).why]).toEqual(['Your Debtwater, as Mara walked it', 'Begun by touching Debtwater, as Mara walked it.']); a.takeIn(b.copyText([m])); expect(a.title(m)).toBe('Odran’s Debtwater, as Mara walked it');
+    // Whoever touches that has not touched one of their own, and two devices of theirs begin the same branch though only one knows whose it was.
+    const [c, d] = [new Pluriverse(BEN), new Pluriverse(BEN)], text = b.export([m]), { names: _, ...bare1 } = text; c.import(text); d.import(bare1); const [cu, du] = [c, d].map((p) => p.add(m, { kind: 'person', name: 'Vi' }).u) as [UniverseId, UniverseId];
+    expect(cu).toBe(du); expect(c.card(cu).why).toBe('Begun by touching somebody’s Debtwater, as Mara walked it.');
+  });
+  it('a word that means the reader, or nobody, is no name to go by', () => {
+    for (const name of ['you', 'You', 'someone', 'the you', 'You (Ann)', 'No one', 'we']) { const k = newKeys(name), a = new Pluriverse(k), u = a.begin({ name: 'Theirs', inversion: 'Salt remembers.' }), b = new Pluriverse(BEN); b.takeIn(a.copyText([u])); expect(b.who(k.pub).name).toBe(`${name} (${b.who(k.pub).mark})`); }
+  });
+  it('is not taken for what is here already where a word of it was changed', () => {
+    const a = new Pluriverse(ANN), u = a.begin({ name: 'Mine', inversion: 'Salt remembers.', place: 'The yard' }); for (let i = 0; i < 6; i++) a.add(u, { kind: 'person', name: `Person ${i}` });
+    const t = a.copyText([u]), wrong = t.replace('"Person 2"', '"Person X"'), had = new Pluriverse(BEN), none = new Pluriverse(CYN); had.takeIn(t);
+    const r = had.takeIn(wrong); expect(r.refused.map((x) => x.why)).toEqual(['It goes by the id of something that is here already, and says something else.']); expect(r.added.commits).toBe(0); expect(had.view(u).hash).toBe(a.view(u).hash); expect(had.takeIn(t).refused).toEqual([]);
+    const s = none.takeIn(wrong); expect(s.refused).toHaveLength(1); expect(s.parked, 'the three after it wait').toHaveLength(3); expect(none.takeIn(t).parked).toEqual([]); expect(none.view(u).hash).toBe(a.view(u).hash);
+  });
+  it('a stranger with a great many universes does not have them all read to be listed', () => {
+    const a = new Pluriverse(ANN), u = a.begin({ name: 'Deep', inversion: 'Salt remembers.' }), all = [u]; for (let i = 0; i < 70; i++) all.push(fork(a.store, ANN, all[all.length - 1] as UniverseId, { name: `Deep ${i}`, salt: `c${i}` }).id);
+    const b = new Pluriverse(BEN); b.import(a.export(all)); let read = 0; const view = b.view.bind(b); b.view = (x) => { read++; return view(x); }; const cards = b.cards(); expect(cards).toHaveLength(71); expect(read).toBe(0);
+    const last = all[70] as UniverseId, { name, facts, hash, open, inversion } = cards.find((c) => c.u === last)!, one = b.card(last); expect({ name, facts, hash, open, inversion }).toEqual({ name: one.name, facts: one.facts, hash: one.hash, open: one.open, inversion: 'Salt remembers.' });
+  });
 });
 
 describe('over a wire', () => {
@@ -395,6 +449,7 @@ describe('a universe in a pod', () => {
   it('asks a relay for a private graph at the keeper’s own address, and lets nothing else out beside it', () => {
     for (const { s, us } of [...loaded, { s: small.s, us: [small.u] }]) for (const u of us) {
       const a = publishArgs(s, u), c = s.charters.get(u), { graph_content, ...outside } = a, clear = JSON.stringify(outside);
+      expect(bundleIn(String(graph_content))).not.toBeNull(); expect(bundleIn(JSON.stringify(a, null, 2))).toEqual(bundleIn(String(graph_content)));
       expect(Object.keys(a).sort()).toEqual(['graph_content', 'graph_iri', 'modal_status', 'visibility']); expect(a['modal_status']).toBe('Hypothetical');
       expect(a['visibility']).toBe('private'); expect(a['graph_iri']).toBe(`urn:plv:head:${u}:${c?.by}`);
       for (const x of [c?.name, c?.why]) if (x) expect(clear).not.toContain(JSON.stringify(x).slice(1, -1));
@@ -725,12 +780,42 @@ describe('walking together', () => {
     }
   }, 120_000);
 
+  it('waits for one who begins late and comes nearer over a slow road, and not for ever for one who never does', () => {
+    const late = (behind: number, slow: boolean): One => {
+      const way = new Way({ delay: [16, 24], seed: 5 }), all = [ANN, BEN].map((k) => new One(k, packs[2] as Pack, way)), [a, b] = all as [One, One]; setOut(way, all); for (let i = 0; i < behind; i++) { way.step(); a.beat(); }
+      for (let i = 0; i < 900 && !a.w.alone; i++) { way.step(); a.beat(); if (!slow || i % 3 === 0) b.beat(); } return a;
+    };
+    const a = late(110, false); expect(a.w.alone, a.news.join(' ')).toBe(false); expect(a.w.settled).toBeGreaterThan(700);
+    const c = late(0, true); expect(c.w.alone).toBe(true); expect(c.news.join(' ')).toContain('Ben is still heard, but is too far behind to walk with you.');
+  }, 60_000);
+
   it('two who lose each other each go on in their own, and one who leaves is let go at once', () => {
     const way = new Way({ delay: [1, 4], seed: 3 }), all = [ANN, BEN].map((k) => new One(k, packs[2] as Pack, way)), [a, b] = all as [One, One]; setOut(way, all); walkFor(way, all, 80);
     expect(() => a.w.finish()).toThrow(/has not come to its end/); expect(() => a.w.settleDown()).toThrow(/one pace/); expect(() => { a.w.act({ do: 'stop' }, b.w.who); }).toThrow(/Somebody else decides/);
     b.w.leave(); walkFor(way, all, 12); expect(a.w.alone).toBe(true); expect(a.news.join(' ')).toContain('Ben has gone their own way. You have lost each other. Each of you goes on in your own.');
     // Alone it is a run like any other: time goes as fast as one likes, it is kept when one likes, and whoever left is not in what comes after.
     a.set({ do: 'go', to: a.w.sim.place.sites[0]?.id ?? '' }); a.beat(); a.w.settleDown(2000); expect(a.w.still).toBe(true); expect(a.w.onward().cast.some((m) => m.who === b.w.who)).toBe(false); a.w.finish(); expect(a.w.over).toBe(true);
+  }, 60_000);
+
+  it('two by the big button alone come over a bridge that needs both their names, and are not sent out of their walk by a story that is for one', () => {
+    const way = new Way({ delay: [0, 3], seed: 4 }), pack = packs.find((p) => p.id === 'vouchsafe') as Pack, all = [ANN, BEN].map((k) => new One(k, pack, way)), lines = new Set<string>(); setOut(way, all);
+    const bridge = all[0]?.w.place.sites.find((s) => s.id === 'sworn-bridge' && !s.side?.out), over = (x: One): boolean => { const b = x.w.sim.state.beings.find((m) => m.id === x.w.who); return b !== undefined && b.x < (bridge?.at[0] ?? 0) - (bridge?.size[2] ?? 0) / 2 && b.act === 'still'; };
+    for (let i = 0; i < 900 && !all.every(over); i++) walkFor(way, all, 1, (x) => {
+      if (!x.still || over(x)) return; const p = x.w.perceive(), n = p.next; lines.add(nowLine(p.quests).text); if (n === undefined) return; expect(['hold', 'cross', 'settle', 'converge']).not.toContain(n.deed);
+      if (n.how === 'do' && n.deed !== undefined) x.set({ do: 'deed', deed: n.deed, ...(n.on === undefined ? {} : { on: n.on }) }); else if (n.how === 'go' && n.at) x.set({ do: 'go', to: [n.at[0], n.at[2]] });
+    });
+    expect(all.map(over), [...lines].join('\n')).toEqual([true, true]); expect(all.every((x) => x.w.walkers.every((m) => m.here))).toBe(true);
+    expect([...lines].join('\n')).toMatch(/Stand behind the sworn bridge, one of you\. It has 1 name of 2[^]*holds now\. Go over it, both of you/);
+    // Whoever is lost is not waited for, and the story goes on.
+    const [a, b] = all as [One, One]; b.w.leave(); walkFor(way, all, 12); expect(a.w.perceive().quests.some((q) => q.from === 'company')).toBe(false);
+  }, 60_000);
+
+  it('one walk is known for one by what each of the two keeps of it, though they lost each other and it ended otherwise for each', () => {
+    const way = new Way({ delay: [1, 4], seed: 5 }), all = [ANN, BEN].map((k) => new One(k, packs[0] as Pack, way)), [a, b] = all as [One, One]; setOut(way, all); walkFor(way, all, 60); b.w.leave(); walkFor(way, all, 12);
+    const plays = all.map((x, i) => { x.set({ do: 'deed', deed: 'vouch', on: 'mooring-post' }); x.beat(); x.w.settleDown(4000); x.w.settleDown(20 + i); return x.w.finish().commit?.play as PlayRecord; }), as = plays.map(setOutAs), { w } = a;
+    expect(plays[0]?.to).not.toBe(plays[1]?.to); expect(as[0]).toBe(as[1]); expect(setOutAs({ u: w.u, heads: w.heads, place: w.place.id, clock: w.sim.clock, cast: w.sim.cast })).toBe(as[0]);
+    // Whoever writes somebody else into it, or sets out at another hour, has another walk.
+    const p = plays[0] as PlayRecord; expect([setOutAs({ ...p, clock: p.clock + 1 }), setOutAs({ ...p, cast: p.cast.map((m) => (m.by === BEN.pub ? { ...m, by: CYN.pub } : m)) })]).not.toContain(as[0]);
   }, 60_000);
 
   it('one can come as somebody who lives there, but not as whoever asked; when they are gone, that somebody lives by their own lights again', async () => {
@@ -806,6 +891,23 @@ describe('walking together', () => {
     const no = a.t.refused(); expect(no.map((x) => x.what)).toEqual(expect.arrayContaining(['forged', 'another-run', 'malformed'])); expect(no.every((x) => x.by === null)).toBe(true);
   }, 60_000);
 
+  it('one who is not of the company and sends a flood of letters that nobody signed does not part those who walk, and they are told of it once', () => {
+    const way = new Way({ delay: [0, 2], seed: 12 }), all = [ANN, BEN].map((k) => new One(k, YARD, way)), out = way.join(), r = rng(5); setOut(way, all); walkFor(way, all, 20);
+    // Each is a letter that was really sent, numbered otherwise and with its signature as it was; and old ones come again as they were.
+    let k = 0; const flood = (): void => { const own = way.sent.filter((x) => x.from !== 2 && x.text.includes('"k":"turn"')), old = own.slice(0, -40), last = own.at(-1)?.text ?? ''; for (let i = 0; i < 200; i++) out.send(i % 3 === 0 && old.length > 0 ? (old[k++ % old.length] as (typeof own)[number]).text : last.replace(/"n":\d+/, `"n":${1e6 + k++}`)); };
+    walkFor(way, all, 260, (x) => { if (x === all[0]) flood(); x.wander(r); });
+    for (const x of all) { expect(x.w.walkers.every((m) => m.here), x.news.join(' ')).toBe(true); expect(x.w.settled).toBeGreaterThan(240); expect(x.news.filter((n) => n.includes('more letters than anybody could read'))).toHaveLength(1); expect(x.t.refused().every((n) => n.by === null)).toBe(true); }
+    comeToAnEnd(way, all); expect(new Set(all.map((x) => x.w.sim.hash())).size).toBe(1);
+  }, 60_000);
+  it('nor does one who sends their own letters on under signatures that are none, from before they have set out', () => {
+    const way = new Way({ delay: [0, 2], seed: 14 }), all = [ANN, BEN].map((k) => new One(k, YARD, way)), out = way.join(), r = rng(6); let k = 0;
+    const flood = (): void => { const own = way.sent.filter((x) => x.from !== 2).slice(-12); for (let i = 0; i < 60 && own.length > 0; i++) out.send((own[i % own.length] as (typeof own)[number]).text.replace(/"s":"[0-9a-f]{128}"/, `"s":"${(k++).toString(16).padStart(128, 'a')}"`)); };
+    all[0]?.ask(1); for (let i = 0; i < 200 && !all.every((x) => x.t.walk); i++) { flood(); way.step(); for (const x of all) { x.t.beat(); x.come(); } }
+    expect(all.every((x) => x.t.walk)).toBe(true); walkFor(way, all, 260, (x) => { if (x === all[0]) flood(); x.wander(r); });
+    for (const x of all) { expect(x.w.walkers.every((m) => m.here), x.news.join(' ')).toBe(true); expect(x.w.settled).toBeGreaterThan(240); }
+    comeToAnEnd(way, all); expect(new Set(all.map((x) => x.w.sim.hash())).size).toBe(1);
+  }, 60_000);
+
   it('what a stranger asks or answers can be any nonsense, and nothing comes of it but a count', () => {
     const way = new Way({ seed: 4 }), pack = packs[2] as Pack, a = new One(ANN, pack, way), r = rng(8), ill = way.join(), seal = (b: object): string => { const s = JSON.stringify(b); return `{"plv":"walk","s":"${schnorrSign(sha256(`pluriverse walk\n${s}`), CYN.priv)}","b":${s}}`; };
     // Begun as a real asking and a real setting out are, with one thing in them changed.
@@ -841,6 +943,15 @@ describe('walking together', () => {
     expect(() => { standWith(createSim(a.sim.place, a.sim.world, { cast: a.sim.cast, clock: a.sim.clock + 1 }), b); }).toThrow(Refusal);
   }, 60_000);
 
+  it('says at once that somebody whose walks go otherwise cannot be walked with, and why, whichever of the two has the older engine', () => {
+    let asked: Record<string, unknown> = {}; const way = new Way(), other = new Way(), reads = (to: Way, as: (b: Record<string, unknown>) => object): One => new One(ANN, YARD, to, (text) => { const l = JSON.parse(text) as { b: Record<string, unknown> }; if (l.b['k'] === 'ask') asked = l.b; const s = JSON.stringify(as(l.b)); return [`{"plv":"walk","s":"${schnorrSign(sha256(`pluriverse walk\n${s}`), ANN.priv)}","b":${s}}`]; });
+    const ann = reads(way, (b) => { const { v: _, ...old } = b; return old; }), ben = new One(BEN, YARD, way); ann.ask(1);
+    for (let i = 0; i < 40; i++) { way.step(); ann.t.beat(); ben.t.beat(); }
+    const [ask] = ben.t.asks(); expect(ask?.cannot).toMatch(/another version of the engine.+opens the page afresh/s); expect(() => { ben.t.join(ask?.id ?? ''); }).toThrow(/You cannot walk with ann\. They walk by another version/); expect(ben.t.asks()[0]?.joined).toBe(false);
+    // An engine from before this was said compares the place with its own, and refuses when it comes out otherwise. So the asking never names the place alone.
+    const place = ann.plv.play(ann.u, { place: 'yard' }).sim.place.hash; expect((asked['t'] as { from: string }).from).not.toBe(place);
+    const cyn = reads(other, (b) => b), dov = new One(DOV, YARD, other); setOut(other, [cyn, dov]); expect(dov.w.sim.place.hash).toBe(place);
+  });
   it('a world one of them lacks comes over first, and is walked in then; without a peer on the road nobody sets out', async () => {
     const real = hub({ seed: 1 }), pack = packs[2] as Pack, ann = new Pluriverse(ANN), ben = new Pluriverse(BEN), u = ann.load(pack).open.u, a = real.join(), b = real.join(); expect(ben.store.charters.has(u)).toBe(false); ann.share(u, true);
     const ta = ann.together(a), tb = ben.together(b); ta.ask(ann.play(u, { place: pack.open.place }));
@@ -945,7 +1056,7 @@ describe('an agent in company', () => {
 /** One browser. A window that is killed says nothing more, though its clocks may still run. */
 const browser = () => {
   const deep = new Map<string, string>(), jots = new Map<string, string>(), held = new Map<string, object>(), ears = new Map<object, () => void>(), b = { deep, jots, room: true, jotting: true, slow: false };
-  const open = async (me: Keys, was: string | null = null) => {
+  const open = async (me: Keys, was: string | null = null, page: Partial<Page> = {}, pack?: Pack) => {
     const self = {}, alive = (): boolean => !dead; let dead = false, news = 0, laid: string | null = null;
     const shelf: Shelf = {
       get slow() { return b.slow; }, afar: null, where: 'here', keeps: true, scans: inMemory(),
@@ -958,8 +1069,8 @@ const browser = () => {
       jot: (name, text) => { if (dead) return true; if (text === null) { jots.delete(name); if (laid === name) laid = null; return true; } if (!b.jotting) return false; jots.set(name, text); laid = name; return true; }, get swept() { return laid !== null && !jots.has(laid); },
       onTurn: (fn) => { ears.set(self, fn); }, hold: async (name) => { if (held.has(name)) return false; held.set(name, self); return true; }, letGo: (name) => { if (held.get(name) === self) held.delete(name); },
     };
-    const o = await openShelf(shelf, was, me.pub), plv = new Pluriverse(me, { forgotten: Object.entries(o.kept?.gone ?? {}).filter(([, [is]]) => is).map(([u]) => u) }); if (o.kept) plv.import(o.kept.bundle);
-    const full: (string | null)[] = [], keep = new Keeping(shelf, plv, { now: () => null, bar: [], told: false, here: '', came: (_, how, n) => { news += n; void how; }, full: (why) => { full.push(why?.reason ?? null); } }, o);
+    const o = await openShelf(shelf, was, me.pub), plv = new Pluriverse(me, { forgotten: Object.entries(o.kept?.gone ?? {}).filter(([, [is]]) => is).map(([u]) => u) }); if (pack) plv.load(pack); if (o.kept) plv.import(o.kept.bundle);
+    const full: (string | null)[] = [], keep = new Keeping(shelf, plv, Object.defineProperties({ now: () => null, bar: [], told: false, here: '', came: (_: unknown, how: unknown, n: number) => { news += n; void how; }, full: (why: Refusal | null) => { full.push(why?.reason ?? null); } } as Page, Object.getOwnPropertyDescriptors(page)), o);
     return { plv, keep, o, full, get news() { return news; }, names: () => plv.cards().map((c) => c.name).sort(), die: () => { dead = true; ears.delete(self); for (const [k, w] of held) if (w === self) held.delete(k); } };
   };
   return { ...b, b, open };
@@ -994,6 +1105,50 @@ describe('what the page keeps', () => {
     a.plv.say(u, [S('a:guest', 'name', 'A late guest')]); b.plv.forget(u); b.plv.forget(v); await b.keep.now(); await a.keep.now(); await b.keep.now();
     expect([a.names(), b.names()]).toEqual([['One'], ['One']]); a.die(); b.die(); const c = await w.open(me); expect(c.names()).toEqual(['One']); expect(c.plv.card(u).name).toBe('One'); expect(JSON.stringify(c.plv.export([u]))).toContain('A late guest');
     c.plv.forget(u); await c.keep.now(); c.die(); expect((await w.open(me)).names()).toEqual([]);
+  });
+  it('lets go of the world somebody stands in as soon as they stand somewhere else, and not at all once they have written in it', async () => {
+    const w = browser(), at = { u: '' }, stands = { get here() { return at.u; } }, a = await w.open(me, null, stands), told: UniverseId[] = [], u = begin(a.plv, 'One'), v = begin(a.plv, 'Two'); await a.keep.now(); at.u = u;
+    a.die(); const c = await w.open(me, null, { get here() { return at.u; }, gone: (x: UniverseId) => { told.push(x); } }), b = await w.open(me); b.plv.forget(u); await b.keep.now(); await c.keep.now();
+    expect([c.names(), told]).toEqual([['One', 'Two'], [u]]); expect((await w.open(me)).names()).toEqual(['Two']); at.u = v; await c.keep.now(); expect(c.names()).toEqual(['Two']); expect((await w.open(me)).names()).toEqual(['Two']);
+    at.u = v; b.plv.forget(v); await b.keep.now(); await c.keep.now(); expect(c.names()).toEqual(['Two']); c.plv.say(v, [S('a:guest', 'name', 'A late guest')]); await c.keep.now(); at.u = ''; await c.keep.now(); await b.keep.now();
+    expect([c.names(), b.names(), (await w.open(me)).names()]).toEqual([['Two'], ['Two'], ['Two']]);
+  });
+  it('keeps a world that was let go of in another window for a deed that is done in it, and not for what its people do by themselves', async () => {
+    const pack = packs[0] as Pack, w = browser(), at = { u: '' }, told: string[] = []; let s: ReturnType<Pluriverse['play']> | null = null;
+    const run = (): PlayRecord | null => (s?.changed ? record(s.sim, s.u, s.heads) : null), stands: Partial<Page> = { get here() { return at.u; }, now: () => ({ last: { u: at.u, place: 'x', at: 5 }, left: [], run: run() }), gone: () => { told.push('gone'); }, stayed: () => { told.push('stayed'); } };
+    const a = await w.open(me, null, stands, pack), b = await w.open(me, null, { back: () => { told.push('back'); } }, pack), mine = (): string[] => [...new Set([a, b].flatMap((x) => x.plv.cards().filter((c) => !c.sealed).map((c) => c.u)))];
+    const opens = (): UniverseId => a.plv.cards()[0]!.u, stand = async (): Promise<UniverseId> => { const { u } = a.plv.mine(opens()); at.u = u; s = a.plv.play(u); await a.keep.now(); await b.keep.now(); return u; }, letGo = async (u: UniverseId): Promise<void> => { b.plv.forget(u); await b.keep.now(); await a.keep.now(); };
+    // Time goes by, and somebody there does something of their own accord. Even kept, that is nothing anybody made.
+    let u = await stand(); for (let i = 0; i < 4000 && !s!.changed; i++) s!.tick(); expect(s!.changed).toBe(true); expect(byHand(run()!)).toBe(false);
+    await letGo(u); expect(a.plv.store.charters.has(u)).toBe(true); expect(s!.finish().commit).not.toBeNull(); s = null; at.u = ''; await a.keep.now(); await b.keep.now(); expect(mine()).toEqual([]); expect(told).toEqual(['gone']);
+    // One deed, and it is written down with the run it was done in, before that is kept.
+    // Having let go of it once, they can begin it again: by touching something, too.
+    const u0 = u, said = b.plv.say(opens(), [S('a:guest', 'name', 'A late guest')]); expect([said.u, said.forked]).toEqual([u0, true]); await b.keep.now(); await letGo(u0); expect(mine()).toEqual([]);
+    u = await stand(); await letGo(u); expect(a.plv.store.charters.has(u)).toBe(true); const offer = (): Percept['offers'][number] | undefined => s!.perceive().offers.find((x) => x.need === undefined && !['look', 'talk', 'hold', 'cross'].includes(x.deed.split(':')[0]!));
+    for (const x of s!.place.sites) { if (offer()) break; s!.act({ do: 'go', to: x.id }); s!.settleDown(); } expect(byHand(record(s!.sim, u, s!.heads))).toBe(false);
+    const o = offer()!; s!.act({ do: 'deed', deed: o.deed, ...(o.on === undefined ? {} : { on: o.on }) }); s!.tick(60); expect(byHand(run()!)).toBe(true);
+    a.keep.jot(); a.die(); const c = await w.open(me, a.keep.id, {}, pack); expect(c.plv.store.charters.has(u)).toBe(true); expect(c.o.run?.log).toEqual(s!.sim.log); await c.keep.now(); await b.keep.now(); expect(b.plv.store.charters.has(u)).toBe(true); expect(told).toEqual(['gone', 'back', 'gone', 'stayed', 'back']);
+  });
+  it('hands on what was half written when a window went, though that window had made nothing, and does not say that what waits to be given out was taken back', async () => {
+    const w = browser(), half: Record<string, { at: number; text: string | null }> = {}, now = () => ({ last: { u: 'x', place: 'y', surface: 'walk', at: 5 } as unknown as Last, left: [], run: null });
+    const a = await w.open(me, null, { now, half }), u = begin(a.plv, 'One'); a.plv.share(u, true); half['ask/Begin a world'] = { at: 7, text: 'Tollgarth' }; await a.keep.now(); a.keep.leaving(); a.die();
+    const b = await w.open(me, null, { paused: new Set([u]) }); expect(b.o.kept?.half).toEqual(half); begin(b.plv, 'Two'); await b.keep.now(); b.die();
+    const c = await w.open(me); expect(c.o.kept?.half).toEqual(half); expect(c.o.kept?.gives[u]?.[0]).toBe(true); c.keep.stops([u]); await c.keep.now(); c.die(); expect((await w.open(me)).o.kept?.gives[u]?.[0]).toBe(false);
+  });
+  it('lets the letters of a walk through a slow room before the rest of a long one, and keeps none of them waiting that a newer one has made idle', async () => {
+    const ears: ((m: { readonly sameTab: boolean; readonly peer: string; readonly data?: unknown }) => void)[] = [], heard: string[] = [];
+    const room = { emit: async (_: string, data: unknown): Promise<void> => { await new Promise((r) => setTimeout(r, 12)); for (const f of ears) f({ sameTab: false, peer: 'a', data }); }, on: (_: string, f: (typeof ears)[number]) => { ears.push(f); return () => { ears.splice(ears.indexOf(f), 1); }; } };
+    const from = overRoom(room, 5), to = overRoom(room, 5); to.onText((t) => { heard.push(t); });
+    let long = 'a long one ', x = 7; while (long.length < 90_000) long += String.fromCharCode(33 + ((x = (x * 48271) % 2147483647) % 90));
+    const walk = (i: number): string => `{"plv":"walk","at":${i}}`, sent = [from.send(long), from.send('after it')]; for (let i = 0; i < 40; i++) { sent.push(from.send(walk(i))); await new Promise((r) => setTimeout(r, 4)); }
+    await Promise.all(sent); for (let i = 0; i < 200 && !heard.includes('after it'); i++) await new Promise((r) => setTimeout(r, 5));
+    const at = heard.indexOf(long), walked = heard.filter((t) => t.startsWith('{')); expect(at).toBeGreaterThan(0); expect(heard.indexOf('after it')).toBeGreaterThan(at); expect(heard.indexOf(walk(39))).toBeLessThan(at);
+    expect(walked.at(-1)).toBe(walk(39)); expect(walked.length).toBeLessThan(40); from.close?.(); to.close?.();
+  });
+  it('calls a file saved only where it is known to come down', () => {
+    const at = { origin: 'https://a.example', protocol: 'https:' }, no = { allows: 'allow-scripts allow-same-origin' }, yes = { allows: 'allow-scripts allow-same-origin allow-downloads' }, free = { allows: null };
+    expect([[], [free], [yes, free], [no], [yes, no], [null], [free, null], [no, null]].map((frames) => comesDown({ ...at, frames }))).toEqual([true, true, true, false, false, null, null, false]);
+    expect(comesDown({ origin: 'null', protocol: 'https:', frames: [] })).toBeNull(); expect(comesDown({ origin: 'null', protocol: 'file:', frames: [] })).toBe(true);
   });
   it('says so for as long as there is no room, and unites what was kept before with what was made while the shelf would not open', async () => {
     const w = browser(), a = await w.open(me); begin(a.plv, 'Before'); await a.keep.now(); w.b.room = false; w.b.jotting = false; begin(a.plv, 'No room'); await a.keep.now(); expect(a.keep.full?.reason).toBe('shelf-full'); await a.keep.now(); expect(a.full).toEqual(['shelf-full']);

@@ -50,6 +50,19 @@ export function hash3(x: number, y: number, z: number): number {
   h = Math.imul(h ^ (h >>> 13), 0x5bd1e995);
   return (h ^ (h >>> 15)) >>> 0;
 }
+const spot = new Float32Array(3), spotBits = new Int32Array(spot.buffer);
+/**
+ * The same point, or one a hair's breadth from it, for a stroke that must never be left out. While a thing is half agreed on, the renderer leaves out a fifth of its unsettled strokes
+ * and lets each of the others settle in its own time, by lots drawn from the bits of where it lies. An eye is one stroke, so by those lots many would have only one. The few marks
+ * that somebody is known by are put where the lots fall well: they are always there, and they are settled from half focus on. Nothing between here and the screen may move them.
+ */
+export function firm(p: Vec3): Vec3 {
+  for (let i = 0; i < 4096; i++) {
+    const x = p[0] + (i & 7) * 1e-5, y = p[1] + (i >> 3) * 1e-5; spot[0] = x; spot[1] = y; spot[2] = p[2];
+    const h = hash3(spotBits[0]!, spotBits[1]!, spotBits[2]!); if ((h & 255) <= 20 && h >>> 24 >= 77) return [x, y, p[2]];
+  }
+  return p;
+}
 const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
 /** Smooth value noise, 0..1, one feature a unit. */
 export function noise3(x: number, y: number, z: number): number {
@@ -221,7 +234,7 @@ export function packed(c: Cloud): Uint32Array { const w = new Uint32Array(c.n * 
 // ── order ───────────────────────────────────────────────────────────────────────────────
 
 /** What a sort is given. `xf`: twelve numbers an object, a row-major 3x4. `hide`: 1 for objects not drawn. `gone`: 1 for universes not drawn. */
-export interface SortInput { readonly pos: Float32Array; readonly obj: Uint16Array; readonly uni: Uint8Array; readonly n: number; readonly xf: Float32Array; readonly hide: Uint8Array; readonly gone: Uint8Array; readonly x: number; readonly y: number; readonly z: number }
+export interface SortInput { readonly pos: Float32Array; readonly obj: Uint16Array; readonly uni: Uint8Array; readonly n: number; readonly xf: Float32Array; readonly hide: Uint8Array; readonly gone: Uint8Array; /** For each object, how many metres nearer than it is it is put in order. */ readonly fore: Float32Array; readonly x: number; readonly y: number; readonly z: number }
 /** Indices of what is drawn, farthest first. The array is reused by the next call. */
 export type Sorter = (s: SortInput) => Uint32Array;
 /**
@@ -232,7 +245,7 @@ export type Sorter = (s: SortInput) => Uint32Array;
 export function makeSorter(): Sorter {
   const count = new Uint32Array(65536), ends = new Float32Array(2), endBits = new Int32Array(ends.buffer);
   let far = new Float32Array(0), bits = new Int32Array(far.buffer), which = new Uint32Array(0), order = new Uint32Array(0);
-  return ({ pos, obj, uni, n, xf, hide, gone, x, y, z }) => {
+  return ({ pos, obj, uni, n, xf, hide, gone, fore, x, y, z }) => {
     if (far.length < n) { far = new Float32Array(n * 2); bits = new Int32Array(far.buffer); which = new Uint32Array(n * 2); order = new Uint32Array(n * 2); }
     count.fill(0);
     let m = 0, max = 0;
@@ -242,7 +255,8 @@ export function makeSorter(): Sorter {
       if (hide[k] === 1 || gone[uni[i]! & 15] === 1) continue;
       const o = k * 12, X = pos[j]!, Y = pos[j + 1]!, Z = pos[j + 2]!;
       const dx = xf[o]! * X + xf[o + 1]! * Y + xf[o + 2]! * Z + xf[o + 3]! - x, dy = xf[o + 4]! * X + xf[o + 5]! * Y + xf[o + 6]! * Z + xf[o + 7]! - y, dz = xf[o + 8]! * X + xf[o + 9]! * Y + xf[o + 10]! * Z + xf[o + 11]! - z;
-      const d = dx * dx + dy * dy + dz * dz + near;
+      let d = dx * dx + dy * dy + dz * dz + near; const f = fore[k]!;
+      if (f > 0) { const l = Math.sqrt(d); d = l > 2 * f ? (l - f) * (l - f) : d * 0.25; }
       if (d > max) max = d;
       far[m] = d; which[m++] = i;
     }
@@ -427,6 +441,15 @@ const refuse = (reason: string, says: string, next: string): never => { throw ne
 const live = (c: Cloud): Cloud => { const at: number[] = []; for (let i = 0; i < c.n; i++) if (c.rgba[i * 4 + 3] !== 0) at.push(i); return at.length === c.n ? c : c.gather(at); };
 const quatAt = (c: Cloud, i: number): Quat => normQ([c.quat[i * 4]!, c.quat[i * 4 + 1]!, c.quat[i * 4 + 2]!, c.quat[i * 4 + 3]!]);
 
+/**
+ * What stands square to a low sun, or close by a lamp, is lit so strongly that its folds would all go one bright colour. The strongest of that light is held
+ * back, and goes paler and not only brighter. The renderer's shader has the same in its own words. `high`: how high the sun is, 0..1. `near`: what lamps give.
+ */
+export function reined(l: Vec3, high: number, near: number): Vec3 {
+  const strong = Math.max(...l), t = Math.min(1, Math.max(0, (high - 0.2) / 0.3)), rein = Math.max(1 - t * t * (3 - 2 * t), Math.min(1, 2 * near)); if (strong <= 0.75 || rein <= 0) return l;
+  const each = l.map((v) => (v < 0.75 ? v : 1.17 - 0.42 * Math.exp((0.75 - v) / 0.42))), most = Math.max(...each) / strong;
+  return l.map((v, k) => lerp(v, (each[k]! + v * most) / 2, rein)) as unknown as Vec3;
+}
 /** Other viewers have no sun: this gives a copy with the light painted in, for files that leave. */
 export function litCopy(c: Cloud, light: { readonly sun: Vec3; readonly sunColour: Vec3; readonly sky: Vec3; readonly ground: Vec3; readonly lamps?: readonly { readonly at: Vec3; readonly radius: number; readonly colour: Vec3 }[] }): Cloud {
   const at = new Uint32Array(c.n), near = [0, 0, 0]; for (let i = 0; i < c.n; i++) at[i] = i;
@@ -438,7 +461,8 @@ export function litCopy(c: Cloud, light: { readonly sun: Vec3; readonly sunColou
       const e: Vec3 = [l.at[0] - c.pos[i * 3]!, l.at[1] - c.pos[i * 3 + 1]!, l.at[2] - c.pos[i * 3 + 2]!], q = dot(e, e) / (l.radius * l.radius); if (q >= 1) continue;
       const w = ((1 - q) * (1 - q) / (1 + 6 * q)) * (0.55 + 0.45 * dot(n, unit(e))) * (0.4 + 0.6 * (c.ao[i]! / 255)); for (let k = 0; k < 3; k++) near[k]! += l.colour[k]! * w;
     }
-    for (let k = 0; k < 3; k++) out.rgba[i * 4 + k] = byte(c.rgba[i * 4 + k]! * lerp(lerp(light.ground[k]!, light.sky[k]!, n[1] * 0.5 + 0.5) * (c.ao[i]! / 255) + light.sunColour[k]! * s + near[k]!, 1.35, g));
+    const all = reined([0, 1, 2].map((k) => lerp(light.ground[k]!, light.sky[k]!, n[1] * 0.5 + 0.5) * (c.ao[i]! / 255) + light.sunColour[k]! * s + near[k]!) as unknown as Vec3, sun[1], Math.max(near[0]!, near[1]!));
+    for (let k = 0; k < 3; k++) out.rgba[i * 4 + k] = byte(c.rgba[i * 4 + k]! * lerp(all[k as 0 | 1 | 2], 1.35, g));
   }
   return out;
 }
@@ -565,7 +589,7 @@ export function readPly(b: Uint8Array, most = MOST_SPLATS): Cloud {
 }
 
 const through = async (b: Uint8Array, s: CompressionStream): Promise<Uint8Array> => new Uint8Array(await new Response(new Blob([b as BlobPart]).stream().pipeThrough(s as unknown as ReadableWritablePair<Uint8Array, Uint8Array>)).arrayBuffer());
-/** Niantic's .spz, version 3: about 15 bytes a splat, and every .spz reader takes it. */
+/** Niantic's .spz, version 3: about 13 bytes a splat, on three painted places, and every .spz reader takes it. */
 export async function writeSpz(cloud: Cloud, bits = 12): Promise<Uint8Array> {
   const c = live(cloud), n = c.n, d = new Uint8Array(16 + n * 20), v = new DataView(d.buffer);
   v.setUint32(0, 0x5053474e, true); v.setUint32(4, 3, true); v.setUint32(8, n, true); d[13] = bits;

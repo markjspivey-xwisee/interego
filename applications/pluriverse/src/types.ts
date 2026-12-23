@@ -184,13 +184,15 @@ export interface HeadBody { readonly v: 1; readonly u: UniverseId; readonly head
 export interface Head extends HeadBody { readonly id: Hex; readonly sig: Hex }
 
 /** Everything two strangers need to exchange. Sync is the union of two of these. */
-export interface Bundle { readonly plv: 1; readonly charters: readonly Charter[]; readonly heads: readonly Head[]; readonly commits: readonly Commit[]; /** What it leans on and leaves out: ids that have to be held already, and the names of the worlds they belong to. */ readonly leans?: { readonly on: readonly Hex[]; readonly of: readonly string[] } }
+export interface Bundle { readonly plv: 1; readonly charters: readonly Charter[]; readonly heads: readonly Head[]; readonly commits: readonly Commit[]; /** What it leans on and leaves out: ids that have to be held already, and the names of the worlds they belong to. */ readonly leans?: { readonly on: readonly Hex[]; readonly of: readonly string[] }; /** What those who speak in it call themselves, each signed by the key it names. */ readonly names?: readonly Called[] }
+/** A key's own word for what to call it. Of two by one key the higher `n` counts. Nobody can say it for another. */
+export interface Called { readonly by: Pubkey; readonly name: string; readonly n: number; readonly sig: Hex }
 export interface IngestReport {
   readonly added: { readonly charters: number; readonly heads: number; readonly commits: number };
   readonly known: number;
   /** Things in the bundle not looked at yet, when a limit was given. */
   readonly left: number;
-  /** Commits waiting for parents we have not seen. */
+  /** Every commit here that waits for one we have not been given: how many of a text wait on something spoilt or left out. */
   readonly parked: readonly Hex[];
   readonly refused: readonly { readonly id: string; readonly why: string; readonly next: string }[];
 }
@@ -277,7 +279,10 @@ export interface Reading { readonly id: Hex; readonly out: readonly string[]; re
  */
 export interface World {
   readonly u: UniverseId | '*';
+  /** The year it is read at. Where nobody has said a present year it is the latest that anything here speaks of. Whether somebody is alive or a claim holds goes by `yearOf`. */
   readonly year: number;
+  /** The year an entry is read in: this world's, or the present of the world it came from where worlds that count different years were brought together. */
+  yearOf(s: Id): number;
   readonly reading: Reading;
   /** Whose eyes. Null: nobody's in particular. */
   readonly through: Id | null;
@@ -323,13 +328,19 @@ export interface Preview {
   readonly held: readonly Paradox[];
   /** Facts about @world the first universe never said and would now live under: its physics changes. */
   readonly turns: readonly Fact[];
-  /** Changes to how things are read that the other side asks for. Left out unless ratified. */
-  readonly asks: readonly { readonly dot: Dot; readonly says: string }[];
+  /** Changes to how things are read that the other side asks for. Left out unless ratified. `bears`: what each would mean for what is said here, where that can be told. */
+  readonly asks: readonly { readonly dot: Dot; readonly says: string; readonly bears?: string }[];
+  /** Of those, the ones that speak only of what the first universe has no word of. To allow them changes nothing it says. */
+  readonly quiet: readonly Dot[];
+  /** Where the two count different years: which each says it is now. Each thing goes on in the year of the world it came from until somebody settles that. */
+  readonly years: { readonly here: number; readonly there: number } | null;
   readonly newKeys: readonly Pubkey[];
   /** Names that come over to an account of something disputed, or that would no longer stand on it, in a sentence each. No claim shows them: the same oath is in both. */
   readonly names: readonly { readonly on: Id; /** The account, by its claim. */ readonly fact: string; readonly come: readonly Id[]; readonly go: readonly Id[]; /** How many would stand there. */ readonly count: number; readonly says: string }[];
   /** They share nothing but the grammar. */
   readonly strangers: boolean;
+  /** The way that opens where no way would lead between the two, from the place one comes to first here to theirs. It is told here and not under `gained`. Null where one can walk there already, or one of them has no place. */
+  readonly way: { readonly from: Id; readonly to: Id; /** What each is called. */ readonly names: readonly [string, string] } | null;
 }
 /**
  * choose: one side wins and says so over all. stand: keep them against each other. retcon: a new account. bridge: each true in its own scope.
@@ -383,6 +394,8 @@ export interface Look {
   readonly ground: string;
   /** Metres at which fog takes over. */
   readonly far: number;
+  /** In a place between two worlds: how it looks on its east side, where x is above 0. The rest of this is then its west side. */
+  readonly beyond?: Look;
 }
 export type CellKind = 0 | 1 | 2 | 3 | 4;   // 0 open, 1 deep water, 2 blocked, 3 deck (bridge, pier, stair), 4 paving or path
 export interface Ground {
@@ -647,12 +660,15 @@ export interface Percept {
   readonly next?: Next;
   /** Laws that will act by themselves next: which, on what, in how many ticks. */
   readonly soon: readonly { readonly name: string; readonly on: Id; readonly ticks: number }[];
+  /** What the step one is at has to be in time for, or to wait for, when it is less than a minute and a half away: what comes, and in how many ticks. */
+  readonly due?: { readonly key: string; readonly text: string; readonly ticks: number } | undefined;
 }
 export interface Quest {
   readonly id: string;
   readonly title: string;
   readonly why: string;
-  readonly from: 'thread' | 'paradox' | 'want' | 'gap';
+  /** `company`: what those who walk here together can do, and one alone could not. */
+  readonly from: 'thread' | 'paradox' | 'want' | 'gap' | 'company';
   readonly about?: Id;
   readonly at?: V3;
   readonly steps: readonly { readonly text: string; readonly done: boolean; readonly at?: V3 }[];
@@ -669,6 +685,8 @@ export interface Sim {
   readonly state: SimState;
   readonly deeds: readonly Deed[];
   readonly cast: readonly CastMember[];
+  /** Those of the cast who are lost to the others by now. They stand where they were, and nobody waits for them. It is no part of the run. */
+  readonly absent: Set<Id>;
   /** Clock this run began at. */
   readonly clock: number;
   /** Advances one tick. External intents only; rule-driven beings decide inside. */

@@ -1,6 +1,6 @@
 /** Canonical bytes, hashes, keys and signatures. Everything that decides an id is here. */
 import { getNostrPubkey, schnorrSign, schnorrVerify, sha256Hex } from '@interego/core/crypto';
-import type { Charter, CharterBody, Commit, CommitBody, Head, HeadBody, Hex, Id, Intent, Keys, Op, PlayRecord, Pubkey } from './types.js';
+import type { Called, Charter, CharterBody, Commit, CommitBody, Head, HeadBody, Hex, Id, Intent, Keys, Op, PlayRecord, Pubkey } from './types.js';
 import { GRAMMAR, ID_SHAPE, LIMITS, P_SHAPE, PREDICATES, WORLD } from './vocab.js';
 
 /** Why something was not done, and what to do about it. The only error the engine throws on purpose. */
@@ -45,6 +45,22 @@ export function short(v: unknown): string { return sha256Hex(write(v, 0)).slice(
 /** Code-unit order. Never localeCompare: it depends on the reader's locale. */
 export function by(a: string, b: string): -1 | 0 | 1 { return a < b ? -1 : a > b ? 1 : 0; }
 export function uniq(xs: Iterable<string>): string[] { return [...new Set(xs)].sort(by); }
+/** A name as it is looked up: whichever apostrophe, quotes, dash and capitals it was typed with. */
+export const plainly = (s: string): string => s.normalize('NFC').toLowerCase().replace(/[\u2018\u2019\u02bc\u2032\u0060\u00b4]/g, "'").replace(/[\u201c\u201d\u201e\u2033]/g, '"').replace(/[\u2010-\u2015]/g, '-').replace(/\s+/g, ' ').trim();
+/** Of some names, the one that was most likely meant by one that is not among them: the fewest letters away, where one is not within the other. Null where none is near. */
+export function likeliest(said: string, names: Iterable<string>): string | null {
+  const a = plainly(said).slice(0, 60); let best: string | null = null, least = Infinity;
+  if (a.length < 2) return null;
+  for (const n of uniq(names)) {
+    const b = plainly(n).slice(0, 80), most = Math.floor(Math.max(a.length, b.length) / 3), within = (a.length > 2 && b.includes(a)) || (b.length > 3 && a.includes(b));
+    if (b === '' || (!within && Math.abs(a.length - b.length) > most)) continue;
+    let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) { const next = [i]; for (let j = 1; j <= b.length; j++) next.push(Math.min((row[j] as number) + 1, (next[j - 1] as number) + 1, (row[j - 1] as number) + (a[i - 1] === b[j - 1] ? 0 : 1))); row = next; }
+    const far = row[b.length] as number;
+    if ((within || far <= most) && far < least) { best = n; least = far; }
+  }
+  return best;
+}
 
 // ── keys ────────────────────────────────────────────────────────────────────────────────
 
@@ -312,6 +328,19 @@ export function keep<T extends Commit | Charter | Head>(x: T): T {
   return own;
 }
 
+/** What a name is signed over: the key and the name together, so that neither can be moved to another. */
+const calling = (c: Omit<Called, 'sig'>): Hex => sha256(`plv name\n${canonical({ by: c.by, n: c.n, name: c.name })}`);
+/** What a walker is called who has not said a name. It is not a name, and is not handed on as one. */
+export const NAMELESS = 'A walker';
+/** What a key calls itself, for others to be told. */
+export function makeCalled(keys: Keys, n: number): Called { const body = { by: keys.pub, name: keys.name.slice(0, LIMITS.id), n }; return Object.freeze({ ...body, sig: schnorrSign(calling(body), keys.priv) }); }
+export function checkCalled(x: unknown): Checked {
+  try {
+    const o = obj(x, 'This'); only(o, 'A name', fields('by name n sig')); hex(o['by'], 'The key it is for'); text(o['name'], 'A name', LIMITS.id, 1); whole(o['n'], 'Its count', 0);
+    if (!schnorrVerify(hex(o['sig'], 'Its signature', SIG), calling(o as unknown as Called), o['by'] as string)) bad('The key it names did not say it. Nobody can name another.', 'Ask for it again from whoever goes by it.');
+    return { ok: true };
+  } catch (e) { return e instanceof Wrong || e instanceof Refusal ? { ok: false, why: e.message, next: e.next } : { ok: false, why: 'It could not be read.', next: 'Send plain data, as it was made.' }; }
+}
 const bodyOf = (o: Obj): Obj => { const body: Record<string, unknown> = {}; for (const k of Object.keys(o)) if (k !== 'id' && k !== 'sig') body[k] = o[k]; return body; };
 const shaped = (body: Obj, shape: (o: Obj) => void): string => {
   measure(body); shape(body);
@@ -352,6 +381,11 @@ export function makeCharter(body: Omit<CharterBody, 'v' | 'by'>, keys: Keys): Ch
   return signed({ ...body, v: 1, by: keys.pub, keepers: uniq(body.keepers), ...(from ? { from } : {}) }, charterShape, keys);
 }
 export function makeHead(body: Omit<HeadBody, 'v' | 'by'>, keys: Keys): Head { return signed({ ...body, v: 1, by: keys.pub, heads: uniq(body.heads) }, headShape, keys); }
+/** Whether something that goes by the id of what is here says what that says. How it is signed does not matter: the id is the hash of the rest. */
+export function alike(x: unknown, held: Commit | Charter | Head): boolean {
+  if (x === held) return true;
+  try { return canonical(bodyOf(obj(x, 'This'))) === canonical(bodyOf(held as unknown as Obj)); } catch { return false; }
+}
 /**
  * Nothing from outside enters a store without this. In order: size in bytes, depth (iterative), shape, id, signature; all sizes from LIMITS.
  * Keys, ids and signatures match ^[0-9a-f]+$ exactly, so one key cannot appear as two. Subjects match ID_SHAPE, predicates P_SHAPE.

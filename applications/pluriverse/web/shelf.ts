@@ -4,6 +4,7 @@
  * anybody made is left out of it.
  */
 import { Refusal, WALKER, isPlay, visitorId } from '../src/bytes.js';
+import { parseDeed } from '../src/deeds.js';
 import type { Pluriverse, Session } from '../src/engine.js';
 import type { Bundle, CastMember, Charter, Commit, Head, Hex, Id, Lens, PlayRecord, Pubkey, UniverseId } from '../src/types.js';
 import { MADE } from './host.js';
@@ -13,6 +14,8 @@ import type { Found, Shelf } from './host.js';
 export type Left = ReturnType<Session['onward']> & { readonly u: UniverseId; readonly at: number };
 /** Where somebody was last. */
 export interface Last { readonly u: UniverseId; readonly place: Id; readonly at: number; readonly through?: Id; readonly year?: number; readonly surface?: string; readonly leaf?: string }
+/** What was half written, or only begun, when the page went: a question half answered, a rule on the desk, those one was walking with. Null: that is over. */
+export type Half = Readonly<Record<string, { readonly at: number; readonly text: string | null }>>;
 /** Every part of it says when it was said, so that the later of two is known wherever they meet. Of what somebody made there is no later: all of it stands. */
 export interface Kept {
   readonly plv: 1;
@@ -32,7 +35,13 @@ export interface Kept {
   readonly me?: readonly [Pubkey, number];
   /** Runs nobody has kept yet, by the window they were walked in. Null: that one is kept. */
   readonly runs: Readonly<Record<string, { readonly at: number; readonly run: PlayRecord | null }>>;
+  readonly half?: Half;
 }
+
+/** To look, to talk and to go on to somewhere else leave nothing behind. What is settled or brought together is said by itself, and is no part of a run. */
+const PASSING: ReadonlySet<string> = new Set(['look', 'talk', 'settle', 'converge', 'cross', 'hold']);
+/** Whether somebody set about anything in a run. The people of a place go on by themselves, so that it is otherwise at the end proves nothing. */
+export const byHand = (run: PlayRecord): boolean => run.log.some(([, who, x]) => x.do === 'deed' && (run.part === undefined || who === run.part) && !PASSING.has(parseDeed(x.deed).base));
 
 type Raw = Readonly<Record<string, unknown>>;
 const isRaw = (v: unknown): v is Raw => typeof v === 'object' && v !== null && !Array.isArray(v), num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
@@ -56,11 +65,12 @@ export function readKept(text: string): Kept | null {
   const b = v['bundle'], last = lastOf(v['last']), at = last?.at ?? 0, old = v['run'], lens = v['lens'], me = v['me'];
   const pair = Array.isArray(lens) ? lensOf(lens[0]) : lensOf(lens);
   return {
-    plv: 1, bundle: { charters: listed<Charter>(b['charters'], named), heads: listed<Head>(b['heads'], named), commits: listed<Commit>(b['commits'], named) },
+    plv: 1, bundle: { charters: listed<Charter>(b['charters'], named), heads: listed<Head>(b['heads'], named), commits: listed<Commit>(b['commits'], named), ...(Array.isArray(b['names']) ? { names: b['names'] as NonNullable<Bundle['names']> } : {}) },
     gives: { ...Object.fromEntries((Array.isArray(v['shared']) ? v['shared'] : []).filter((u) => typeof u === 'string').map((u) => [u, [true, at] as const])), ...entries(v['gives'], toldAt) }, ...(isRaw(v['gone']) ? { gone: entries(v['gone'], toldAt) } : {}),
     ...(pair ? { lens: [pair, Array.isArray(lens) ? num(lens[1]) : at] as const } : {}), bar: (Array.isArray(v['bar']) ? v['bar'] : []).filter((s) => typeof s === 'string'), ...(v['told'] === true ? { told: true as const } : {}), ...(last ? { last } : {}),
     left: entries(v['left'], (x) => (isLeft(x) ? { ...x, at: num((x as Raw)['at']) } : undefined)), ...(Array.isArray(me) && typeof me[0] === 'string' ? { me: [me[0], num(me[1])] as const } : {}),
     runs: { ...(isPlay(old) ? { [BEFORE]: { at, run: old } } : {}), ...entries(v['runs'], (x) => (isRaw(x) && (x['run'] === null || isPlay(x['run'])) ? { at: num(x['at']), run: x['run'] as PlayRecord | null } : undefined)) },
+    ...(isRaw(v['half']) ? { half: entries(v['half'], (x) => (isRaw(x) && (x['text'] === null || typeof x['text'] === 'string') ? { at: num(x['at']), text: x['text'] } : undefined)) } : {}),
   };
 }
 
@@ -100,6 +110,8 @@ function without(b: Partial<Bundle>, gone: Gone): { readonly bundle: Partial<Bun
     gone: Object.fromEntries(Object.entries(gone).map(([u, x]) => [u, x[0] && all.has(u) && !off.has(u) ? [false, x[1] + 1] as const : x])),
   };
 }
+/** What keys call themselves: of two by one key, the later. Whether each was signed is seen when it is taken in. */
+const called = (a: Bundle['names'] = [], b: Bundle['names'] = []): NonNullable<Bundle['names']> => { const out = new Map<string, NonNullable<Bundle['names']>[number]>(); for (const x of [...a, ...b]) if (isRaw(x) && typeof x.by === 'string') { const had = out.get(x.by); if (!had || x.n > had.n) out.set(x.by, x); } return [...out.values()]; };
 /**
  * Two writings as one. What is in `a` stays in the order it has there, for it may be long and nothing in it has moved, and in either what came before a thing
  * stands before it. `idle` names heads that others cover, which need not be written down again.
@@ -107,13 +119,14 @@ function without(b: Partial<Bundle>, gone: Gone): { readonly bundle: Partial<Bun
 export function unite(a: Kept, b: Kept, idle: (head: Hex) => boolean = () => false): Kept {
   const both = <T extends { readonly id: string }>(xs: readonly T[] = [], ys: readonly T[] = []): readonly T[] => { const had = new Set(xs.map((x) => x.id)), more = ys.filter((y) => !had.has(y.id)); return more.length === 0 ? xs : [...xs, ...more]; };
   const heads = both(a.bundle.heads, b.bundle.heads), over = a.gone || b.gone ? each(a.gone ?? {}, b.gone ?? {}, since) : undefined, lens = since(a.lens, b.lens), last = later(a.last, b.last), me = since(a.me, b.me), said = heads !== a.bundle.heads;
-  const all = { charters: both(a.bundle.charters, b.bundle.charters), heads: said ? heads.filter((h) => !idle(h.id)) : heads, commits: both(a.bundle.commits, b.bundle.commits) };
+  const all = { charters: both(a.bundle.charters, b.bundle.charters), heads: said ? heads.filter((h) => !idle(h.id)) : heads, commits: both(a.bundle.commits, b.bundle.commits), ...(a.bundle.names || b.bundle.names ? { names: called(a.bundle.names, b.bundle.names) } : {}) };
   return {
     plv: 1, ...(over ? without(all, over) : { bundle: all }),
     gives: each(a.gives, b.gives, since), ...(lens ? { lens } : {}), bar: [...new Set([...a.bar, ...b.bar])], ...(a.told ?? b.told ? { told: true as const } : {}), ...(last ? { last } : {}),
-    left: newest(each(a.left, b.left, later), 40), ...(me ? { me } : {}), runs: newest(each(a.runs, b.runs, later), 20, (r) => r.run !== null),
+    left: newest(each(a.left, b.left, later), 40), ...(me ? { me } : {}), runs: newest(each(a.runs, b.runs, later), 20, (r) => r.run !== null), ...(a.half || b.half ? { half: newest(each(a.half ?? {}, b.half ?? {}, later), 60) } : {}),
   };
 }
+const without1 = ({ half: _, ...k }: Kept): Kept => k;
 const NOTHING: Kept = { plv: 1, bundle: {}, gives: {}, bar: [], left: {}, runs: {} };
 
 // ── opening it ──────────────────────────────────────────────────────────────────────────
@@ -141,7 +154,7 @@ export async function openShelf(shelf: Shelf, was: string | null, key: Promise<P
   const add = (k: Kept): void => { kept = kept ? unite(kept, k) : k; }, owe = (k: Kept): void => { owed = owed ? unite(owed, k) : k; }, windows = new Map<string, { readonly found: Found; readonly k: Kept }[]>();
   for (const f of found) {
     const k = readKept(f.text), tab = f.name.startsWith(TAB) ? f.name.slice(TAB.length) : null;
-    if (k) { add(tab === null ? k : { ...k, runs: Object.fromEntries(Object.entries(k.runs).map(([, r]) => [tab, r])) }); if (f.name === MADE && !f.drop) main = f.text; if (tab !== null) windows.set(tab, [...windows.get(tab) ?? [], { found: f, k }]); else if (f.name.startsWith(ASIDE)) { loose.push({ ...f, drop: () => shelf.turn(f.name, () => null) }); owe(k); } else if (f.drop) { loose.push(f); owe(k); } continue; }
+    if (k) { add(tab === null ? k : { ...without1(k), runs: Object.fromEntries(Object.entries(k.runs).map(([, r]) => [tab, r])) }); if (f.name === MADE && !f.drop) main = f.text; if (tab !== null) windows.set(tab, [...windows.get(tab) ?? [], { found: f, k }]); else if (f.name.startsWith(ASIDE)) { loose.push({ ...f, drop: () => shelf.turn(f.name, () => null) }); owe(k); } else if (f.drop) { loose.push(f); owe(k); } continue; }
     if (f.name.startsWith(ASIDE)) { aside.push({ ...f, drop: () => shelf.turn(f.name, () => null) }); continue; }
     // It is moved to one side before anything else is written, and what can be read in it is taken up.
     const b = salvage(f.text), whole = b.charters.length + b.heads.length + b.commits.length, name = `${ASIDE}${Date.now()}-${fresh()}`; spoilt.push({ found: f, whole }); if (whole > 0) { const k = { ...NOTHING, bundle: b }; add(k); owe(k); }
@@ -157,7 +170,9 @@ export async function openShelf(shelf: Shelf, was: string | null, key: Promise<P
   const all: Kept = kept ?? NOTHING, runs = Object.entries(all.runs).filter((x): x is [string, { at: number; run: PlayRecord }] => x[1].run !== null), going = runs.filter(([, r]) => own(r.run)).sort(([, a], [, b]) => b.at - a.at), others: { id: string; run: PlayRecord }[] = [];
   let id: string | null = was !== null && !runs.some(([x, r]) => x === was && !own(r.run)) && await shelf.hold(TAB + was, 700) ? was : null, run = going.find(([x]) => x === id)?.[1].run ?? null;
   for (const [x, r] of going) { if (x === id || !await shelf.hold(TAB + x)) continue; if (id === null) { id = x; run = r.run; } else others.push({ id: x, run: r.run }); }
-  for (const [x, fs] of windows) { if (x === id || others.some((o) => o.id === x)) continue; if (await shelf.hold(TAB + x)) { for (const f of fs) { loose.push(f.found); owe(f.k); } shelf.letGo(TAB + x); } }
+  // What is half written in a window that is still open is not left over from anything.
+  for (const [x, fs] of windows) if (x === id || others.some((o) => o.id === x)) for (const f of fs) if (f.k.half) add({ ...NOTHING, half: f.k.half });
+  for (const [x, fs] of windows) { if (x === id || others.some((o) => o.id === x)) continue; if (await shelf.hold(TAB + x)) { for (const f of fs) { loose.push(f.found); owe(f.k); if (f.k.half) add({ ...NOTHING, half: f.k.half }); } shelf.letGo(TAB + x); } }
   if (id === null) { id = fresh(); await shelf.hold(TAB + id); }
   return { kept, id, run, others, loose, owed, spoilt, aside, main };
 }
@@ -170,12 +185,25 @@ export interface Page {
   now(): { readonly last: Last; readonly left: readonly Left[]; readonly run: PlayRecord | null } | null;
   readonly bar: Iterable<string>;
   readonly told: boolean;
+  readonly half?: Half;
+  /** Given out when the page was last closed, and not again until somebody has said so. Until then nothing is written of it. */
+  readonly paused?: ReadonlySet<UniverseId>;
   /** Where this window stands. */
   readonly here: UniverseId;
   /** Something has come from another window, or from a shelf that was slow, or from another device. `news`: things made that were not here. */
   came(k: Kept, how: 'window' | 'late' | 'afar', news: number): void;
   /** There is no more room, and what is new is nowhere but in this page. Null: it is written down after all. */
   full(why: Refusal | null): void;
+  /** Somebody has let go of this in another window, and it is where they stand in this one. It goes from here when they do. */
+  gone?(u: UniverseId): void;
+  /** That one stays after all, for something has been done in it here. */
+  stayed?(us: readonly UniverseId[]): void;
+  /** What was let go of here is kept by another window, and is here again. */
+  back?(u: UniverseId): void;
+  /** Another window has stopped giving this out, and so this one has too. */
+  stopped?(u: UniverseId): void;
+  /** Another device gave this out when it was last open. */
+  gave?(u: UniverseId): void;
 }
 export class Keeping {
   /** What is on the shelf already, as far as this window knows. */
@@ -189,11 +217,11 @@ export class Keeping {
     for (const h of kept?.bundle.heads ?? []) this.heads.set(h.id, h.u);
     if (opened.main !== null) this.know(readKept(opened.main) ?? NOTHING, opened.main);
     this.stamp(); this.seen = this.is();
-    this.own = this.count();
+    this.own = this.count(); this.hands = this.count(true);
     plv.onChange(() => {
-      this.bundle = null; if (this.taking) return; this.stamp(); this.write(120);
+      this.bundle = null; if (this.taking) return; if (this.lingers.size > 0 && this.count(true) > this.hands) this.kept1(); this.stamp(); this.write(120);
       // What somebody has just made is on paper before they can see it.
-      const n = this.count(); if (n === this.own) this.at(50); else { this.own = n; this.jot(); }
+      const n = this.count(); this.hands = this.count(true); if (n === this.own) this.at(50); else { this.own = n; this.jot(); }
     });
     this.waits = shelf.slow; let was = shelf.slow; shelf.onTurn(() => { const late = was; was = shelf.slow; void this.look(late ? 'late' : 'window').catch(() => undefined); });
   }
@@ -201,11 +229,28 @@ export class Keeping {
   /** Why it could not be written down, for as long as it is not. */
   get full(): Refusal | null { return this.why; }
 
-  private own = 0;
+  private own = 0; private hands = 0;
   /** The shelf has not opened yet; and what came from it by the first thing written, before it could be looked through. */
   private waits = false; private early = 0;
-  private count(): number { const { store, me } = this.plv; let n = 0; for (const c of store.commits.values()) if (c.author === me.pub) n++; for (const c of store.charters.values()) if (c.by === me.pub) n++; return n; }
+  /** What was made with this key. `hand`: without the runs in which nobody did anything. */
+  private count(hand = false): number { const { store, me } = this.plv; let n = 0; for (const c of store.commits.values()) if (c.author === me.pub && (!hand || !c.play || byHand(c.play))) n++; for (const c of store.charters.values()) if (c.by === me.pub) n++; return n; }
   private know(k: Kept, text: string | null): void { this.there = k; this.text = text; this.ids = new Set([...k.bundle.charters ?? [], ...k.bundle.heads ?? [], ...k.bundle.commits ?? []].map((x) => x.id)); }
+  /** Let go of in another window while somebody stands in it in this one. It is on no shelf any more, and goes from here as soon as they are somewhere else. */
+  private readonly lingers = new Set<UniverseId>();
+  passes(u: UniverseId): boolean { return this.lingers.has(u); }
+  /** Whether the run that goes on is in this one, and somebody has done something in it that is nowhere else. */
+  private doing(u: UniverseId): boolean { let run: PlayRecord | null | undefined; try { run = this.page.now()?.run; } catch { return false; } return !!run && run.u === u && byHand(run); }
+  /** Something was done in it, so it is as if they had said that they keep it. */
+  private kept1(): void { const us = [...this.lingers]; this.stays(); this.page.stayed?.(us); }
+  private sweep(): void {
+    const { store } = this.plv; if (this.lingers.size === 0) return; if ([...this.lingers].some((u) => this.doing(u))) { this.kept1(); return; } const was = this.taking; this.taking = true;
+    try { for (const u of [...this.lingers]) try { if (store.charters.has(u)) this.plv.forget(u, this.page.here); this.lingers.delete(u); } catch (e) { if (!(e instanceof Refusal)) throw e; if (e.reason !== 'standing-there') this.kept1(); } } finally { this.taking = was; }
+    this.bundle = null; this.seen = this.is();
+  }
+  /** They keep it after all, or have done something in it since, and nobody lets go of that by letting go of what was there before. */
+  stays(): void { for (const u of this.lingers) { this.gone[u] = [false, Math.max(Date.now(), (this.gone[u]?.[1] ?? 0) + 1)]; this.plv.store.forgotten.delete(u); } this.lingers.clear(); this.bundle = null; this.write(0); }
+  /** What was given out when the page was last closed is not any more. */
+  stops(us: Iterable<UniverseId>): void { for (const u of us) this.gives[u] = [false, Math.max(Date.now(), (this.gives[u]?.[1] ?? 0) + 1)]; this.write(0); }
   /** What has been given out, taken back, or weighed another way since it was last looked at is so from now on. */
   private is(): string { const { plv } = this; return JSON.stringify([plv.shared(), plv.lens, [...plv.store.forgotten]]); }
   private stamp(): void {
@@ -213,22 +258,22 @@ export class Keeping {
     for (const u of on) if (this.gives[u]?.[0] !== true) this.gives[u] = [true, now];
     // Whoever takes it in again some day begins from nothing, so no word of where it stood counts as heard.
     for (const u of store.forgotten) if (this.gone[u]?.[0] !== true) { this.gone[u] = [true, now]; if (this.gives[u]?.[0]) this.gives[u] = [false, now]; for (const [h, of] of this.heads) if (of === u) this.heads.delete(h); }
-    for (const [u, [was]] of Object.entries(this.gone)) if (was && store.charters.has(u)) this.gone[u] = [false, now];
+    for (const [u, [was]] of Object.entries(this.gone)) if (was && store.charters.has(u) && !this.lingers.has(u)) this.gone[u] = [false, now];
     if (first) return;
-    for (const [u, [was]] of Object.entries(this.gives)) if (was && !on.has(u) && this.plv.store.charters.has(u)) this.gives[u] = [false, now];
+    for (const [u, [was]] of Object.entries(this.gives)) if (was && !on.has(u) && !this.page.paused?.has(u) && this.plv.store.charters.has(u)) this.gives[u] = [false, now];
     if (JSON.stringify(this.lens?.[0]) !== JSON.stringify(this.plv.lens)) this.lens = [this.plv.lens, now];
   }
   private paper(): Kept {
-    const { plv } = this, now = this.page.now(), at = Date.now(); this.bundle ??= plv.export(plv.cards().filter((c) => !c.sealed).map((c) => c.u)); for (const h of this.bundle.heads) this.heads.set(h.id, h.u);
+    const { plv } = this, is = this.page.now(), now = is?.run && this.lingers.has(is.run.u) ? { ...is, run: null } : is, at = Date.now(); this.bundle ??= plv.export(plv.cards().filter((c) => !c.sealed && !this.lingers.has(c.u)).map((c) => c.u)); for (const h of this.bundle.heads) this.heads.set(h.id, h.u);
     return {
-      plv: 1, bundle: this.bundle, gives: this.gives, ...(Object.keys(this.gone).length > 0 ? { gone: { ...this.gone } } : {}), ...(this.lens ? { lens: this.lens } : {}), bar: [...this.page.bar], ...(this.page.told ? { told: true as const } : {}), ...(now ? { last: now.last } : {}),
+      plv: 1, bundle: this.bundle, gives: this.gives, ...(Object.keys(this.gone).length > 0 ? { gone: { ...this.gone } } : {}), ...(this.lens ? { lens: this.lens } : {}), bar: [...this.page.bar], ...(this.page.told ? { told: true as const } : {}), ...(now ? { last: now.last } : {}), ...(now && this.page.half ? { half: this.page.half } : {}),
       left: Object.fromEntries((now?.left ?? []).map((l) => [slot(l), l])), ...(this.own > 0 ? { me: [plv.me.pub, this.there.me?.[0] === plv.me.pub ? this.there.me[1] : at] as const } : {}),
       runs: { ...Object.fromEntries([...this.done].map(([id, x]) => [id, { at: x, run: null }])), ...(now ? { [this.opened.id]: { at, run: now.run } } : {}) },
     };
   }
   /** At once, and only what is not on the shelf yet: this is what is left when the page is gone the next moment. False when there is no room even for that. */
   jot(): boolean {
-    clearTimeout(this.soon); this.soon = 0; if (this.shelf.swept) this.know(NOTHING, null); const p = this.paper(), { there, ids } = this, { id } = this.opened, news = <T extends { readonly id: string }>(xs: readonly T[] = []): T[] => xs.filter((x) => !ids.has(x.id));
+    clearTimeout(this.soon); this.soon = 0; this.sweep(); if (this.shelf.swept) this.know(NOTHING, null); const p = this.paper(), { there, ids } = this, { id } = this.opened, news = <T extends { readonly id: string }>(xs: readonly T[] = []): T[] => xs.filter((x) => !ids.has(x.id));
     const bundle = { charters: news(p.bundle.charters), heads: news(p.bundle.heads), commits: news(p.bundle.commits) }; if (bundle.charters.length + bundle.heads.length + bundle.commits.length === 0 && !p.last) return true;
     const small: Kept = { ...p, bundle, left: Object.fromEntries(Object.entries(p.left).filter(([k, l]) => (there.left[k]?.at ?? -1) < l.at)), runs: p.last ? { [id]: p.runs[id]! } : {} };
     this.jotted = this.shelf.jot(TAB + id, JSON.stringify(small)); if (!this.jotted) this.shelf.jot(TAB + id, null); return this.jotted;
@@ -245,13 +290,13 @@ export class Keeping {
     return this.busy = (async () => { do { this.again = false; await this.once(); } while (this.again); })().finally(() => { this.busy = null; });
   }
   private async once(): Promise<void> {
-    const { owed, loose } = this, paper = this.paper(), mine = owed ? unite(owed, paper) : paper, own = new Set(paper.bundle.heads?.map((h) => h.id)), idle = (h: Hex): boolean => this.heads.has(h) && !own.has(h);
+    this.sweep(); const { owed, loose } = this, paper = this.paper(), mine = owed ? unite(owed, paper) : paper, own = new Set(paper.bundle.heads?.map((h) => h.id)), idle = (h: Hex): boolean => this.heads.has(h) && !own.has(h);
     let there: Kept | null = null, next: Kept = mine, text = '', odd: string | null = null;
     const read = (t: string | null): string | undefined => {
       odd = null; there = t === null ? null : t === this.text ? this.there : readKept(t); if (t !== null && !there) { odd = t; return undefined; }
       // A run is written beside the shelf, where that can be done in no time, and here only that it is over; and where nothing can be written beside it, here.
       const had = there?.runs ?? {}, gone = this.holds(there) ? each(mine.gone ?? {}, this.gone, since) : mine.gone, whole: Kept = { ...mine, ...(gone ? { gone } : {}), runs: Object.fromEntries(Object.entries(mine.runs).filter(([k, r]) => (r.run === null ? had[k]?.run : !this.jotted || owed?.runs[k]))) };
-      if (there ? !this.news(there, whole) : this.empty(whole)) { next = there ?? NOTHING; text = t ?? ''; return undefined; }
+      if (there ? !this.news(there, whole, owed !== null) : this.empty(whole)) { next = there ?? NOTHING; text = t ?? ''; return undefined; }
       next = there ? unite(there, whole, idle) : whole; return text = JSON.stringify(next);
     };
     try {
@@ -270,32 +315,36 @@ export class Keeping {
   }
   private tell(why: Refusal | null): void { if (why?.message === this.why?.message && (why === null) === (this.why === null)) return; this.why = why; this.page.full(why); }
   private empty(k: Kept): boolean { return (this.jotted || !k.last) && (k.bundle.commits?.length ?? 0) + (k.bundle.charters?.length ?? 0) === 0 && Object.keys(k.gives).length === 0 && k.gone === undefined && k.lens === undefined && k.told === undefined && Object.keys(k.runs).length === 0 && k.bar.length < 2; }
-  /** Whether anything in b is not in a. */
-  private news(a: Kept, b: Kept): boolean {
+  /** Whether anything in b is not in a. Where one stands and what is half written is written beside the shelf, and that is enough, unless it is `owed` from a window that is closed. */
+  private news(a: Kept, b: Kept, owed: boolean): boolean {
     const known = a === this.there ? this.ids : new Set([...a.bundle.charters ?? [], ...a.bundle.heads ?? [], ...a.bundle.commits ?? []].map((x) => x.id)), over = <T>(x: Readonly<Record<string, T>>, y: Readonly<Record<string, T>>, at: (t: T) => number): boolean => Object.entries(y).some(([k, v]) => { const had = x[k]; return had === undefined || at(had) < at(v); });
     return [...b.bundle.charters ?? [], ...b.bundle.heads ?? [], ...b.bundle.commits ?? []].some((x) => !known.has(x.id)) || over(a.gives, b.gives, (x) => x[1]) || over(a.gone ?? {}, b.gone ?? {}, (x) => x[1]) || since(a.lens, b.lens) !== a.lens || b.bar.some((s) => !a.bar.includes(s)) || (b.told === true && a.told !== true)
-      || (b.me !== undefined && b.me[0] !== a.me?.[0]) || over(a.runs, b.runs, (x) => x.at) || (this.jotted ? false : later(a.last, b.last) !== a.last || over(a.left, b.left, (x) => x.at));
+      || (b.me !== undefined && b.me[0] !== a.me?.[0]) || over(a.runs, b.runs, (x) => x.at) || (this.jotted && !owed ? false : later(a.last, b.last) !== a.last || over(a.left, b.left, (x) => x.at) || over(a.half ?? {}, b.half ?? {}, (x) => x.at));
   }
   /** Whoever let go of a universe in another window cannot have meant what was made of it here and is on no shelf yet. It stays, and so does all that it stands on. */
   private holds(there: Kept | null): boolean {
-    const { store, me } = this.plv; let any = false;
-    for (const [u, [is, at]] of Object.entries(there?.gone ?? {})) if (is && (this.gone[u]?.[1] ?? -1) < at && store.charters.has(u)) for (const id of store.closure(store.heads(u))) { const c = store.commits.get(id); if ((c?.author === me.pub || c?.director === me.pub) && !this.ids.has(id)) { this.gone[u] = [false, Math.max(Date.now(), at + 1)]; any = true; break; } }
-    return any;
+    const { store, me } = this.plv, us: UniverseId[] = [];
+    const made = (u: UniverseId): boolean => { for (const id of store.closure(store.heads(u))) { const c = store.commits.get(id); if ((c?.author === me.pub || c?.director === me.pub) && !this.ids.has(id) && (!c.play || byHand(c.play))) return true; } return false; };
+    for (const [u, [is, at]] of Object.entries(there?.gone ?? {})) if (is && (this.gone[u]?.[1] ?? -1) < at && store.charters.has(u) && (made(u) || this.doing(u))) { this.gone[u] = [false, Math.max(Date.now(), at + 1)]; us.push(u); }
+    if (us.length > 0) this.page.stayed?.(us); return us.length > 0;
   }
   /** Takes up what another has written. */
   private take(k: Kept, how: 'window' | 'late' | 'afar'): void {
-    const { plv } = this, { store } = plv, { bundle: b, gone } = without(k.bundle, each(this.gone, k.gone ?? {}, since)), bundle = { charters: (b.charters ?? []).filter((c) => !store.charters.has(c.id)), heads: (b.heads ?? []).filter((h) => !this.heads.has(h.id)), commits: (b.commits ?? []).filter((c) => !store.commits.has(c.id)) };
-    this.taking = true; let news = 0;
+    const { plv } = this, { store } = plv, { bundle: b, gone } = without(k.bundle, each(this.gone, k.gone ?? {}, since)), bundle = { charters: (b.charters ?? []).filter((c) => !store.charters.has(c.id)), heads: (b.heads ?? []).filter((h) => !this.heads.has(h.id)), commits: (b.commits ?? []).filter((c) => !store.commits.has(c.id)), ...(b.names ? { names: b.names } : {}) };
+    const went = Object.keys(this.gone).filter((u) => this.gone[u]![0]); this.taking = true; let news = 0;
     try {
       for (const h of bundle.heads) this.heads.set(h.id, h.u);
       // Let go of in another window, so it goes here too, unless somebody stands in it here, or something else here rests on it.
-      for (const [u, [is]] of Object.entries(gone)) if (is && store.charters.has(u)) try { plv.forget(u, this.page.here); } catch (e) { if (!(e instanceof Refusal)) throw e; }
-      this.gone = Object.fromEntries(Object.entries(gone).map(([u, x]) => [u, x[0] && store.charters.has(u) ? [false, Date.now()] as const : x])); for (const [u, [is]] of Object.entries(this.gone)) if (is) store.forgotten.add(u); else store.forgotten.delete(u);
+      for (const [u, [is]] of Object.entries(gone)) if (is && store.charters.has(u)) try { plv.forget(u, this.page.here); } catch (e) { if (!(e instanceof Refusal)) throw e; if (e.reason === 'standing-there' && !this.lingers.has(u)) { this.lingers.add(u); if (u === this.page.here) this.page.gone?.(u); } }
+      this.gone = Object.fromEntries(Object.entries(gone).map(([u, x]) => [u, x[0] && store.charters.has(u) && !this.lingers.has(u) ? [false, Date.now()] as const : x])); for (const [u, [is]] of Object.entries(this.gone)) if (is) store.forgotten.add(u); else store.forgotten.delete(u);
       if (bundle.charters.length + bundle.heads.length + bundle.commits.length > 0) { const r = plv.import(bundle); news = r.added.commits + r.added.charters; }
-      for (const [u, x] of Object.entries(k.gives)) if ((this.gives[u]?.[1] ?? -1) < x[1] && store.charters.has(u)) { this.gives[u] = x; plv.share(u, x[0]); }
+      for (const [u, x] of Object.entries(k.gives)) if ((this.gives[u]?.[1] ?? -1) < x[1] && store.charters.has(u)) { this.gives[u] = x; if (x[0] && how !== 'window' && this.page.gave) this.page.gave(u); else { if (!x[0] && how === 'window' && plv.shared().includes(u)) this.page.stopped?.(u); plv.share(u, x[0]); } }
       if (k.lens && (this.lens?.[1] ?? -1) < k.lens[1]) { this.lens = k.lens; if (JSON.stringify(k.lens[0]) !== JSON.stringify(plv.lens)) plv.setLens(k.lens[0]); }
+      // Taken in again there, so it stays here as well.
+      for (const u of [...this.lingers]) if (!this.gone[u]?.[0]) this.lingers.delete(u);
       this.seen = this.is();
-    } finally { this.taking = false; this.own = this.count(); }
+    } finally { this.taking = false; this.own = this.count(); this.hands = this.count(true); }
+    if (how === 'window') for (const u of went) if (!this.gone[u]?.[0] && store.charters.has(u)) this.page.back?.(u);
     if (this.waits && how === 'window') this.early += news; else if (how === 'late') { news += this.early; this.waits = false; }
     this.page.came(k, how, news);
   }

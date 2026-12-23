@@ -4,13 +4,13 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, s
 import { join } from 'node:path';
 import type { Express } from 'express';
 import type { AffordanceHandler } from '../../_shared/vertical-bridge/index.js';
-import { newKeys, readKeys, short, writeKeys } from '../src/bytes.js';
+import { newKeys, plainly, readKeys, short, writeKeys } from '../src/bytes.js';
 import { Pluriverse, Refusal } from '../src/engine.js';
 import type { Channel } from '../src/fed.js';
 import type { Keys, UniverseId } from '../src/types.js';
-import { Company, loadWorlds, refused, sit, type Opens, type Road } from './handlers.js';
+import { Company, loadWorlds, refused, sit, type Opens, type Road, type Stood } from './handlers.js';
 
-const KEY = 'me.txt', WORLDS = 'universes.txt';
+const KEY = 'me.txt', WORLDS = 'universes.txt', STOOD = 'stood.json';
 /** Agents held ready at once. Whoever has not been heard from for longest is put away, and is there again when they call. */
 const LIVE = 16;
 /** Without a word for so long, whoever went by a name is taken to have gone, and somebody may say that they are that one. Whoever has no name to come back by is waited for longer, since nobody else can say they are them. */
@@ -32,12 +32,22 @@ function locked<T>(dir: string, fn: () => T): T {
   }
   try { return fn(); } finally { rmSync(lock, { recursive: true, force: true }); }
 }
+/** Does something to a folder. Where that cannot be done, whoever named the folder is told so, and why. */
+function usable<T>(dir: string, fn: () => T): T {
+  try { return fn(); } catch (e) {
+    const { code, path } = e as NodeJS.ErrnoException; if (e instanceof Refusal || code === undefined || path === undefined) throw e;
+    throw new Refusal('not-kept', code === 'EEXIST' || code === 'ENOTDIR' ? `Nothing can be kept in ${dir}: there is a file where a folder has to be.` : code === 'ENOSPC' ? `There is no room left to write in ${dir}.` : code === 'EISDIR' ? `${path} is a folder, and has to be a file.` : `This program may not write or read in ${dir} (${code}).`, 'Give a folder it may use as PLURIVERSE_HOME.');
+  }
+}
 /** Whole or not at all: a program stopped while it writes leaves what was there. */
 const write = (file: string, text: string): void => { const next = `${file}.new`; writeFileSync(next, text, { mode: 0o600 }); renameSync(next, file); };
 
 /** One key, and whatever whoever has it has made or taken in. The folder is begun the first time there is something to put in it, or by whoever is about to. The worlds that come with the engine are not written down again. */
 export class Shelf {
   private given = new Map<UniverseId, string>(); private last = ''; private seen = '';
+  /** Where whoever this is left off in each world. It is theirs alone, and part of no universe. */
+  readonly stood = new Map<UniverseId, Stood>();
+  private stoodAt = new Map<UniverseId, string>();
   constructor(readonly dir: string) {}
   /**
    * `claim`: whoever comes first writes their key down before anything is signed with it. Without that, two programs that begin a folder at once would each sign with a key
@@ -46,24 +56,37 @@ export class Shelf {
   key(otherwise: () => Keys, claim = false): Keys {
     const f = join(this.dir, KEY), there = (): Keys | null => (existsSync(f) ? readKeys(readFileSync(f, 'utf8')) : null), had = there();
     if (had || !claim) return had ?? otherwise();
-    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-    return locked(this.dir, () => { const now = there(); if (now) return now; const made = otherwise(); write(f, writeKeys(made)); return made; });
+    return usable(this.dir, () => { mkdirSync(this.dir, { recursive: true, mode: 0o700 }); return locked(this.dir, () => { const now = there(); if (now) return now; const made = otherwise(); write(f, writeKeys(made)); return made; }); });
   }
   /** Called when the worlds that come with the engine are there, and nothing else is. */
   open(plv: Pluriverse): void {
     this.given = new Map([...plv.store.charters.keys()].map((u) => [u, plv.store.heads(u).join()]));
-    this.read(plv); this.last = this.mark(plv);
+    this.read(plv); this.recall(); this.last = this.mark(plv);
+  }
+  /** Reads where they left off, but for the worlds they have been in since: another program may have written it. What cannot be read is as if it were not there, and they begin those worlds in their branch. */
+  private recall(): void {
+    let all: unknown; try { all = JSON.parse(readFileSync(join(this.dir, STOOD), 'utf8')); } catch { return; }
+    if (!Array.isArray(all)) return;
+    for (const x of all as readonly (readonly [UniverseId, Stood])[]) {
+      if (!Array.isArray(x) || typeof x[0] !== 'string' || typeof x[1]?.u !== 'string' || !Array.isArray(x[1].been) || typeof x[1].on?.place !== 'string' || typeof x[1].on.as !== 'string' || !Number.isSafeInteger(x[1].on.clock) || !Array.isArray(x[1].on.cast)) continue;
+      const mine = this.stood.get(x[0]); if (mine === undefined || JSON.stringify(mine) === this.stoodAt.get(x[0])) { this.stood.set(x[0], x[1]); this.stoodAt.set(x[0], JSON.stringify(x[1])); }
+    }
   }
   private stamp(): string { try { const s = statSync(join(this.dir, WORLDS)); return `${s.mtimeMs} ${s.size}`; } catch { return ''; } }
   private read(plv: Pluriverse): void { const now = this.stamp(); if (now !== '' && now !== this.seen) plv.takeIn(readFileSync(join(this.dir, WORLDS), 'utf8')); this.seen = now; }
   private mine(plv: Pluriverse): UniverseId[] { return [...plv.store.charters.keys()].filter((u) => this.given.get(u) !== plv.store.heads(u).join()); }
-  private mark(plv: Pluriverse): string { return `${plv.me.name}\n${this.mine(plv).map((u) => `${u} ${plv.store.heads(u).join()}`).join('\n')}`; }
+  private mark(plv: Pluriverse): string { return `${plv.me.name}\n${this.mine(plv).map((u) => `${u} ${plv.store.heads(u).join()}`).join('\n')}\n${JSON.stringify([...this.stood])}`; }
   /** Writes down whatever is new. Another program may have written here since: what it wrote is taken in first, and nothing of either is lost. */
   save(plv: Pluriverse, anyway = false): void {
     const now = this.mark(plv);
     if (now === this.last && !anyway) return;
-    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-    locked(this.dir, () => { this.read(plv); write(join(this.dir, KEY), writeKeys(plv.me)); const us = this.mine(plv); if (us.length > 0) write(join(this.dir, WORLDS), plv.copyText(us)); this.seen = this.stamp(); });
+    usable(this.dir, () => {
+      mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+      locked(this.dir, () => {
+        this.read(plv); write(join(this.dir, KEY), writeKeys(plv.me)); const us = this.mine(plv); if (us.length > 0) write(join(this.dir, WORLDS), plv.copyText(us)); this.seen = this.stamp();
+        this.recall(); if (this.stood.size > 0) { write(join(this.dir, STOOD), JSON.stringify([...this.stood])); this.stoodAt = new Map([...this.stood].map(([u, x]) => [u, JSON.stringify(x)])); }
+      });
+    });
     this.last = this.mark(plv);
   }
   get begun(): boolean { return existsSync(join(this.dir, KEY)); }
@@ -72,7 +95,7 @@ export class Shelf {
 // ── the agents ──
 
 interface Kept { readonly dir: string; readonly name: string; readonly named: boolean; readonly at: number }
-const NAMELESS = /^Agent [0-9a-f]{4}$/, same = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
+const NAMELESS = /^Agent [0-9a-f]{4}$/, same = (a: string, b: string): boolean => plainly(a) === plainly(b);
 /** A model that has not said what it is called goes by the first letters of its key, so that two of them can be told apart. */
 const nameless = (): Keys => { const k = newKeys('Agent'); return readKeys(writeKeys({ ...k, name: `Agent ${k.pub.slice(0, 4)}` })); };
 const folder = (home: string, k: Keys): string => join(home, 'agents', k.pub.slice(0, 12));
@@ -101,10 +124,16 @@ function room(): () => Road {
 interface Agent { readonly dir: string; readonly shelf: Shelf; readonly plv: Pluriverse; readonly tools: Record<string, AffordanceHandler>; readonly close: () => void; company: Promise<Company> | null; used: number; named: boolean; busy: number }
 /** Whoever calls, as far as the call says: a name in a header, or the session it came in. */
 interface Caller { readonly name?: string | undefined; readonly session?: string | undefined }
+/** Sessions that are remembered. Whoever comes with one that was forgotten begins again. */
+const SESSIONS = 5000;
+/** How long a connection may be quiet before it is cut, in ms. */
+const QUIET = 120_000;
 
 export class Agents {
   private readonly live = new Map<string, Promise<Agent>>(); private readonly sessions = new Map<string, { dir: string; at: number }>(); private readonly spent = new Map<string, number>();
   private readonly caller = new AsyncLocalStorage<Caller>(); private readonly road: () => Promise<Road> | Road;
+  /** The sessions this bridge has begun, and has not ended. */
+  private readonly issued = new Set<string>();
   private clock = 0;
   /**
    * `home`: where they are kept, each in a folder of their own. `name`: what the first to come is called. `road`: the way to a relay, for each of them; without one they can meet
@@ -118,19 +147,28 @@ export class Agents {
       try {
         const who = await this.whose(args ?? {}, tool === 'plv.me');
         who.a.busy++;
-        try { const r = await who.a.tools[tool]?.(who.args); who.a.shelf.save(who.a.plv, tool === 'plv.me' && who.a.named); return r; } finally { who.a.busy--; who.a.used = ++this.clock; }
+        try { const r = await who.a.tools[tool]?.(who.args); who.a.shelf.save(who.a.plv, tool === 'plv.me' && who.a.named); return who.news === undefined || typeof r !== 'object' || r === null || String((r as { next?: unknown }).next).includes('If you were here before') ? r : { ...r, whoYouAre: who.news }; } finally { who.a.busy--; who.a.used = ++this.clock; }
       } catch (e) { return refused(e); }
     }]));
   }
   /** Reads who calls from the request, and gives a session that begins a name to come back by. */
   middleware(app: Express): void {
     app.use((req, res, next) => {
+      // What one asks may keep this busy for longer than a quiet connection is kept, and the next call on it would find it cut.
+      const at = (req.socket as { server?: { keepAliveTimeout?: number } }).server; if (at) at.keepAliveTimeout = QUIET;
       const origin = req.get('origin');
       // A page open in a browser here can send requests here too, under a name it made up for this machine if need be. It is not whoever started this.
       if (!this.opts.signed && ![origin?.replace(/^https?:\/\//, ''), req.get('host')].every((x) => x === undefined || /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(x))) { res.status(403).json({ error: 'Pages from elsewhere are not answered here.' }); return; }
       const name = req.get('x-pluriverse-agent')?.trim(); let session = req.get('mcp-session-id')?.trim();
-      if (req.path === '/mcp' && req.method === 'POST' && session === undefined && (req.body as { method?: unknown } | undefined)?.method === 'initialize') { session = newKeys('session').pub.slice(0, 32); res.setHeader('Mcp-Session-Id', session); }
-      if (req.path === '/mcp' && req.method === 'DELETE' && session !== undefined) this.sessions.delete(session);
+      if (req.path === '/mcp' && req.method === 'POST' && session === undefined && (req.body as { method?: unknown } | undefined)?.method === 'initialize') {
+        session = newKeys('session').pub.slice(0, 32); res.setHeader('Mcp-Session-Id', session); this.issued.add(session);
+        for (const s of this.issued) { if (this.issued.size <= SESSIONS) break; this.issued.delete(s); this.sessions.delete(s); }
+      } else if (req.path === '/mcp' && session !== undefined && !this.issued.has(session) && !this.opts.signed && (name === undefined || name === '')) {
+        // A session of a bridge that was stopped, or one that was ended. MCP has the client begin another when it is told so with 404: to answer it as if it were known would make somebody new of whoever had it, without a word. A name in the header, or a signature, says who calls by itself.
+        const id = (req.body as { id?: unknown } | undefined)?.id;
+        res.status(404).json({ jsonrpc: '2.0', id: typeof id === 'string' || typeof id === 'number' ? id : null, error: { code: -32001, message: 'Session not found. Begin another with initialize. Whoever had a name here gives it with plv.me, and has everything that was theirs.' } }); return;
+      }
+      if (req.path === '/mcp' && req.method === 'DELETE' && session !== undefined) { this.issued.delete(session); this.sessions.delete(session); }
       this.caller.run({ ...(name === undefined || name === '' ? {} : { name }), ...(session === undefined ? {} : { session }) }, next);
     });
   }
@@ -145,7 +183,7 @@ export class Agents {
     if (had) return had;
     const made = (async (): Promise<Agent> => {
       const shelf = new Shelf(dir), plv = new Pluriverse(shelf.key(otherwise, claim), { driver: 'model' });
-      const a: Agent = { dir, shelf, plv, company: null, used: ++this.clock, busy: 0, named: !NAMELESS.test(plv.me.name), ...sit(plv, async () => { const o = await (this.opts.worlds ?? loadWorlds)(plv); shelf.open(plv); return o; }, () => (a.company ??= (async () => new Company(plv, await this.road()))().catch((e: unknown) => { a.company = null; throw e; })), { kept: () => (this.opts.signed ? [] : this.kept().filter((k) => k.named && k.dir !== dir).map((k) => k.name)) }) };
+      const a: Agent = { dir, shelf, plv, company: null, used: ++this.clock, busy: 0, named: !NAMELESS.test(plv.me.name), ...sit(plv, async () => { const o = await (this.opts.worlds ?? loadWorlds)(plv); shelf.open(plv); return o; }, () => (a.company ??= (async () => new Company(plv, await this.road()))().catch((e: unknown) => { a.company = null; throw e; })), { stood: shelf.stood, kept: () => (this.opts.signed ? [] : this.kept().filter((k) => k.named && k.dir !== dir).map((k) => k.name)) }) };
       return a;
     })();
     this.live.set(dir, made); made.catch(() => { this.live.delete(dir); });
@@ -161,7 +199,7 @@ export class Agents {
   private held(dir: string, long: number, but?: string): boolean { return [...this.sessions].some(([s, x]) => s !== but && x.dir === dir && Date.now() - x.at < long); }
   private async here(): Promise<Agent[]> { return (await Promise.allSettled(this.live.values())).flatMap((x) => (x.status === 'fulfilled' ? [x.value] : [])); }
 
-  private async whose(args: Record<string, unknown>, naming: boolean): Promise<{ readonly a: Agent; readonly args: Record<string, unknown> }> {
+  private async whose(args: Record<string, unknown>, naming: boolean): Promise<{ readonly a: Agent; readonly args: Record<string, unknown>; readonly news?: string }> {
     if (args['_signature'] !== undefined || args['_signed_payload'] !== undefined) return this.signer(args, naming);
     if (this.opts.signed) throw new Refusal('not-signed', 'Others than those at this machine can reach this bridge, so it answers only calls that are signed.', 'Sign the request: _signed_payload is its JSON text with agent_id and timestamp in it, and _signature is over sha256: and the hash of that text.');
     const said = this.caller.getStore() ?? {}, name = naming && typeof args['name'] === 'string' ? args['name'].trim() : '';
@@ -179,7 +217,8 @@ export class Agents {
     if (name !== '') a.named = true;
     this.sessions.set(session, { dir: a.dir, at: Date.now() });
     if (this.sessions.size > 500) for (const [s, x] of this.sessions) if (Date.now() - x.at > DAY) this.sessions.delete(s);
-    return { a, args };
+    // Nobody is taken for somebody new, or for whoever was here last, in silence.
+    return { a, args, ...(dir !== undefined || naming || a.named ? {} : { news: `${a.shelf.begun ? `You go on as ${a.plv.me.name}, the last who was here without a name.` : `You are somebody new here, and go by ${a.plv.me.name}.`} If you were here before under a name, give it with me, and what is yours is here again.` }) };
   }
   /** Whoever a header names, on this machine. */
   private async called(name: string): Promise<Agent> {

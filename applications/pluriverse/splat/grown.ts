@@ -58,6 +58,8 @@ interface Terrain {
   open(x: number, z: number): number; lit(x: number, z: number): number;
   /** Inside a pool or a hearth that is here, which paints its own bed. */
   drowned(x: number, z: number): boolean;
+  /** Under the boards of a deck that lies close over the ground: nothing grows here, and little is seen. */
+  decked(x: number, z: number): boolean;
   /** 0..1, how near this is to where people go. */
   near(x: number, z: number): number;
 }
@@ -114,6 +116,8 @@ function terrainOf(place: Place, sun: Vec3): Terrain {
     });
   }
   const pools = place.sites.filter((s) => (s.form === 'pool' || s.form === 'fire') && isHere(s) && s.focus >= 200).map((s) => ({ x: s.at[0] / 1000, z: s.at[2] / 1000, c: cos((s.turn * TAU) / 1024), s: sin((s.turn * TAU) / 1024), a: s.size[0] / 2000, b: s.size[2] / 2000 }));
+  // Boards that are whole and firm hide what is close under them. A stair is as high as its foot at one end, and one looks through a deck that is short of names.
+  const decks = place.sites.filter((s) => FORM.get(s.form)?.foot === 'deck' && s.form !== 'stair' && isHere(s) && s.focus >= 400 && !s.thin && s.params['broken'] === undefined && s.params['ruin'] === undefined).map((s) => ({ o: outline(s), top: (s.at[1] + s.size[1]) / 1000 }));
   const W = soft(worn, 2), N = soft(near, 3), O = soft(open, 1), L = soft(lit, 1), B = soft(H, 14);
 
   // Beyond the edge the land goes on the way it was going, then into hills of its own; where the edge is under water, so is what follows.
@@ -139,6 +143,7 @@ function terrainOf(place: Place, sun: Vec3): Terrain {
     },
     open: (x, z) => (abs(x) > half || abs(z) > half ? 1 : read(O, x, z)), lit: (x, z) => (abs(x) > half || abs(z) > half ? 1 : read(L, x, z)),
     drowned: (x, z) => pools.some((p) => { const u = x - p.x, v = z - p.z; return ((u * p.c + v * p.s) / p.a) ** 2 + ((v * p.c - u * p.s) / p.b) ** 2 < 1; }),
+    decked: (x, z) => decks.some((k) => away(k.o, x * 1000, z * 1000) === 0 && k.top - y(x, z) < 1.2),
     near: (x, z) => (abs(x) > half || abs(z) > half ? 0 : read(N, x, z)),
   };
   known.set(place, t);
@@ -303,7 +308,11 @@ const COUNTRIES: Readonly<Record<string, (base: Vec3, stuff: (n: string) => Vec3
       dress(d) {
         const { b, r } = d, char: Vec3 = [0.1, 0.09, 0.11];
         d.sow(0.2, (l) => live(l) * 1.4 * ease(0.8, 0.2, crazed(l.x, l.z, size, salt).edge), (l, p) => { const c = crazed(l.x, l.z, size, salt), q = crack(d, l, p, c, c.edge * 0.9, 0.16 + 0.14 * r(), 0.022, mix3(hot, [0.9, 0.2, 0.06], 0.7 * r()), { hard: 5, glow: 150 + 90 * r() }); if (r() < 0.3) b.cloud.push(add(q, [0, 0.08, 0]), [0, 0, 0, 1], [0.32, 0.1, 0.32], hot, 0.1, { kind: KIND.GLOW, glow: 255 }); });
-        d.sow(0.34, (l) => 0.1 + 0.7 * ease(0.5, 0.7, flatNoise(l.x, l.z, 12, salt + 7)), (_l, p) => { const h = 0.2 + 0.6 * r() * r(), a = r() * TAU, l = 0.3 * r(); strand(b, [p, add(p, [cos(a) * l * h, h * 0.6, sin(a) * l * h]), add(p, [cos(a + 0.5) * l * 2 * h, h, sin(a + 0.5) * l * 2 * h])], { r: 0.022, tip: 0.006, colour: char, tipColour: [0.3, 0.27, 0.28], n: 3, tipSway: 40 }); });
+        // What was heather: low tufts of burnt twigs, thin and many. One stem alone, thick enough to see from afar, is a blade stuck in the ground from close by.
+        d.sow(0.34, (l) => 0.03 + 0.8 * ease(0.52, 0.7, flatNoise(l.x, l.z, 12, salt + 7)), (l, p) => {
+          const under = d.ink(l.x, l.z), root = mix3(under, char, 0.55), tip = mix3(under, [0.5, 0.42, 0.4], 0.55), big = 0.14 + 0.2 * r() * r();
+          for (let i = 0; i < 6; i++) { const a = (i + 0.7 * r()) * (TAU / 6), h = big * (0.6 + 0.6 * r()), out = big * (0.35 + 0.5 * r()), foot = add(p, [cos(a) * 0.05, -0.02, sin(a) * 0.05]); strand(b, [foot, add(foot, [cos(a) * out * 0.4, h * 0.65, sin(a) * out * 0.4]), add(foot, [cos(a + 0.4) * out, h, sin(a + 0.4) * out])], { r: 0.012, tip: 0.005, colour: root, tipColour: tip, n: 2, hard: 6, tipSway: 40 }); }
+        });
         d.sow(0.36, (l) => 0.12 + 0.6 * ease(0.5, 0.66, flatNoise(l.x, l.z, 7, salt + 8)), (_l, p) => pebble(b, p, r, 0.06 + 0.32 * r() * r() * r(), r() < 0.6 ? [0.22, 0.2, 0.23] : pale));
         wrack(d, 0.05, char, pale); shingle(d, 0.05, [0.24, 0.23, 0.27], 0.22);
       },
@@ -346,7 +355,7 @@ const COUNTRIES: Readonly<Record<string, (base: Vec3, stuff: (n: string) => Vec3
         const { b, t, r } = d;
         d.sow(0.13, (l) => bog(l) * 1.5, (_l, p) => b.cloud.push([p[0], p[1] + 0.05, p[2]], facing([0, 1, 0], [1, 0, r() - 0.5]), [0.5 + 0.3 * r(), 0.26, 0.01], sky, 0.86, { kind: KIND.STROKE, hard: 0, sway: 40 }));
         d.sow(0.55, (l) => (1 - l.worn) * (1 - bog(l)) * (0.15 + ease(0.42, 0.62, flatNoise(l.x, l.z, 6, salt + 6))), (l, p) => { const pick = flatNoise(l.x, l.z, 9, salt + 7), c = pick < 0.45 ? rust : pick < 0.56 ? olive : heather; tussock(b, p, r, 0.42 + 0.2 * r(), tone(mix3(c, black, 0.5), 0.9), mix3(c, pick < 0.56 ? [0.88, 0.68, 0.36] : [0.78, 0.5, 0.66], 0.5), 7, 0.55); });
-        d.sow(0.14, (l) => ease(0.52, 0.62, flatNoise(l.x, l.z, 9, salt + 8)) * (1 - l.worn), (_l, p) => { for (let i = 0; i < 3; i++) { const x = p[0] + 0.7 * (r() - 0.5), z = p[2] + 0.7 * (r() - 0.5), y = t.y(x, z), h = 0.35 + 0.25 * r(), l = 0.1 * (r() - 0.3); strand(b, [[x, y, z], [x + l, y + h, z]], { r: 0.008, colour: [0.4, 0.38, 0.2], n: 1, tipSway: 80 }); grain(b, [x + l, y + h + 0.03, z], [0, 1, 0], [1, 0, 0.3], [0.04, 0.035, 0.035], [0.95, 0.94, 0.9], { hard: 4, sway: 120 }); } });
+        d.sow(0.14, (l) => ease(0.52, 0.62, flatNoise(l.x, l.z, 9, salt + 8)) * (1 - l.worn), (_l, p) => { for (let i = 0; i < 3; i++) { const x = p[0] + 0.7 * (r() - 0.5), z = p[2] + 0.7 * (r() - 0.5), y = t.y(x, z), h = 0.35 + 0.25 * r(), l = 0.1 * (r() - 0.3); strand(b, [[x, y, z], [x + l, y + h, z]], { r: 0.008, colour: [0.4, 0.38, 0.2], n: 1, tipSway: 80 }); /* A tuft of cotton, blown to one side: a ragged head and not a ball. */ for (const [e, up, c] of [[0, 0.02, 0.8], [0.022, 0.034, 0.92], [0.05, 0.028, 0.98]] as const) grain(b, [x + l + e, y + h + up, z + e * 0.4], [0.2, 1, 0], [1, 0.25 - e * 8, 0.3], [0.034 - e * 0.2, 0.017, 0.02], [c, c * 0.985, c * 0.94], { hard: 7, sway: 120 }); } });
         shingle(d, 0.08, stuff('rock')); wrack(d, 0.1, [0.2, 0.18, 0.1], [0.8, 0.78, 0.7]);
       },
     };
@@ -396,8 +405,27 @@ const COUNTRIES: Readonly<Record<string, (base: Vec3, stuff: (n: string) => Vec3
     };
   },
 };
-/** Grounds a world made up for itself are painted by whichever of these their colour is nearest to. */
+const easts = new WeakMap<Place, Place>();
+/** A place between two worlds as its east half has it, or null where a place is all of one world. */
+export function eastOf(place: Place): Place | null {
+  const { beyond } = place.look; if (!beyond) return null;
+  const had = easts.get(place); if (had) return had;
+  const east = { ...place, look: beyond }, land = known.get(place); if (!land) return east;
+  known.set(east, land); easts.set(place, east); return east;
+}
+/** Where the line between the two halves runs: how far east of the middle it is, so far south. */
+const lineAt = (z: number): number => 2.6 * (flatNoise(0.5, z, 9, 71) - 0.5) + 0.9 * (flatNoise(3.5, z, 2.6, 72) - 0.5);
+/** The ground of a place. Where two worlds meet each lays its own, up to the line and no farther. */
 function countryOf(place: Place): Country {
+  const east = eastOf(place), west = countryIn(place); if (!east) return west;
+  const other = countryIn(east), side = (l: Lie): Country => (l.x > lineAt(l.z) ? other : west);
+  return {
+    aspect: ((west.aspect ?? 3.2) + (other.aspect ?? 3.2)) / 2, ink: (l, coat, r) => side(l).ink(l, coat, r), run: (l) => side(l).run?.(l) ?? [0, 0],
+    dress(d) { for (const c of [west, other]) c.dress({ ...d, sow: (share, want, put) => d.sow(share / 2, (l) => (side(l) === c ? want(l) : 0), put) }); },
+  };
+}
+/** Grounds a world made up for itself are painted by whichever of these their colour is nearest to. */
+function countryIn(place: Place): Country {
   const c = of255(place.look.stuff[place.look.ground]), stuff = (n: string): Vec3 => of255(place.look.stuff[n]);
   const near = (): string => { const s = max(...c) - min(...c), l = (c[0] + c[1] + c[2]) / 3; return l > 0.8 ? 'snow' : s < 0.09 ? (l < 0.45 ? 'ash' : 'stone') : c[1] >= c[0] ? 'grass' : l < 0.34 ? 'peat' : 'sand'; };
   return (filed(COUNTRIES, place.look.ground) ?? COUNTRIES[near()]!)(c, stuff, (place.seed % 89) + 1);
@@ -433,10 +461,11 @@ function reader(place: Place, t: Terrain, land: Country): { lie(x: number, z: nu
 // ── laying it down ──────────────────────────────────────────────────────────────────────
 
 /** Points over a square of half-width `half`, each at least gap(x, z) from the rest. Tried in shuffled order over a fine lattice, so no rows show and no holes are left. */
-function spread(half: number, least: number, most: number, gap: (x: number, z: number) => number, r: Dice, put: (x: number, z: number) => void): void {
+function* spreading(half: number, least: number, most: number, gap: (x: number, z: number) => number, r: Dice, put: (x: number, z: number) => void): Generator<void, void> {
   const step = least * 0.62, n = ceil((2 * half) / step), bin = most, m = ceil((2 * half) / bin) + 2, head = new Int32Array(m * m).fill(-1), px: number[] = [], pz: number[] = [], next: number[] = [];
   const total = n * n; let stride = floor(total * 0.6180339) | 1; const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a); while (gcd(stride, total) !== 1) stride += 2;
   for (let k = 0, c = floor(r() * total); k < total; k++, c = (c + stride) % total) {
+    if (k % 256 === 255) yield;
     const x = ((c % n) + r()) * step - half, z = (floor(c / n) + r()) * step - half; if (abs(x) > half || abs(z) > half) continue;
     const g = gap(x, z); if (g <= 0) continue;
     const reach = min(g, most), i = floor((x + half) / bin) + 1, j = floor((z + half) / bin) + 1; let free = true;
@@ -445,6 +474,8 @@ function spread(half: number, least: number, most: number, gap: (x: number, z: n
     next.push(head[j * m + i]!); head[j * m + i] = px.length; px.push(x); pz.push(z); put(x, z);
   }
 }
+/** The same at one go. */
+function spread(half: number, least: number, most: number, gap: (x: number, z: number) => number, r: Dice, put: (x: number, z: number) => void): void { const all = spreading(half, least, most, gap, r, put); while (!all.next().done); }
 /** What share of sun reaches this far along the ground: hills shade what is behind them. */
 function sunOver(t: Terrain, x: number, y: number, z: number, sun: Vec3): number {
   let v = 1; for (let d = 1.5; d < 34; d *= 1.55) { const over = t.y(x + sun[0] * d, z + sun[2] * d) - (y + 0.15 + sun[1] * d); if (over > 0) v = min(v, 1 - clamp(over / (0.12 * d))); } return v;
@@ -459,7 +490,7 @@ const patchOf = (x: number, z: number): string => `lay${floor(x / PATCH)},${floo
  * Paints the land inside the place, up to about 30,000 splats at density 1 for one 120 m across. World metres: the brush must be one with no `at`.
  * Its parts are the patches, named `lay<i>,<j>`; Underfoot is given them. All of them are ground. With `only`, no other patch is painted: `unlike` names them.
  */
-export function paintGround(b: Brush, place: Place, only?: ReadonlySet<string>): void {
+export function* paintGround(b: Brush, place: Place, only?: ReadonlySet<string>): Generator<void, void> {
   const patches = new Map<string, number>(), onto = (x: number, z: number): void => { const k = patchOf(x, z); b.cloud.pen.obj = patches.get(k) ?? (patches.set(k, b.part(k)), patches.get(k)!); }, left = (x: number, z: number): boolean => only !== undefined && !only.has(patchOf(x, z));
   const t = terrainOf(place, b.sun), land = countryOf(place), eye = reader(place, t, land), r = dice(place.seed ^ 0x6c0), area = 4 * t.half * t.half, all = allowance(2 * t.half) * b.density;
   // Shares of the paint for the three coats and for what lies on the ground.
@@ -467,24 +498,26 @@ export function paintGround(b: Brush, place: Place, only?: ReadonlySet<string>):
   // Shuffled points a gap apart settle at about 0.68 to a gap squared, and the sea floor is given fewer.
   let need = 0; for (let j = 0; j < 40; j++) for (let i = 0; i < 40; i++) need += closer(((i + 0.5) / 20 - 1) * t.half, ((j + 0.5) / 20 - 1) * t.half) ** -2 / 1600;
   const gaps = [0.16, 0.42, 0.15].map((s) => max(0.3, sqrt((0.66 * area * need) / (all * s))));
-  gaps.forEach((g, coat) => spread(t.half, g * 0.7, g * 2.4, (x, z) => { const y = t.y(x, z); return coat === 2 && y < t.sea - 0.1 ? 0 : g * min(2.4, closer(x, z)); }, r, (x, z) => {
-    if (left(x, z) || t.drowned(x, z)) return; const l = eye.lie(x, z, max(0.45, g * 0.4)); if (coat === 0 && l.under > 5.5 && r() < 0.5) return;
+  for (const [coat, g] of gaps.entries()) yield* spreading(t.half, g * 0.7, g * 2.4, (x, z) => { const y = t.y(x, z); return coat === 2 && y < t.sea - 0.1 ? 0 : g * min(2.4, closer(x, z)); }, r, (x, z) => {
+    const below = t.decked(x, z); if (left(x, z) || t.drowned(x, z) || (below && coat > 0)) return; const l = eye.lie(x, z, max(0.45, g * 0.4)); if (coat === 0 && l.under > 5.5 && r() < 0.5) return;
     const g1 = g * min(2.4, closer(x, z)), run = eye.run(l), a = 0.32 * (r() - 0.5), dx = run[0] * cos(a) - run[1] * sin(a), dz = run[0] * sin(a) + run[1] * cos(a), asp = coat === 0 ? 1.45 : (land.aspect ?? 3.2) * (coat === 2 ? 1.9 : 1) * (0.8 + 0.4 * r());
     const [gx, gz] = t.slope(x, z, max(0.45, g * 0.4)), n = unit([-gx + 0.05 * (r() - 0.5), 1, -gz + 0.05 * (r() - 0.5)]), w = g1 * (coat === 0 ? 0.98 : coat === 1 ? 0.74 : 0.34) * (0.85 + 0.3 * r()); let sx = w * sqrt(asp), sy = w / sqrt(asp);
     // A flat stroke across a hollow or a brow is cut shorter until it lies on the ground.
     const y1 = l.y, off = (u: number, v: number): number => abs(t.y(x + u, z + v) - y1 - gx * u - gz * v);
     for (let k = 0; k < 4 && off(dx * sx * 1.6, dz * sx * 1.6) + off(-dx * sx * 1.6, -dz * sx * 1.6) > 0.16 + sx * 0.08; k++) sx *= 0.72;
     for (let k = 0; k < 3 && off(-dz * sy * 1.6, dx * sy * 1.6) + off(dz * sy * 1.6, -dx * sy * 1.6) > 0.16 + sy * 0.08; k++) sy *= 0.75;
-    for (let k = 0; k < 6 && (t.drowned(x + dx * sx * 1.8, z + dz * sx * 1.8) || t.drowned(x - dx * sx * 1.8, z - dz * sx * 1.8)); k++) sx *= 0.7;
-    for (let k = 0; k < 6 && (t.drowned(x - dz * sy * 1.8, z + dx * sy * 1.8) || t.drowned(x + dz * sy * 1.8, z - dx * sy * 1.8)); k++) sy *= 0.7;
+    const shut = (u: number, v: number): boolean => t.drowned(u, v) || (!below && t.decked(u, v));
+    for (let k = 0; k < 6 && (shut(x + dx * sx * 1.8, z + dz * sx * 1.8) || shut(x - dx * sx * 1.8, z - dz * sx * 1.8)); k++) sx *= 0.7;
+    for (let k = 0; k < 6 && (shut(x - dz * sy * 1.8, z + dx * sy * 1.8) || shut(x + dz * sy * 1.8, z - dx * sy * 1.8)); k++) sy *= 0.7;
     sx = min(sx, sy * 7);
     const hollow = (t.y(x + 1.6, z) + t.y(x - 1.6, z) + t.y(x, z + 1.6) + t.y(x, z - 1.6)) / 4 - y1, open = t.open(x, z), lit = t.lit(x, z) * (0.3 + 0.7 * sunOver(t, x, y1, z, sun));
     let c = eye.ink(l, coat, r); const v = 1 + (coat === 0 ? 0.08 : coat === 1 ? 0.13 : 0.12) * (2 * r() - 1), warm = 0.03 * (r() - 0.5);
     if (coat === 0) c = mix3(c, SHADE, 0.3); if (coat === 2) c = mix3(c, [1, 0.97, 0.88], 0.08 + 0.08 * lit);
     c = mix3(c, SHADE, 0.32 * (1 - open)); onto(x, z);
     mark(b, [x, y1 + (coat === 0 ? -0.05 : coat === 1 ? 0.015 : 0.04), z], n, [dx, gx * dx + gz * dz, dz], sx, sy, tone(c, v, warm), { alpha: coat === 0 ? 1 : coat === 1 ? 0.96 : 0.8, hard: coat === 0 ? 12 : coat === 1 ? 8 : 4, ao: 255 * clamp((0.94 - hollow * 0.55) * (0.45 + 0.55 * open), 0.3), sun: 15 * lit, rand: r.u32() & 255 });
-  }));
-  land.dress(dressing(b, t, eye, r, all * 0.27, 0, 0, t.half, onto, left));
+  });
+  // Each kind of thing is sown in its turn, a few at a time.
+  const beds: Generator<void, void>[] = []; land.dress(dressing(b, t, eye, r, all * 0.27, 0, 0, t.half, onto, left, beds)); for (const bed of beds) yield* bed;
 }
 /**
  * The patches where two places laid out on one grid do not lie alike: higher here than there, trodden, in the shade of something the other has not, or of another colour
@@ -492,27 +525,30 @@ export function paintGround(b: Brush, place: Place, only?: ReadonlySet<string>):
  */
 export function unlike(a: Place, b: Place, sun: Vec3): { readonly patches: ReadonlySet<string>; readonly wet: boolean } | null {
   const g = a.ground, k = b.ground; if (g.n !== k.n || g.cell !== k.cell) return null;
-  const s = terrainOf(a, sun), t = terrainOf(b, sun), patches = new Set<string>(), cell = g.cell / 1000, soil = (p: Place): string => JSON.stringify([p.seed, p.look.ground, p.look.stuff[p.look.ground]]), all = soil(a) !== soil(b), low = max(s.high, t.high) + 0.15;
+  const s = terrainOf(a, sun), t = terrainOf(b, sun), patches = new Set<string>(), cell = g.cell / 1000, soil = (p: Place): string => JSON.stringify([p, eastOf(p)].map((x) => x && [x.seed, x.look.ground, x.look.stuff[x.look.ground]])), all = soil(a) !== soil(b), low = max(s.high, t.high) + 0.15;
   let wet = s.sea !== t.sea || s.high !== t.high;
   for (let j = 0; j < g.n; j++) for (let i = 0; i < g.n; i++) {
     const x = (i + 0.5) * cell - s.half, z = (j + 0.5) * cell - s.half, y0 = s.y(x, z), y1 = t.y(x, z), rise = abs(y0 - y1) > 0.05; if (rise && min(y0, y1) < low) wet = true;
     const name = patchOf(x, z); if (patches.has(name)) continue;
-    if (all || rise || abs(s.worn(x, z) - t.worn(x, z)) > 0.2 || abs(s.open(x, z) - t.open(x, z)) > 0.12 || abs(s.lit(x, z) - t.lit(x, z)) > 0.25 || s.drowned(x, z) !== t.drowned(x, z)) patches.add(name);
+    if (all || rise || abs(s.worn(x, z) - t.worn(x, z)) > 0.2 || abs(s.open(x, z) - t.open(x, z)) > 0.12 || abs(s.lit(x, z) - t.lit(x, z)) > 0.25 || s.drowned(x, z) !== t.drowned(x, z) || s.decked(x, z) !== t.decked(x, z)) patches.add(name);
   }
   return { patches, wet: wet && !(s.dry && t.dry) };
 }
-function dressing(b: Brush, t: Terrain, eye: ReturnType<typeof reader>, r: Dice, room: number, cx: number, cz: number, half: number, onto?: (x: number, z: number) => void, left: (x: number, z: number) => boolean = () => false): Dressing {
+function dressing(b: Brush, t: Terrain, eye: ReturnType<typeof reader>, r: Dice, room: number, cx: number, cz: number, half: number, onto?: (x: number, z: number) => void, left: (x: number, z: number) => boolean = () => false, beds?: Generator<void, void>[]): Dressing {
   const from = b.cloud, lie = (x: number, z: number): Lie => eye.lie(x, z);
   return { b, t, r, lie, ink: (x, z, coat = 1) => eye.ink(lie(x, z), coat, r),
-    sow(share, want, put) {
-      const stop = from.n + room * share; const tries = room * share * 6; let spared = 0, each = 4;
-      for (let i = 0; i < tries && from.n + spared < stop; i++) {
-        const x = cx + (2 * r() - 1) * half, z = cz + (2 * r() - 1) * half, k = r(); if (t.drowned(x, z)) continue; if (t.y(x, z) < t.sea - 0.3) continue;
-        const l = lie(x, z); if (l.wet > 0.9 && l.y < t.sea) continue;
-        // What is left out is counted, so that what is painted stands no closer than it would among the rest.
-        if (k < want(l)) { if (left(x, z)) { spared += each; continue; } onto?.(x, z); const first = from.n, dim = t.open(x, z), lit = t.lit(x, z); put(l, [x, l.y, z]); each += (from.n - first - each) * 0.2; if (dim < 0.98 || lit < 0.98) for (let q = first; q < from.n; q++) { from.ao[q] = from.ao[q]! * (0.4 + 0.6 * dim); from.sun[q] = round(from.sun[q]! * lit); } }
-      }
-    } };
+    sow(share, want, put) { const bed = sowing(share, want, put); if (beds) beds.push(bed); else while (!bed.next().done); },
+  };
+  function* sowing(share: number, want: (l: Lie) => number, put: (l: Lie, p: Vec3) => void): Generator<void, void> {
+    const stop = from.n + room * share; const tries = room * share * 6; let spared = 0, each = 4;
+    for (let i = 0; i < tries && from.n + spared < stop; i++) {
+      if (i % 128 === 127) yield;
+      const x = cx + (2 * r() - 1) * half, z = cz + (2 * r() - 1) * half, k = r(); if (t.drowned(x, z) || t.decked(x, z)) continue; if (t.y(x, z) < t.sea - 0.3) continue;
+      const l = lie(x, z); if (l.wet > 0.9 && l.y < t.sea) continue;
+      // What is left out is counted, so that what is painted stands no closer than it would among the rest.
+      if (k < want(l)) { if (left(x, z)) { spared += each; continue; } onto?.(x, z); const first = from.n, dim = t.open(x, z), lit = t.lit(x, z); put(l, [x, l.y, z]); each += (from.n - first - each) * 0.2; if (dim < 0.98 || lit < 0.98) for (let q = first; q < from.n; q++) { from.ao[q] = from.ao[q]! * (0.4 + 0.6 * dim); from.sun[q] = round(from.sun[q]! * lit); } }
+    }
+  }
 }
 
 // ── underfoot ───────────────────────────────────────────────────────────────────────────
@@ -574,7 +610,7 @@ export class Underfoot {
     for (const [coat, share] of [[0, 0.15], [1, 0.38], [2, 0.09]] as const) {
       const side = round(sqrt(this.each * share)), g = PATCH / side, asp = coat === 0 ? 1.4 : (land.aspect ?? 3) * (coat === 2 ? 2 : 1), w = g * [0.95, 0.72, 0.36][coat]!;
       for (let k = 0; k < side * side; k++) {
-        const x = s.x + ((k % side) + 0.1 + 0.8 * r()) * g - PATCH / 2, z = s.z + (floor(k / side) + 0.1 + 0.8 * r()) * g - PATCH / 2; if (t.drowned(x, z)) continue;
+        const x = s.x + ((k % side) + 0.1 + 0.8 * r()) * g - PATCH / 2, z = s.z + (floor(k / side) + 0.1 + 0.8 * r()) * g - PATCH / 2; if (t.drowned(x, z) || (coat > 0 && t.decked(x, z))) continue;
         const l = eye.lie(x, z, 0.4), run = eye.run(l), a = 0.5 * (r() - 0.5), dx = run[0] * cos(a) - run[1] * sin(a), dz = run[0] * sin(a) + run[1] * cos(a), gx = -l.fx * l.steep, gz = -l.fz * l.steep, open = t.open(x, z), lit = t.lit(x, z) * (0.3 + 0.7 * sunOver(t, x, l.y, z, sun)), v = 0.8 + 0.4 * r();
         let c = eye.ink(l, coat, r); if (coat === 0) c = mix3(c, SHADE, 0.24); if (coat === 2) c = mix3(c, [1, 0.97, 0.86], 0.16); c = mix3(c, SHADE, 0.32 * (1 - open));
         mark(b, [x, l.y + 0.02 * coat - 0.02, z], [-gx, 1, -gz], [dx, gx * dx + gz * dz, dz], w * sqrt(asp) * v, (w / sqrt(asp)) * v, tone(c, 0.88 + 0.24 * r(), 0.03 * (r() - 0.5)), { alpha: coat === 0 ? 1 : 0.92, hard: [12, 8, 5][coat]!, ao: 240 * open, sun: 15 * lit });
@@ -623,7 +659,7 @@ const LINES = 7;
  * tide; the lines of foam are parts called `foam0`, `foam1`..., one for each of several heights, which stay where they are and take turns to show.
  * `seaPose` says how much. Paints nothing where there is no sea.
  */
-export function paintWater(b: Brush, place: Place): void {
+export function* paintWater(b: Brush, place: Place): Generator<void, void> {
   const t = terrainOf(place, b.sun); if (t.dry) return;
   const r = dice(place.seed ^ 0x3ea), water = of255(place.look.water), deep = tone(water, 0.6, -0.012), shoal = mix3(water, mix3(of255(place.look.stuff[place.look.ground === 'grass' ? 'sand' : place.look.ground]), [0.62, 0.86, 0.8], 0.5), 0.5), mean = t.sea + (t.high - t.sea) * 0.22, d = sqrt(b.density), half = t.half;
   const hue = (x: number, z: number, s: number, depth: number): Vec3 => mix3(mix3(shoal, water, ease(0.1, 2.6, depth)), deep, ease(0.8, 5, depth) * (0.35 + 0.6 * ease(0.3, 0.7, flatNoise(x, z, 24 + s * 6, 4))));
@@ -638,18 +674,19 @@ export function paintWater(b: Brush, place: Place): void {
   const decks = place.sites.filter((s) => FORM.get(s.form)?.foot === 'deck' && isHere(s) && s.focus > 0).map((s) => ({ o: outline(s), x: s.at[0] / 1000, z: s.at[2] / 1000, r: Math.hypot(s.size[0], s.size[2]) / 2000 }));
   const apart = (x: number, z: number, from = 0): number => { let q = 99; for (let i = from; i < decks.length; i++) { const k = decks[i]!; if (abs(x - k.x) < k.r + 12 && abs(z - k.z) < k.r + 12) q = min(q, away(k.o, x * 1000, z * 1000) / 1000); } return q; };
   const broad = (s: number, x: number, z: number): boolean => decks.length > 0 && apart(x, z) < min(9, 2.3 * s);
-  decks.forEach((k, i) => {
+  for (const [i, k] of decks.entries()) {
     for (const [from, to, g] of [[0, 1, 0.5], [1, 2.4, 0.8], [2.4, 4.6, 1.25], [4.6, 9, 2]] as const) {
       const side = k.r + to, n = ceil((2 * side) / g);
       for (let c = 0; c < n * n; c++) {
-        const x = k.x - side + ((c % n) + r()) * g, z = k.z - side + (floor(c / n) + r()) * g, q = away(k.o, x * 1000, z * 1000) / 1000; if (q < from || q >= to || abs(x) > half || abs(z) > half || apart(x, z, i + 1) <= q) continue;
-        const depth = mean - t.y(x, z); if (t.y(x, z) > t.high + 0.12 || !broad((0.8 + 1.1 * ease(0.2, 4, depth)) / d, x, z)) continue;
+        if (c % 1024 === 1023) yield;
+        const x = k.x - side + ((c % n) + r()) * g, z = k.z - side + (floor(c / n) + r()) * g, q = away(k.o, x * 1000, z * 1000) / 1000; if (q < from || q >= to || apart(x, z, i + 1) <= q) continue;
+        const depth = mean - t.y(x, z); if (t.y(x, z) > t.high + 0.12 || !broad((abs(x) > half || abs(z) > half ? 1.9 : 0.8 + 1.1 * ease(0.2, 4, depth)) / d, x, z)) continue;
         wave(x, z, g * 0.86, 2.7, 0.96, 0.28 + 0.4 * (r() - 0.5), depth, lerp(0.97, 0.62, ease(1.3, 0.1, depth)));
       }
     }
-  });
-  spread(half, 1.3 / d, 3 / d, (x, z) => { const y = t.y(x, z); return y > mean - 0.9 || broad(2.75 / d, x, z) ? 0 : (y > t.sea - 2.5 ? 2 : 2.7) / d; }, r, (x, z) => floorOf(x, z, 2.2 / d, 1, 0.2));
-  spread(half, 0.62 / d, 1.9 / d, (x, z) => { const y = t.y(x, z), s = (0.8 + 1.1 * ease(0.2, 4, mean - y)) / d; return y > t.high + 0.12 || broad(s, x, z) ? 0 : s; }, r, (x, z) => {
+  }
+  yield* spreading(half, 1.3 / d, 3 / d, (x, z) => { const y = t.y(x, z); return y > mean - 0.9 || broad(2.75 / d, x, z) ? 0 : (y > t.sea - 2.5 ? 2 : 2.7) / d; }, r, (x, z) => floorOf(x, z, 2.2 / d, 1, 0.2));
+  yield* spreading(half, 0.62 / d, 1.9 / d, (x, z) => { const y = t.y(x, z), s = (0.8 + 1.1 * ease(0.2, 4, mean - y)) / d; return y > t.high + 0.12 || broad(s, x, z) ? 0 : s; }, r, (x, z) => {
     const y = t.y(x, z), depth = mean - y, near = ease(2.4, 0.3, depth), [gx, gz] = t.slope(x, z, 1.4), l = Math.hypot(gx, gz) || 1, s = (0.8 + 1.1 * ease(0.2, 4, depth)) / d;
     // Near the shore waves turn to run along it.
     const a = r() - 0.5, ux = lerp(0.96, -gz / l, near) + 0.3 * a, uz = lerp(0.28, gx / l, near);
@@ -660,24 +697,26 @@ export function paintWater(b: Brush, place: Place): void {
   while (q < 1900) {
     const n = ceil((TAU * q) / (gap * 1.7)), turn = r() * 7;
     for (let i = 0; i < n; i++) {
-      const a = turn + ((i + 0.6 * (r() - 0.5)) / n) * TAU, w = q + gap * 0.7 * (r() - 0.5), x = w * cos(a), z = w * sin(a); if (abs(x) < half && abs(z) < half) continue;
+      const a = turn + ((i + 0.6 * (r() - 0.5)) / n) * TAU, w = q + gap * 0.7 * (r() - 0.5), x = w * cos(a), z = w * sin(a); if ((abs(x) < half && abs(z) < half) || broad(gap, x, z)) continue;
       const y = t.y(x, z); if (y > t.high + 0.3) continue;
       const swell = ease(half * 3, half, w), dx = lerp(-sin(a), 0.96, swell), dz = lerp(cos(a), 0.28, swell);
       floorOf(x, z, gap * 1.05, -sin(a), cos(a)); wave(x, z, gap * 0.95, w > half * 3 ? 3.4 : 2.7, dx, dz, mean - y, 0.93);
     }
-    q += gap; gap = max(gap, (1.9 + (q - half) * 0.088) / d);
+    q += gap; gap = max(gap, (1.9 + (q - half) * 0.088) / d); yield;
   }
   // Foam: for each height, a mark wherever that height crosses the land.
-  const lines = t.high > t.sea ? LINES : 1, g = place.ground, cell = g.cell / 1000, step = 1.15 / d, foam: Vec3 = [0.95, 0.97, 0.95];
+  const lines = t.high > t.sea ? LINES : 1, g = place.ground, cell = g.cell / 1000, step = 1.15 / d, foam = mix3([0.95, 0.97, 0.95], shoal, 0.16);
   for (let k = 0; k < lines; k++) {
     const h = t.sea + (lines > 1 ? ((t.high - t.sea) * k) / (lines - 1) : 0), taken = new Set<number>(); b.part('foam' + k);
     for (let j = 1; j < g.n - 1; j++) for (let i = 1; i < g.n - 1; i++) {
+      if (i === 1 && j % 8 === 0) yield;
       const x0 = (i + 0.5) * cell - half, z0 = (j + 0.5) * cell - half, y = t.y(x0, z0) - h, y1 = t.y(x0 + cell, z0) - h, y2 = t.y(x0, z0 + cell) - h; if (y * y1 >= 0 && y * y2 >= 0) continue;
       const u = y * y1 < 0 ? y / (y - y1) : 0, v = y * y1 < 0 ? 0 : y / (y - y2), x = x0 + u * cell, z = z0 + v * cell, key = floor(x / step) * 4096 + floor(z / step); if (taken.has(key)) continue; taken.add(key);
-      const [gx, gz] = t.slope(x, z, 0.9), l = Math.hypot(gx, gz); if (l < 0.012) continue;
+      const [gx, gz] = t.slope(x, z, 0.9), l = Math.hypot(gx, gz); if (l < 0.012 || t.decked(x, z)) continue;
       const nx = gx / l, nz = gz / l, out = min(2.6, 0.13 / l), brk = flatNoise(x, z, 5, k + 9);
-      const lace = (off: number, s: number, w: number, alpha: number): void => { const a = 0.5 * (r() - 0.5); mark(b, [x - nx * off, h + 0.11 + 0.02 * r(), z - nz * off], [-gx * 0.5, 1, -gz * 0.5], [-nz + a * nx, 0, nx + a * nz], s, w, tone(foam, 0.95 + 0.06 * r()), { alpha, hard: 7, ao: 255, sun: 13, glow: 40 }); };
-      if (brk > 0.3) { lace(0, step * 0.72, 0.16 + 0.16 * brk, 0.95); lace(0.3 * r(), step * 0.5, 0.1 + 0.12 * r(), 0.9); }
+      // Three thin curls and never one broad slab, for this is what one stands beside at the water's edge.
+      const lace = (off: number, s: number, w: number, alpha: number): void => { for (let q = -1; q < 2; q++) { const a = 0.9 * (r() - 0.5), u = q * s * 0.62 + 0.2 * (r() - 0.5), v = off + 0.3 * w * (r() - 0.5) + (q === 0 ? 0 : 0.05 + 0.4 * w * r()); mark(b, [x - nx * v - nz * u, h + 0.05 + 0.03 * r(), z - nz * v + nx * u], [-gx * 0.3, 1, -gz * 0.3], [-nz + a * nx, 0, nx + a * nz], s * (0.36 + 0.16 * r()), w * (0.4 + 0.3 * r()), tone(foam, 0.92 + 0.08 * r()), { alpha: alpha * (0.7 + 0.25 * r()), hard: 4, ao: 255, sun: 11, glow: 14 }); } };
+      if (brk > 0.3) lace(0, step * 0.72, 0.18 + 0.2 * brk, 0.95);
       if (brk > 0.46) lace(out * 0.8, step * (0.5 + 0.4 * r()), 0.12, 0.8);
       if (brk > 0.52) lace(out * 1.7 + 0.5 * r(), step * 0.5, 0.08, 0.7);
     }
@@ -697,28 +736,29 @@ export function seaPose(place: Place, sea: number, seconds: number, name: string
 
 // ── what lies beyond ────────────────────────────────────────────────────────────────────
 
-/** Land past the edge of the place, out to about 900 m, with its woods and banks of haze: up to about 3,000 splats. World metres; it never moves. */
-export function paintFar(b: Brush, place: Place): void {
-  const t = terrainOf(place, b.sun), land = countryOf(place), eye = reader(place, t, land), r = dice(place.seed ^ 0xfa2), d = sqrt(b.density), half = t.half, name = place.look.ground, air = of255(place.look.fog), salt9 = (place.seed % 613) + 5;
+/** Land past the edge of the place, out to about 900 m, with its woods and banks of haze: up to about 5,000 splats. World metres; it never moves. */
+export function* paintFar(b: Brush, place: Place): Generator<void, void> {
+  const t = terrainOf(place, b.sun), land = countryOf(place), eye = reader(place, t, land), r = dice(place.seed ^ 0xfa2), d = sqrt(b.density), half = t.half, air = of255(place.look.fog), salt9 = (place.seed % 613) + 5;
   // Fine at the edge, where somebody may stand with the eye behind them over the land beyond: a broad stroke there would lie across them to the waist.
   let q = half * 0.99, gap = 0.85 / d; const woods: Vec3[] = [];
   while (q < 900) {
     const n = ceil((8 * q) / (gap * 1.25)), turn = r();
     for (let i = 0; i < n; i++) {
       // Round the square of the place first, and rounder farther out.
-      const s = ((i + turn + 0.6 * (r() - 0.5)) / n) * TAU, w = q + gap * 0.6 * (r() - 0.5), square = ease(half * 3, half, q), k = lerp(1, 1 / max(abs(cos(s)), abs(sin(s))), square), x = w * k * cos(s), z = w * k * sin(s);
+      if (i % 128 === 127) yield; const s = ((i + turn + 0.6 * (r() - 0.5)) / n) * TAU, w = q + gap * 0.6 * (r() - 0.5), square = ease(half * 3, half, q), k = lerp(1, 1 / max(abs(cos(s)), abs(sin(s))), square), x = w * k * cos(s), z = w * k * sin(s);
       if (abs(x) < half && abs(z) < half) continue;
       const l = eye.lie(x, z, gap * 0.8), over = t.dry ? 9 : l.y - t.sea; if (over < -0.6) continue;
       const [gx, gz] = t.slope(x, z, gap * 0.8), run = eye.run(l), lit = sunOver(t, x, l.y, z, b.sun), c = eye.ink(l, 0, r), v = 0.92 + 0.18 * r();
       const far = ease(half * 1.5, half * 3, q), ux = lerp(run[0], -sin(s), far), uz = lerp(run[1], cos(s), far); mark(b, [x, l.y - gap * 0.03, z], [-gx, 1, -gz], [ux, gx * ux + gz * uz, uz], gap * 1.12, gap * 0.74, tone(c, v), { hard: 11, ao: 225, sun: 15 * (0.25 + 0.75 * lit) });
       if (gap < 9 && r() < 0.42) mark(b, [x + gap * (r() - 0.5), t.y(x, z) + 0.05, z + gap * (r() - 0.5)], [-gx, 1, -gz], [run[0], gx * run[0] + gz * run[1], run[1]], gap * 0.7, gap * 0.2, tone(eye.ink(l, 2, r), 1.05), { hard: 5, alpha: 0.85, sun: 15 * lit });
+      const name = (x > 0 ? place.look.beyond : undefined)?.ground ?? place.look.ground;
       if ((name === 'grass' || name === 'peat' || name === 'snow') && over > 1.2 && l.steep < 0.6 && q > half * 1.06 && flatNoise(x, z, 38, 31) > 0.52 && r() < 0.1 + 0.012 * gap * gap && woods.length < 80 * b.density) woods.push([x, l.y, z]);
     }
     q += gap; gap = max(gap, min(0.85 + (q - half) * 0.24, 2.25 + (q - half) * 0.13) / d);
   }
-  const leaf = of255(place.look.stuff['leaf']), dark = mix3(leaf, [0.08, 0.18, 0.17], 0.6), light = name === 'snow' ? mix3(leaf, [0.86, 0.9, 0.95], 0.6) : mix3(leaf, [0.72, 0.66, 0.26], 0.35);
+  const east = eastOf(place), leaves = (p: Place): readonly [Vec3, Vec3] => { const leaf = of255(p.look.stuff['leaf']); return [mix3(leaf, [0.08, 0.18, 0.17], 0.6), p.look.ground === 'snow' ? mix3(leaf, [0.86, 0.9, 0.95], 0.6) : mix3(leaf, [0.72, 0.66, 0.26], 0.35)]; }, west = leaves(place), other = east && leaves(east);
   for (const p of woods) {
-    const away1 = max(abs(p[0]), abs(p[2])) - half, s = (1.9 + 1.4 * r()) * (1 + away1 * 0.008), q1 = Math.hypot(p[0], p[2]), home: Vec3 = [-p[0] / q1, 0, -p[2] / q1], hue = r();
+    yield; const [dark, light] = (p[0] > 0 ? other : null) ?? west, away1 = max(abs(p[0]), abs(p[2])) - half, s = (1.9 + 1.4 * r()) * (1 + away1 * 0.008), q1 = Math.hypot(p[0], p[2]), home: Vec3 = [-p[0] / q1, 0, -p[2] / q1], hue = r();
     grain(b, [p[0], p[1] + s * 0.75, p[2]], [0, 1, 0], [1, 0, 0], [s * 0.42, s * 0.4, s * 0.4], tone(dark, 1), { hard: 9, ao: 150, sun: 4 });
     // Clumps of leaf set round a dome, seen from inside the place.
     for (let k = 0; k < 11; k++) { const e = (k / 11) * PI + 0.3 * (r() - 0.5), q = 0.35 + 0.6 * sqrt(r()), u = cos(e) * q, v = 0.3 + sin(e) * q * 1.15, n = unit([home[0] - home[2] * u + b.sun[0] * 0.4, v - 0.4, home[2] + home[0] * u + b.sun[2] * 0.4]), lit = clamp(dot(n, b.sun) * 0.6 + 0.34 * v); grain(b, [p[0] + home[0] * s * 0.5 - home[2] * u * s, p[1] + s * v, p[2] + home[2] * s * 0.5 + home[0] * u * s], n, [-home[2] * u + 0.4 * (r() - 0.5), 0.5 - v, home[0] * u + 0.4 * (r() - 0.5)], [s * 0.27, s * 0.18, s * 0.1], tone(mix3(dark, light, lit * (0.6 + 0.5 * hue)), 0.88 + 0.24 * r()), { hard: 9, ao: 150 + 80 * v, sun: 4 + 11 * lit }); }
@@ -735,20 +775,20 @@ export function paintFar(b: Brush, place: Place): void {
   }
   // Air pooling in the low places.
   const banks = round(26 * b.density);
-  for (let i = 0; i < banks; i++) { const a = r() * TAU, w = half * (1.5 + 3 * r()), x = w * cos(a), z = w * sin(a), y = max(t.y(x, z), t.dry ? -1000 : t.high); b.cloud.push([x, y + 1.5 + w * 0.012, z], facing([0, 1, 0], [-sin(a), 0, cos(a)]), [w * 0.2, 9, 1.6 + w * 0.01], mix3(air, [1, 1, 1], 0.15), 0.16, { kind: KIND.GAUSS, sway: 12, glow: 60 }); }
+  for (let i = 0; i < banks; i++) { const a = r() * TAU, w = half * (1.5 + 3 * r()), x = w * cos(a), z = w * sin(a), y = max(t.y(x, z), t.dry ? -1000 : t.high); b.cloud.push([x, y + 1.5 + w * 0.012, z], facing([0, 1, 0], [-sin(a), 0, cos(a)]), [w * 0.2, 9, 1.6 + w * 0.01], mix3(x > 0 && place.look.beyond ? of255(place.look.beyond.fog) : air, [1, 1, 1], 0.15), 0.16, { kind: KIND.GAUSS, sway: 12, glow: 60 }); }
 }
 
 // ── sky ─────────────────────────────────────────────────────────────────────────────────
 
 /** How far off the clouds are painted. They are carried along with the eye, so they never come nearer. Far enough to stand behind what is in the place, near enough that the air does not swallow them. */
 const VAULT = 78;
-/** Banks of cloud, up to about 1,500 splats. Shift its object to the eye each frame (`skyPose`): the sky keeps its distance. */
+/** Banks of cloud, up to about 1,700 splats. Shift its object to the eye each frame (`skyPose`): the sky keeps its distance. */
 export function paintSky(b: Brush, place: Place): void {
-  const r = dice(place.seed ^ 0x5c1), w = place.dials.weather, { look } = place, sun = of255(look.sun), low = of255(look.skyLow), blue = mix3(of255(look.shade), of255(look.skyHigh), 0.5);
+  const r = dice(place.seed ^ 0x5c1), w = place.dials.weather;
   const banks = ({ clear: 8, mist: 5, rain: 15, ash: 13, snow: 12, embers: 11 } as Readonly<Record<string, number>>)[w] ?? 8, heavy = w === 'rain' || w === 'ash' || w === 'embers', per = (1450 / banks) * b.density;
-  const top = mix3([1, 0.985, 0.955], sun, 0.4), bright = heavy ? mix3(top, blue, 0.5) : top, dark = heavy ? tone(blue, 0.78) : mix3(blue, low, 0.42);
+  const inks = (look: Place['look']): readonly [Vec3, Vec3] => { const sun = of255(look.sun), low = of255(look.skyLow), blue = mix3(of255(look.shade), of255(look.skyHigh), 0.5), top = mix3([1, 0.985, 0.955], sun, 0.4); return [heavy ? mix3(top, blue, 0.5) : top, heavy ? tone(blue, 0.78) : mix3(blue, low, 0.42)]; }, west = inks(place.look), east = place.look.beyond && inks(place.look.beyond);
   for (let k = 0; k < banks; k++) {
-    const a = (k + 0.75 * r()) * (TAU / banks), up = 0.17 + 0.3 * r() ** 1.5, wide = (13 + 17 * r()) * (heavy ? 1.3 : 1), tall = wide * (0.2 + 0.13 * r()), cx = cos(a) * VAULT, cz = sin(a) * VAULT, cy = VAULT * up, side: Vec3 = [-sin(a), 0, cos(a)], back: Vec3 = unit([-cos(a), -up, -sin(a)]);
+    const a = (k + 0.75 * r()) * (TAU / banks), [bright, dark] = (cos(a) > 0 ? east : undefined) ?? west, up = 0.17 + 0.3 * r() ** 1.5, wide = (13 + 17 * r()) * (heavy ? 1.3 : 1), tall = wide * (0.2 + 0.13 * r()), cx = cos(a) * VAULT, cz = sin(a) * VAULT, cy = VAULT * up, side: Vec3 = [-sin(a), 0, cos(a)], back: Vec3 = unit([-cos(a), -up, -sin(a)]);
     const at = (u: number, v: number, near: number): Vec3 => add([cx + side[0] * u, cy + v, cz + side[2] * u], back, near);
     // A bank is a row of heads on a flat foot. Each is laid in from the back: shade first, then arcs of light round the side the sun is on.
     // Neither a ruled line nor a slab: the foot sags and lifts, and here and there the bank thins to nothing.
@@ -767,6 +807,22 @@ export function paintSky(b: Brush, place: Place): void {
     const n = round(per * 0.2);
     for (let i = 0; i < n; i++) { const u = (2 * r() - 1) * wide * 1.12, torn = r() < 0.45, q = r() * r(); b.cloud.push(at(torn ? u * 1.25 : u, foot(u) + (torn ? tall * (1.4 * r() - 0.35) : tall * (0.1 - 0.42 * q)), 4.6), facing(back, add(side, [0, 1, 0], 0.4 * (r() - 0.5))), [wide * (torn ? 0.07 + 0.06 * r() : 0.045 + 0.05 * r()), tall * (torn ? 0.035 : 0.075 + 0.05 * r()), 0.05], mix3(dark, bright, torn ? 0.7 : 0.22 + 0.3 * r()), torn ? 0.4 : 0.5 * (1 - 0.6 * q), { kind: KIND.CORE, hard: 1, glow: 95, ao: 255, sun: 8 }); }
   }
+}
+/**
+ * The line where two worlds meet, on the ground: a ragged seam that shines a little, with sparks that rise from it, and stones of both worlds that lie along it.
+ * It goes out past the edge of the place on both sides, thinner the farther it is.
+ */
+export function paintLine(b: Brush, place: Place): void {
+  const t = terrainOf(place, b.sun), r = dice(place.seed ^ 0x11e), east = eastOf(place) ?? place, half = t.half, d = b.density, rocks = [place, east].map((p) => of255(p.look.stuff['rock'])), glow: Vec3 = mix3(mix3(of255(place.look.glow), of255(east.look.glow), 0.5), [1, 1, 1], 0.35);
+  const at = (x: number, z: number, up: number): Vec3 => [x, t.y(x, z) + up, z];
+  for (let z = -half * 3; z < half * 1.6; z += (abs(z) < half ? 0.17 : 0.5) / max(0.4, d)) {
+    const x = lineAt(z), z1 = z + 0.2, lean = unit([lineAt(z1) - x, 0, 0.2]), out = abs(z) > half ? 1.7 : 1, w = 0.6 + 0.8 * flatNoise(1.5, z, 3, 73);
+    // Dark either side, as at the edge of a torn page, and bright in the tear.
+    mark(b, at(x + 0.14 * (r() - 0.5), z, 0.12), [0, 1, 0], lean, 0.3 * out, 0.13 * w * out, tone(mix3(rocks[0]!, rocks[1]!, 0.5), 0.45), { hard: 5, alpha: 0.75, sun: 4, ao: 150 });
+    b.cloud.push(at(x, z, 0.16), facing([0, 1, 0], lean), [0.26 * out, 0.04 * w * out, 0.01], glow, 0.95, { kind: KIND.STROKE, hard: 4, glow: 235, sway: 0 });
+  }
+  for (let i = 0; i < 150 * d; i++) { const z = (2 * r() - 1) * half, s = 0.012 + 0.02 * r() * r(), h = r(); b.cloud.push(at(lineAt(z) + 0.5 * (r() - 0.5) * (1 + h), z, 0.1 + 2.6 * h * h), [0, 0, 0, 1], [s, s, s], glow, 0.8, { kind: KIND.GLOW, glow: 255, sway: 150 }); }
+  for (let i = 0; i < 46 * d; i++) { const z = (2 * r() - 1) * half, e = r() < 0.5 ? 0 : 1, s = 0.08 + 0.16 * r() * r(), x = lineAt(z) + (e ? 1 : -1) * (0.3 + 0.7 * r()); pebble(b, at(x, z, 0), r, s, rocks[e]!); }
 }
 export const skyPose = (eye: Vec3): PartPose => ({ m: shifted(eye[0], eye[1], eye[2]) });
 

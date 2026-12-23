@@ -5,16 +5,20 @@
  * each is standing while the world turns, and whose word counts. walk.ts paints it and stands in it.
  */
 import type { Vec3 } from '../splat/cloud.js';
-import type { Light } from '../splat/renderer.js';
+import { lightOf, sunOf } from '../splat/paint.js';
+import { nightEyes } from '../splat/renderer.js';
+import type { Camera, Light } from '../splat/renderer.js';
 import type { Pluriverse } from '../src/engine.js';
 import { EVEN, canon } from '../src/lens.js';
 import { compile } from '../src/place.js';
 import { readings, worldOf } from '../src/settle.js';
-import type { Being, Id, Lens, Place, Pubkey, Site, UniverseId, V3 } from '../src/types.js';
+import type { Being, Id, Lens, Place, Pubkey, RGB, Site, UniverseId, V3 } from '../src/types.js';
+import { FORM } from '../src/vocab.js';
 import type { App } from './app.js';
 import { clamp, off, smooth } from './eye.js';
+import { blend, colourWord, isSite, litBy, rgb, risen, sightOf, thinOf, unlike, washes } from './sight.js';
+import type { Sight, Stood } from './sight.js';
 
-const isSite = (w: Site | Being): w is Site => 'stuff' in w;
 const m = (v: number): number => v / 1000;
 const listed = (xs: readonly string[]): string => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1] ?? ''}`);
 
@@ -38,6 +42,13 @@ export function relatives(plv: Pluriverse, u: UniverseId, place: Id): { readonly
 
 /** Forms that somebody has to build, so that where one is not told of it was never built. */
 const RAISED: ReadonlySet<string> = new Set(['tower', 'house', 'hall', 'wall', 'gate', 'bridge', 'pier', 'stair', 'well', 'mill', 'shrine', 'stall', 'kiln', 'fence', 'dome', 'mast', 'engine']);
+/** What a thing is to look at, and the words in a name that say as much already. Where a name says nothing of the kind, the eye is told what it has in front of it first. */
+const LOOKS: Readonly<Record<string, readonly [one: string, more: string, told: RegExp]>> = {
+  ship: ['a ship', 'ships', /ship|boat/i], boat: ['a boat', 'boats', /boat|skiff|punt/i], tree: ['a tree', 'trees', /tree|pine|willow|oak|elm|thorn/i], tower: ['a tower', 'towers', /tower|flue|light|chimney|keep/i], house: ['a house', 'houses', /house|hut|shed|loft|room|row|cottage|’s$|'s$/i], hall: ['a hall', 'halls', /hall|house/i], wall: ['a wall', 'walls', /./], crystal: ['a crystal', 'crystals', /crystal|tooth/i],
+  fire: ['a fire', 'fires', /fire|flame|pit|brazier/i], mill: ['a mill', 'mills', /mill|pump/i], tent: ['a tent', 'tents', /tent|den|bed/i], dome: ['a glass dome', 'glass domes', /dome|glass/i], statue: ['a statue', 'statues', /statue/i], engine: ['a machine', 'machines', /winch|hoist|gear|line|engine|machine/i], stone: ['a standing stone', 'standing stones', /stone|post|pillar|plinth|pole|peg/i], stones: ['a ring of stones', 'rings of stones', /stones|place|mouth/i],
+  rocks: ['a heap of rocks', 'heaps of rocks', /rock|stone|reef|cairn|crag|cliff|heap/i],
+  gate: ['a gate', 'gates', /gate|door|way|stile|lock|sluice|wall/i], bell: ['a bell', 'bells', /bell/i], lamp: ['a lamp', 'lamps', /lamp|light/i], thorn: ['a thorn', 'thorns', /thorn/i], bridge: ['a bridge', 'bridges', /bridge/i], lantern: ['a lantern', 'lanterns', /lantern|lamp/i], rift: ['a way into another world', 'ways into other worlds', /door|way|passage|rift/i], sign: ['a sign', 'signs', /./], table: ['a table', 'tables', /./], waystone: ['a waystone', 'waystones', /./], person: ['somebody', 'people', /./],
+};
 const SEVERAL = /(?:teeth|feet|men|women|people|folk|children|geese|mice|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|both)$/i;
 /** What a thing can be said to be in so many words. Any other state is one that only its own story knows the sense of. */
 const PLAIN = /^(?:lit|out|dark|open|shut|closed|locked|still|running|broken|whole|mended|burned|burning|fallen|drowned|flooded|dry|drying|wet|full|empty|gone|asleep|awake)$/;
@@ -49,65 +60,189 @@ const several = (name: string, plain = false): boolean => { if (!/^(?:the|these|
 export const midway = (name: string): string => { const s = name.replace(/\*/g, '').replace(/^(The|A|An|One|Some|These|Those|This) /, (x) => x.toLowerCase()); return s.includes(', ') ? `${s},` : s; };
 /** Names that are no use in the middle of a sentence: too long to be one, or the beginning of another. */
 const awkward = (name: string): boolean => name.length > 46 || /[.?!:]$|^(?:some(?:thing|body|one)|nothing|on|in|at|of|for|to|against|from|by|with|under|over|what|who|where|when|how|why)\b/i.test(name);
+/** Where something is in the picture, -1 the left edge and 1 the right. */
+const sideways = (across: number): string => (across < -0.33 ? 'on your left' : across > 0.33 ? 'on your right' : 'in front of you');
+const an = (w: string): string => (/^[aeio]/i.test(w) ? `an ${w}` : `a ${w}`);
+const NUMBERS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
 
-/** A body as it stands in a universe at this moment. mm. */
-export interface Stood { readonly w: Site | Being; readonly state: string; readonly at: readonly [number, number, number]; /** In somebody's hand. */ readonly held: Id | null }
-/** One thing that is otherwise there. `says` goes on from "In ..." or from "Here". */
-export interface Otherwise { readonly id: Id; readonly says: string; /** Metres from where one stands, and which way: x to the east, z to the south. */ readonly far: number; readonly to: readonly [number, number]; /** Which side of whoever looks, where it is not in front of them. */ readonly side: string | null; readonly worth: number; /** Everything about it is as it was, and only how many vouch for it is not. */ readonly soft: boolean }
+export type { Stood } from './sight.js';
+/** A universe as it stands round one spot: what is in it now, and the light that is over it. `knows` tells whether anything at all is said of a thing there. */
+export interface Side { readonly place: Place; readonly stood: readonly Stood[]; readonly light?: Light; /** Thousandths of a day, now. Absent: as the place begins. */ readonly hour?: number; readonly knows?: (id: Id) => boolean }
+/** The eye that looks: what `sightOf` needs of it. */
+export interface View { readonly cam: Camera; readonly aspect: number }
+/** One thing that is otherwise there. `says` goes on from "In ..." or from "Here", and names no direction. */
+export interface Otherwise {
+  readonly id: Id; readonly says: string; /** The same, for one who has it in the picture. */ readonly shown: string;
+  /** Metres from where one stands, and which way: x to the east, z to the south. */ readonly far: number; readonly to: readonly [number, number];
+  /** What to call it in one breath with whatever else is gone from the same side of the picture. */ readonly lost?: { readonly what: string; readonly where: string };
+  /** Which way to turn to see it, where that is not in front. */ readonly side: string | null;
+  /** How much of the picture changes by it, 0..1: what it takes of the frame here or there, by how unlike the two are. 0 where it cannot be seen. */ readonly drawn: number;
+  /** How large it would be to somebody who turned to it. */ readonly worth: number; /** Everything about it is as it was, and only how many vouch for it is not. */ readonly soft: boolean; /** It is a person. */ readonly alive?: true;
+}
+/** What is not the same: sky, ground, water or weather, with how much of the picture that is, and whatever stands there. */
+export interface Apart { readonly things: readonly Otherwise[]; readonly wash: { readonly says: string; readonly drawn: number } | null }
+/** Less of a picture than this, and nobody has noticed. */
+const LEAST = 0.0016;
+/** Whether what changes by it is small in the picture and yet to be made out, by whoever is told where: beside what the sky does, where that changes as well. Of a person so far off there is nothing to be made out. */
+const small = (x: Otherwise, sky = 0): boolean => !x.soft && !x.alive && x.side === null && x.drawn >= Math.max(LEAST * 0.4, sky / 250);
 
+/** The colour a thing is painted in: its own, or that of what it is made of. */
+const paintOf = (w: Site, p: Place): Vec3 => { const own = w.params['colour']; return rgb((Array.isArray(own) && own.length >= 3 && own.every((v) => typeof v === 'number') ? own : p.look.stuff[w.stuff] ?? [106, 116, 128]) as unknown as RGB); };
+/** What gives its own light, and has its own colour whatever is over it. */
+const GLOWS: ReadonlySet<string> = new Set(['fire', 'lamp', 'lantern', 'rift']);
+/** The light over one side. */
+const over = (s: Side): Light => s.light ?? nightEyes(lightOf(s.place, s.hour ?? s.place.dials.hour));
 /** Whether two look the same, but for where they are and how many stand behind them. */
 export function alike(a: Stood, b: Stood, from: Place, to: Place): boolean {
   const paint = ({ w }: Stood, p: Place): string => (isSite(w) ? JSON.stringify([w.form, w.stuff, p.look.stuff[w.stuff], w.size, w.m, w.name, w.params, w.side]) : JSON.stringify([w.form, w.name, w.look]));
   return a.state === b.state && a.held === b.held && (!isSite(a.w) || !isSite(b.w) || a.w.turn === b.w.turn) && paint(a, from) === paint(b, to);
 }
 
+/** How much of a thing there is to be seen: what is only guessed at is drawn thinly, and what is said never to have been is next to nothing. */
+const faint = (w: Stood['w']): number => (!isSite(w) || w.m === 'Asserted' ? 1 : w.m === 'Hypothetical' ? 0.3 : 0.05);
+
 /**
- * What is otherwise in another universe, what one would notice first at the head: what is large, near, and in the picture that `eye` has of it. `a` is where one is, `b` is
- * the other. Everything is told of `b`, and out of what the two really hold: that nobody has heard of a thing is said only where nothing at all is said of it.
+ * What is otherwise in another universe, what the eye notices first at the head: what changes most of the picture. `a` is where one is, `b` is the other, and `at` where one stands, mm.
+ * Everything is told of `b`, and out of what the two really hold: that nobody has heard of a thing is said only where nothing at all is said of it.
  */
-export function otherwise(a: { readonly place: Place; readonly stood: readonly Stood[] }, b: { readonly place: Place; readonly stood: readonly Stood[]; /** Whether anything at all is said of it there. */ readonly knows: (id: Id) => boolean }, at: readonly [number, number, number], eye?: { readonly yaw: number; /** Half of what is in the picture from side to side, radians. */ readonly half: number }): readonly Otherwise[] {
+export function otherwise(a: Side, b: Side, at: readonly [number, number, number], view: View): Apart {
   const ids = new Map<Id, { a: Stood[]; b: Stood[] }>(), of = (id: Id): { a: Stood[]; b: Stood[] } => { let x = ids.get(id); if (!x) ids.set(id, x = { a: [], b: [] }); return x; };
   for (const s of a.stood) of(s.w.id).a.push(s); for (const s of b.stood) of(s.w.id).b.push(s);
-  const out: Otherwise[] = [], main = (xs: readonly Stood[]): Stood | undefined => xs.find((s) => !isSite(s.w) || !s.w.side?.out) ?? xs[0];
+  const inA = sightOf(a.place, a.stood, view.cam, view.aspect), inB = sightOf(b.place, b.stood, view.cam, view.aspect), yaw = Math.atan2(view.cam.at[0] - view.cam.eye[0], view.cam.eye[2] - view.cam.at[2]), half = Math.atan(Math.tan(view.cam.fov / 2) * view.aspect), lit0 = over(a), lit1 = over(b);
+  interface Found extends Otherwise { /** What several of a kind have in common, when the same has become of all of them. */ readonly group: string; readonly many: ((n: string) => string) | null; readonly across: number }
+  const out: Found[] = [], main = (xs: readonly Stood[]): Stood | undefined => xs.find((s) => !isSite(s.w) || !s.w.side?.out) ?? xs[0];
   for (const [id, x] of ids) {
     const p = main(x.a), q = main(x.b), one = q ?? p; if (!one || (isSite(one.w) && one.w.params['mark-of'] !== undefined)) continue;
-    const { w } = one, name = midway(w.name), are = several(name, thing(w)) ? 'are' : 'is', were = several(name, thing(w)) ? 'were' : 'was', alive = !isSite(w), built = RAISED.has(w.form), none = /^an? /.test(name);
-    let says = '', much = 1, soft = false;
+    const { w } = one, looks = LOOKS[w.form], full = midway(w.name), mute = awkward(full.replace(/,$/, '')), unreal = isSite(w) && w.m !== 'Asserted', name = mute ? looks?.[0] ?? 'something' : full, plural = !mute && several(name, thing(w)), are = plural ? 'are' : 'is', alive = !thing(w), hangs = !alive && /curtain|banner|flag|washing/i.test(w.name), none = /^an? /.test(name), bare = name.replace(/^(?:the|an?) /, '').replace(/,/g, '');
+    const pa = inA.bodies.get(id), pb = inB.bodies.get(id), sa = pa?.share ?? 0, sb = pb?.share ?? 0, across = sb > 0 ? pb?.across ?? 0 : pa?.across ?? 0, where = sideways(across);
+    let lost: Otherwise['lost'], from1 = one.at, says = '', shown = '', much = 0, size = 1, soft = false, group = '', all: Found['many'] = null;
     if (!q && p) {
-      const unknown = !b.knows(id);
-      says = none ? `there is no ${name.replace(/^an? /, '')}` : !unknown ? `${name} ${are} not to be found` : built ? `${name} ${were} never built` : `nobody has heard of ${name}`; much = alive || built ? 2.2 : 1.7; if (isSite(w) && w.m !== 'Asserted') much = 0.4;
-    } else if (q && !p) { says = alive ? `you meet ${name}` : built && !none ? `${name} ${several(name, thing(w)) ? 'stand' : 'stands'}` : `you find ${name}`; much = alive || built ? 2.2 : 1.7; if (isSite(w) && w.m !== 'Asserted') much = 0.4; } else if (p && q) {
-      const v = p.w, reads = isSite(w) ? w.params['bears'] : undefined, state = q.state.replace(/[-_]/g, ' '), was = p.state.replace(/[-_]/g, ' '), told = (n: number): string => (n === 2 ? 'two ways' : 'several ways');
-      const sharper = w.focus - v.focus, moved = Math.hypot(q.at[0] - p.at[0], q.at[2] - p.at[2]);
-      if (isSite(w) && isSite(v) && w.m !== v.m && (w.m !== 'Asserted' || v.m !== 'Asserted')) says = w.m === 'Counterfactual' ? `${name} ${are} said never to have been` : w.m === 'Hypothetical' ? `${name} ${are} only a guess` : v.m === 'Hypothetical' ? `${name} ${are} more than a guess` : `${name} ${are} told as true`;
-      else if (x.a.length !== x.b.length) says = x.b.length > 1 ? `${name} ${are} told ${told(x.b.length)}` : `${name} ${are} told one way only`;
-      else if (w.form === 'waystone' && (q.state === 'held') !== (p.state === 'held')) says = `${name} ${several(name, thing(w)) ? 'hold' : 'holds'} ${q.state === 'held' ? 'a moment' : 'no moment'}`;
-      else if (p.state !== q.state && (isSite(w) || state === 'asleep' || was === 'asleep') && (PLAIN.test(state) || (state === '' && PLAIN.test(was)))) says = state !== '' ? `${name} ${are} ${state}` : `${name} ${are} not ${was}`;
-      else if (midway(v.name) !== name) says = `${midway(v.name)} ${several(midway(v.name), thing(v)) ? 'are' : 'is'} called ${name}`;
-      else if (typeof reads === 'string' && isSite(v) && v.params['bears'] !== reads && reads.length <= 48) says = `${name} ${several(name, thing(w)) ? 'read' : 'reads'} “${reads}”`;
-      else if (isSite(w) && !p.held && !q.held && moved > 2500) says = `${name} ${several(name, thing(w)) ? 'stand' : 'stands'} elsewhere`;
-      else if (!alike(p, q, a.place, b.place)) { says = `${name} ${are} not the same`; much = 0.35; }
-      else if (Math.abs(sharper) >= 100) { says = `${name} ${are} ${sharper > 0 ? 'easier' : 'harder'} to make out`; much = Math.abs(sharper) / 2500; soft = true; }
+      const unknown = b.knows ? !b.knows(id) : false; size = faint(w); /* What is not there any more is harder to notice than what is. */ much = sa * size * (alive ? 0.8 : 0.7);
+      says = mute || none || (!alive && /^the /.test(name) && !(unknown && RAISED.has(w.form))) ? (mute || none ? `there ${plural ? 'are' : 'is'} no ${bare}` : `${name} ${are} gone`) : unknown && hangs ? `${name} ${are} gone` : unknown && !alive && RAISED.has(w.form) ? `${name} ${plural ? 'were' : 'was'} never built` : unknown ? `nobody has heard of ${name}` : alive ? `${name} is not to be seen` : `${name} ${are} not to be found`;
+      if (!mute && looks && !looks[2].test(w.name)) shown = `the ${looks[0].replace(/^an? /, '')} ${where} is gone`;
+      if (unreal) { says = `nobody speaks of ${mute ? `the ${bare}` : name}`; shown = ''; }
+      // It has no name that can be said here, and no word for what it is.
+      if (mute && !looks) { says = unreal ? '' : 'something is gone'; shown = ''; much *= 0.3; }
+      if (sa > 0 && !unreal && !alive && !plural && (!mute || looks)) lost = { what: !mute && looks && !looks[2].test(w.name) ? `the ${looks[0].replace(/^an? /, '')}` : none || mute ? `the ${bare}` : name, where };
+      if (looks && !unreal) { group = `gone ${w.form}`; all = (n) => `${n} ${looks[1]} are gone`; }
+    } else if (q && !p) {
+      size = faint(w); much = sb * size * (alive ? 1.6 : 1); const does = (v: string): string => (plural ? v : `${v}s`), verb = w.form === 'fire' ? 'burn' : hangs ? 'hang' : 'stand';
+      says = mute || none ? `there is ${name}` : `${name} ${does(verb)}`; shown = !mute && looks && !looks[2].test(w.name) ? `${looks[0]} ${verb}s ${where}: ${name.replace(/,$/, '')}` : `${name} ${plural ? verb : `${verb}s`} ${where}`;
+      // What is only guessed at, or said never to have been, does not stand there like the rest.
+      if (unreal) { says = `${name} ${are} ${isSite(w) && w.m === 'Hypothetical' ? 'only a guess' : 'only spoken of'}`; shown = ''; }
+      if (mute && !looks) { says = unreal ? '' : 'something new is there'; shown = ''; much *= 0.3; }
+      if (looks && !unreal) { group = `come ${w.form}`; all = (n) => `${n} ${looks[1]} ${verb} ${where}`; }
+    } else if (p && q) {
+      const v = p.w, reads = isSite(w) ? w.params['bears'] : undefined, state = q.state.replace(/[-_]/g, ' '), was = p.state.replace(/[-_]/g, ' '), most = Math.max(sa, sb), sharper = w.focus - v.focus, moved = Math.hypot(q.at[0] - p.at[0], q.at[2] - p.at[2]), airA = thinOf(p), airB = thinOf(q), deck = FORM.get(w.form)?.foot === 'deck', called = midway(v.name);
+      const paints = isSite(w) && isSite(v) ? [paintOf(v, a.place), paintOf(w, b.place)] as const : null;
+      // Told two ways, a thing may stand twice in one spot or in two of them.
+      const more = x.b.length > 1 ? x.b : x.a, apart = more.some((s) => Math.hypot(s.at[0] - (more[0]?.at[0] ?? 0), s.at[2] - (more[0]?.at[2] ?? 0)) > 2500);
+      // It has another colour where the thing itself has one, and not only the light. What the colour is called is what the eye makes of it in that light.
+      const colours = !paints || unlike(...paints) <= 0.16 ? null : GLOWS.has(w.form) ? paints : [litBy(paints[0], lit0), litBy(paints[1], lit1)] as const, tint = colours ? unlike(...colours) : 0, hue = colours ? colourWord(colours[1]) : '';
+      if (isSite(w) && isSite(v) && w.m !== v.m && (w.m !== 'Asserted' || v.m !== 'Asserted')) { says = w.m === 'Counterfactual' ? `${name} ${are} said never to have been` : w.m === 'Hypothetical' ? `${name} ${are} only a guess` : v.m === 'Hypothetical' ? `${name} ${are} more than a guess` : `${name} ${are} really there`; much = most * 0.7; }
+      // Where it is told two ways of one spot, what it is and what colour it has are seen before that.
+      else if (x.a.length !== x.b.length && (apart || ((w.form === v.form || !LOOKS[w.form]) && tint <= 0.16))) {
+        const n = NUMBERS[more.length] ?? 'several', fewer = more === x.b ? x.a : x.b, seen = more === x.b ? inB : inA;
+        // Only the one that stands in one of them and not in the other changes anything in the picture.
+        const lone = more.filter((s) => !fewer.some((q) => Math.hypot(s.at[0] - q.at[0], s.at[2] - q.at[2]) <= 2500)).sort((s, q) => (seen.each.get(q) ?? 0) - (seen.each.get(s) ?? 0)); from1 = lone[0]?.at ?? one.at;
+        much = (apart ? lone.reduce((k, s) => k + (seen.each.get(s) ?? 0), 0) : most) * (more === x.b ? 0.9 : 0.7);
+        says = apart && looks && !plural ? (x.b.length > 1 ? `there are ${n} ${looks[1]}, and not one` : `there is one ${looks[0].replace(/^an? /, '')}, and not ${n}`) : `${name} ${plural ? 'stand' : 'stands'} ${x.b.length > 1 ? `${n} ways at once` : 'one way only'}`;
+      }
+      else if (w.form !== v.form && LOOKS[w.form]) { const to = LOOKS[w.form] as (typeof LOOKS)[string], from = LOOKS[v.form]; const known = awkward(called.replace(/,$/, '')) ? name : called; says = `${known.replace(/,$/, '')} ${several(known, thing(v)) ? 'are' : 'is'} ${to[0]}`; much = most; if (from) { group = `${v.form} is ${w.form}`; all = (n) => `${n} ${from[1]} are ${to[1]}`; } }
+      else if ((airA > 0) !== (airB > 0)) { const swore = p.mine === true && q.mine !== true, word = airB > 0 ? (deck ? `will not hold ${plural ? 'anybody' : 'you'}` : `${are} hardly there`) : deck ? (plural ? 'hold' : 'holds') : `${plural ? 'stand' : 'stands'} solid`; says = airB > 0 && swore ? `you have not sworn yet, and ${name.replace(/,$/, '')} ${deck ? 'will not hold' : `${are} hardly there`}` : `${name} ${word}`; much = most * 0.8; size = 1.4; }
+      else if (w.form === 'waystone' && (q.state === 'held') !== (p.state === 'held')) { says = `${name} ${plural ? 'hold' : 'holds'} ${q.state === 'held' ? 'a moment' : 'no moment'}`; much = most * 0.4; }
+      else if (p.state !== q.state && (isSite(w) || state === 'asleep' || was === 'asleep') && (PLAIN.test(state) || (state === '' && PLAIN.test(was)))) { says = state !== '' ? `${name} ${are} ${state}` : `${name} ${are} not ${was}`; much = most * 0.8; if (looks && !mute && !plural && state !== '' && !looks[2].test(w.name)) shown = `the ${looks[0].replace(/^an? /, '')} ${where} is ${state}: ${name.replace(/,$/, '')}`; if (looks && state !== '') { group = `${w.form} ${state}`; all = (n) => `${n} ${looks[1]} are ${state}`; } }
+      else if (isSite(w) && !p.held && !q.held && moved > 2500) { says = `${name} ${plural ? 'stand' : 'stands'} elsewhere`; shown = sb > LEAST ? `${name} ${plural ? 'stand' : 'stands'} ${where}` : `${name} ${are} not where ${plural ? 'they were' : 'it was'}`; much = Math.max(sa, sb); }
+      else if (colours && tint > 0.16) { const same = colourWord(colours[0]) === hue, up = colours[1].reduce((k, c) => k + c, 0) > colours[0].reduce((k, c) => k + c, 0), word = same ? (up ? 'paler' : 'darker') : hue; const burns = w.form === 'fire' ? (plural ? 'burn' : 'burns') : are; says = `${name} ${burns} ${word}`; much = most * tint; size = tint; if (looks) { group = `${w.form} ${word}`; all = (n) => `${n} ${looks[1]} ${w.form === 'fire' ? 'burn' : 'are'} ${word}`; } }
+      else if (called !== name && !mute && !awkward(called.replace(/,$/, ''))) { says = `${called} ${several(called, thing(v)) ? 'are' : 'is'} called ${name}`; much = most * 0.12; size = 0.3; soft = true; }
+      else if (typeof reads === 'string' && isSite(v) && v.params['bears'] !== reads && reads.length <= 48) { says = `${name} ${plural ? 'read' : 'reads'} “${reads}”`; much = most * 0.3; size = 0.6; }
+      // It looks the same, and one has given one's name to it on the one side only.
+      else if ((p.mine === true) !== (q.mine === true)) { says = p.mine === true ? `you have not sworn to ${name}` : `you have sworn to ${name}`; much = most * 0.3; size = 0.8; }
+      else if (Math.abs(sharper) >= 100 && alike(p, q, a.place, b.place)) { says = `${name} ${are} ${sharper > 0 ? 'easier' : 'harder'} to make out`; much = (most * Math.abs(sharper)) / 1600; size = Math.abs(sharper) / 2500; soft = true; }
+      else if (!alike(p, q, a.place, b.place)) { const taller = isSite(w) && isSite(v) ? w.size[1] / Math.max(1, v.size[1]) : 1; says = taller > 1.2 ? `${name} ${are} taller` : taller < 0.83 ? `${name} ${are} lower` : `${name} ${are} not the same`; much = most * (Math.abs(taller - 1) > 0.17 ? 0.6 : 0.15); size = 0.3; }
     }
     if (says === '') continue;
-    const [px, , pz] = one.at, far = m(Math.hypot(px - at[0], pz - at[2])), big = isSite(w) ? m(Math.max(...w.size)) : 2.5, near = Math.max(0, far - (isSite(w) ? m(Math.max(w.size[0], w.size[2])) / 2 : 0)), round = eye ? off(Math.atan2(px - at[0], at[2] - pz), eye.yaw) : 0, aside = Math.abs(round), seen = !eye || aside < eye.half + Math.atan2(big / 3, Math.max(1, far));
-    out.push({ id, says: says.replace(/,$/, ''), far: near, to: [px - at[0], pz - at[2]], side: seen || near < 2 ? null : aside > 2.4 ? 'behind you' : round > 0 ? 'to your right' : 'to your left', worth: ((much * (seen ? 2.4 : 0.8) * (1.5 + Math.min(9, big))) / (near + 9)) * (awkward(name) ? 0.02 : 1), soft });
+    const [px, , pz] = from1, far = m(Math.hypot(px - at[0], pz - at[2])), big = isSite(w) ? m(Math.max(...w.size)) : 2.5, near = Math.max(0, far - (isSite(w) ? m(Math.max(w.size[0], w.size[2])) / 2 : 0)), round = off(Math.atan2(px - at[0], at[2] - pz), yaw), aside = Math.abs(round), front = aside < half + Math.atan2(big / 3, Math.max(1, far));
+    says = says.replace(/,$/, ''); out.push({ id, says, shown: (shown || says).replace(/, (on your|in front)/, ' $1'), far: near, to: [px - at[0], pz - at[2]], side: front ? null : aside > 2.4 ? 'behind you' : round > 0 ? 'to your right' : 'to your left', drawn: much, worth: ((size * (alive ? 0.7 : 1) * (1 + Math.min(9, big))) / (near + 6)) * (mute ? 0.3 : 1), soft, ...(alive ? { alive } : {}), ...(lost ? { lost } : {}), group, many: all, across });
   }
-  return out.sort((p, q) => q.worth - p.worth || (p.id < q.id ? -1 : 1));
+  // Where the same has become of several of a kind, that is what the eye sees: not one of them, but all. Scattered about they are more than any one of them, and less than one thing as large as all of them would be.
+  const kinds = new Map<string, Found[]>(); for (const x of out) if (x.group !== '' && x.drawn > LEAST / 3) kinds.set(x.group, [...(kinds.get(x.group) ?? []), x]);
+  const things: Otherwise[] = out.map(({ group, many, across: _, ...x }) => { const ks = (kinds.get(group) ?? []).slice().sort((p, q) => q.drawn - p.drawn || (p.id < q.id ? -1 : 1)), sum = ks.reduce((k, y) => k + y.drawn, 0), all = ks.reduce((k, y) => k + y.drawn ** 1.5, 0) ** (2 / 3); return ks.length > 1 && many && ks[0]?.id === x.id && x.drawn < sum * 0.7 ? { ...x, drawn: all, shown: many(NUMBERS[ks.length] ?? 'many') } : x; });
+  // The land itself. A hill that is only in one of them is more to the eye than whatever stood on it.
+  if (a.place.ground.base !== b.place.ground.base) for (const [part, there] of [[risen(inA, inB), false], [risen(inB, inA), true]] as const) {
+    if (part.share < 0.004) continue; const turned = yaw + Math.atan(part.across * Math.tan(half)), to = [Math.sin(turned) * 40, -Math.cos(turned) * 40] as const, words = there ? `there is high ground ${sideways(part.across)}` : `the high ground ${sideways(part.across)} is gone`;
+    things.push({ id: a.place.id, says: words, shown: words, far: 40, to, side: null, drawn: part.share * 0.9, worth: 0.2, soft: false, ...(there ? {} : { lost: { what: 'the high ground', where: sideways(part.across) } }) });
+  }
+  return { things: things.sort((p, q) => q.drawn - p.drawn || q.worth - p.worth || (p.id < q.id ? -1 : 1)), wash: washApart(a, b, inA, inB, lit0, lit1) };
 }
 const WAYS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'] as const;
 const wayOf = ([x, z]: readonly [number, number]): string => WAYS[Math.round((Math.atan2(x, -z) / (Math.PI * 2)) * 8 + 8) % 8] ?? 'north';
-/** The one line about it. `where` is "Here", or "In" and the name of the universe while one is not there yet. */
-export function inOneLine(xs: readonly Otherwise[], sight: number, where: string, other: string): string {
-  const near = xs.filter((x) => x.far <= sight), hard = near.filter((x) => !x.soft), one = hard[0] ?? near[0];
-  if (one) { const n = hard.length - 1; return `${where} ${one.says}.${one.side === null ? '' : ` Look ${one.side}, ${Math.round(one.far) <= 1 ? 'a metre' : `${Math.round(one.far)} metres`} off.`}${n > 0 ? ` ${n === 1 ? 'One other thing is' : `${n} other things are`} different too.` : ''}`; }
-  const far = xs.find((x) => !x.soft); if (far) return `${where} nothing is different as far as you can see. ${Math.round(far.far / 5) * 5} metres to the ${wayOf(far.to)}, ${far.says}.`;
-  return `${where} this place is just as it is in ${other}.`;
+/** Each weather as it goes on from "In ..." or "Here", over a sky of a colour that is to be told, or not. */
+const WEATHER: Readonly<Record<string, (sky: string) => string>> = { clear: (c) => (c ? `the sky is clear and ${c}` : 'the sky is clear'), mist: (c) => (c ? `mist hangs under ${an(c)} sky` : 'it is misty'), rain: (c) => (c ? `it is raining from ${an(c)} sky` : 'it is raining'), ash: (c) => (c ? `ash falls from ${an(c)} sky` : 'ash is falling'), snow: (c) => (c ? `it is snowing from ${an(c)} sky` : 'it is snowing'), embers: (c) => (c ? `embers drift under ${an(c)} sky` : 'embers are falling') };
+/** How much of the picture each weather fills with itself. */
+const FALLS: Readonly<Record<string, number>> = { snow: 0.35, rain: 0.3, mist: 0.25, embers: 0.2, ash: 0.2 };
+/** What time of the day an hour looks like, thousandths of a day. */
+const phase = (hour: number): 'night' | 'dawn' | 'day' | 'dusk' => { const up = sunOf(hour)[1]; return up < -0.1 ? 'night' : up > 0.3 ? 'day' : hour < 500 ? 'dawn' : 'dusk'; };
+/** What is over a place and under it in `b` and not in `a`, as the eye takes it: the weather, the sky, the ground, the water, whichever of them changes most of the picture. Null where all of it is the same. */
+function washApart(a: Side, b: Side, inA: Sight, inB: Sight, lit0: Light, lit1: Light): Apart['wash'] {
+  const hour = (s: Side): number => s.hour ?? s.place.dials.hour, p = washes(a.place, lit0), q = washes(b.place, lit1), [low0, low1] = [blend(p.low, p.high, 0.18), blend(q.low, q.high, 0.18)], paler = (x: Vec3, y: Vec3): string => (y[0] + y[1] + y[2] > x[0] + x[1] + x[2] ? 'paler' : 'darker');
+  const all: { readonly says: string; readonly drawn: number }[] = [], sky = Math.max(inA.sky, inB.sky), was = colourWord(low0), is = colourWord(low1), apart = Math.max(unlike(low0, low1), 0.6 * unlike(p.high, q.high)), wetter = a.place.dials.weather !== b.place.dials.weather, falls = wetter ? Math.max(FALLS[a.place.dials.weather] ?? 0, FALLS[b.place.dials.weather] ?? 0) * 0.5 : 0;
+  const told = apart > 0.1 && was !== is ? is : '', snow = (x: Side): boolean => x.place.look.ground === 'snow', h1 = phase(hour(b)), h0 = phase(hour(a)), dark = h1 === 'night' && h0 !== 'night';
+  if (wetter) all.push({ says: b.place.dials.weather === 'snow' && snow(b) && !snow(a) ? 'there is snow on the ground, and more of it falling' : dark && b.place.dials.weather === 'clear' ? 'it is a clear night' : snow(a) && !snow(b) ? (b.place.dials.weather === 'clear' ? 'the snow is gone' : `the snow is gone, and ${WEATHER[b.place.dials.weather]?.('') ?? 'the weather is not the same'}`) : WEATHER[b.place.dials.weather]?.(told) ?? 'the weather is not the same', drawn: falls + sky * apart });
+  else if (dark) all.push({ says: 'it is night', drawn: sky * apart });
+  else if (apart > 0.06) all.push({ says: told === '' && h1 !== h0 ? `it is ${h1}` : `the sky is ${told || paler(low0, low1)}`, drawn: sky * apart });
+  // Where one of them has no sea at all, the two shores tell of it themselves.
+  const rise = b.place.ground.sea - a.place.ground.sea; if (Math.abs(rise) >= 300 && Math.abs(rise) < 50_000) all.push({ says: `the sea stands ${rise > 0 ? 'higher' : 'lower'}`, drawn: Math.max(0.03, Math.abs(inB.water - inA.water)) });
+  const lies = Math.min(inA.ground, inB.ground) * unlike(p.ground, q.ground); if (a.place.look.ground !== b.place.look.ground) all.push({ says: snow(a) ? 'the snow is gone' : snow(b) ? 'there is snow on the ground' : `the ground is ${b.place.look.ground}`, drawn: Math.max(0.04, lies * 0.4) }); else if (lies > 0.03) { const c = colourWord(q.ground); all.push({ says: `the ground is ${c === colourWord(p.ground) ? paler(p.ground, q.ground) : c}`, drawn: lies * 0.4 }); }
+  const swells = Math.min(inA.water, inB.water) * unlike(p.water, q.water); if (swells > 0.02) { const c = colourWord(q.water); all.push({ says: `the water is ${c === colourWord(p.water) ? paler(p.water, q.water) : c}`, drawn: swells }); }
+  if (a.place.dials.tide !== b.place.dials.tide) all.push({ says: 'the tide is not the same', drawn: 0 });
+  // The light of a place is part of all that is in it, so whatever else is not the same in it is worth a word where there is nothing better.
+  const { stuff: _, ground: _on, ...look0 } = a.place.look, { stuff: __, ground: _in, ...look1 } = b.place.look; if (JSON.stringify(look0) !== JSON.stringify(look1)) all.push({ says: 'the light is not the same', drawn: 0.001 });
+  return all.sort((x, y) => y.drawn - x.drawn)[0] ?? null;
 }
+const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+/** How far off, in words. */
+const metres = (far: number): string => (Math.round(far) <= 1 ? 'a metre' : `${Math.round(far)} metres`);
+/**
+ * The one line about it: what the eye has just noticed. `where` is "Here", or "In" and the name of the universe while one is not there yet. The sky and the thing that changes most of the picture
+ * are told together; where the picture is the same, that is said, and where to look instead.
+ */
+export function inOneLine(apart: Apart, sight: number, where: string, other: string): string {
+  // Nobody says "there" twice running.
+  const said = lineOf(apart, sight, other); return where === 'There' && /^there (?:is|are) /.test(said) ? cap(said) : `${where} ${said}`;
+}
+/** The same without the word it begins with. */
+function lineOf({ things, wash }: Apart, sight: number, other: string): string {
+  const sky = wash && wash.drawn >= 0.008 ? wash : null, rest = things.filter((x) => !x.soft).slice().sort((p, q) => q.worth - p.worth || (p.id < q.id ? -1 : 1)), far = rest[0], near = things.find((x) => small(x, sky?.drawn)) ?? rest.find((x) => x.far <= sight && x.side !== null) ?? rest.find((x) => x.far <= sight);
+  // What takes a hundredth of what the sky does is not what anybody sees first.
+  const seen = things.filter((x) => x.drawn >= Math.max(LEAST, sky ? sky.drawn / 90 : 0)), one = seen.find((x) => !x.soft) ?? (near ? undefined : seen[0]);
+  // What has gone from one side of the picture together is missed together.
+  const too = one?.lost && one.shown.endsWith(' is gone') ? seen.find((x) => x !== one && x.lost?.where === one.lost?.where && x.lost?.what !== one.lost?.what && x.drawn > one.drawn * 0.5) : undefined;
+  if (one?.lost && too?.lost) return `${sky ? `${sky.says}${sky.says.includes(',') ? '; ' : ', and '}` : ''}${one.lost.what} and ${too.lost.what.replace(/,$/, '')} ${one.lost.where} are gone.`;
+  if (one) return `${sky ? `${sky.says}${sky.says.includes(',') ? '; ' : ', and '}` : ''}${one.shown}.`;
+  // Of what nobody there has heard of there is nothing to turn to.
+  if (sky && near?.says.startsWith('nobody has heard of')) return `${sky.says}${sky.says.includes(',') ? '; ' : ', and '}${near.says}.`;
+  if (sky && near && small(near, sky.drawn)) return `${sky.says}. ${cap(metres(near.far))} off, ${near.shown}.`;
+  if (sky && near) return `${sky.says}. ${cap(near.side ?? 'ahead')}, ${metres(near.far)} off, ${near.says}.`;
+  if (sky) return `${sky.says}. ${far ? `The rest is out of sight: ${Math.round(far.far / 5) * 5} metres to the ${wayOf(far.to)}, ${far.says}.` : `Everything that stands in this place is as it is in ${other}.`}`;
+  const faint = wash ? `${wash.says}, and nothing else` : 'nothing';
+  if (near && small(near)) return `${wash ? `${wash.says}, and ` : ''}hardly anything in front of you is different. ${cap(metres(near.far))} off, ${near.shown}.`;
+  if (near) return `${faint} in front of you is different. ${near.side === null ? `Ahead, ${metres(near.far)} off and out of sight` : `Look ${near.side}, ${metres(near.far)} off`}: ${near.says}.`;
+  if (far) return `${faint} is different as far as you can see. ${Math.round(far.far / 5) * 5} metres to the ${wayOf(far.to)}, ${far.says}.`;
+  return wash ? `${wash.says}. Everything that stands in this place is as it is in ${other}.` : `this place is just as it is in ${other}.`;
+}
+/** Where to turn to see what a line points to: the bearing of the largest thing that is otherwise and not in the picture, while nothing in the picture is. Null where one looks at it already. */
+export function lookFor({ things }: Apart, sight: number): Otherwise | null {
+  if (things.some((x) => small(x) || (x.drawn >= LEAST && !x.soft))) return null;
+  return things.filter((x) => !x.soft && x.side !== null && x.far <= sight).sort((p, q) => q.worth - p.worth || (p.id < q.id ? -1 : 1))[0] ?? null;
+}
+/** What the engine writes of a universe nobody gave a reason for. */
+const BY_ITSELF = /^(?:What walking in .* has come to\.|Begun by touching |A moment held at |What still stood of )/;
+/** The sentence that whoever began a universe gave for why there is one. Empty where nobody did. */
+export const reasonOf = (why: string): string => (BY_ITSELF.test(why) ? '' : why.trim());
 
 // ── two lights ──────────────────────────────────────────────────────────────────────────
 
-const blend = (a: Vec3, b: Vec3, k: number): Vec3 => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
 /** The light of a world that is so far turned into another: a lamp that burns in both burns on, and the others come up or go down. */
 export function between(a: Light, b: Light, k: number): Light {
   if (k <= 0) return a; const same = (x: Light['lamps'][number], y: Light['lamps'][number]): boolean => x.at.every((v, i) => Math.abs(v - (y.at[i] ?? 0)) < 0.4) && x.radius === y.radius, dim = (l: Light['lamps'][number], by: number): Light['lamps'][number] => ({ ...l, colour: [l.colour[0] * by, l.colour[1] * by, l.colour[2] * by] }), n = (x: number, y: number): number => x + (y - x) * k;
@@ -125,6 +260,8 @@ export interface Stage {
   held(): string | null;
   /** Whether something is being put down: the keys are for that, and the arrows are not drawn. */
   readonly full: boolean;
+  /** Whether something lies over the line at the top, so that nobody can be reading it. */
+  readonly covered: boolean;
   /** Stands what the other has otherwise beside what is here, none of it to be seen yet, and gives the line about it, told from there. */
   bring(to: Relative): (where: string) => string;
   /** Whether all of that is painted. */
@@ -135,6 +272,8 @@ export interface Stage {
   cross(to: Relative): Promise<UniverseId | null>;
   /** Reads the place in a universe before it is asked for, so that the world turns at once. */
   warm(u: UniverseId): void;
+  /** The line about where one has come to has been read, and nothing is left of it: whatever waited for that can be told. Called every frame that it is so. */
+  read(): void;
   /** Shows the place as it is when it is read with other ears. */
   hear(place: Place): void;
   /** When whoever walks last looked about, ms: as long as they do, nothing goes by itself. */
@@ -146,6 +285,10 @@ export interface Turn {
   readonly to: Relative | null;
   /** What has the place of what is to be done next, while the world turns and for a while after. */
   readonly line: string | null;
+  /** Whether the line is about where one has just come to, so that there is more to be read of it. */
+  readonly landed: boolean;
+  /** Tells the same of a universe one has come into on foot, where one stood already: `says` is what is otherwise in it. */
+  arrived(from: UniverseId, says: string): void;
   frame(now: number, dt: number): void;
   /** Both stand there, each by half, and what can be done about it. Null otherwise. */
   readonly halfway: { on(): void; back(): void } | null;
@@ -163,7 +306,9 @@ export interface Turn {
 /** Pixels a finger goes before it is a swipe, and how far it goes for a whole turn at most. */
 const SLACK = 7, SPAN = 330;
 /** Milliseconds that both stand when they are let go of halfway, and that the line stays when one has gone over. */
-const HALF = 7000, TOLD = 9000;
+const HALF = 7000, TOLD = 12_000;
+/** How far one may go before what was told of the picture is no longer true of it, mm. */
+const PACE = 3000;
 
 export function makeTurn(app: App, g: Stage): Turn {
   const { ui, plv, sound } = app, { h, svg } = ui, strip = document.getElementById('here') as HTMLElement, name = strip.querySelector('.here-name') as HTMLElement;
@@ -178,6 +323,14 @@ export function makeTurn(app: App, g: Stage): Turn {
   let known: { readonly at: string; readonly kin: ReturnType<typeof relatives> } | null = null; plv.onChange(() => { known = null; });
   const NOBODY: ReturnType<typeof relatives> = { here: [], without: [] };
   const kin = (): ReturnType<typeof relatives> => { const s = g.here(); if (!s) return NOBODY; const at = `${s.u}|${s.place.id}`; if (known?.at !== at) known = { at, kin: relatives(plv, s.u, s.place.id) }; return known.kin; };
+  /** To know the family every universe is read, and the first time that takes a while. Between frames they are read one by one. Returns whether one was, and more may be left. */
+  let unread: UniverseId[] | null = null;
+  const ahead = (): boolean => {
+    const s = g.here(); if (!s || known?.at === `${s.u}|${s.place.id}`) { unread = null; return false; }
+    unread ??= [...plv.store.charters.keys()];
+    for (let u = unread.pop(); u !== undefined; u = unread.pop()) { const t = performance.now(); plv.view(u); if (performance.now() - t > 5) return true; }
+    unread = null; return false;
+  };
   /** Where one came from by turning, and which way leads back to it: always to where one was, though what one did there may since have made a universe of its own out of it. */
   let came: { readonly from: UniverseId; readonly at: string; readonly dir: 1 | -1 } | null = null;
   const beside = (dir: 1 | -1): Relative | null => {
@@ -187,7 +340,16 @@ export function makeTurn(app: App, g: Stage): Turn {
 
   // ── how far it has turned ──
   /** `k` is how far it is meant to be; `shown` how far it is. What is only here begins to lift off at once, and the rest waits until all of the other is painted. */
-  let way: { readonly to: Relative; readonly dir: 1 | -1; readonly from: string; k: number; readonly says: (where: string) => string } | null = null, shown = 0, crossing = false, told: { readonly text: string; readonly until: number } | null = null, spare = 0;
+  let way: { readonly to: Relative; readonly dir: 1 | -1; readonly from: string; k: number; readonly why: string; readonly says: (where: string) => string } | null = null, shown = 0, crossing = false, told: { texts: readonly { readonly text: string; readonly until: number }[]; readonly at: V3 } | null = null, spare = 0;
+  /** The turn is still to be offered in words, once what is being told has been read. */
+  let offers = false;
+  /** What a universe is there for, in its own words, for whoever comes into it for the first time. */
+  const reason = (u: UniverseId): string => (app.first(`why:${u}`, true) ? reasonOf(plv.card(u).why) : '');
+  /** One has come into another universe: why there is one, the first time, and then what the eye has in front of it. */
+  function tell(u: UniverseId, says: string): void {
+    const s = g.here(); if (!s) return; const why = reason(u), now = performance.now(), read = why === '' ? 0 : 2600 + why.length * 52; app.first(`why:${u}`);
+    told = { texts: [...(why === '' ? [] : [{ text: why, until: now + read }]), { text: says, until: now + read + (why === '' ? TOLD : TOLD * 0.75) }], at: s.at };
+  }
   /** Where it goes by itself: from, to, since, for how long. */
   let goes: { readonly from: number; readonly to: 0 | 1; readonly at: number; readonly ms: number } | null = null, rests = 0;
   let hand: { readonly id: number; readonly x: number; readonly y: number; /** Where on the finger's way there is nothing turned. */ zero: number; swiping: boolean; /** Where it was in the last tenth of a second, and when. */ trail: { readonly at: number; readonly x: number }[] } | null = null, held: { readonly code: string; readonly at: number } | null = null;
@@ -201,7 +363,7 @@ export function makeTurn(app: App, g: Stage): Turn {
     if (!to) { ui.tell(alone(s.place.name, plv.card(s.u).name)); return false; }
     listen(false);
     if (way?.to.u === to.u) { way = { ...way, dir }; goes = null; rests = 0; return true; }
-    try { way = { to, dir, from: plv.card(s.u).name, k: 0, says: g.bring(to) }; } catch (e) { way = null; ui.wrong(e); return false; }
+    try { way = { to, dir, from: plv.card(s.u).name, k: 0, why: reason(to.u), says: g.bring(to) }; } catch (e) { way = null; ui.wrong(e); return false; }
     goes = null; rests = 0; shown = 0; spare = 0; told = null; return true;
   }
   const go = (to: 0 | 1): void => { if (!way) return; rests = 0; goes = { from: way.k, to, at: performance.now(), ms: ui.reducedMotion ? 260 : 220 + 900 * Math.abs(to - way.k) }; };
@@ -210,13 +372,13 @@ export function makeTurn(app: App, g: Stage): Turn {
   /** Asked again while it turns, it goes on the way it was going, and asked for the other way it goes back. True when that is what was meant. */
   const again = (dir: 1 | -1): boolean => { if (!way || (!goes && rests === 0) || (way.dir !== dir && goes?.to === 0 && way.k < 0.1)) return false; go(way.dir === dir ? 1 : 0); return true; };
   const step = (dir: 1 | -1): void => { if (!again(dir) && begin(dir)) go(1); };
-  function end(): void { way = null; spare = 0; goes = null; rests = 0; shown = 0; hand = null; held = null; told = null; g.drop(); }
+  function end(): void { strip.classList.remove('turned'); way = null; spare = 0; goes = null; rests = 0; shown = 0; hand = null; held = null; told = null; g.drop(); }
   async function cross(): Promise<void> {
     const w = way; if (!w || crossing) return; crossing = true;
     try {
       sound.play('cross');
       const from = await g.cross(w.to), s = g.here();
-      if (from !== null && s) { way = null; goes = null; shown = 0; spare = 0; came = { from, at: `${s.u}|${s.place.id}`, dir: w.dir === 1 ? -1 : 1 }; told = { text: w.says('Here'), until: performance.now() + TOLD }; } else if (way === w) go(0);
+      if (from !== null && s) { way = null; goes = null; shown = 0; spare = 0; came = { from, at: `${s.u}|${s.place.id}`, dir: w.dir === 1 ? -1 : 1 }; tell(s.u, w.says('Here')); app.first('turn'); offers = false; } else if (way === w) go(0);
     } catch (e) { ui.wrong(e); if (way === w) go(0); } finally { crossing = false; }
   }
 
@@ -268,9 +430,17 @@ export function makeTurn(app: App, g: Stage): Turn {
     } else if (shown > 0) shown = Math.max(0, shown - dt * 3.6);
     // Whoever goes back and forth finds it standing where it was.
     if (!way && spare > 0 && now > spare) { spare = 0; g.drop(); }
-    if (told && now > told.until) told = null;
+    if (told && g.covered) told.texts = told.texts.map((x) => (x.until >= now - dt * 1000 ? { text: x.text, until: x.until + dt * 1000 } : x));
+    if (told) { const s = g.here(); if (now > (told.texts[told.texts.length - 1]?.until ?? 0) || !s || Math.hypot(s.at[0] - told.at[0], s.at[2] - told.at[2]) > PACE) told = null; }
+    if (!told && !w && !crossing) g.read();
+    strip.classList.toggle('turned', told !== null);
+    const reading = !w && !crossing && ahead();
+    if (offers && !reading && !told && !w && !g.full && !g.covered && g.held() === null) {
+      offers = false; const hand = matchMedia('(hover:hover) and (pointer:fine)').matches;
+      if (kin().here.length > 1 && app.first('turn')) ui.tell(`${hand ? 'Press R, or the arrows at the top' : 'Swipe the name at the top'}, and the place you stand in turns into what it is in another universe.`, { act: { label: 'Turn it', run: () => { step(1); } } });
+    }
     if (ears) { const s = g.here(); if (!s || ears.at !== `${s.u}|${s.place.id}`) listen(false); }
-    draw();
+    if (!reading) draw();
   }
   /** The name goes out one way as the other comes in, and the light goes from mark to mark. */
   function draw(): void {
@@ -282,8 +452,10 @@ export function makeTurn(app: App, g: Stage): Turn {
     if (w && other.textContent !== w.to.name) other.textContent = w.to.name;
     if (w) {
       // Up to halfway the other comes in beside it, and from there on this one goes: at the half both can be read.
-      const wide = name.offsetWidth, next = other.offsetWidth, gap = 14, come = clamp(k * 2, 0, 1), go1 = clamp(k * 2 - 1, 0, 1), x = w.dir > 0 ? -(wide + gap) * go1 : -(next + gap) * (1 - come);
-      band.style.width = `${Math.round((wide + gap) * (1 - go1) + (next + gap) * come - gap)}px`; name.style.transform = `translateX(${Math.round(w.dir > 0 ? x : x + next + gap)}px)`; other.style.transform = `translateX(${Math.round(w.dir > 0 ? x + wide + gap : x)}px)`; band.style.setProperty('--a', (w.dir > 0 ? go1 > 0.01 && go1 < 1 : come < 0.99) ? '12px' : '0px'); band.style.setProperty('--b', (w.dir > 0 ? come < 0.99 : go1 > 0.01 && go1 < 1) || band.scrollWidth > band.clientWidth + 1 ? '12px' : '0px'); name.style.opacity = (1 - 0.6 * k).toFixed(2); other.style.opacity = (0.4 + 0.6 * k).toFixed(2);
+      const wide = name.offsetWidth, next = other.offsetWidth, gap = 14, come = clamp(k * 2, 0, 1), go1 = clamp(k * 2 - 1, 0, 1), both = Math.round((wide + gap) * (1 - go1) + (next + gap) * come - gap); band.style.width = `${both}px`;
+      // Where there is no room for the two, it is the one that comes that can be read.
+      const x = w.dir > 0 ? -(wide + gap) * go1 - clamp(both - band.clientWidth, 0, (wide + gap) * (1 - go1)) : -(next + gap) * (1 - come);
+      name.style.transform = `translateX(${Math.round(w.dir > 0 ? x : x + next + gap)}px)`; other.style.transform = `translateX(${Math.round(w.dir > 0 ? x + wide + gap : x)}px)`; band.style.setProperty('--a', (w.dir > 0 ? x < -1 && go1 < 1 : come < 0.99) ? '12px' : '0px'); band.style.setProperty('--b', (w.dir > 0 ? come < 0.99 : go1 > 0.01 && go1 < 1) || band.scrollWidth > band.clientWidth + 1 ? '12px' : '0px'); name.style.opacity = (1 - 0.6 * k).toFixed(2); other.style.opacity = (0.4 + 0.6 * k).toFixed(2);
     } else { band.style.width = ''; name.style.transform = ''; name.style.opacity = ''; }
     band.classList.toggle('going', w !== null); strip.classList.toggle('turning', w !== null);
   }
@@ -294,7 +466,7 @@ export function makeTurn(app: App, g: Stage): Turn {
   const dial = h('button', { type: 'button', class: 'ear', 'aria-expanded': 'false', title: 'Whose word counts', 'aria-label': 'Whose word counts', onclick: () => { listen(ears === null); } }, svg('svg', { viewBox: '0 0 24 24', width: 22, height: 22, 'aria-hidden': 'true', fill: 'currentColor' }, svg('circle', { cx: 5.2, cy: 12, r: 3.4, opacity: 0.28 }), svg('circle', { cx: 12, cy: 12, r: 2.8, opacity: 0.55 }), svg('circle', { cx: 18.4, cy: 12, r: 2.2 }))); strip.append(dial);
   const who = h('p', { class: 'now-text' }), gains = h('p', { class: 'ear-says' }), range = h('input', { type: 'range', min: 0, step: 1, 'aria-label': 'How many voices are counted' }), stops = h('span', { class: 'ear-stops', 'aria-hidden': 'true' });
   const all = ui.button('Count everybody', () => { if (!ears) return; range.value = String(ears.voices.length); heard(); count(); }, { kind: 'quiet' }), panel = h('div', { class: 'ears', role: 'group', 'aria-label': 'Whose word counts' }, who, h('div', { class: 'ear-dial' }, stops, range), gains, h('div', { class: 'row' }, ui.button('Done', () => { listen(false); }, { kind: 'quiet' }), all));
-  const called = (p: Pubkey): string => { const w = plv.who(p); return w.kind === 'you' ? 'you' : w.name; };
+  const called = (p: Pubkey): string => { const w = plv.who(p); return w.kind === 'you' ? 'you' : w.kind === 'says so' && !w.name.includes(w.mark) ? `${w.name} (${w.mark})` : w.name; };
   /** The lens under which only the first so many are counted. Whoever is not known yet counts, as they always do. */
   const lensOf = (voices: readonly Pubkey[], n: number): Lens => (n >= voices.length ? EVEN : { name: 'mine', weights: Object.fromEntries(voices.map((p, i) => [p, i < n ? EVEN.other : 0])), other: EVEN.other });
   function readBy(n: number): Place | null {
@@ -335,7 +507,9 @@ export function makeTurn(app: App, g: Stage): Turn {
     get halfway() { return way && rests > 0 ? { on: () => { go(1); }, back: () => { go(0); } } : null; },
     turnTo(u) { const { here } = kin(), s = g.here(), i = here.findIndex((x) => x.u === s?.u), j = here.findIndex((x) => x.u === u), to = here[j]; if (to && j !== i && begin(j > i ? 1 : -1, to)) go(1); },
     shut() { end(); listen(false); },
-    get line() { const w = way; return w ? (rests > 0 ? `${w.from} and ${w.to.name} both stand here now, each by half. In a moment you are back in ${w.from}.` : w.says(`In ${w.to.name}`)) : told?.text ?? null; },
+    get line() { const w = way, now = performance.now(); return w ? (rests > 0 ? `${w.says(`In ${w.to.name}`)} Both stand here now, each by half.` : w.why || w.says(`In ${w.to.name}`)) : told?.texts.find((x) => now <= x.until)?.text ?? null; },
+    get landed() { return way === null && told !== null; },
+    arrived(from, says) { const s = g.here(); if (!s || from === s.u) return; end(); came = { from, at: `${s.u}|${s.place.id}`, dir: -1 }; tell(s.u, says); offers = true; },
     frame, key, end, kin,
   };
 }

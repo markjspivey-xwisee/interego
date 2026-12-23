@@ -5,7 +5,8 @@ import { bearing, die, dist, mix, tag } from './fixed.js';
 import { Refusal, by, canonical, sha256 } from './bytes.js';
 import { CELL, DRY, JOINT, afloat, amount, cellAt, crowds, dial, fields, floats, heightAt, isHere, landAt, landOf, lay, meets, middle, nearest, open, outline, pathsOf, pointOf, reach, spanOf, toWorld, weightOf } from './ground.js';
 import type { Land, Outline } from './ground.js';
-import { holdsAt } from './view.js';
+import { holdsAt, readable } from './view.js';
+import { ended } from './settle.js';
 
 type Making<T> = { -readonly [K in keyof T]: T[K] };
 type Point = readonly [number, number];
@@ -89,10 +90,10 @@ function loreOf(world: World): Lore {
     if (id === WORLD) continue;
     const kind = first(id, 'kind')?.v;
     if (kind !== undefined && !BODY_KINDS.includes(String(kind))) continue;
-    if (Math.max(year(id, 'built', -Infinity), year(id, 'born', -Infinity)) > world.year) continue;
-    if (year(id, 'fell', Infinity) <= world.year) continue;
-    // The dead are gone, unless someone has said what shape they are in now.
-    if (year(id, 'died', Infinity) <= world.year && !(world.get(id, 'form') !== undefined && world.get(id, 'state') !== undefined)) continue;
+    if (Math.max(year(id, 'built', -Infinity), year(id, 'born', -Infinity)) > world.yearOf(id)) continue;
+    // The dead are gone, unless someone has said what shape they are in now. Whatever fell is gone.
+    const over = (how: string): boolean => ended(world, id, (p) => (p === how ? year(id, p, Infinity) : Infinity)) !== null;
+    if (over('fell') || (over('died') && !(world.get(id, 'form') !== undefined && world.get(id, 'state') !== undefined))) continue;
     const home = climb(id);
     if (!home) continue;
     homes.set(id, home);
@@ -115,7 +116,7 @@ function loreOf(world: World): Lore {
 export function placesOf(world: World): readonly { readonly id: Id; readonly name: string; readonly bodies: number }[] {
   const lore = loreOf(world);
   return world.kind('place')
-    .map((id) => ({ id, name: world.text(id, 'name', id), bodies: lore.bodies.get(id)?.length ?? 0, ready: world.get(id, 'start') !== undefined ? 1 : 0 }))
+    .map((id) => ({ id, name: world.text(id, 'name', readable(id)), bodies: lore.bodies.get(id)?.length ?? 0, ready: world.get(id, 'start') !== undefined ? 1 : 0 }))
     .sort((a, b) => b.ready - a.ready || b.bodies - a.bodies || by(a.id, b.id))
     .map(({ id, name, bodies }) => ({ id, name, bodies }));
 }
@@ -152,14 +153,23 @@ const FAR: Readonly<Record<string, number>> = { clear: 160, mist: 55, rain: 90, 
 const FOG: Readonly<Record<string, RGB>> = { clear: [186, 196, 198], mist: [204, 208, 206], rain: [142, 152, 160], ash: [134, 126, 122], snow: [222, 228, 234], embers: [128, 92, 80] };
 
 function lookOf(world: World, place: Id, weather: string, used: readonly string[]): Look {
-  const wide = fields(world.get(WORLD, 'light-of')), near = fields(world.get(place, 'light-of'));
+  const near = fields(world.get(place, 'light-of')), east = fields(near['beyond']), look = lookFrom([fields(world.get(WORLD, 'light-of')), near], [fields(world.get(WORLD, 'stuff-of')), fields(world.get(place, 'stuff-of'))], world.text(place, 'ground', 'grass'), weather, used);
+  // The other half of a place between two worlds is another world's, so nothing this one says at large is said of it.
+  return Object.keys(east).length === 0 ? look : { ...look, beyond: lookFrom([{}, east], [fields(east['stuff'])], typeof east['ground'] === 'string' ? east['ground'] : look.ground, weather, used) };
+}
+/** How a place looks, as it can be said of a half of another place. Only what is not so everywhere is in it. */
+export function lookSaid(world: World, place: Id): Readonly<Record<string, Val>> {
+  const l = lookOf(world, place, dialsOf(world, place).weather, []), stuff = Object.keys(l.stuff).filter((k) => k === l.ground || canonical(l.stuff[k] ?? null) !== canonical(STUFF[k] ?? null)).sort(by).slice(0, 64);
+  return { sun: l.sun, high: l.skyHigh, low: l.skyLow, shade: l.shade, fog: l.fog, water: l.water, glow: l.glow, far: l.far, ground: l.ground, stuff: Object.fromEntries(stuff.map((k) => [k, l.stuff[k] ?? null])) };
+}
+function lookFrom([wide, near]: readonly [Readonly<Record<string, Val>>, Readonly<Record<string, Val>>], stuffs: readonly Readonly<Record<string, Val>>[], ground: string, weather: string, used: readonly string[]): Look {
   const tone = (k: string, otherwise: RGB): RGB => rgb(near[k]) ?? rgb(wide[k]) ?? otherwise;
   // Without a prototype: a stuff can be called anything, and must not find something of the language's own.
   const stuff = Object.assign(Object.create(null) as Record<string, RGB>, STUFF);
-  for (const said of [fields(world.get(WORLD, 'stuff-of')), fields(world.get(place, 'stuff-of'))]) {
+  for (const said of stuffs) {
     for (const k of Object.keys(said).sort(by)) { const c = rgb(said[k]); if (c) stuff[k] = c; }
   }
-  const ground = world.text(place, 'ground', 'grass'), slate = stuff['slate'] ?? [106, 116, 128];
+  const slate = stuff['slate'] ?? [106, 116, 128];
   // A stuff nobody gave a colour is slate, like anything else not yet described.
   for (const k of [...used, ground]) stuff[k] ??= slate;
   return {
@@ -234,7 +244,7 @@ class Drawing {
     };
   }
   /** Whether a claim was said to rest on a side of a dispute. */
-  private restsOn(f: Fact, side: Fact): boolean { return f.m === 'Asserted' && holdsAt(f.t, this.world.year) && f.because.some((b) => b.some((d) => side.dots.includes(d))); }
+  private restsOn(f: Fact, side: Fact): boolean { return f.m === 'Asserted' && holdsAt(f.t, this.world.yearOf(f.s)) && f.because.some((b) => b.some((d) => side.dots.includes(d))); }
   /** Who has sworn to a body. For a side of a dispute that was left out: those whose word rests on that side. Someone nobody has met has no name to give. */
   private swearers(id: Id, instead?: Fact): Id[] {
     const words = instead ? this.view.of(id, 'vouched').filter((f) => this.restsOn(f, instead)).map((f) => f.o) : this.world.all(id, 'vouched');
@@ -393,7 +403,7 @@ const ROCK = 400;
 const firm = (): boolean => true;
 
 /**
- * Throws a Refusal if the world has no such place, or it is a region. No body for anyone not yet born or already dead at world.year, nor for a thing not
+ * Throws a Refusal if the world has no such place, or it is a region. No body for anyone not yet born or already dead in the year they are in (World.yearOf), nor for a thing not
  * yet begun or already fallen; a dead person who should be met is given a form and a `state` on purpose. Dials said of the place win over the world's.
  * A clash about a body, and a one-valued claim passed over in this telling (World.passed), both become `side` bodies.
  */
@@ -515,7 +525,7 @@ export function compile(world: World, placeId: Id, view: View): Place {
     };
   });
   const place: Omit<Place, 'hash'> = {
-    id: placeId, name: world.text(placeId, 'name', placeId), u: world.u, year: world.year, seed, dials,
+    id: placeId, name: world.text(placeId, 'name', readable(placeId)), u: world.u, year: world.yearOf(placeId), seed, dials,
     look: lookOf(world, placeId, dials.weather, order.map((d) => d.stuff)), ground, sites, beings,
     paths: paths.map((p, i) => ({ id: `${placeId}~path${i + 1}`, points: p.points.map(([x, z]) => [column(x), column(z)] as const), width: p.width })),
     exits, start: begin, ...(facing === null ? {} : { facing }),
@@ -544,7 +554,7 @@ function disputes(world: World, view: View, place: Id, drawing: Drawing, drafts:
     torn.add(d.id);
     // The side the body is on is the one it is drawn as. In a dispute within somebody else's telling it may be on neither.
     const now = facts.findIndex((f) => f !== undefined && lore.keys.has(f.k) && drawing.has(f));
-    facts.forEach((f, i) => { if (f && i === now) { d.side = sideOf(p.id, i, facts.length, f); shown.add(f.k); } else if (f && holdsAt(f.t, world.year)) other(d, f, p.id, i, facts.length); });
+    facts.forEach((f, i) => { if (f && i === now) { d.side = sideOf(p.id, i, facts.length, f); shown.add(f.k); } else if (f && holdsAt(f.t, world.yearOf(f.s))) other(d, f, p.id, i, facts.length); });
   }
   // Another telling's account is seen too, though nobody disputes it here.
   for (const [id, d] of [...drafts].sort((a, b) => by(a[0], b[0]))) for (const p of d.m === 'Asserted' ? SHAPE : []) {
@@ -653,7 +663,7 @@ function waysOut(world: World, place: Id): Way[] {
     const there = held(id) === mine ? pointOf(world.get(id, 'lies')) : null;
     return here && there && (here[0] !== there[0] || here[1] !== there[1]) ? bearing(there[0] - here[0], there[1] - here[1]) : null;
   };
-  const out: Way[] = [], named = (id: Id, v?: Val): string => (typeof v === 'string' && v !== '' ? v : world.text(id, 'name', id));
+  const out: Way[] = [], named = (id: Id, v?: Val): string => (typeof v === 'string' && v !== '' ? v : world.text(id, 'name', readable(id)));
   for (const l of world.all(place, 'leads').map(lead)) if (isPlace(l.to)) out.push({ to: l.to, name: named(l.to, l.name), at: l.at, toward: compass(l.to) });
   // Not in the order of the claims, which turns on what the way is called.
   out.sort((a, b) => by(a.to, b.to) || by(canonical(a.at), canonical(b.at)));

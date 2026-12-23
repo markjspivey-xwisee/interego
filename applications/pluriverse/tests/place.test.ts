@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { canonical, grammarCommit, makeCharter, makeCommit, makeHead, sha256, voice } from '../src/bytes.js';
 import { Store } from '../src/store.js';
 import { viewOf } from '../src/view.js';
@@ -8,12 +8,16 @@ import { EVEN, canon } from '../src/lens.js';
 import { readings, scopesOf, worldOf } from '../src/settle.js';
 import { loadPack } from '../src/pack.js';
 import { compile, placesOf } from '../src/place.js';
+import { keyOf } from '../splat/paint.js';
 import { CLIMB, DRY, WADE, canStep, cellAt, clashes, heightAt, middle, open, route, seaAt, track } from '../src/ground.js';
 import type { Firm } from '../src/ground.js';
 import { bearing, cos1024, die, dist, fbm, isqrt, noise, sin1024 } from '../src/fixed.js';
 import { createSim } from '../src/sim.js';
 import { FORM, FORMS } from '../src/vocab.js';
 import type { CastMember, Fact, Id, Lens, Modal, Pack, Place, Say, Site, Span, V3, Val, View, World } from '../src/types.js';
+
+// Nothing here is judged by the clock. This stops only what would never end, on a machine with other work to do.
+vi.setConfig({ testTimeout: 60_000 });
 
 // ── a world, the long way round: said, signed, taken in, read ───────────────────────────
 
@@ -400,6 +404,11 @@ describe('a dispute', () => {
     // It is there to be seen and not to be walked into.
     const c = cellAt(plain.ground, -9000, 4000);
     expect(plain.ground.kind[c]).toBe(0);
+  });
+  it('and another telling of the same thing are each painted under a key of their own', () => {
+    const p = build(two(['bridge', 'at', [6, 0], { in: 'ana' }], ['bridge', 'turn', 45, { in: 'ana' }])), sides = p.sites.filter((s) => s.id === 'bridge'), passed = sides.filter((s) => s.side?.paradox.startsWith('passed:'));
+    expect(passed.length).toBeGreaterThan(0); expect(sides.length).toBeGreaterThan(2);
+    expect(new Set(sides.map(keyOf)).size).toBe(sides.length);
   });
   it('inside somebody else\'s telling leaves the body where everyone else has it', () => {
     const p = build(field(...body('lamp', 'lamp', [4, 4], ['lamp', 'at', [-9, 4], { in: 'ana' }], ['lamp', 'at', [-9, -9], { in: 'ana' }]), ...soul('ana', null)));

@@ -7,15 +7,18 @@
  *
  * The page, the bridge and the proof that every story can be finished all read this one answer, out of what a being perceives.
  */
-import type { Cond, Deed, Effect, Id, Mend, Next, Offer, Place, Quest, V3, Val, World } from './types.js';
+import type { Cond, Deed, Effect, Id, Mend, Next, Offer, Percept, Place, Quest, V3, Val, World } from './types.js';
+import { by } from './bytes.js';
 import { TICKS, isRef } from './vocab.js';
-import { attempt, byItself, fill, flatEffects, idOf, imagine, isTriple, mentions, parseDeed, phrase, readWant, satisfy, sworn, tallied } from './deeds.js';
-import type { Bind, Scene } from './deeds.js';
-import { placeOf, threads, wantKey, wanting, wayTo } from './quests.js';
-import type { Step } from './quests.js';
+import { GONE, attempt, byItself, fill, flatEffects, idOf, imagine, isTriple, mentions, named as speaksOf, parseDeed, phrase, plain, readWant, satisfy, sworn, tallied } from './deeds.js';
+import type { Bind, Field, Scene } from './deeds.js';
+import { readable } from './view.js';
+import { isOver, leading, mark, notHere, placeOf, spent, threads, toCome, wantKey, wanting, wayTo } from './quests.js';
+import type { Step, Thread } from './quests.js';
+import { ended } from './settle.js';
 
 /** How a walk to somewhere would go: over what holds, or stopped by something that would let go, by the water, or by there being no way. */
-export interface Passage { readonly ok: boolean; /** Where one would stand: the first spot one comes to that is near enough. */ readonly at?: V3; readonly over?: Id; readonly wet?: true }
+export interface Passage { readonly ok: boolean; /** Where one would stand: the first spot one comes to that is near enough. */ readonly at?: V3; /** What lets go on the way. Where it is `ok` all the same, that is what one was to set foot on. */ readonly over?: Id; /** That there is a way once the sea has gone out. */ readonly wet?: true }
 /** What only whoever runs the place can tell: the ground, the water, the clock. */
 export interface Feet {
   /** The way to within so many mm of something or somebody, or of a spot. `side`: of the body one account of it has. */
@@ -39,7 +42,7 @@ export interface Feet {
   present(): readonly Id[];
 }
 
-type Act = { readonly do: 'deed'; readonly deed: Id; readonly on: Id | null; readonly says?: string } | { readonly do: 'go'; readonly on: Id | null; readonly at: V3; readonly says: string } | { readonly do: 'wait'; readonly ticks: number | null; readonly says: string };
+type Act = { readonly do: 'deed'; readonly deed: Id; readonly on: Id | null; readonly says?: string } | { readonly do: 'go'; readonly on: Id | null; readonly at: V3; readonly says: string } | { readonly do: 'wait'; readonly ticks: number | null; readonly says: string; /** It is so where one stands, and would not be a step away. */ readonly here?: true };
 const DEPTH = 7, BUDGET = 900;
 /** How near a thing is offered at all, over and above its reach, mm; and how far from where a story points a thing may be and still be what it means. */
 const OFFERED = 6000, NEARBY = 8000, ASTRAY = 6000;
@@ -71,7 +74,8 @@ class Planner {
     if ('failed' in got) return this.bring(got.failed, this.bind, 0, new Set(), conds);
     // All of it is so, and it is not done: something that undoes it is so as well.
     for (const c of s.undone ?? []) { const l = this.bring({ not: c }, this.bind, 0, new Set(), s.undone ?? []); if (l && l.length > 0) return l; }
-    return null;
+    // Nothing undoes it, so it is only a moment until it counts.
+    return (s.undone ?? []).length > 0 && 'bind' in satisfy(s.undone ?? [], this.bind, this.scene) ? null : [{ do: 'wait', ticks: TICKS, says: 'That is so. In a moment it counts.', here: true }];
   }
 
   /** The acts that make a pattern true, the first of them first. Empty when it is true already, null when nothing here does it. */
@@ -140,7 +144,8 @@ class Planner {
   private mark(m: string, deep: number, seen: ReadonlySet<string>): readonly Act[] | null {
     const [, what, on = ''] = MARK.exec(m) ?? [];
     switch (what) {
-      case 'vouch-one': return this.perform('vouch', on, deep, seen);
+      // Where nothing is told two ways, a name is behind the whole of it, and behind no account of it.
+      case 'vouch-one': if (this.scene.accounts(on).length === 0 && this.feet.at(on) !== null) { this.why = `${cap(this.scene.name(on))} is not told two ways here any more, so there is no account of it to stand behind.`; return null; } return this.perform('vouch', on, deep, seen);
       case 'vouch-both': return this.other(on, deep, seen);
       case 'vouch-elsewhere': return this.marks().some((x) => x.startsWith(`stands:${on}|`)) ? this.over(deep, seen) : this.perform('vouch', on, deep, seen);
       case 'vouch-together': { const s = this.stone(true); return s === null ? null : this.perform('converge', s, deep, seen); }
@@ -161,6 +166,8 @@ class Planner {
   /** One's name on the other account too: here, where there is a name to spare for it, or else in the other morning. */
   private other(on: Id, deep: number, seen: ReadonlySet<string>): readonly Act[] | null {
     const all = this.scene.accounts(on), here = all.filter((a) => (a.now ? this.mine(on) : this.scene.values(this.who, ':swore').some((v) => v === `${on}|${a.key}`))), free = all.filter((a) => !this.marks().some((m) => m.startsWith(`stands:${on}|${a.key}|`)));
+    // Its accounts are not to be seen from another place. A name that is wanted for it comes off something on the way there, or one would go back and forth for it.
+    if (this.feet.at(on) === null && !this.mine(on) && this.spent()) return this.perform('vouch', on, deep, seen);
     if (all.length < 2) return this.stone(true) === null ? null : this.over(deep, seen);
     const most = this.scene.word(this.who), spare = most === 0 || sworn(this.who, this.scene).length < most, left = free[0];
     // A name that is on the wrong one of the two in this morning comes off it.
@@ -203,7 +210,7 @@ class Planner {
         const t = attempt(d, null, this.who, it, this.place.id, this.scene); if (!t || --this.left < 0) continue;
         if ('bind' in t && 'bind' in satisfy([c], bind, imagine([...d.pays, ...flatEffects(d.then)], t.bind, this.scene))) ways.push(() => this.perform(d.id, it, deep + 1, seen));
         // What it makes is not there to be asked about, so that goes by what it is written to do.
-        else if (this.meant(d, it, c, bind)) later.push(() => this.perform(d.id, it, deep + 1, seen));
+        else if (this.meant(d, it, c, bind) && this.could(d, it, c, bind, 'bind' in t)) later.push(() => this.perform(d.id, it, deep + 1, seen, this.whom(d, it, c, bind)));
       }
     }
     const now = this.least(ways) ?? this.least(later); if (now) return now;
@@ -231,6 +238,18 @@ class Planner {
     }
     return b;
   }
+  /** Where a deed looks about for what it is done to in the end, that has to be what is wanted, and not whatever is nearest: this wall, and so the fire before it. */
+  private whom(d: Deed, it: Id | null, c: Cond, bind: Bind): Bind {
+    if (!isTriple(c)) return {};
+    const b: Bind = { ...this.bind, ...(it === null ? {} : { '?it': { ref: it } }) }, s = c[0].startsWith('?') ? idOf(bind[c[0]]) : c[0]; if (s === null) return {};
+    for (const e of flatEffects([...d.pays, ...d.then])) { const x = 'set' in e ? e.set : 'also' in e ? e.also : null; if (x && x[1] === c[1] && x[0].startsWith('?') && b[x[0]] === undefined && [...d.on, ...d.when].some((y) => mentions(y, x[0]))) return { [x[0]]: { ref: s } }; }
+    return {};
+  }
+  /** Whether a deed that passes on what it finds would find what is wanted: in what it is done to, and where it can be done now, in all it asks for. One that finds only something else would be done again for ever. */
+  private could(d: Deed, it: Id | null, c: Cond, bind: Bind, ready: boolean): boolean {
+    const conds = ready ? [...d.on, ...d.when] : d.on;
+    const b: Bind = { ...this.bind, ...(it === null ? {} : { '?it': { ref: it } }) }, to = this.aimed(d, b, c, bind); return to === b || 'bind' in satisfy(conds, to, this.scene) || !Object.keys(to).some((k) => b[k] === undefined && conds.some((x) => mentions(x, k)));
+  }
   /** Whether a deed done to this would be about the thing that is asked for: whom and what it sets, going by names alone. */
   private meant(d: Deed, it: Id | null, c: Cond, bind: Bind): boolean {
     const w = isTriple(c) ? c : 'atLeast' in c ? c.atLeast : 'atMost' in c ? c.atMost : 'not' in c && isTriple(c.not) ? c.not : null; if (!w) return false;
@@ -245,7 +264,7 @@ class Planner {
   }
 
   /** A deed, with all that has to come before it. */
-  perform(deed: Id, on: Id | null, deep: number, seen: ReadonlySet<string>): readonly Act[] | null {
+  perform(deed: Id, on: Id | null, deep: number, seen: ReadonlySet<string>, whom: Bind = {}): readonly Act[] | null {
     const key = `${deed}|${on ?? ''}`, { base, arg } = parseDeed(deed), d = this.known.get(base); if (!d || seen.has(key) || deep > DEPTH || --this.left < 0) return null;
     const now = new Set([...seen, key]), here = on === null || on === this.who || this.feet.at(on) !== null || this.place.exits.some((e) => e.to === on);
     const act: Act = { do: 'deed', deed, on };
@@ -256,17 +275,18 @@ class Planner {
     }
     if (base === 'unvouch') return this.takeOff(on as Id, act, deep, now, null);
     // What is held is held as it stands, and a name that is on one of two accounts would be in both mornings.
-    if (base === 'hold') { for (const x of this.clean) if (this.mine(x) && !this.marks().includes(key)) { const off = this.perform('unvouch', x, deep + 1, now); if (off) return [...off, act]; } }
+    if (base === 'hold') { for (const x of this.clean) if (this.mine(x) && !this.marks().includes(key)) { const off = this.takeOff(x, { do: 'deed', deed: 'unvouch', on: x }, deep + 1, new Set([...now, `unvouch|${x}`]), on); if (off) return [...off, act]; } }
     const t = attempt(d, arg, this.who, on, this.place.id, this.scene); if (!t) return null;
-    if ('need' in t) {
-      this.why = t.need;
-      const first = this.first(d, arg, on, t, deep, now); return first && first.length > 0 ? [...first, act] : null;
+    const elsewhere = Object.keys(whom).length > 0 && 'failed' in satisfy([...d.on, ...d.when], { ...this.bind, ...(on === null ? {} : { '?it': { ref: on } }), ...whom }, this.scene);
+    if ('need' in t || elsewhere) {
+      if ('need' in t) this.why = t.need;
+      const first = this.first(d, arg, on, 'need' in t && !elsewhere ? t : { need: '' }, deep, now, whom); return first && first.length > 0 ? [...first, act] : null;
     }
     const go = on === null ? [] : this.travel(on, Math.round(d.reach * 1000), deep, now, '', deed); return go && [...go, act];
   }
   /** What mends a refusal. */
-  private first(d: Deed, arg: string | null, on: Id | null, t: { readonly need: string; readonly cost?: Effect }, deep: number, seen: ReadonlySet<string>): readonly Act[] | null {
-    const base: Bind = { ...this.bind, ...(on === null ? {} : { '?it': { ref: on } }) };
+  private first(d: Deed, arg: string | null, on: Id | null, t: { readonly need: string; readonly cost?: Effect }, deep: number, seen: ReadonlySet<string>, whom: Bind = {}): readonly Act[] | null {
+    const base: Bind = { ...this.bind, ...(on === null ? {} : { '?it': { ref: on } }), ...whom };
     if (d.id === 'give') return arg === null ? null : this.perform('take', arg, deep + 1, seen);
     if (d.id === 'vouch') {
       return on === null || !this.spent() ? null : this.free(arg === null ? on : null, on, deep, seen);
@@ -304,16 +324,22 @@ class Planner {
     if (way.over !== undefined) {
       const l = seen.has(`hold:${way.over}`) ? null : this.bring({ atLeast: [way.over, 'vouched', this.scene.firm] }, this.bind, deep + 1, new Set([...seen, `hold:${way.over}`]));
       this.why = `The way there is over ${this.scene.name(way.over)}, and that has ${tallied(this.scene.values(way.over, 'vouched').length, this.scene.firm)}.`;
-      const at = this.feet.at(to); return l && l.length > 0 && at ? [...l, { do: 'go', on: to, at, says }] : null;
+      const at = this.feet.at(to); if (l && l.length > 0 && at) return [...l, { do: 'go', on: to, at, says }];
+      return way.wet ? this.wait(this.feet.tide('low'), washed(way, this.scene)) : null;
     }
-    if (way.wet) return this.wait(this.feet.tide('low'), 'The water is over the way there.');
+    if (way.wet) return this.wait(this.feet.tide('low'), washed(way, this.scene));
     this.why = `There is no way to ${this.scene.name(to)} from here.`; return null;
+  }
+  /** Through the way out that lies just there, where a story goes on beyond it. */
+  wayOn(at: V3 | undefined): readonly Act[] | null {
+    const same = (p: V3): boolean => at !== undefined && p[0] === at[0] && p[2] === at[2], to = this.place.exits.find((e) => same(e.at))?.to ?? this.place.sites.find((s) => s.form === 'rift' && same(s.at))?.id;
+    return to === undefined ? null : this.perform('cross', to, 0, new Set());
   }
   /** What is in another place is done there. */
   private away(id: Id, deep: number, seen: ReadonlySet<string>, says?: string): readonly Act[] | null {
     const there = placeOf(this.world, id), way = there === null || there === this.place.id ? undefined : wayTo(this.place, this.world, there);
-    if (!way) { this.why = `${cap(this.scene.name(id))} is not here.`; return null; }
-    const l = seen.has(`cross|${way.to}`) ? null : this.perform('cross', way.to, deep + 1, seen); return l && l.map((a, i): Act => (i === 0 && says !== undefined && (a.do !== 'deed' || a.says === undefined) ? { ...a, says } : a));
+    if (!way) { this.why = toCome(this.world, id) ?? isOver(this.world, id) ?? (this.world.get(id, 'kind') === undefined ? `${cap(readable(id))} is nowhere in this world, and nobody in it has heard the name.` : notHere(this.world, this.place, id, this.scene.values(id, GONE).length > 0)); return null; }
+    const by1 = way.by ?? way.to, l = seen.has(`cross|${by1}`) ? null : this.perform('cross', by1, deep + 1, seen); return l && l.map((a, i): Act => (i === 0 && says !== undefined && (a.do !== 'deed' || a.says === undefined) ? { ...a, says } : a));
   }
   private wait(ticks: number | null, says: string): readonly Act[] | null { return [{ do: 'wait', ticks, says }]; }
 
@@ -369,7 +395,9 @@ export function next(k: Asking): Next {
   if (self?.act === 'fallen') return { how: 'wait', asked: false, label: 'Get up', note: 'You are down. In a moment you will be on your feet.', ticks: Math.max(1, self.busy), chain: [] };
   if (up) return { how: 'go', asked: false, label: 'Step back to dry ground', note: 'The water is rising where you stand.', at: up, chain: [] };
   const q = quests.find((x) => !x.done), at = q ? q.steps.find((s) => !s.done)?.at ?? q.at : undefined, ready = offers.filter((o) => o.ready);
-  const doing = (deed: Id, on: Id | null, asked: boolean, chain: readonly Mend[]): Next | null => {
+  const doing = (deed1: Id, on: Id | null, asked: boolean, chain: readonly Mend[]): Next | null => {
+    // Of what is told two ways it is always said which account is sworn to: without a word it is the one walked here.
+    const own = deed1 === 'vouch' && on !== null ? scene.accounts(on).find((a) => a.now)?.key : undefined, deed = own !== undefined && offers.some((x) => x.deed === `vouch:${own}` && x.on === on) ? `vouch:${own}` : deed1;
     const o = offers.find((x) => x.deed === deed && (x.on ?? null) === on), base = parseDeed(deed), d = deeds.find((x) => x.id === base.base);
     if (o && !o.ready) return { how: 'none', asked, label: o.name, note: o.need ?? 'That cannot be done now.', deed, ...(on === null ? {} : { on }), chain };
     if (o) return { how: 'do', asked, label: o.name, note: o.side?.says ?? o.why, deed, ...(on === null ? {} : { on }), chain };
@@ -379,37 +407,58 @@ export function next(k: Asking): Next {
   const goTo = (at: V3, on: Id | null, note: string, chain: readonly Mend[]): Next => ({ how: 'go', asked: true, label: 'Take me there', note, at, ...(on === null ? {} : { on }), chain });
   const there = (p: V3): boolean => { return self !== undefined && span([self.x, self.y, self.z], p) < 1400; };
 
-  if (q) {
+  // Of what only several can do, one gives one's own name, waits for the others', and goes over.
+  if (q?.from === 'company' && q.about !== undefined && self) {
+    const on = q.about, name = scene.name(on), said = q.steps.find((s) => !s.done);
+    if (q.steps[0]?.done) return at && !there(at) && feet.passage(at, 1500).ok ? { ...goTo(at, on, '', []), label: 'Go over it' } : { how: 'wait', asked: true, label: 'Wait here', note: said?.text ?? '', chain: [] };
+    if (scene.values(on, 'vouched').some((v) => idOf(v) === who)) return { how: 'wait', asked: true, label: 'Wait here', note: `Your name is on ${name}, and it is short of another.`, chain: [] };
+    const acts = plannerFor(q, k).perform('vouch', on, 0, new Set()), first = acts?.[0], chain = acts?.map((a) => toMend(a, k)) ?? [];
+    if (first?.do === 'deed') { const x = doing(first.deed, first.on, true, chain); if (x) return x; }
+    if (first?.do === 'go') return goTo(first.at, first.on, '', chain);
+    if (at && !there(at) && feet.passage(at, 1500).ok) return goTo(at, on, '', chain);
+  }
+  if (q && q.from !== 'company') {
     const acts = wanted(q, k), first = acts?.[0], chain = acts?.map((a) => toMend(a, k)) ?? [];
     if (first?.do === 'deed') { const x = doing(first.deed, first.on, true, chain); if (x) return x.how === 'do' && first.says !== undefined ? { ...x, note: first.says } : x; const p = first.on === null ? null : feet.passage(first.on, 1500).at; if (p) return goTo(p, first.on, first.says ?? '', chain); }
     if (first?.do === 'go') {
       // Where the story points is where it means one to stand, if that is by what it is about.
       const body = scene.state.beings.some((b) => b.id === first.on);
-      if (first.says === '' && at && !body && !there(at) && span(at, first.at) < ASTRAY && feet.passage(at, 1200).ok) return goTo(at, first.on, '', chain);
+      // But not onto what would let go, when what has to be done can be done from beside it.
+      const spot = first.says === '' && at && !body && !there(at) && span(at, first.at) < ASTRAY ? feet.passage(at, 1200) : null;
+      if (at && spot?.ok && (spot.over === undefined || first.on === null || spot.over === first.on)) return goTo(at, first.on, '', chain);
       return goTo(first.at, first.on, first.says, chain);
     }
     // What brings it about by itself is waited for where the story has one stand.
-    if (first?.do === 'wait') return at && first.ticks !== null && !there(at) && feet.passage(at, 1200).ok ? goTo(at, null, '', chain) : { how: 'wait', asked: true, label: 'Wait here', note: first.says, ...(first.ticks === null ? {} : { ticks: first.ticks }), chain };
+    const spot = at && !there(at) ? feet.passage(at, 1200) : null, sound = at !== undefined && spot?.ok === true && spot.over === undefined;
+    if (first?.do === 'wait') return at && sound && first.ticks !== null && !first.here ? goTo(at, null, '', chain) : { how: 'wait', asked: true, label: 'Wait here', note: first.says, ...(first.ticks === null ? {} : { ticks: first.ticks }), chain };
     // Nothing in the patterns leads there. What the words name is tried once, and then the spot.
     const text = q.steps.find((s) => !s.done)?.text ?? '', name = (id: Id): string => scene.name(id), said = ready.find((o) => o.deed !== 'unvouch' && o.far * 1000 < ASTRAY && asksFor(o, text, name) && (feet.since(o.deed, o.on ?? null) ?? 1e9) > 45 * TICKS);
     if (said) { const x = doing(said.deed, said.on ?? null, true, []); if (x) return x; }
     const stuck = acts === null && q.from === 'thread' ? whyNot(q, k) : null, none = (note: string): Next => ({ how: 'none', asked: true, label: 'Look about you', note, chain: [] });
-    if (stuck !== null) return none(stuck);
-    if (at && !there(at) && feet.passage(at, 1200).ok) return goTo(at, null, '', []);
+    if (stuck !== null) { const t = threads(k.world).find((x) => x.id === q.id); return none(t && spent(t, k.world, scene.state.did[who] ?? []) ? `${stuck} What this story turns on has been settled, used up or taken out here already. In the universe that this one was begun from it may still be to do.` : stuck); }
+    if (at && sound) return goTo(at, null, '', []);
+    // The sea has shut the way, and goes out again.
+    const shut = first?.do === 'deed' && first.on !== null ? feet.passage(first.on, 1500) : spot, low = shut?.wet ? feet.tide('low') : null;
+    if (shut?.wet) return { how: 'wait', asked: true, label: 'Wait here', note: washed(shut, scene), ...(low === null ? {} : { ticks: low }), chain };
+    // To stand there one would have to stand on what lets go.
+    if (spot?.over !== undefined && q.from === 'thread') return none(`The way there is over ${scene.name(spot.over)}, and that has ${tallied(scene.values(spot.over, 'vouched').length, scene.firm)}.`);
     if (acts === null && q.from === 'thread') return none('Nothing you can do here brings that about.');
   }
   // Where nothing is asked, whatever has just been done is not put forward again: that would be a circle.
-  const out = (o: Offer): boolean => place.exits.some((e) => e.to === o.on), seen = scene.state.did[who] ?? [], fresh = ready.filter((o) => o.deed !== 'unvouch' && !(o.deed === 'look' && seen.includes(`look:${o.on ?? ''}`)) && (feet.since(o.deed, o.on ?? null) ?? 1e9) > 45 * TICKS);
+  // Nor is what would take one out of the walk, while there are others in it.
+  const parts = q?.from === 'company' ? ['hold', 'settle', 'converge', 'cross'] : [], out = (o: Offer): boolean => place.exits.some((e) => e.to === o.on), seen = scene.state.did[who] ?? [], fresh = ready.filter((o) => o.deed !== 'unvouch' && !parts.includes(parseDeed(o.deed).base) && !(o.deed === 'look' && seen.includes(`look:${o.on ?? ''}`)) && (feet.since(o.deed, o.on ?? null) ?? 1e9) > 45 * TICKS);
   const best = fresh.find((o) => !out(o)) ?? fresh[0] ?? (ready.some((o) => o.deed !== 'unvouch') ? undefined : offers.find((o) => o.need !== undefined));
   if (!best) return { how: 'none', asked: false, label: 'Look about you', note: 'There is nothing new to do right here. Walk on.', chain: [] };
   return { how: best.ready ? 'do' : 'none', asked: false, label: best.name, note: best.ready ? best.side?.says ?? best.why : best.need ?? '', deed: best.deed, ...(best.on === undefined ? {} : { on: best.on }), chain: [] };
 }
 
+/** What is said while the sea is over the way, and of what would be a way if it had its names. */
+function washed(way: Passage, scene: Scene): string { return `The water is over the way there${way.over === undefined ? '' : `, and ${scene.name(way.over)} has not the names to bear you`}. It goes out again.`; }
 function plannerFor(q: Quest, k: Asking): Planner { return new Planner(k.who, k.scene, k.place, k.world, k.deeds, k.feet, q.steps.find((s) => !s.done)?.at ?? q.at); }
 /** The acts a quest comes to from here. */
 function wanted(q: Quest, k: Asking): readonly Act[] | null {
   const n = q.steps.findIndex((s) => !s.done), p = plannerFor(q, k);
-  if (q.from === 'thread') { const s = threads(k.world).find((t) => t.id === q.id)?.steps[n]; return s?.done ? p.step(s) : null; }
+  if (q.from === 'thread') { const s = threads(k.world).find((t) => t.id === q.id)?.steps[n]; return s?.done ? p.step(s) ?? p.wayOn(q.steps[n]?.at) : null; }
   if (q.from === 'paradox' && q.about !== undefined) return p.perform(n === 0 ? 'look' : 'settle', q.about, 0, new Set());
   if (q.from === 'want' && q.about !== undefined) {
     const them = ofWhom(q), w = wanting(them, k.scene, k.place.id, k.vain), l = w && helping(them, w.that, q, k);
@@ -427,5 +476,40 @@ function helping(them: Id, that: Cond, q: Quest, k: Asking): readonly Act[] | nu
 /** The want a quest is made of, where nothing one can do brings it any nearer: that is not asked of anybody. */
 export function inVain(q: Quest, k: Asking): string | null {
   const them = ofWhom(q), w = q.from === 'want' ? wanting(them, k.scene, k.place.id, k.vain) : null; return w && helping(them, w.that, q, k) === null ? wantKey(them, w.that) : null;
+}
+/** A moment that was held here, and is not lost: the stone it is behind, the world as it is there now, and what one has done in walks that are kept there. */
+export interface Held { readonly stone: Id; readonly at: V3; readonly world: World; readonly did: readonly string[] }
+/** What the quest is called by that leads back to a held moment, before the id of the story it is for. */
+export const BACK = 'back:';
+/** What can be asked of a world and of what somebody has done in it, with no place to stand and no hour. */
+export const nowhere = (world: World, who: Id, did: readonly string[]): Field => ({ hour: 0, tideHigh: false, values: (s, p) => (s === who && p === 'did' ? did : world.all(s, p)), subjects: (p) => [...new Set(world.facts.filter((f) => f.p === p).map((f) => f.s))].sort(by), distance: () => null, sheltered: () => false });
+/**
+ * How far a story has come in a world that nobody walks in now: how many of its steps are behind one there, going by what is so in it and by what one did there. A step that only asks one to be
+ * somewhere, or to have something in hand, leaves nothing behind it, so it is over when one after it is.
+ */
+function come(t: Thread, field: Field, bind: Bind): number {
+  return t.steps.reduce((n, s, i) => (s.done && 'bind' in satisfy(s.done, bind, field) ? i + 1 : n), 0);
+}
+/**
+ * The way back into a story that is lost, for as long as no other is under way: to a moment one held in which what lost it has not happened. `now` reads the run. What the
+ * story needs and is still there says why, or what is left of it there. A moment in which it is done has nothing to go back for. Null where there is no such moment.
+ */
+export function wayBack(p: Percept, world: World, did: readonly string[], now: (s: Id, p: string) => readonly Val[], held: () => readonly Held[]): { readonly quest: Quest; readonly next: Next } | null {
+  if (!did.some((m) => m.endsWith('/lost'))) return null;
+  const lost = threads(world).find((t) => did.includes(mark(t, 'lost'))), other = leading(world, did); if (!lost || (other && other.steps.some((_, i) => did.includes(mark(other, i + 1))))) return null;
+  for (const h of held()) {
+    const then = threads(h.world).find((t) => t.id === lost.id), field = nowhere(h.world, p.who, h.did), bind: Bind = { '?me': { ref: p.who }, '?place': { ref: p.place } };
+    if (!then?.lost || 'bind' in satisfy(then.lost.when, bind, field)) continue;
+    const been = come(then, field, bind), left = then.steps.slice(been).find((s) => s.done !== null); if (!left) continue;
+    // Of what the steps speak of, the first that lies there still and is spent here.
+    const spent = then.steps.flatMap((s) => (s.done ?? []).flatMap(speaksOf)).find((id) => h.world.get(id, 'kind') === 'thing' && ended(h.world, id) === null && placeOf(h.world, id) === placeOf(h.world, h.stone) && ['state', GONE].some((q) => JSON.stringify(now(id, q)) !== JSON.stringify(h.world.all(id, q))));
+    const names = { ...field, name: (x: Id): string => h.world.text(x, 'name', readable(x)) };
+    const why = spent === undefined ? (been === 0 ? 'In it, none of this has happened yet.' : `In it, some of this has happened already. What is left can still be done: ${/^.*?[.!?](?=\s|$)/.exec(plain(left.text, names))?.[0] ?? plain(left.text, names)}`) : `${cap(h.world.text(spent, 'name', readable(spent)))} is still there, where it was.`, label = 'Go back to the moment you held', offer = p.offers.find((o) => o.ready && o.deed === 'cross' && o.on === h.stone);
+    return {
+      quest: { id: `${BACK}${lost.id}`, title: lost.name, why, from: 'thread', about: h.stone, at: h.at, done: false, steps: [{ text: `This story is lost here, and not in the moment you held. Go back to it at ${h.world.text(h.stone, 'name', readable(h.stone)).replace(/^The /, 'the ')}, and cross.`, done: false, at: h.at }] },
+      next: { how: offer ? 'do' : 'go', asked: true, label, note: why, on: h.stone, ...(offer ? { deed: 'cross' } : { at: h.at }), chain: [] },
+    };
+  }
+  return null;
 }
 function whyNot(q: Quest, k: Asking): string | null { const n = q.steps.findIndex((s) => !s.done), s = threads(k.world).find((t) => t.id === q.id)?.steps[n], p = plannerFor(q, k); if (!s?.done) return null; p.step(s); return p.why; }

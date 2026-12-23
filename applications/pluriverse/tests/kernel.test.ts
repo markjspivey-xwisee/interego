@@ -1,5 +1,6 @@
-import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { readFileSync, readdirSync } from 'node:fs';
+import ts from 'typescript';
+import { describe, expect, it, vi } from 'vitest';
 import { schnorrSign as schnorr } from '@interego/core/crypto';
 import { Refusal, canonical, checkCharter, checkCommit, checkHead, didKey, grammarCommit, makeCharter, makeCommit, makeHead, newKeys, readKeys, sha256, uniq, visitorId, voice, writeKeys } from '../src/bytes.js';
 import { Store, join } from '../src/store.js';
@@ -7,10 +8,15 @@ import { factKey, inside, refsIn, view, viewOf } from '../src/view.js';
 import type { ViewOptions } from '../src/view.js';
 import { EVEN, UNADOPTED, canon } from '../src/lens.js';
 import { readings, scopesOf, settle, waysToSettle, worldOf } from '../src/settle.js';
-import { carry, causeOf, clean, compare, contact, converge, fork, found, keeps, loom, preview, say } from '../src/multiverse.js';
-import { checkPack, loadPack, packOf, through } from '../src/pack.js';
-import { LIMITS, WORLD } from '../src/vocab.js';
-import type { Commit, CommitBody, Dot, Fact, Hex, Id, Keys, Law, Op, Pack, Paradox, Say, SettleArg, Settling, UniverseId, Val, View } from '../src/types.js';
+import { carry, causeOf, clean, compare, contact, converge, fork, found, keeps, loom, preview, say, twoWays } from '../src/multiverse.js';
+import { checkPack, loadPack, loading, packOf, through } from '../src/pack.js';
+import { LIMITS, PREDICATES, WORLD } from '../src/vocab.js';
+import { LONGEST, changes, readConds, readDeeds, readEffects } from '../src/deeds.js';
+import { threads } from '../src/quests.js';
+import type { Commit, CommitBody, Dot, Fact, Head, Hex, Id, Keys, Law, Op, Pack, Paradox, Say, SettleArg, Settling, UniverseId, Val, View } from '../src/types.js';
+
+// Nothing here is judged by the clock. This stops only what would never end, on a machine with other work to do.
+vi.setConfig({ testTimeout: 60_000 });
 
 // ── histories without signatures, so that there can be thousands of them ────────────────
 
@@ -80,6 +86,30 @@ class Tally {
   say(law: string, ok: boolean, where: string): void { this.ran.set(law, (this.ran.get(law) ?? 0) + 1); if (!ok) this.broke.set(law, [...(this.broke.get(law) ?? []), where]); }
   failures(law: string): number { return this.broke.get(law)?.length ?? 0; }
 }
+
+describe('the same on every machine', () => {
+  /** What of Math is worked out the same everywhere. The rest may differ in its last digit from one engine to another, and src/fixed.ts is there instead. */
+  const EXACT = new Set(['abs', 'ceil', 'floor', 'imul', 'max', 'min', 'round', 'sign', 'sqrt', 'trunc']);
+  /** What a source uses that depends on the machine, the hour or the reader's language. Comments and texts are not looked at. */
+  const loose = (text: string): readonly string[] => {
+    const file = ts.createSourceFile('x.ts', text, ts.ScriptTarget.ES2022, true), out: string[] = [];
+    const see = (n: ts.Node): void => {
+      const { parent } = n;
+      if (ts.isIdentifier(n) && n.text === 'Math' && !(ts.isPropertyAccessExpression(parent) && parent.expression === n && EXACT.has(parent.name.text))) out.push(parent.getText(file).slice(0, 40));
+      if (ts.isIdentifier(n) && ['Date', 'Intl'].includes(n.text)) out.push(n.text);
+      if (ts.isIdentifier(n) && /^(?:localeCompare|toLocale\w*)$/.test(n.text)) out.push(n.text);
+      ts.forEachChild(n, see);
+    };
+    see(file); return out;
+  };
+  it('nothing under src asks for a sine, a clock, a die or the order of letters in somebody’s language', () => {
+    const dir = new URL('../src/', import.meta.url), files = readdirSync(dir).filter((f) => f.endsWith('.ts')); expect(files.length).toBeGreaterThan(20);
+    expect(files.flatMap((f) => loose(readFileSync(new URL(f, dir), 'utf8')).map((x) => `${f}: ${x}`))).toEqual([]);
+    // The control: each of them is found where it is.
+    for (const x of ['Math.sin(1)', 'Math.random()', 'Math.hypot(1, 2)', 'const { cos } = Math', "Math['pow'](2, 3)", 'new Date()', 'Date.now()', "'a'.localeCompare('b')", '(1).toLocaleString()']) expect(loose(x), x).toHaveLength(1);
+    expect(loose("/* Math.sin */ const a = 'Date'; Math.sqrt(4);")).toEqual([]);
+  });
+});
 
 describe('laws of merging', () => {
   it('hold for thousands of histories, whoever may do what', () => {
@@ -487,6 +517,24 @@ describe('what comes in', () => {
 describe('a store', () => {
   /** A universe of one keeper, a chain of n sayings with a side branch here and there. */
   const chain = (n: number): { readonly s: Store; readonly u: UniverseId } => { const s = new Store(), u = found(s, ann, { name: 'Vale', salt: 'chain' }).id; for (let i = 0; i < n; i++) say(s, ann, u, [S(`e${i}`, 'name', `E${i}`)]); return { s, u }; };
+  it('knows which heads each keeper stands by, once for as long as nothing comes in', () => {
+    /** Said plainly: a head is left out when all it names lies in the past of what another names. */
+    const plain = (s: Store, u: UniverseId, all: readonly Head[]): unknown => (s.charters.get(u)?.keepers ?? []).map((who) => {
+      const past = (h: Head): ReadonlySet<Hex> => new Set([...h.heads, ...s.closure(h.heads.filter((x) => s.commits.has(x)))]), theirs = all.filter((h) => h.by === who).sort((a, b) => a.id < b.id ? -1 : 1), under = (a: Head, b: Head): boolean => { const p = past(b); return a.heads.every((x) => p.has(x)); };
+      return theirs.filter((h) => !theirs.some((k) => k !== h && under(h, k) && !under(k, h))).map((h) => h.id);
+    });
+    let several = 0;
+    for (let seed = 1; seed <= 20; seed++) {
+      const r = rng(seed), s = new Store(), u = found(s, ann, { name: 'Vale', salt: `h${seed}`, keepers: [ann.pub, bo.pub] }).id, ids: Hex[] = [grammarCommit().id], heads: Head[] = [...s.bundle([u]).heads], pick = (): Hex => ids[Math.floor(r() * ids.length)] as Hex;
+      for (let i = 0; i < 12; i++) { const c = makeCommit({ parents: s.frontier([pick(), pick()]), ops: [], note: `${i}` }, ann); if (r() < 0.85) s.ingest({ commits: [c] }); if (s.commits.has(c.id)) ids.push(c.id); }
+      for (let i = 0; i < 10; i++) { const hs = s.frontier([pick(), pick()].slice(0, r() < 0.5 ? 1 : 2)).sort(); if (heads.some((h) => h.heads.join() === hs.join())) continue; const h = makeHead({ u, heads: hs, seq: i }, r() < 0.5 ? ann : bo); s.ingest({ heads: [h] }); heads.push(h); const by1 = s.headsBy(u); expect(s.headsBy(u)).toBe(by1); expect((s.charters.get(u)?.keepers ?? []).map((k) => (by1.get(k) ?? []).map((x) => x.id)), `${seed}`).toEqual(plain(s, u, heads)); several += [...by1.values()].filter((l) => l.length > 1).length; }
+    }
+    expect(several).toBeGreaterThan(20);
+  });
+  it('does not look through the heads of a universe again because something was said in another', () => {
+    const s = new Store(), u = found(s, ann, { name: 'Vale', salt: 'a' }).id, w = found(s, bo, { name: 'Fell', salt: 'b' }).id, was = s.headsBy(u), other = s.headsBy(w);
+    say(s, bo, w, [S('x', 'name', 'X')]); expect(s.headsBy(u)).toBe(was); expect(s.headsBy(w)).not.toBe(other); say(s, ann, u, [S('x', 'name', 'X')]); expect(s.headsBy(u)).not.toBe(was);
+  });
   it('reads the same whatever order things come in, one at a time or all at once', () => {
     const { s, u } = chain(8), f = fork(s, bo, u, { name: 'Vale, wet', salt: 'f' }).id;
     say(s, bo, f, [S('e1', 'name', 'Other', { over: [`${at(s.heads(f), 0)}/0`] })]); say(s, ann, u, [S('e1', 'stuff', 'oak')]); converge(s, bo, f, u);
@@ -634,12 +682,13 @@ describe('who may do what', () => {
   it('a founding claim falls only when enough keepers say so', () => {
     const { s, u, c } = vale([bo, cy], 2), one = say(s, bo, u, [S(WORLD, 'firm', 0, { over: [`${c.id}/0`], ratify: u })]);
     const v = viewOf(s, u);
-    expect([firm(v).length, v.asks.length, v.open.length]).toEqual([2, 1, 1]);
+    // Until they do, it is asked for and nothing else: it stands beside nothing, so nobody's reading can go by it.
+    expect([firm(v), v.asks.length, v.open.length]).toEqual([[2], 1, 0]);
     // The same keeper twice is one keeper; a stranger is none.
     say(s, bo, u, [{ op: 'ratify', u, dots: [`${one.id}/0`] }]);
-    expect(firm(viewOf(s, u)).length).toBe(2);
+    expect(firm(viewOf(s, u))).toEqual([2]);
     const f = fork(s, mal, u, { name: 'm', salt: 'm' }).id; say(s, mal, f, [{ op: 'ratify', u, dots: [`${one.id}/0`] }]); converge(s, ann, u, f);
-    expect(firm(viewOf(s, u)).length).toBe(2);
+    expect(firm(viewOf(s, u))).toEqual([2]);
     say(s, cy, u, [{ op: 'ratify', u, dots: [`${one.id}/0`] }]);
     expect([firm(viewOf(s, u)), viewOf(s, u).asks.length, viewOf(s, u).open.length]).toEqual([[0], 0, 0]);
   });
@@ -656,6 +705,80 @@ describe('who may do what', () => {
     expect(viewOf(s, f).of('quay', 'firm').map((x) => x.o)).toEqual([0]);
     say(s, ann, u, [{ op: 'ratify', u, dots: [0, 1, 2, 3].map((n) => `${c.id}/${n}`) }]);
     const w = viewOf(s, u); expect([w.of('quay', 'firm').map((x) => x.o), w.of('toll', 'kind').length, w.asks.length, new Set(w.facts.map((x) => x.s)).has('mud')]).toEqual([[0], 0, 0, false]);
+  });
+  it('nothing a world was founded on is turned by a guest, by any road and to any value, until a keeper allows it', () => {
+    // Every dial of the world, what it was founded on, and other answers: which of two claims comes first by its hash is as good as chance, so one value proves nothing.
+    const dials = [...PREDICATES.values()].filter((d) => d.chapter === 'physics' && d.of.includes(WORLD)), values = (type: string): readonly Val[] => (type === 'number' ? [2, 0, 1, 3, 4, 5, 6] : type === 'word' ? ['clear', 'mist', 'rain', 'ash', 'snow'] : [{ rise: 2 }, { rise: 0 }, { rise: 5, seconds: 60 }, { glow: [1, 2, 3] }]);
+    expect(dials.length).toBeGreaterThan(8); let tried = 0;
+    const law = (p: string, does: Val, kind = 'law', by1 = 'does'): readonly Op[] => [S('still', 'kind', kind), S('still', 'name', 'A still morning'), S('still', by1, does), S('still', 'every', 1)];
+    // Of a founding claim f and the keeper's own word for one place g: each road, and what is so once it is allowed.
+    type Now = { readonly all: Val | undefined; readonly quay: Val | undefined; readonly hall: Val | undefined; readonly told: Val | undefined; readonly seen: Val | undefined; readonly early: Val | undefined; readonly by: readonly string[] };
+    const roads: Readonly<Record<string, readonly [(p: string, was: Val, o: Val, f: Dot, g: Dot) => readonly Op[], (was: Val, o: Val) => Partial<Now>]>> = {
+      'said plainly': [(p, _, o) => [S(WORLD, p, o)], (_, o) => ({ all: o, early: o })],
+      'said over it': [(p, _, o, f) => [S(WORLD, p, o, { axiom: true, over: [f], ratify: 'U' })], (_, o) => ({ all: o, early: o })],
+      'said to have been founded': [(p, _, o) => [S(WORLD, p, o, { axiom: true })], (_, o) => ({ all: o, early: o })],
+      'denied': [(p, was) => [S(WORLD, p, was, { m: 'Counterfactual' })], () => ({ all: undefined, early: undefined })],
+      'for some years': [(p, _, o) => [S(WORLD, p, o, { t: [100, 900] })], (was, o) => ({ all: o, early: was })],
+      'in one telling': [(p, _, o) => [S(WORLD, p, o, { in: 'tam' })], (was, o) => ({ all: was, told: o, seen: o })],
+      'for one place': [(p, _, o) => [S('quay', p, o)], (_, o) => ({ quay: o })],
+      'for one place in its own telling': [(p, _, o) => [S('quay', p, o, { in: 'quay' })], (_, o) => ({ quay: o })],
+      'for one place in some years': [(p, _, o) => [S('quay', p, o, { t: [400, null] })], (_, o) => ({ quay: o })],
+      'where a keeper has said otherwise': [(p, was, _, __, g) => [S('hall', p, was, { over: [g] })], (was) => ({ hall: was })],
+      'by a law': [(p, _, o) => law(p, [{ set: ['?place', p, o] }]), () => ({ by: ['still'] })],
+      'by a law, now and then': [(p, _, o) => law(p, [{ say: 'Hush.' }, { chance: { in1000: 5, then: [], else: [{ also: [WORLD, p, o] }] } }]), () => ({ by: ['still'] })],
+      'by what a deed does': [(p) => law(p, [{ drop: ['?place', p] }], 'deed'), () => ({ by: ['still'] })],
+      'by what a deed costs': [(p) => law(p, [{ add: ['?place', p, -1] }], 'deed', 'costs'), () => ({ by: ['still'] })],
+      'by how a story ends': [(p, _, o) => [...law(p, [{ set: ['?place', p, o] }], 'thread', 'after'), S('still', 'step', ['Wait.'])], () => ({ by: ['still'] })],
+      'by how a story is lost': [(p, _, o) => [...law(p, { when: [['?it', 'form', 'lamp']], says: 'Too late.', then: [{ chance: { in1000: 5, then: [{ set: [WORLD, p, o] }] } }] }, 'thread', 'lost'), S('still', 'step', ['Wait.'])], () => ({ by: ['still'] })],
+      'by another name for a place': [() => [{ op: 'same', a: 'hall', b: 'quay' }], () => ({ quay: 'as the hall' })],
+      'by taking it back': [(_, __, ___, f) => [{ op: 'unsay', over: [f], ratify: 'U' }], () => ({ all: undefined, early: undefined })],
+      'by taking back what a keeper says of one place': [(_, __, ___, ____, g) => [{ op: 'unsay', over: [g] }], () => ({ hall: undefined })],
+    };
+    for (const d of dials) for (const branch of [false, true]) {
+      const vs = values(d.type), was = at(vs, 0), own = at(vs, 1);
+      for (const [name, [ops, then]] of Object.entries(roads)) for (const o of vs.slice(1)) {
+        const s = blank(), g = put(s, [G], 'ann', [S(WORLD, 'now', 412), S(WORLD, d.p, was, { axiom: true }), S('hall', 'kind', 'place'), S('hall', d.p, own), S('quay', 'kind', 'place'), S('tam', 'kind', 'person')]);
+        // Ann keeps it herself, or it is Bo's branch of a world of hers that was published whole.
+        const keeper = branch ? 'bo' : 'ann', how: ViewOptions = { u: 'U', keepers: [keeper], quorum: 1, ...(branch ? { lineage: [{ u: 'W', heads: [g], keepers: ['ann'], quorum: 1, public: true }] } : {}) };
+        const read = (h: Hex): Now => {
+          const v = view(s, [h], how), c = canon(s, v), w = worldOf(v, c), by1 = [...readDeeds(w).filter((x) => changes([...x.pays, ...x.then]).includes(d.p)), ...threads(w).filter((x) => changes([...x.after, ...(x.lost?.then ?? [])]).includes(d.p))].map((x) => x.id);
+          return { all: w.get(WORLD, d.p), quay: w.get('quay', d.p), hall: w.get('hall', d.p), told: w.get(WORLD, d.p, 'tam'), seen: worldOf(v, c, { through: 'tam' }).get(WORLD, d.p), early: worldOf(v, c, { year: 50 }).get(WORLD, d.p), by: by1 };
+        };
+        const label = `${d.p}, ${name}, ${canonical(o)}, ${branch ? 'in a branch' : 'at home'}`, before = read(g), said = put(s, [g], 'mal', ops(d.p, was, o, `${g}/1`, `${g}/3`)), v = view(s, [said], how);
+        expect([label, read(said), v.asks.length > 0]).toEqual([label, before, true]);
+        expect(v.asks.map((a) => a.says).join(' ')).not.toMatch(/undefined|\[object|[0-9a-f]{16}/);
+        // Somebody who does not keep it cannot let it through, and a keeper can, and gets it.
+        const all: Op = { op: 'ratify', u: 'U', dots: v.asks.map((a) => a.dot) };
+        expect([label, read(put(s, [said], 'cy', [all]))]).toEqual([label, before]);
+        const next = then(was, o), now = read(put(s, [said], keeper, [all])), like = next.quay === 'as the hall' ? { quay: own } : next;
+        for (const k of Object.keys(like) as (keyof Now)[]) expect([label, k, now[k]]).toEqual([label, k, like[k]]);
+        tried++;
+      }
+    }
+    expect(tried).toBeGreaterThan(1500);
+  });
+  it('nor by a rule, a crowd or one keeper of two', () => {
+    const base: readonly Op[] = [S(WORLD, 'firm', 2, { axiom: true }), S(WORLD, 'kind', 'place'), S(WORLD, 'tag', 'dry')], two: ViewOptions = { u: 'U', keepers: ['ann', 'bo'], quorum: 2 };
+    for (let salt = 0; salt < 6; salt++) {
+      const s = blank(), g = put(s, [G], 'ann', [...base, S(`n${salt}`, 'kind', 'thing')]), firm = (h: Hex): Val | undefined => { const v = view(s, [h], two); return worldOf(v, canon(s, v)).get(WORLD, 'firm'); }, all = (h: Hex, by1: string, d: Hex): Hex => put(s, [h], by1, [{ op: 'ratify', u: 'U', dots: [`${d}/0`] }]);
+      for (const ops of [[{ op: 'law', law: { k: 'never', a: ['firm', 2], b: ['kind', 'place'] } }], [{ op: 'law', law: { k: 'never', a: ['firm', 2], b: ['tag', 'dry'] } }], [S('w2', 'firm', 0), { op: 'same', a: WORLD, b: 'w2' }], Array.from({ length: 30 }, (_, i) => S(WORLD, 'firm', 3 + i))] as readonly (readonly Op[])[]) expect(firm(put(s, [g], 'mal', ops))).toBe(2);
+      // Asked for by a guest it takes both of them, and by one of them it takes the other.
+      const mal = put(s, [g], 'mal', [S(WORLD, 'firm', 0)]), one = all(mal, 'bo', mal), bo = put(s, [g], 'bo', [S(WORLD, 'firm', 0, { axiom: true })]);
+      expect([firm(one), firm(all(one, 'ann', mal)), firm(bo), firm(all(bo, 'ann', bo))]).toEqual([2, 0, 2, 0]);
+    }
+  });
+  it('nor by a word added to a story of its keeper’s that turns it', () => {
+    const story = (more: readonly Op[]): readonly Op[] => [S('hush', 'kind', 'thread'), S('hush', 'step', [{ text: 'Say it.', done: [['wren', 'state', 'told']] }]), ...more], end = [{ set: [WORLD, 'firm', 1] }], how: ViewOptions = { u: 'U', keepers: ['ann'], quorum: 1 };
+    const s = blank(), g = put(s, [G], 'ann', [S(WORLD, 'firm', 2, { axiom: true }), S('wren', 'kind', 'person'), ...story([S('hush', 'after', end)])]), read = (h: Hex): readonly string[] => { const v = view(s, [h], how); return v.of('hush').filter((f) => f.p !== 'kind' && f.p !== 'name').map((f) => `${f.p} ${canonical(f.o)}`).sort(); };
+    for (const o of [S('hush', 'after', [{ set: [WORLD, 'firm', 0] }]), S('hush', 'lost', { when: [['wren', 'state', 'told']], says: '', then: [{ set: [WORLD, 'firm', 0] }] }), S('hush', 'step', [{ text: 'Nothing.', done: [['wren', 'kind', 'person']] }]), { op: 'unsay', over: [`${g}/3`] }] as readonly Op[]) {
+      const said = put(s, [g], 'mal', [o, S('hush', 'name', 'Hush')]), v = view(s, [said], how); expect([read(said), v.asks.length, v.of('hush', 'name').length]).toEqual([read(g), 1, 1]);
+      expect(read(put(s, [said], 'ann', [{ op: 'ratify', u: 'U', dots: [`${said}/0`] }]))).not.toEqual(read(g));
+    }
+  });
+  it('what a guest adds to a law that was let through is asked for by itself', () => {
+    const s = blank(), g = put(s, [G], 'ann', [S(WORLD, 'firm', 2, { axiom: true })]), law = put(s, [g], 'mal', [S('still', 'kind', 'law'), S('still', 'every', 1), S('still', 'does', [{ set: ['?place', 'firm', 0] }])]), other = put(s, [law], 'cy', [S('still', 'needs-that', [['?it', 'form', 'lamp']])]), how: ViewOptions = { u: 'U', keepers: ['ann'], quorum: 1 };
+    const before = view(s, [other], how), let1 = put(s, [other], 'ann', [{ op: 'ratify', u: 'U', dots: [`${law}/2`] }]), after = view(s, [let1], how);
+    expect(before.of('still').map((f) => f.p)).not.toContain('does'); expect(after.of('still').map((f) => f.p).sort()).toEqual(['does', 'every', 'kind']); expect(after.asks.map((a) => a.dot)).toEqual([`${other}/0`]);
   });
   it('an oath by a walker is the word of that walker or it holds nothing up, and nobody else says what a walker is called', () => {
     const { s, u } = vale(), f = fork(s, mal, u, { name: 'm', salt: 'm' }).id, g = fork(s, bo, u, { name: 'b', salt: 'b' }).id, me = visitorId(bo.pub), oath = S('bridge', 'vouched', ref(me));
@@ -711,13 +834,13 @@ describe('who may do what', () => {
     say(s, ann, u, [S(WORLD, 'light', 3, { axiom: true })]);
     // Mal branches from Vale itself, now that Vale holds what Mal said as a guest. It is still what a guest said.
     const g = fork(s, mal, u, { name: 'again', salt: 'n' }).id;
-    expect([viewOf(s, g).hash === viewOf(s, u).hash, firm(viewOf(s, g)).length]).toEqual([true, 2]);
+    expect([viewOf(s, g).hash === viewOf(s, u).hash, firm(viewOf(s, g))]).toEqual([true, [2]]);
     // And ann, having overturned something, sees it overturned in every branch.
     say(s, ann, u, [{ op: 'ratify', u, dots: [at(viewOf(s, u).asks, 0).dot] }]);
     const h = fork(s, bo, u, { name: 'later', salt: 'l' }).id, i = fork(s, cy, h, { name: 'later still', salt: 'l' }).id;
     for (const x of [h, i]) expect([firm(viewOf(s, x)), viewOf(s, x).hash === viewOf(s, u).hash]).toEqual([[0], true]);
     // The branch from before that keeps what it had.
-    expect(firm(viewOf(s, g)).length).toBe(2);
+    expect(firm(viewOf(s, g))).toEqual([2]);
   });
   it('a paradox that arrives already held is open here', () => {
     const { s, u } = vale(), f = fork(s, mal, u, { name: 'm', salt: 'm' }).id;
@@ -913,6 +1036,31 @@ describe('between universes', () => {
     converge(s, bo, f, u);
     expect([viewOf(s, f).hash === viewOf(s, u).hash, compare(s, u, f).onlyA.length]).toEqual([true, 0]);
   });
+  it('of two worlds that count different years everybody is there, each in their own, until somebody settles which it is', () => {
+    const s = new Store(), old = (name: string, k: Keys, now: number, who: Id): UniverseId => { const u = found(s, k, { name, salt: name }).id; say(s, k, u, [S(WORLD, 'now', now, { axiom: true }), S(who, 'kind', 'person'), S(who, 'born', now - 30), S(who, 'mood', 'glad', { t: [now - 5, now + 5] })]); return u; };
+    const u = old('Vale', ann, 400, 'ada'), f = old('Fen', bo, 80, 'ben'), glad = (o: { readonly year?: number } = {}): readonly unknown[] => { const v = viewOf(s, u), w = worldOf(v, canon(s, v), o); return [w.get('ada', 'mood') ?? null, w.get('ben', 'mood') ?? null, w.yearOf('ada'), w.yearOf('ben')]; };
+    const p = preview(s, u, f); expect([p.years, inside(viewOf(s, u)).yearOf('ada'), at(p.opened, 0).says]).toEqual([{ here: 400, there: 80 }, null, expect.stringMatching(/present year/)]);
+    converge(s, ann, u, f); expect(glad()).toEqual(['glad', 'glad', 400, 80]);
+    // In a year that is nobody's present, everything is as it was in that one.
+    expect(glad({ year: 200 })).toEqual([null, null, 200, 200]);
+    // What is said since belongs to both, and is in the year that this world goes by.
+    say(s, ann, u, [S('cy', 'kind', 'person'), S('ben', 'mood', 'glad', { t: [79, 82] })]); expect([inside(viewOf(s, u)).yearOf('cy'), glad()[1]]).toEqual([null, 'glad']);
+    const v = viewOf(s, u), q = at(v.open.filter((x) => x.about === WORLD && x.facts.some((k) => v.fact(k)?.p === 'now')), 0); expect(waysToSettle(v, q).filter((w) => w.how === 'choose').every((w) => w.means.includes('not there any more'))).toBe(true);
+    say(s, ann, u, settle(v, q, 'choose', { side: q.facts.findIndex((k) => v.fact(k)?.o === 400) }).map((o) => (o.op === 'say' || o.op === 'unsay' ? { ...o, ratify: u } : o))); expect(glad()).toEqual(['glad', null, 400, 400]);
+  });
+  it('what is asked for tells what it would mean here, and rules about words that only the other uses are told apart', () => {
+    const s = new Store(), u = found(s, ann, { name: 'Vale', salt: 'v' }).id, f = found(s, bo, { name: 'Fen', salt: 'f' }).id, one = (p: string): Op => ({ op: 'law', law: { k: 'one', p } });
+    say(s, ann, u, [S('mill', 'kind', 'site'), S('mill', 'name', 'The mill'), S('mill', 'hums', 'low')]);
+    const c = say(s, bo, f, [one('felt'), one('hums'), one('stuff'), S('reed', 'felt', 'wet'), S('reed', 'felt', 'soft'), { op: 'same', a: 'reed', b: 'rush' }, { op: 'same', a: 'reed', b: 'mill' }, S('reed', 'can-sing', false, { axiom: true }), S(WORLD, 'firm', 0, { axiom: true }), { op: 'law', law: { k: 'never', a: ['felt', 'wet'], b: ['carried', true] } }]);
+    const p = preview(s, u, f), dot = (n: number): Dot => `${c.id}/${n}`, bears = (n: number): string | undefined => p.asks.find((a) => a.dot === dot(n))?.bears;
+    expect([...p.quiet].sort()).toEqual([0, 5, 7].map(dot).sort());
+    expect([bears(1), bears(2), bears(6), bears(8), bears(0)]).toEqual(['It bears on what is said here of the mill.', 'Nothing said here goes against it.', 'It bears on what is said here of the mill.', 'Nothing here says otherwise. Once it is a founding claim, only whoever keeps this world can change it.', undefined]);
+  });
+  it('what one side only took back is told apart from what the two say differently, by its own name', () => {
+    const s = new Store(), u = found(s, ann, { name: 'Vale', salt: 'v' }).id, c = say(s, ann, u, [S('row', 'kind', 'site'), S('row', 'name', 'The Row'), S('row', 'state', 'said'), S('row', 'burden', 'None. It sleeps very well.'), S('row', 'built', 3)]), f = fork(s, bo, u, { name: 'Vale, dry', salt: 'w' }).id, d = (n: number): Dot => `${c.id}/${n}`;
+    say(s, bo, f, [{ op: 'unsay', over: [d(1), d(2), d(3)] }, S('row', 'built', 5, { over: [d(4)] })]); say(s, ann, u, [S('row', 'state', 'said', { over: [d(2)] }), S('row', 'burden', 'None. It sleeps very well.', { over: [d(3)] }), S('row', 'built', 4, { over: [d(4)] })]);
+    const { differ, stopped } = twoWays(preview(s, u, f).opened); expect(differ.map((p) => p.kind)).toEqual(['clash']); expect([...stopped].sort()).toEqual(['The Row is “said”', 'The Row: "None. It sleeps very well."'].map((x) => (x.endsWith('"') ? x : `${x}.`)));
+  });
   it('a preview is right for random histories too', () => {
     for (let seed = 1; seed <= 12; seed++) {
       const { s, u, f } = two(), r = rng(seed), who = [[ann, u], [bo, f]] as const;
@@ -994,6 +1142,15 @@ const small = (): Pack => ({
 });
 
 describe('packs', () => {
+  it('a list of more parts than are read is not read at all, so that nothing past the last of them is lost in silence', () => {
+    const conds = (n: number): Val[] => Array.from({ length: n }, (_, i) => ['mill', 'state', `s${i}`]), then = (n: number): Val[] => Array.from({ length: n }, (_, i) => ({ set: ['mill', 'state', `s${i}`] }));
+    expect([readConds(conds(LONGEST))?.length, readConds(conds(LONGEST + 1)), readEffects(then(LONGEST))?.length, readEffects(then(LONGEST + 1))]).toEqual([LONGEST, null, LONGEST, null]);
+  });
+  it('a pack that is read a little at a time is the same as one read at once, and nothing of it is there before its end', () => {
+    const a = new Store(), b = new Store(), all = loading(a, small()); let n = 0, x = all.next(); for (; !x.done; x = all.next()) { n++; expect([a.commits.size, a.charters.size]).toEqual([b.commits.size, 0]); }
+    expect(n).toBe(small().universes.reduce((m, u) => m + u.commits.length, 0));
+    const one = x.value, two = loadPack(b, small()); expect([[...one.universes], one.open, a.commits.size]).toEqual([[...two.universes], two.open, b.commits.size]); expect(viewOf(a, one.open.u).hash).toBe(viewOf(b, two.open.u).hash);
+  });
   it('the same pack is the same universes on every machine, and taking it in twice changes nothing', () => {
     const a = new Store(), b = new Store(), p = small(), one = loadPack(a, p), two = loadPack(b, small()), size = a.commits.size, heads = [...one.universes.values()].map((u) => a.heads(u).join());
     expect([...one.universes]).toEqual([...two.universes]);

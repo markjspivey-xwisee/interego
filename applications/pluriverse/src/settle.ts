@@ -247,18 +247,28 @@ export function calledIn(view: View, f: Fact): string | undefined {
 /** What one account of a thing goes by: the name said of that account alone, or the thing as somebody has it. */
 export function accountOf(view: View, f: Fact, names: readonly Id[] = []): string {
   const w = inside(view).words, own = calledIn(view, f);
-  return own !== undefined ? own : names[0] !== undefined ? `${w.name(f.s)}, as ${w.name(names[0])} has it,` : `${w.name(f.s)} (${w.value(f.o, f.p)})`;
+  return own !== undefined ? own : names[0] !== undefined ? `${w.name(f.s)}, as ${w.name(names[0])} has it,` : `${w.name(f.s)} (${w.value(f.o, f.p, view.of(f.s, f.p).map((g) => g.o))})`;
 }
 /** What whoever gives one account of a thing has said of it, in their words: where a bridge stands is two numbers in the claim, and somewhere to go in what they say. */
 const told = (view: View, v: Inside, f: Fact): string | undefined => view.of(f.s, 'says').find((x) => x.k !== f.k && x.m === 'Asserted' && typeof x.o === 'string' && x.because.some((b) => b.some((d) => v.keyOf(d) === f.k)))?.o as string | undefined;
 /** One side of something that is both said and denied, as the words on a button. Each says what it is that is so, so that no two of them read alike. */
 const denied = (w: Inside['words'], f: Fact, all: readonly Fact[]): string => {
-  const said = w.value(f.o, f.p), brief = said.length <= 32 && !/[.!?]$/.test(said), say = (g: Fact): string => (g.p === 'kind' ? (g.m === 'Counterfactual' ? `There is no such ${said}` : `There is such ${/^[aeiou]/.test(said) ? 'an' : 'a'} ${said}`) : g.m === 'Counterfactual' ? 'It is not' : brief ? `It is ${said}` : 'It is so'), one = say(f);
+  const said = w.goes(f.o, f.p, all.map((g) => g.o)), brief = f.p !== 'turn' && said.length <= 32 && !/[.!?]$/.test(said), say = (g: Fact): string => (g.p === 'kind' ? (g.m === 'Counterfactual' ? `There is no such ${said}` : `There is such ${/^[aeiou]/.test(said) ? 'an' : 'a'} ${said}`) : g.m === 'Counterfactual' ? 'It is not so' : brief ? `It is ${said}` : 'It is so'), one = say(f);
   if (all.filter((g) => say(g) === one).length < 2) return one;
   const when = w.years(f.t).trim(), whose = f.in === undefined ? '' : w.scope(f.in);
   return [one, when.replace(/^,\s*/, ''), whose === '' ? '' : `${whose.slice(0, 1).toLowerCase()}${whose.slice(1)}`].filter((x) => x !== '').join(', ');
 };
 const AGAINST = 'Every account is kept, against the others, on purpose. It no longer counts as open.';
+/** How many of those who have sworn to one account are named. Of more than that it is said how many there are besides. */
+const SWORN = 4;
+/** Each account a paradox is between, as somebody would know it again: the words of whoever gives it, and who has sworn to it. */
+export function tellings(view: View, p: Paradox): readonly string[] {
+  const v = inside(view), w = v.words, swore = p.about === undefined ? new Map<string, readonly Id[]>() : backers(view, p.about);
+  return p.facts.map((k) => {
+    const f = view.fact(k); if (!f) return ''; const words = told(view, v, f), all = (swore.get(k) ?? []).map((x) => w.name(x)), who = all.length > SWORN ? [...all.slice(0, SWORN - 1), `${all.length - SWORN + 1} more`] : all;
+    return `${words === undefined ? w.claim(f) : `\u201c${words}\u201d`}${who.length === 0 ? '' : `${words === undefined ? '. ' : ' '}${w.capital(who.length < 2 ? who.join('') : `${who.slice(0, -1).join(', ')} and ${who[who.length - 1] as string}`)} ${who.length > 1 ? 'have' : 'has'} sworn to it.`}`;
+  });
+}
 export interface Way { readonly how: Settling; readonly label: string; readonly means: string; readonly side?: number }
 /** Which settlings make sense for this paradox, in words a player can choose between. */
 export function waysToSettle(view: View, p: Paradox): readonly Way[] {
@@ -284,19 +294,21 @@ export function waysToSettle(view: View, p: Paradox): readonly Way[] {
     const both = sides.filter((l) => l.length > 0).length > 1, loyal = sides.map((l, i) => l.filter((who) => !sides.some((o, j) => j !== i && o.includes(who)))), only = loyal.map((l) => l.slice(0, 2).map((who) => w.name(who)));
     const picks: Way[] = [], keeps: Way[] = [], said = fs.map((f) => `${v.valueOf(f)} ${f.m}`), times = new Map<string, number>();
     for (const k of said) times.set(k, (times.get(k) ?? 0) + 1);
+    const ofYears = p.about === WORLD && fs[0]?.p === 'now' && fs.some((f) => typeof f.o === 'number' && fs.some((g) => g.o !== f.o)), lost = ofYears ? ' Until now everything stood in the year of the world it came from: whoever does not live in this one is not there any more.' : '';
     fs.forEach((f, side) => {
       const k = said[side] as string, alone = times.get(k) === 1;
       if (picks.length >= LIMITS.rivals || (always(f.t) && seen.has(k))) return;
       seen.add(k);
       const names = only[side] as readonly string[], words = told(view, v, f);
-      const label = both && names.length > 0 ? `Only as ${names.join(' and ')} ${names.length > 1 ? 'have' : 'has'} it` : p.kind === 'denial' ? denied(w, f, fs) : `${w.capital(w.value(f.o, f.p))}${alone ? '' : w.years(f.t)}`;
-      picks.push({ how: 'choose', side, label, means: `${words === undefined ? full(f) : `\u201c${words}\u201d`} What the others said stays in the history, and can be taken up again.` });
+      const label = both && names.length > 0 ? `Only as ${names.join(' and ')} ${names.length > 1 ? 'have' : 'has'} it` : p.kind === 'denial' ? denied(w, f, fs) : `${w.capital(w.value(f.o, f.p, fs.map((g) => g.o)))}${alone ? '' : w.years(f.t)}`;
+      picks.push({ how: 'choose', side, label, means: `${words === undefined ? full(f) : `\u201c${words}\u201d`} What the others said stays in the history, and can be taken up again.${lost}` });
     });
-    const retcon: Way = { how: 'retcon', label: 'Give a new account', means: 'You say what was really so, and the accounts before it become how people came to think otherwise.' };
+    const retcon: Way = { how: 'retcon', label: 'Give a new account', means: `You say what was really so, and the accounts before it become how people came to think otherwise.${lost}` };
     // Where people have sworn to more than one account, what is there to be found out is how both can be so. The ways that keep them come first.
     if (!both) { out.push(...picks); stand(AGAINST); out.push(retcon); }
     if (p.kind !== 'denial' && p.about !== WORLD && seen.size <= LIMITS.rivals) keeps.push({ how: 'braid', label: 'There were always two', means: `${w.capital(about)} was ${new Set(fs.map((f) => v.valueOf(f))).size === 2 ? 'two things' : 'several things'} under one name. Each account gets its own, whole, with whoever swore to it. What is told of ${about} elsewhere goes on meaning ${accountOf(view, fs[0] as Fact, [...(loyal[0] ?? []), ...(sides[0] ?? [])].slice(0, 1)).replace(/,$/, '')}.` });
-    if (fs.length <= LIMITS.rivals) keeps.push({ how: 'bridge', label: 'Each is true somewhere', means: 'Each account holds in the telling of one person, or in one place. None of them holds everywhere.' });
+    // A world is in one year, or each thing is in its own: a year in somebody's telling would leave it in neither.
+    if (fs.length <= LIMITS.rivals && !ofYears) keeps.push({ how: 'bridge', label: 'Each is true somewhere', means: 'Each account holds in the telling of one person, or in one place. None of them holds everywhere.' });
     out.push(...keeps);
     if (both) { stand(AGAINST); out.push(...picks, retcon); }
     return out;
@@ -319,9 +331,10 @@ const readAs = new WeakMap<View, WeakMap<Canon, Map<string, ReturnType<typeof re
 /**
  * Maximal consistent sets of facts, per independent component. A reading that leaves out a claim also leaves out every claim whose only support it was,
  * so names given to the other side do not count towards firmness. Rivals past LIMITS.rivals: the most focused are kept, ties by key.
- * `best`: among rivals, a keeper's own saying first, then focus, then key. count never exceeds 1e9.
+ * `best`: among rivals, what the keepers let through first, then a keeper's own saying, then what the world was founded on, then focus, then key: whatever goes against a founding claim is told
+ * beside it, and the world goes by the founding one until somebody who may has said otherwise. count never exceeds 1e9.
  *
- * A keeper's own saying is never cut for being one of many: a crowd of strangers cannot push it out.
+ * None of those three is cut for being one of many: a crowd of strangers cannot push it out.
  */
 export function readings(view: View, canon: Canon, keepers?: readonly Pubkey[]): { readonly count: number; readonly best: Reading; readonly others: readonly Reading[] } {
   const v = inside(view), who = keepers === undefined ? v.keepers : new Set(keepers), key = uniq(who).join();
@@ -335,12 +348,12 @@ export function readings(view: View, canon: Canon, keepers?: readonly Pubkey[]):
 }
 function read(view: View, v: Inside, canon: Canon, keepers: ReadonlySet<Pubkey>): ReturnType<typeof readings> {
   const hard = view.paradoxes.filter((p) => !p.soft && p.facts.length > 0), ranks = new Map<string, number>();
-  const kept = (k: string): number => (view.fact(k)?.who.some((w) => keepers.has(w)) ? 0 : 1), focus = (k: string): number => canon.get(k)?.focus ?? 0;
+  const kept = (k: string): number => { const f = view.fact(k); return v.allowed(k) ? 0 : f?.who.some((w) => keepers.has(w)) ? 1 : f?.axiom ? 2 : 3; }, focus = (k: string): number => canon.get(k)?.focus ?? 0;
   uniq(hard.flatMap((p) => p.facts)).map((k) => ({ k, own: kept(k), focus: focus(k) })).sort((a, b) => a.own - b.own || b.focus - a.focus || by(a.k, b.k)).forEach((x, i) => ranks.set(x.k, i));
   const rank = (k: string): number => ranks.get(k) as number, always = new Set<string>();
   // Of a crowd, a few are weighed against each other and the rest are left out whatever is chosen. A keeper's own are not among the rest while there is any room at all.
   for (const p of hard) if (p.facts.length > room(p) && (p.kind !== 'cycle' || new Set(p.facts.map((k) => view.fact(k)?.s)).size < p.facts.length)) {
-    [...p.facts].sort((a, b) => rank(a) - rank(b)).forEach((k, i) => { if (i >= LIMITS.rivals && (i >= room(p) || kept(k) === 1)) always.add(k); });
+    [...p.facts].sort((a, b) => rank(a) - rank(b)).forEach((k, i) => { if (i >= LIMITS.rivals && (i >= room(p) || kept(k) === 3)) always.add(k); });
   }
   const apart: (readonly string[])[] = [];
   for (const p of hard) for (const n of v.apart(p, new Set(p.facts.filter((k) => !always.has(k))))) { if (n.length === 1) always.add(n[0] as string); else apart.push(n); }
@@ -510,7 +523,42 @@ export const ALONE = 600;
 const ONE = 333;
 const worlds = new WeakMap<Canon, Map<string, World>>();
 const NONE: readonly never[] = Object.freeze([]);
-/** One reading of a view at one year, in someone's telling, indexed. */
+/** What is said in years. */
+const DATED: readonly string[] = ['when', 'ended', 'born', 'died', 'built', 'fell'];
+const latest = new WeakMap<View, number>();
+/** The latest year anybody has spoken of here, and nought where nobody has. In a world that has not been told what year it is, nothing is later than its present, and what is so until a year is so still. */
+export function lastYear(view: View): number {
+  let n = latest.get(view);
+  if (n === undefined) { n = 0; for (const f of view.facts) for (const y of [f.t?.[0], f.t?.[1] == null ? null : f.t[1] - 1, DATED.includes(f.p) ? f.o : null]) if (typeof y === 'number' && y > n) n = y; latest.set(view, n); }
+  return n;
+}
+const readFrom = new WeakMap<World, View>();
+/** What the commits are noted with that hold what still stood of a history, in a copy that has left the history behind. */
+export const STANDS = 'What still stands.';
+/** What ends somebody or something. */
+const ENDS = ['died', 'fell'] as const;
+/**
+ * That somebody or something is over in the year this world is in, and since when. Where nobody has said what year it is, a year that is only told of them takes nobody
+ * away: they stand as they are spoken of. What a walk brought to an end is gone all the same, since that happened in the world as it is. `lore`: for whatever is
+ * only guessed at, what is guessed of it.
+ */
+export function ended(world: World, id: Id, lore: (p: string) => number = (p) => world.num(id, p, Infinity)): { readonly how: (typeof ENDS)[number]; readonly year: number } | null {
+  const view = readFrom.get(world), year = world.yearOf(id), dated = !view || world.year !== lastYear(view) || view.of(WORLD, 'now').some((f) => f.m === 'Asserted' && f.in === undefined && typeof f.o === 'number' && !world.reading.out.includes(f.k));
+  // Whatever a walk ended rests on what was done there, and says so in a copy that has left the walk behind.
+  const walked = (p: string): boolean => view?.of(id, p).some((f) => f.m === 'Asserted' && f.dots.some((d) => { const c = inside(view).store.commits.get(d.slice(0, 64)); return c?.play !== undefined || (c?.note === STANDS && f.because.length > 0); })) === true;
+  const all = ENDS.map((how) => ({ how, year: lore(how) })).filter((e) => e.year <= year && (dated || walked(e.how))).sort((a, b) => a.year - b.year);
+  return all[0] ?? null;
+}
+/** The first year in which anything is said of an entry, where a world has not come to it yet. Null where it has, or where nobody speaks of it at all. */
+export function dawns(world: World, id: Id): { readonly name: string; readonly year: number } | null {
+  const view = readFrom.get(world), fs = view?.of(id).filter((f) => f.m === 'Asserted') ?? [], first = fs.reduce((n, f) => Math.min(n, f.t?.[0] ?? -Infinity), Infinity), name = fs.find((f) => f.p === 'name')?.o;
+  return fs.length > 0 && first > world.yearOf(id) ? { name: typeof name === 'string' ? name : id, year: first } : null;
+}
+/**
+ * One reading of a view at one year, in someone's telling, indexed. Asked for no year, it is the present one; and where nobody has said which that is, the latest anybody speaks of.
+ * Where worlds that count different years were brought together, each thing is as it is in the present of the world it came from, until somebody settles which year it is: otherwise
+ * whoever lives in one of them would be dead or unborn by the count of the other. In any year but the present, everything is as it was in that one.
+ */
 export function worldOf(view: View, canon: Canon, opts: { readonly year?: number; readonly reading?: Reading; readonly through?: Id } = {}): World {
   const v = inside(view), reading = opts.reading ?? readings(view, canon).best, eyes = opts.through === undefined ? null : v.find(opts.through), out = lapse(view, new Set(reading.out)), gone = new Set(out);
   const focus = (k: string): number => canon.get(k)?.focus ?? 0;
@@ -518,14 +566,20 @@ export function worldOf(view: View, canon: Canon, opts: { readonly year?: number
   // Nearest to the front of the mind first; ties by key.
   const nearer = (a: Fact, b: Fact): number => focus(b.k) - focus(a.k) || by(a.k, b.k);
   const nows = view.of(WORLD, 'now').filter((f) => f.m === 'Asserted' && f.in === undefined && !gone.has(f.k) && typeof f.o === 'number').sort(nearer);
-  const year = opts.year ?? (typeof nows[0]?.o === 'number' ? nows[0].o : 0), key = canonical([view.u, view.heads, year, eyes, reading.id, reading.name, out.length === 0 ? '' : short(out)]);
+  const present = typeof nows[0]?.o === 'number' ? nows[0].o : lastYear(view), year = opts.year ?? present, yearOf = (s: Id): number => (year === present ? v.yearOf(s) ?? year : year), holds = (f: Fact): boolean => holdsAt(f.t, yearOf(f.s)), key = canonical([view.u, view.heads, year, eyes, reading.id, reading.name, out.length === 0 ? '' : short(out)]);
   let had = worlds.get(canon);
   if (!had) worlds.set(canon, had = new Map());
   const was = had.get(key);
   if (was) return was;
 
-  const now = view.facts.filter((f) => !gone.has(f.k) && holdsAt(f.t, year)), facts = now.filter((f) => f.m === 'Asserted'), ghosts = now.filter((f) => f.m !== 'Asserted');
-  const said = new Map<Id, Map<string, Fact[]>>(), functional = new Set(view.laws.flatMap((l) => (l.k === 'one' ? [l.p] : []))), kinds = new Map<string, Id[]>(), alive = new Set(view.facts.filter((f) => holdsAt(f.t, year)).map((f) => f.k));
+  // A founding claim that gave way to another gave way in the years that one speaks of, and no others.
+  if (gone.size > 0) for (const k of out) {
+    const f = view.fact(k); if (!f?.axiom || f.m !== 'Asserted' || !holds(f)) continue;
+    const against = view.paradoxes.filter((p) => !p.soft && p.facts.includes(k)), here = (p: Paradox): Set<string> => new Set(p.facts.filter((x) => { const g = view.fact(x); return x === k || (g !== undefined && !gone.has(x) && holds(g)); }));
+    if (against.length > 0 && against.every((p) => v.apart(p, here(p), 1).length === 0)) gone.delete(k);
+  }
+  const now = view.facts.filter((f) => !gone.has(f.k) && holds(f)), facts = now.filter((f) => f.m === 'Asserted'), ghosts = now.filter((f) => f.m !== 'Asserted');
+  const said = new Map<Id, Map<string, Fact[]>>(), functional = new Set(view.laws.flatMap((l) => (l.k === 'one' ? [l.p] : []))), kinds = new Map<string, Id[]>(), alive = new Set(view.facts.filter(holds).map((f) => f.k));
   for (const f of facts) { let m = said.get(f.s); if (!m) said.set(f.s, m = new Map()); const l = m.get(f.p); if (l) l.push(f); else m.set(f.p, [f]); }
   const at = (s: Id, p: string): readonly Fact[] => said.get(v.find(s))?.get(p) ?? NONE;
 
@@ -552,7 +606,7 @@ export function worldOf(view: View, canon: Canon, opts: { readonly year?: number
   for (const l of kinds.values()) Object.freeze(l.sort(by));
 
   const w: World = {
-    u: view.u, year, reading: { id: reading.id, out, name: reading.name }, through: eyes, facts, ghosts, laws: view.laws, functional,
+    u: view.u, year, yearOf, reading: { id: reading.id, out, name: reading.name }, through: eyes, facts, ghosts, laws: view.laws, functional,
     paradoxes: view.paradoxes.filter((p) => p.facts.every((k) => alive.has(k)) || (!p.soft && v.apart(p, new Set(p.facts.filter((k) => alive.has(k))), 1).length > 0)),
     get: (s, p, scope) => answer(s, p, scope)?.o,
     all: (s, p, scope) => {
@@ -579,7 +633,7 @@ export function worldOf(view: View, canon: Canon, opts: { readonly year?: number
     text: (s, p, otherwise = '') => { const o = answer(s, p)?.o; return typeof o === 'string' ? o : typeof o === 'number' ? String(o) : otherwise; },
     num: (s, p, otherwise = 0) => { const o = answer(s, p)?.o; return typeof o === 'number' ? o : otherwise; },
   };
-  had.set(key, w);
+  had.set(key, w); readFrom.set(w, view);
   for (const k of had.keys()) { if (had.size <= 16) break; had.delete(k); }
   return w;
 }

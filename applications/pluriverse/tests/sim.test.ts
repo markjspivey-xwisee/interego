@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Refusal, grammarCommit, makeCharter, makeCommit, makeHead, voice } from '../src/bytes.js';
 import { Store } from '../src/store.js';
 import { viewOf } from '../src/view.js';
@@ -7,10 +7,16 @@ import { readings, worldOf } from '../src/settle.js';
 import { compile } from '../src/place.js';
 import { cellAt, open, seaAt } from '../src/ground.js';
 import { die, tag } from '../src/fixed.js';
-import { narrated } from '../src/deeds.js';
+import { aloud, narrated } from '../src/deeds.js';
 import { createSim, visitorId } from '../src/sim.js';
-import { castable, project, record, transplant, trial, unsigned, verifyPlay } from '../src/replay.js';
+import { castable, checking, outright, project, record, transplant, trial, unsigned, verifyPlay } from '../src/replay.js';
+import type { Progress, Verdict } from '../src/replay.js';
+import { replayed } from '../web/loom.js';
+import type { Ui } from '../web/ui.js';
 import type { CastMember, Commit, Hex, Id, Intent, Keys, Op, Place, PlayRecord, Say, Sim, SimBeing, SimEvent, UniverseId, Val, View, World } from '../src/types.js';
+
+// Nothing here is judged by the clock. This stops only what would never end, on a machine with other work to do.
+vi.setConfig({ testTimeout: 60_000 });
 
 // ── a small world, by the long way round: said, taken in, read, built, run ──────────────
 
@@ -164,6 +170,43 @@ describe('a run is evidence', () => {
     // All of it at once, or their part, or their walker as if it were one's own: none of that is hers to give.
     for (const c of [keep(w), part(two.who, player), keep(w, (p) => ({ ...p, cast: p.cast.map(({ by: _, ...m }) => m) }))]) expect(verifyPlay(w.store, c).result).toBe('different');
   });
+  it('and one that goes on from another is no better than that one was', () => {
+    const w = tell(town()), lie: Op = { op: 'say', s: 'tower', p: 'vouched', o: ref(WHO) };
+    // Each walk is in the world as it stands at the heads it comes after.
+    const walk = (heads: readonly Hex[], cast: readonly CastMember[], to: Id, clock = 0, more: readonly Op[] = []): { readonly sim: Sim; readonly c: Commit } => {
+      const view = viewOf(w.store, w.u, heads), k = canon(w.store, view, EVEN), world = worldOf(view, k, { reading: readings(view, k, [keeper.pub]).best }), sim = createSim(compile(world, 'ford', view), world, { cast, clock });
+      for (let i = 0; i < 300; i++) sim.step(i === 0 ? [[WHO, { do: 'go', to }]] : undefined);
+      const c = makeCommit({ parents: heads, ops: [...project(sim, view), ...more], note: 'A walk.', play: record(sim, w.u, heads) }, player); expect(w.store.ingest({ commits: [c] }).refused).toEqual([]); return { sim, c };
+    };
+    const after = (s: Sim): CastMember[] => s.state.beings.map((b) => ({ ...(b.id === WHO ? you : { who: b.id, driver: 'rule' as const }), at: [b.x, b.y, b.z] as const, ...(b.carries.length > 0 ? { carries: b.carries } : {}), ...((s.state.did[b.id] ?? []).length > 0 ? { did: s.state.did[b.id] as readonly string[] } : {}) }));
+    const told = (x: { readonly c: Commit }): readonly string[] => { const r = verifyPlay(w.store, x.c); expect(r.why).toBe('Replayed 300 ticks: same ending.'); return r.unproved; }, on = (x: ReturnType<typeof walk>, to: Id, clock: number): ReturnType<typeof walk> => walk([x.c.id], after(x.sim), to, clock);
+    const a = walk(w.heads, [you], 'shed'), b = on(a, 'lamp', 300), c = on(b, 'shed', 600); for (const x of [b, c]) expect(told(x)).toEqual(['Who chose what Ana did. The author says: a person.']);
+    // The same walk, claiming what never came of it. All that goes on from it says so first, however far on, and though an honest one that ended alike is in the same history.
+    const bad = walk([a.c.id], [you], 'shed', 0, [lie]), d = on(bad, 'lamp', 300), e = on(d, 'shed', 600); expect(verifyPlay(w.store, bad.c).result).toBe('different');
+    for (const x of [d, e]) expect([told(x)[0], outright(told(x)[0] as string)]).toEqual(['It goes on from a walk that does not check out: The run is as it says, and what it claims came of it is not what came of it.', true]);
+    // One that is refused before a step is taken has no ending to be told by, so the honest one beside it does not stand in for it.
+    const p = b.c.play as PlayRecord, no = makeCommit({ parents: [b.c.id], ops: [...b.c.ops], note: 'A walk.', play: { ...p, heads: [a.c.id], from: 'f'.repeat(64) } }, player); expect(w.store.ingest({ commits: [no] }).refused).toEqual([]);
+    const k = walk([no.id], after(b.sim), 'shed', 600), l = on(k, 'lamp', 900); expect(verifyPlay(w.store, no).result).toBe('different');
+    for (const x of [k, l]) expect([told(x)[0], outright(told(x)[0] as string)]).toEqual(['It may go on from a walk that does not check out: The place it says it began in is not the place its history makes.', true]);
+    // How far a check has come is told of all there is to do, and it only goes on. What was gone through once is not gone through again for what comes after it.
+    const fresh = new Store(), first = (id: Hex): Progress | Verdict | undefined => checking(fresh, fresh.commits.get(id) as Commit).next().value; fresh.ingest(w.store.bundle([w.u])); fresh.ingest({ commits: [a.c, b.c, c.c] }); expect(first(c.c.id)).toMatchObject({ of: 900 });
+    let last = 0; for (const at of { [Symbol.iterator]: () => checking(fresh, c.c) }) { expect(at.ticks).toBeGreaterThanOrEqual(last); expect(at.of).toBe(900); last = at.ticks; } expect(last).toBeGreaterThan(600);
+    const more = on(c, 'lamp', 900); fresh.ingest({ commits: [more.c] }); expect(first(more.c.id)).toMatchObject({ of: 300 });
+    // What the first took on trust is handed on in its own words, and not as something or other.
+    const f = walk(w.heads, [{ ...you, carries: ['lamp'], did: ['vouch:tower'] }], 'shed'), g = on(f, 'bridge', 300), h = on(g, 'shed', 600); expect(told(f)).toContain('That Ana already had the lamp in hand.');
+    for (const x of [g, h]) expect(told(x)).toEqual(expect.arrayContaining(['In a walk before it: that Ana already had the lamp in hand.', 'In a walk before it: what Ana had done before this run began.']));
+    // Somebody who had said no name when they walked goes by the one that is known now, wherever there is one.
+    const z = walk(w.heads, [{ ...you, name: 'A walker', did: ['vouch:tower'] }], 'shed'), last1 = (who?: () => string): readonly string[] => { const it = checking(w.store, z.c, who); for (;;) { const r = it.next(); if (r.done) return r.value.unproved; } };
+    expect(last1()).toContain('What A walker had done before this run began.'); expect(last1(() => 'Odran')).toEqual(['Who chose what Odran did. The author says: a person.', 'What Odran had done before this run began.']);
+  });
+  it('and names those of a world who were walked by somebody else', () => {
+    const w = stand(town(), { cast: [{ who: 'oss', driver: 'person' }, { who: 'bel', driver: 'person' }] }); for (let i = 0; i < 40; i++) w.sim.step(i === 0 ? [['oss', { do: 'go', to: 'lamp' }]] : undefined);
+    const c = keep(w); w.store.ingest({ commits: [c] }); const r = verifyPlay(w.store, c), line = 'Oss and Bel were walked by the author here, and did not decide this.'; expect([r.result, r.unproved[0]]).toEqual(['same', line]);
+    // The page says it too, in the same words. Of somebody who walked as themselves there is nothing to say.
+    type Node1 = { readonly kids: readonly unknown[] }; const text = (n: unknown): string => (typeof n === 'string' ? n : Array.isArray(n) ? n.map(text).join('\n') : n === null || typeof n !== 'object' ? '' : text((n as Node1).kids)), ui = { h: (_: string, __: unknown, ...kids: unknown[]): Node1 => ({ kids }) } as unknown as Ui;
+    expect(text(replayed(ui, r, c.play as PlayRecord, c.author))).toContain(line);
+    const self = stand(town(), { cast: [you] }); self.sim.step([]); const own = keep(self); self.store.ingest({ commits: [own] }); expect(text(replayed(ui, verifyPlay(self.store, own), own.play as PlayRecord, own.author))).not.toContain('did not decide');
+  });
   it('and can be kept whatever the rules of a world make of it, less what nobody could write down', () => {
     // A sentence in somebody's hands, one that a rule does something to, and a question that is none.
     const w = stand([...town(), [WHO, 'carrying', 'A lamp, she said'], ['odd', 'kind', 'law'], ['odd', 'every', 1], ['odd', 'on', [['?it', 'form', 'lamp'], ['?it', 'name', '?t']]], ['odd', 'does', [{ set: ['?t', 'state', 'x'] }, { take: '?t' }, { set: ['?it', 'Not A Question', 1] }, { set: ['?it', 'mood', 'odd'] }, { set: ['constructor', 'mood', 'odd'] }]]] as Said[], { cast: [you] });
@@ -189,6 +232,8 @@ describe('a run is evidence', () => {
     const c = keep(w), r = verifyPlay(new Store(), c);
     expect(r.result).toBe('cannot-check');
     expect(r.why).toContain('not on this device');
+    // Nor is a run called false for having been played before people moved as they do now.
+    const old = verifyPlay(w.store, keep(w, (p) => ({ ...p, engine: 'plv-sim/2' }))); expect(old.result).toBe('cannot-check'); expect(old.why).toContain('says nothing against it');
   });
   it('claims what was changed, and never what was only leaned on', () => {
     const w = stand(town({ firm: 1 }), { cast: [you] });
@@ -219,6 +264,10 @@ describe('a run is evidence', () => {
     expect(about(leaned)).toEqual([]);
     const sworn = stand(town(), { cast: [you] }); act(sworn.sim, { do: 'deed', deed: 'vouch', on: 'bridge' });
     expect(about(sworn)).toEqual(expect.arrayContaining(['vouched', 'form', 'at', 'size', 'turn']));
+  });
+  it('a place with a rule of its own keeps it, whatever comes about for the whole world meanwhile', () => {
+    const calm: Said[] = [['calm', 'kind', 'law'], ['calm', 'every', 1], ['calm', 'does', [{ set: ['@world', 'firm', 0] }]]], fell = (more: readonly Said[]): boolean => { const w = stand([...town(), ...calm, ...more], { cast: [you] }); run(w.sim, 60); return act(w.sim, { do: 'go', to: 'tower' }).some((e) => e.kind === 'fell' && e.who === WHO); };
+    expect([fell([]), fell([['ford', 'firm', 2]])]).toEqual([false, true]);
   });
   it('walked in another universe, it says at which tick the two part', () => {
     const w = stand(town({ firm: 1 }), { cast: [you] });
@@ -324,7 +373,7 @@ describe('where two accounts cannot both be so', () => {
     if (!stone) return;
     act(w.sim, { do: 'go', to: stone.id });
     const names = w.sim.perceive(WHO).offers.filter((o) => o.on === stone.id).map((o) => o.name);
-    expect(names).toContain('Settle what is told two ways here');
+    expect(names).toContain('Settle when the great flood was');
     expect(names.some((n) => n.startsWith('Stand behind'))).toBe(false);
   });
 });
@@ -558,6 +607,27 @@ describe('what is offered', () => {
     expect(all.length).toBeGreaterThan(5);
     for (const t of all) { expect(t).toMatch(/^[A-Z"].*[.!?]"?$/s); expect(t.length).toBeGreaterThan(20); expect(t).not.toMatch(/undefined|null|\?it|\?me|\[object/); }
   });
+  it('a debt is named before it is taken on and once it has been, also where the deed has words of its own', () => {
+    const { sim } = stand([...town().filter(([s, p]) => !(p === 'wants' || (s === 'snuff' && p === 'does'))), ['snuff', 'does', [{ set: ['?it', 'state', 'out'] }, { set: ['?me', 'owes', { ref: 'bel', as: 'a dark night' }] }, { say: 'It is dark.' }]], ['bel', 'pronoun', 'she']], { cast: [you] });
+    act(sim, { do: 'go', to: 'lamp' }); expect(sim.perceive(WHO).offers.find((o) => o.deed === 'snuff')?.why).toMatch(/You will owe Bel a dark night\.$/);
+    const all = act(sim, { do: 'deed', deed: 'snuff', on: 'lamp' }).filter((e) => e.who === WHO).map((e) => e.text); expect(all).toContain('It is dark.'); expect(all.join(' ')).toMatch(/Now you owe Bel a dark night\./);
+    act(sim, { do: 'go', to: 'bel' }); expect(sim.perceive(WHO).offers.find((o) => o.deed === 'talk' && o.on === 'bel')?.why).toMatch(/^She says what she /);
+  });
+  it('and what was done is told with the whole name of the thing, once', () => {
+    for (const [called, told] of [['Trim the lamp', 'Done: trim the orange lamp.'], ['Trim the wick', 'Done: trim the wick (the orange lamp).'], ['Light it', 'Done: light the orange lamp.']] as const) {
+      const { sim } = stand(field(...lamp('lamp', 'the orange lamp', [14, -4], 'out'), ...LAMPS, ['light', 'costless-because', 'It is only a match.'], ['light', 'name', called]).filter((x) => x[0] !== 'light' || x[1] !== 'name' || x[2] === called), { cast: [you] });
+      act(sim, { do: 'go', to: [13, -5] }); expect(mine(act(sim, { do: 'deed', deed: 'light', on: 'lamp' }), 'did').map((e) => e.text)).toContain(told);
+    }
+  });
+  it('where the sea has shut the one way there is but a deck without names, it is the sea one waits for', () => {
+    const { sim } = stand([...town({ firm: 5 }).map((x): Said => (x[0] === 'ford' && x[1] === 'sea' ? ['ford', 'sea', 0] : x)), ['tale', 'kind', 'thread'], ['tale', 'name', 'A tale'], ['tale', 'first', true], ['tale', 'step', [{ text: 'Look closely at the tower.', done: ['?me', 'did', 'look:tower'], at: ref('tower') }]]], { cast: [you] });
+    expect(sim.perceive(WHO).next?.how).toBe('go'); run(sim, 600); const n = sim.perceive(WHO).next; expect([n?.how, n?.note]).toEqual(['wait', 'The water is over the way there, and the low bridge has not the names to bear you. It goes out again.']);
+    run(sim, n?.ticks ?? 0); expect(sim.perceive(WHO).next?.how).toBe('go');
+  });
+  it('a wish is said as whoever has it would say it, and words of their own are left alone', () => {
+    expect(aloud('To be owed nothing by anybody.')).toBe('I want to be owed nothing by anybody.');
+    for (const own of ['To you it is a lamp.', 'To the well, and quickly.', 'I cannot sleep in the dark.', 'To Oss I said nothing.']) expect(aloud(own)).toBe(own);
+  });
   it('people say what is so now, and not what was', () => {
     const { sim } = stand(town().filter(([s, p]) => !(s === 'bel' && p === 'wants')), { cast: [you] }), talk = (): string => { const e = act(sim, { do: 'deed', deed: 'talk', on: 'oss' }); return e.filter((x) => x.kind === 'said' && x.who === 'oss').map((x) => x.text).join(' '); };
     expect(talk()).toContain('Mind the bridge.');
@@ -639,6 +709,15 @@ describe('what to do next', () => {
     expect([asked, pressed]).toEqual([['See that the lamp is out', 'Talk to Bel', 'See that the lamp is lit'], ['snuff lamp', 'talk bel', 'light lamp']]);
   });
   it('says what is in the way, where nothing brings it about', () => { const sim = tale(['lamp', 'state', 'glad']); act(sim, { do: 'go', to: 'lamp' }); const n = sim.perceive(WHO).next; expect(n?.how).toBe('none'); expect(n?.note.length).toBeGreaterThan(5); });
+  it('why something is not to be found: nothing goes by that, it is not there yet, it is over, or it is somewhere else, and where', () => {
+    const told = field(['@world', 'now', 5], ...LAMPS, ...lamp('lamp', 'the lamp', [-5, 0]), ['lamp', 'built', 12], ...lamp('old', 'the old lamp', [-5, 3]), ['old', 'fell', 3], ['yard', 'kind', 'place'], ['yard', 'name', 'The Yard'], ['ford', 'leads', { to: ref('yard'), at: [0, 14], name: 'Down to the Yard' }], ...lamp('oven', 'the oven', [2, 2]).map((x): Said => (x[1] === 'within' ? ['oven', 'within', ref('yard')] : x)));
+    const { sim } = stand(told, { cast: [you] }), why = (on: Id, i: Intent = { do: 'go', to: on }): string => mine(act(sim, i), 'refused', 'blocked').map((e) => e.text).join(' ');
+    expect(why('nobody')).toBe('Nothing here goes by nobody. Choose something you see.'); expect(why('lamp')).toContain('The lamp is not made until 12, and it is the year 5 here.'); expect(why('old')).toContain('The old lamp came to an end in 3, and it is the year 5 here.');
+    for (const i of [{ do: 'go', to: 'oven' }, { do: 'look', on: 'oven' }, { do: 'deed', deed: 'snuff', on: 'oven' }] as const) expect(why('oven', i)).toBe('The oven is in the Yard, and not here. Take the way out that is called “Down to the Yard”.');
+    // Where nobody has said what year it is, no year is later than the present.
+    const undated = stand([...told.filter(([, p]) => p !== 'now'), ...person('tess', 'Old Tessaly', [3, 3]), ['tess', 'born', 912], ['tess', 'died', 950]]).place;
+    expect(undated.sites.map((x) => x.id)).toEqual(expect.arrayContaining(['lamp', 'old'])); expect(undated.beings.map((x) => x.id), 'nor is anybody dead yet').toContain('tess');
+  });
 });
 
 describe('the hour', () => {
@@ -678,6 +757,18 @@ describe('a thread that goes further than here', () => {
     act(sim, { do: 'deed', deed: 'look', on: 'lamp' }); act(sim, { do: 'deed', deed: 'light', on: 'lamp' }); run(sim, 5); expect(at(), 'what does not come undone stays done').toEqual([false, true, false]);
     act(sim, { do: 'deed', deed: 'take', on: 'lamp' }); run(sim, 5); expect(lost()).toBe(true); act(sim, { do: 'deed', deed: 'put', on: 'lamp' }); run(sim, 5); expect(lost()).toBe(false);
   });
+  // What is called back falls to ash of itself, and what is left on the wall says how often it can be asked.
+  const ASH: Said[] = [['shade', 'kind', 'thing'], ['shade', 'name', 'the shade'], ['shade', 'form', 'tool'], ['shade', 'within', ref('ford')], ['shade', 'at', [3, 0]], ['shade', 'state', 'returned'], ['shade', 'seconds-left', 5], ...lamp('lamp', 'the lamp', [-5, 0]), ['lamp', 'left', 2], ...LAMPS,
+    ['count', 'kind', 'law'], ['count', 'name', 'Five seconds'], ['count', 'every', 1], ['count', 'on', [['?it', 'state', 'returned'], { atLeast: ['?it', 'seconds-left', 1] }]], ['count', 'does', [{ add: ['?it', 'seconds-left', -1] }]],
+    ['ash', 'kind', 'law'], ['ash', 'name', 'Back into ash'], ['ash', 'every', 1], ['ash', 'on', [['?it', 'state', 'returned'], { atMost: ['?it', 'seconds-left', 0] }]], ['ash', 'does', [{ set: ['?it', 'state', 'fallen'] }]]];
+  it('and what has to be done in time is counted down, by the name of what is coming, until it is done or can no longer matter', () => {
+    const told = (undone: Val): Sim => stand([...field(...ASH), ['tale', 'kind', 'thread'], ['tale', 'name', 'Quick'], ['tale', 'first', true], ['tale', 'step', [
+      { text: 'Call it back.', done: ['?r', 'state', 'returned'], undone, gone: [{ when: ['lamp', 'left', 3], text: 'Never said.' }, { when: ['lamp', 'left', 2], text: 'It fell to ash. You may ask twice more.' }, 'It fell to ash.'] }, { text: 'Never', done: ['?me', 'did', 'never'] }]]], { cast: [you] }).sim;
+    const sim = told([{ not: ['?r', 'state', 'returned'] }]); run(sim, 10); const first = sim.perceive(WHO).due; expect(first?.text).toBe('The shade: back into ash'); expect(first?.ticks).toBeGreaterThan(60); run(sim, 30); expect(sim.perceive(WHO).due?.ticks).toBe((first?.ticks ?? 0) - 30);
+    expect(mine(run(sim, 120), 'undone').map((e) => e.text)).toEqual(['It fell to ash. You may ask twice more.']); expect(sim.perceive(WHO).due).toBeUndefined();
+    const past = told([{ not: ['?me', 'did', 'snuff:lamp'] }, { not: ['?r', 'state', 'returned'] }]); run(past, 5); expect(past.perceive(WHO).due, 'while it could still be undone').toBeDefined();
+    act(past, { do: 'deed', deed: 'snuff', on: 'lamp' }); expect(now(past, 'shade', 'state')).toEqual(['returned']); expect(past.perceive(WHO).due, 'and not once it cannot').toBeUndefined();
+  });
 });
 
 describe('somebody you have asked for', () => {
@@ -692,9 +783,48 @@ describe('somebody you have asked for', () => {
     const asked = gone({ do: 'go', to: 'bel' }), alone = gone(undefined);
     expect(alone.walked, 'the control: left alone she goes on').toBeGreaterThan(10_000); expect(asked.near).toBe(true); expect(asked.walked).toBeLessThan(alone.walked / 2); expect(asked.moving.at(-1)).toBe('still');
   });
+  // She would be off to the post the moment nobody wants anything of her.
+  const LATE: Said[] = [...person('bel', 'Bel', [0, 0]), ['bel', 'tells', 'The lamp at the end of the pier was dark, and I have sworn to it, and I was alone when I saw it.'], ['bel', 'wants', { that: { near: ['bel', 'post', 2] }, strength: 9 }], ...site('post', 'the post', 'post', [0, -34])];
+  const off = (s: Sim): number => { const b = being(s, 'bel'); return Math.abs(b.x) + Math.abs(b.z); };
+  it('and whoever a story sends you to is there, turns to you, and waits until it is done, though not for ever', () => {
+    const { sim } = stand([...field(...LATE), ['tale', 'kind', 'thread'], ['tale', 'name', 'The oath'], ['tale', 'first', true], ['tale', 'step', [{ text: 'Talk to Bel.', done: ['?me', 'did', 'talk:bel'], at: ref('bel') }, { text: 'Never', done: ['?me', 'did', 'never'] }]]], { cast: [{ ...you, at: [7000, 0, 0] }] });
+    const moved: number[] = []; for (let k = 0; k < 600; k++) { sim.step(); if (being(sim, 'bel').act === 'walk') moved.push(k); }
+    expect(moved, 'she stands while you make up your mind').toEqual([]); expect(Math.abs(being(sim, 'bel').turn - 256), 'and looks at you').toBeLessThan(40);
+    run(sim, 4000); expect(off(sim), 'never far from where she is said to be').toBeLessThan(3500); expect(Object.keys(sim.state.tried).some((k) => k.startsWith('bel|line:since')), 'and nobody is made to stand for ever').toBe(true);
+    act(sim, { do: 'deed', deed: 'talk', on: 'bel' }); run(sim, 700); expect(off(sim), 'then she has her own life again').toBeGreaterThan(20_000);
+  });
+  it('and whoever a story waits for to go somewhere goes, though it points at them, and stays there while it does', () => {
+    const near = (who: string): Val => ({ near: [who, 'post', 4] }), lit: Val = ['lamp', 'state', 'lit'];
+    const tale = (want: Val, ...steps: Val[]): Sim => stand(field(...person('bel', 'Bel', [0, -4]), ...site('post', 'the post', 'post', [14, -6]), ...lamp('lamp', 'the lamp', [14, -4], 'out'), ...LAMPS, ['light', 'costless-because', 'It is only a match.'], ['bel', 'wants', { that: want, strength: 9, says: 'I am going.' }], ['tale', 'kind', 'thread'], ['tale', 'name', 'With Bel'], ['tale', 'first', true], ['tale', 'step', steps]), { cast: [you] }).sim;
+    const done = (sim: Sim, n: number): boolean => sim.perceive(WHO).quests.find((q) => q.title === 'With Bel')?.steps[n]?.done === true, at = ref('bel'), off1 = (sim: Sim): number => { const b = being(sim, 'bel'); return Math.round(Math.sqrt((b.x - 14_000) ** 2 + (b.z + 6000) ** 2)); };
+    const goes = tale({ near: ['?me', 'post', 3] }, { text: 'Go with Bel to the post.', done: near('bel'), at }, { text: 'Never', done: ['?me', 'did', 'never'] }); act(goes, { do: 'go', to: 'bel' }); run(goes, 600); expect(done(goes, 0), 'she went, though you were beside her').toBe(true);
+    const does = tale(lit, { text: 'Watch Bel light the lamp.', done: lit, at }, { text: 'Never', done: ['?me', 'did', 'never'] }); act(does, { do: 'go', to: 'bel' }); run(does, 600); expect(now(does, 'lamp', 'state')).toEqual(['lit']);
+    const both = tale({ near: ['?me', 'post', 3] }, { text: 'Go with Bel to the post.', done: [near('bel'), near('?me')], at }); run(both, 1500); expect(off1(both), 'she waits for you there').toBeLessThan(4000); act(both, { do: 'go', to: 'post' }); expect(done(both, 0)).toBe(true);
+    // Whoever is only to be talked to does not go off for anything of their own.
+    const waits = tale({ near: ['?me', 'post', 3] }, { text: 'Talk to Bel.', done: ['?me', 'did', 'talk:bel'], at }, { text: 'Never', done: ['?me', 'did', 'never'] }); run(waits, 600); expect(off1(waits)).toBeGreaterThan(8000);
+  });
+  it('and whoever comes in looks toward what they came for', () => {
+    const { sim } = stand(field(...person('bel', 'Bel', [0, 30]), ['tale', 'kind', 'thread'], ['tale', 'name', 'The oath'], ['tale', 'first', true], ['tale', 'step', [{ text: 'Talk to Bel.', done: ['?me', 'did', 'talk:bel'], at: ref('bel') }]]), { cast: [you] });
+    expect(Math.abs(being(sim).turn - 512)).toBeLessThan(60);
+  });
+  it('and whoever speaks to you stands still until it can have been read', () => {
+    const { sim } = stand(field(...LATE), { cast: [{ ...you, at: [3000, 0, 0] }] }), es = act(sim, { do: 'deed', deed: 'talk', on: 'bel' }), said = es.find((e) => e.kind === 'said' && e.who === 'bel'), from = { ...being(sim, 'bel') }, left = (said?.tick ?? 0) + (said?.hold ?? 0) - sim.state.tick;
+    expect(left).toBeGreaterThan(20); run(sim, left - 1); expect([being(sim, 'bel').x, being(sim, 'bel').z]).toEqual([from.x, from.z]); run(sim, 700); expect(off(sim)).toBeGreaterThan(20_000);
+  });
+  it('and two who are sent to one spot stand beside each other, and can both do what they came for', () => {
+    const two = visitorId(keeper.pub), { sim } = stand(field(...lamp('lamp', 'the lamp', [0, 0]), ...LAMPS, ...person('bel', 'Bel', [10, 0])), { cast: [{ ...you, at: [0, 0, 9000] }, { who: two, driver: 'model', name: 'Ben', at: [0, 0, 9000] }] });
+    const apart = (): number => { const a = being(sim), b = being(sim, two); return Math.round(Math.sqrt((a.x - b.x) ** 2 + (a.z - b.z) ** 2)); };
+    for (const to of ['lamp', 'bel', [-6000, -6000] as const]) { sim.step([[WHO, { do: 'go', to }], [two, { do: 'go', to }]]); run(sim, 400); expect([being(sim).act, being(sim, two).act]).toEqual(['still', 'still']); expect(apart(), String(to)).toBeGreaterThanOrEqual(600); expect(apart(), String(to)).toBeLessThan(2600); }
+    sim.step([[WHO, { do: 'deed', deed: 'look', on: 'lamp' }], [two, { do: 'deed', deed: 'snuff', on: 'lamp' }]]); run(sim, 400); expect(now(sim, 'lamp', 'state')).toEqual(['out']); expect(apart()).toBeGreaterThanOrEqual(600);
+  });
 });
 
 describe('a name', () => {
+  it('that is taken off somebody again is told of her and not of a thing', () => {
+    const { sim } = stand([...town(), ...person('nan', 'Nan', [-12, 12]), ['nan', 'pronoun', 'she']], { cast: [you] }); act(sim, { do: 'go', to: 'nan' });
+    const said = (deed: string): string => act(sim, { do: 'deed', deed, on: 'nan' }).filter((e) => e.kind === 'did').map((e) => e.text ?? '').join(' ');
+    expect(said('vouch')).toMatch(/ She has 1 of 2 names/); expect(said('unvouch')).toMatch(/^You take your name off Nan\. She has 0 /);
+  });
   it('that nobody has met is not counted, though it is written there', () => {
     const count = (state?: string): readonly [string, number] => {
       const { sim, place } = stand([...town(), ['bridge', 'vouched', ref('nan')], ...person('nan', 'Nan', [-12, 12]), ...(state === undefined ? [] : [['nan', 'state', state] as Said])], { cast: [you] }), s = place.sites.find((x) => x.id === 'bridge');

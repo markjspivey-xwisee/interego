@@ -1,10 +1,12 @@
 /** A grow-only set of signed commits, charters and heads. The union of two stores is the whole sync protocol. */
-import { Refusal, by, checkCharter, checkCommit, checkHead, keep, uniq } from './bytes.js';
-import type { Bundle, Charter, Commit, Head, Hex, IngestReport, Pubkey, UniverseId } from './types.js';
+import { Refusal, alike, by, checkCalled, checkCharter, checkCommit, checkHead, keep, uniq } from './bytes.js';
+import type { Bundle, Called, Charter, Commit, Head, Hex, IngestReport, Pubkey, UniverseId } from './types.js';
 import { LIMITS } from './vocab.js';
 
 type Refused = IngestReport['refused'][number];
 type Raw = Readonly<Record<string, unknown>>;
+/** Names taken from one bundle. */
+const NAMES = 200;
 const HELD = 'This world came with the page. Its keys are public, so nobody can move it.';
 const nameOf = (x: unknown): string => { const id = (x as Raw | null | undefined)?.['id']; return typeof id === 'string' ? id.slice(0, 80) : '?'; };
 const listOf = (v: unknown): readonly unknown[] => (Array.isArray(v) ? (v as readonly unknown[]) : []);
@@ -13,6 +15,8 @@ const parentsOf = (x: unknown): readonly unknown[] => listOf((x as Raw | null | 
 export class Store {
   readonly commits = new Map<Hex, Commit>();
   readonly charters = new Map<UniverseId, Charter>();
+  /** What keys call themselves, by their own word. A name decides nothing, and is not part of any history. */
+  readonly names = new Map<Pubkey, Called>();
   private readonly said = new Map<UniverseId, Map<Hex, Head>>();
   private readonly waiting = new Map<Hex, Commit>();
   /** A parent nobody has sent yet, and the parked commits that wait for it. */
@@ -22,15 +26,18 @@ export class Store {
   private readonly turned = new WeakMap<object, Refused>();
   private readonly rank = new Map<Hex, number>();
   private readonly pasts = new Map<Hex, ReadonlySet<Hex>>();
-  private stands = new Map<UniverseId, readonly Hex[]>();
+  /**
+   * Where each universe stands, once reckoned. It holds until something is said of that universe itself, or one of the commits that its heads name and that were not here (`lacks`)
+   * comes. What arrives anywhere else changes nothing in it. `size`: how many commits there were when that was last looked at.
+   */
+  private readonly stands = new Map<UniverseId, { size: number; readonly lacks: readonly Hex[]; heads?: readonly Hex[]; voices?: ReadonlyMap<Pubkey, readonly Head[]> }>();
   /** Universes somebody here let go of. They are not taken in again until they are asked for. */
   readonly forgotten = new Set<UniverseId>();
-  private seen = 0;
   private strays = 0;
 
   /**
    * Verifies, then adds. Commits whose parents are missing are parked (at most LIMITS.parked) and join when the parents come. `max` commits are looked at; `left` says how many were not.
-   * Commits we already hold are not counted as looked at, so handing the same bundle in again goes on from where it stopped.
+   * Commits we already hold are not counted as looked at, so handing the same bundle in again goes on from where it stopped. What goes by the id of one we hold and says otherwise is refused.
    */
   ingest(b: Partial<Bundle>, o?: { readonly max?: number }): IngestReport {
     const added = { charters: 0, heads: 0, commits: 0 }, refused: Refused[] = [];
@@ -44,15 +51,18 @@ export class Store {
     };
     const already = (x: unknown): boolean => { const r = typeof x === 'object' && x !== null ? this.turned.get(x) : undefined; if (r) refused.push(r); return r !== undefined; };
 
+    // An id is the hash of what it names, so whatever comes under one we hold and reads otherwise was changed on the way.
+    const met = (x: unknown, held: Commit | Charter | Head): void => { if (alike(x, held)) known++; else if (!already(x)) turnAway(x, { why: 'It goes by the id of something that is here already, and says something else.', next: 'It was changed after it was made. What is here stays as it is. Ask for it again from whoever made it.' }); };
+
     const gone = this.gone(listOf(b.charters));
     for (const x of listOf(b.charters)) {
-      if (this.charters.has(nameOf(x))) { known++; continue; }
+      const had = this.charters.get(nameOf(x)); if (had) { met(x, had); continue; }
       if (gone.has(nameOf(x))) { refused.push({ id: nameOf(x), why: this.forgotten.has(nameOf(x)) ? 'You let go of that universe.' : 'It was begun from a universe that you let go of.', next: 'Take it in by hand if you want it.' }); continue; }
       if (already(x)) continue;
       const ok = checkCharter(x);
       if (!ok.ok) { turnAway(x, ok); continue; }
       const c = keep(x as Charter);
-      this.charters.set(c.id, c); added.charters++;
+      this.charters.set(c.id, c); this.stands.delete(c.id); added.charters++;
       // Heads that came before their charter could not be judged until now.
       for (const h of [...(this.said.get(c.id)?.values() ?? [])]) { this.strays--; if (!c.keepers.includes(h.by)) { this.said.get(c.id)?.delete(h.id); turnAway(h, this.notAKeeper(c)); } }
     }
@@ -60,8 +70,8 @@ export class Store {
     const max = o?.max ?? Infinity;
     let looked = 0;
     for (const x of parentsFirst(listOf(b.commits))) {
-      const id = nameOf(x);
-      if (this.commits.has(id) || this.waiting.has(id)) { known++; continue; }
+      const id = nameOf(x), had = this.commits.get(id) ?? this.waiting.get(id);
+      if (had) { met(x, had); continue; }
       if (already(x)) continue;
       if (looked >= max) { left++; continue; }
       looked++;
@@ -75,8 +85,8 @@ export class Store {
     }
 
     for (const x of listOf(b.heads)) {
-      const u = (x as Raw | null | undefined)?.['u'];
-      if (typeof u === 'string' && this.said.get(u)?.has(nameOf(x))) { known++; continue; }
+      const u = (x as Raw | null | undefined)?.['u'], had = typeof u === 'string' ? this.said.get(u)?.get(nameOf(x)) : undefined;
+      if (had) { met(x, had); continue; }
       if (already(x)) continue;
       const ok = checkHead(x);
       if (!ok.ok) { turnAway(x, ok); continue; }
@@ -88,10 +98,21 @@ export class Store {
       if (!charter) this.strays++;
       const l = this.said.get(h.u);
       if (l) l.set(h.id, h); else this.said.set(h.u, new Map([[h.id, h]]));
-      added.heads++;
+      this.stands.delete(h.u); added.heads++;
     }
-    if (added.charters + added.heads + added.commits + refused.length > 0) this.stands = new Map();
+    if (left === 0) this.hear(listOf(b.names), (x, r) => { turnAway(x, r); }, already);
     return { added, known, left, parked: this.parked(), refused };
+  }
+  /** Takes in what keys call themselves: only those that have a part in something here, and at most as many as a bundle has a use for. */
+  private hear(names: readonly unknown[], no: (x: unknown, r: { readonly why: string; readonly next: string }) => void, already: (x: unknown) => boolean): void {
+    const news = names.slice(0, NAMES).filter((x) => { const c = x as Partial<Called> | null, had = typeof c?.by === 'string' ? this.names.get(c.by) : undefined; return !had || had.name !== c?.name || had.n !== c.n; }); if (news.length === 0) return;
+    const here = new Set<string>(); for (const c of this.commits.values()) here.add(c.author); for (const c of this.charters.values()) for (const k of [c.by, ...c.keepers]) here.add(k);
+    for (const x of news) {
+      const c = x as Called, had = typeof c?.by === 'string' ? this.names.get(c.by) : undefined; if (already(x)) continue;
+      if (typeof c?.by === 'string' && !here.has(c.by)) continue;
+      const ok = checkCalled(x); if (!ok.ok) { no(x, ok); continue; }
+      if (!had || c.n > had.n || (c.n === had.n && by(had.name, c.name) < 0)) this.names.set(c.by, Object.freeze({ by: c.by, name: c.name, n: c.n, sig: c.sig }));
+    }
   }
   /** Which of these somebody here has let go of, or were begun from one of those. */
   private gone(charters: readonly unknown[]): ReadonlySet<string> {
@@ -207,6 +228,11 @@ export class Store {
    * for each, so that a long quarrel over one saying costs no more than a short one.
    */
   among(ids: Iterable<Hex>): (a: Hex, b: Hex) => boolean {
+    const { bit, row, past } = this.rows(ids);
+    return (a, b) => { const i = bit.get(a), at = row.get(b); return i !== undefined && at !== undefined && ((past[at + (i >> 5)] as number) & (1 << (i & 31))) !== 0; };
+  }
+  /** The table `among` reads: a row for each of these commits and all between them, with a bit for each of these that lies in its past, itself included. */
+  private rows(ids: Iterable<Hex>): { readonly bit: Map<Hex, number>; readonly words: number; readonly row: ReadonlyMap<Hex, number>; readonly past: Uint32Array } {
     const all = uniq(ids), bit = new Map(all.map((x, i) => [x, i])), words = Math.ceil(all.length / 32), floor = all.reduce((n, x) => Math.min(n, this.depth(x)), Infinity);
     const between = new Set<Hex>(all), todo: Hex[] = [...all];
     for (let x = todo.pop(); x !== undefined; x = todo.pop()) for (const p of this.get(x).parents) if (!between.has(p) && this.depth(p) >= floor) { between.add(p); todo.push(p); }
@@ -217,7 +243,7 @@ export class Store {
       if (own !== undefined) past[at + (own >> 5)] = 1 << (own & 31);
       for (const p of this.get(x).parents) { const from = row.get(p); if (from !== undefined) for (let i = 0; i < words; i++) past[at + i] = (past[at + i] as number) | (past[from + i] as number); }
     }
-    return (a, b) => { const i = bit.get(a), at = row.get(b); return i !== undefined && at !== undefined && ((past[at + (i >> 5)] as number) & (1 << (i & 31))) !== 0; };
+    return { bit, words, row, past };
   }
   /** Drops every id that is an ancestor of another. */
   frontier(ids: Iterable<Hex>): Hex[] {
@@ -235,30 +261,43 @@ export class Store {
   heads(u: UniverseId): readonly Hex[] {
     const seal = this.seals.get(u);
     if (seal) return seal;
-    if (this.seen !== this.commits.size) { this.stands = new Map(); this.seen = this.commits.size; }
-    let at = this.stands.get(u);
-    if (!at) {
-      const named = new Set<Hex>(), keepers = this.charters.get(u)?.keepers ?? [];
-      for (const h of this.said.get(u)?.values() ?? []) if (keepers.includes(h.by)) for (const x of h.heads) if (this.commits.has(x)) named.add(x);
-      this.stands.set(u, at = this.frontier(named));
-    }
-    return at;
+    const at = this.standing(u); if (at.heads) return at.heads;
+    const named = new Set<Hex>(), keepers = this.charters.get(u)?.keepers ?? [];
+    for (const h of this.said.get(u)?.values() ?? []) if (keepers.includes(h.by)) for (const x of h.heads) if (this.commits.has(x)) named.add(x);
+    return at.heads = this.frontier(named);
+  }
+  /** What is known of where a universe stands, and nothing where that may have changed. */
+  private standing(u: UniverseId): NonNullable<ReturnType<typeof this.stands.get>> {
+    const { size } = this.commits, had = this.stands.get(u);
+    if (had && (had.size === size || !had.lacks.some((x) => this.commits.has(x)))) { had.size = size; return had; }
+    const lacks = new Set<Hex>(); for (const h of this.said.get(u)?.values() ?? []) for (const x of h.heads) if (!this.commits.has(x)) lacks.add(x);
+    const now = { size, lacks: [...lacks] }; this.stands.set(u, now); return now;
   }
   /** Every head of each keeper that no other head of theirs covers. More than one: they have spoken from two places. */
-  headsBy(u: UniverseId): ReadonlyMap<Pubkey, readonly Head[]> {
-    const out = new Map<Pubkey, readonly Head[]>(), all = [...(this.said.get(u)?.values() ?? [])];
+  headsBy(u: UniverseId): ReadonlyMap<Pubkey, readonly Head[]> { const at = this.standing(u); return at.voices ??= this.reckoned(u); }
+  private reckoned(u: UniverseId): ReadonlyMap<Pubkey, readonly Head[]> {
+    const out = new Map<Pubkey, readonly Head[]>(), all = [...(this.said.get(u)?.values() ?? [])]; if (all.length === 0) return out;
     for (const who of this.charters.get(u)?.keepers ?? []) {
-      const reach = (h: Head): number => h.heads.reduce((n, x) => Math.max(n, this.commits.has(x) ? this.depth(x) : Infinity), 0);
-      const theirs = all.filter((h) => h.by === who).map((h) => ({ h, far: reach(h) })).sort((a, b) => b.far - a.far || b.h.heads.length - a.h.heads.length || b.h.seq - a.h.seq || by(a.h.id, b.h.id));
-      const kept: { readonly h: Head; readonly past: ReadonlySet<Hex> }[] = [];
-      for (const { h } of theirs) if (!kept.some((k) => h.heads.every((x) => k.past.has(x)))) {
-        const past = this.closure(h.heads.filter((x) => this.commits.has(x)));
-        for (const x of h.heads) past.add(x);
+      const own = all.filter((h) => h.by === who); if (own.length < 2) { if (own.length > 0) out.set(who, own); continue; }
+      const { bit, words, row, past } = this.rows(own.flatMap((h) => h.heads.filter((x) => this.commits.has(x))));
+      // What one names that is not here is only named again by another that names the same.
+      for (const h of own) for (const x of h.heads) if (!bit.has(x)) bit.set(x, bit.size);
+      const wide = Math.max(words, Math.ceil(bit.size / 32)), reach = (h: Head): number => h.heads.reduce((n, x) => Math.max(n, this.commits.has(x) ? this.depth(x) : Infinity), 0);
+      const theirs = own.map((h) => ({ h, far: reach(h) })).sort((a, b) => b.far - a.far || b.h.heads.length - a.h.heads.length || b.h.seq - a.h.seq || by(a.h.id, b.h.id));
+      // For each head a bit for everything any of them names that lies in its past, so that to hold one against another is to look up a few bits, however many both name.
+      const under = theirs.map(({ h }) => { const all1 = new Uint32Array(wide); for (const x of h.heads) { const at = row.get(x), i = bit.get(x) as number; all1[i >> 5] = (all1[i >> 5] as number) | (1 << (i & 31)); if (at !== undefined) for (let w = 0; w < words; w++) all1[w] = (all1[w] as number) | (past[at + w] as number); } return all1; });
+      const named = theirs.map(({ h }) => h.heads.map((x) => bit.get(x) as number)), many = new Uint32Array(bit.size); for (const xs of named) for (const x of xs) many[x] = (many[x] as number) + 1;
+      // What the fewest name comes first: where another does not hold that, nothing else has to be looked at.
+      for (const xs of named) xs.sort((a, b) => (many[a] as number) - (many[b] as number) || a - b);
+      const covers = (h: number, k: number): boolean => { const all1 = under[k] as Uint32Array; for (const x of named[h] as readonly number[]) if (((all1[x >> 5] as number) & (1 << (x & 31))) === 0) return false; return true; };
+      let kept: number[] = [];
+      for (let h = 0; h < theirs.length; h++) {
+        if (kept.some((k) => covers(h, k))) continue;
         // One that names more may come after one it covers, when what they name lies equally deep.
-        for (let i = kept.length - 1; i >= 0; i--) if (kept[i]?.h.heads.every((x) => past.has(x))) kept.splice(i, 1);
-        kept.push({ h, past });
+        if (kept.some((k) => covers(k, h))) kept = kept.filter((k) => !covers(k, h));
+        kept.push(h);
       }
-      if (kept.length > 0) out.set(who, kept.map((k) => k.h).sort((a, b) => by(a.id, b.id)));
+      out.set(who, kept.map((k) => (theirs[k] as { readonly h: Head }).h).sort((a, b) => by(a.id, b.id)));
     }
     return out;
   }
@@ -281,7 +320,7 @@ export class Store {
     const at = this.frontier(heads);
     this.seals.set(u, at);
     for (const h of [...(this.said.get(u)?.values() ?? [])]) if (!same(at, h.heads)) this.said.get(u)?.delete(h.id);
-    this.stands = new Map();
+    this.stands.delete(u);
   }
   sealed(u: UniverseId): boolean { return this.seals.has(u); }
   /**
@@ -295,7 +334,7 @@ export class Store {
     for (const u of go) { this.charters.delete(u); this.said.delete(u); this.seals.delete(u); this.forgotten.add(u); }
     // The commit every world begins from is nobody's to let go of.
     for (const id of all) { const ps = this.commits.get(id)?.parents ?? []; if (!stay.has(id) && ps.length > 0 && (gone.has(id) || ps.some((p) => !this.commits.has(p)))) { this.commits.delete(id); this.rank.delete(id); } }
-    this.pasts.clear(); this.stands = new Map();
+    this.pasts.clear(); this.stands.clear();
     return [];
   }
 }

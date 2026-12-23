@@ -1,5 +1,5 @@
 /** Painters for people, animals and small carried things, and how they move. */
-import { KIND, cross, dice, dot, facing, fbm3, mix3, unit } from './cloud.js';
+import { KIND, cross, dice, dot, facing, fbm3, firm, mix3, unit } from './cloud.js';
 import type { Mat3, Vec3 } from './cloud.js';
 import { along, box, clump, cut, dab, glow, paintSurface, rotate, rough, rubble, strand, union } from './brush.js';
 import type { Brush, Painter, Painters, Sdf } from './brush.js';
@@ -72,12 +72,14 @@ function patch(b: Brush, at: (u: number, v: number) => Vec3, o: Patch): void {
   const colour = (u: number, v: number): Vec3 => (typeof o.colour === 'function' ? o.colour(u, v) : o.colour);
   const spot = (u: number, v: number): { p: Vec3; n: Vec3; along: Vec3; long: number; wide: number } => {
     const h = 0.5 / nu, g = 0.5 / nv, p: [number, number, number] = [...at(u, v)], a = at(u + h, v), a0 = at(u - h, v), c = at(u, v + g), c0 = at(u, v - g);
-    const du: Vec3 = [a[0] - a0[0], a[1] - a0[1], a[2] - a0[2]], dv: Vec3 = [c[0] - c0[0], c[1] - c0[1], c[2] - c0[2]], from = typeof o.away === 'function' ? o.away(p) : o.away, lu = Math.hypot(...du), lv = Math.hypot(...dv);
-    let n = unit(cross(du, dv)); if (dot(n, [p[0] - from[0], p[1] - from[1], p[2] - from[2]]) < 0 !== (o.inward === true)) n = [-n[0], -n[1], -n[2]];
+    const du: Vec3 = [a[0] - a0[0], a[1] - a0[1], a[2] - a0[2]], dv: Vec3 = [c[0] - c0[0], c[1] - c0[1], c[2] - c0[2]], from = typeof o.away === 'function' ? o.away(p) : o.away, lu = Math.hypot(...du), lv = Math.hypot(...dv), out = cross(du, dv), across = Math.hypot(...out);
+    let n = unit(out); if (dot(n, [p[0] - from[0], p[1] - from[1], p[2] - from[2]]) < 0 !== (o.inward === true)) n = [-n[0], -n[1], -n[2]];
     // A stroke is straight: where the surface turns a corner it is laid shorter, or its end would stand off like a spike.
     const e: Vec3 = [p[0] - c0[0], p[1] - c0[1], p[2] - c0[2]], z: Vec3 = [c[0] - p[0], c[1] - p[1], c[2] - p[2]], near = o.sloped ? clamp(1 - v / 0.42) : 0, straight = flowU ? 1 : (1 - 0.3 * near) * clamp(2.4 * dot(e, z) / max(1e-9, Math.hypot(...e) * Math.hypot(...z)) - 1.4, 0.36, 1);
-    for (const i of [0, 1, 2] as const) p[i] += dv[i] * 0.3 * near;
-    return { p, n, along: flowU ? du : dv, long: max(0.012, flowU ? lu : lv * straight), wide: max(0.01, flowU ? lv : lu) };
+    // Where the rows of a cloth lie closer above it than below, a stroke is slid down, or its end would stand over the shoulder like a thorn.
+    const slide = o.sloped ? max(0.3 * near, 0.86 * straight - 1.72 * Math.hypot(...e) / max(1e-9, lv)) : 0; for (const i of [0, 1, 2] as const) p[i] += dv[i] * slide;
+    // As wide as it is across to the next one. The step to it may run askew, as at the edge of hair, and a stroke as wide as that would stand out like a beak.
+    return { p, n, along: flowU ? du : dv, long: max(0.012, flowU ? lu : lv * straight), wide: max(0.01, across / max(1e-9, flowU ? lu : lv)) };
   };
   for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
     const u0 = (i + (j & 1 ? 0.75 : 0.25)) / nu, v0 = (j + 0.5) / nv, ao = 255 * (o.ao?.(u0, v0) ?? 0.92), sway = o.sway?.(u0, v0) ?? 0;
@@ -100,15 +102,23 @@ function lathe(b: Brush, rows: readonly (readonly [number, number, number, numbe
   const colour = o.colour;
   patch(b, (u, v) => { const a = mix(from, to, u), [y, w, d] = along(ring, v), k = 1 + deep * pleat(a, v); return [w * k * sin(a), y, along(back, v)[0] - d * k * cos(a)]; },
     { ...o, away: (p) => [0, p[1], along(back, clamp((rows[0]![0] - p[1]) / (rows[0]![0] - rows[rows.length - 1]![0] || 1)))[0]],
-      colour: (u, v) => shade(typeof colour === 'function' ? colour(u, v) : colour, 1 + (deep ? 0.24 : 0) * pleat(mix(from, to, u), 0.25 + 0.75 * v)) });
+      // Paint is no whiter than white, so pale cloth is laid darker for its folds to have somewhere to go.
+      colour: (u, v) => { const c = typeof colour === 'function' ? colour(u, v) : colour; return deep ? shade(c, (1 + 0.44 * pleat(mix(from, to, u), 0.25 + 0.75 * v)) * min(1, 0.78 / max(...c, 0.01))) : c; } });
 }
 /** A limb, a neck or a branch: round about a line, `r` thick at a and `r2` at c, flattened by `flat` front to back. */
-function limb(b: Brush, a: Vec3, c: Vec3, r: number, r2: number, colour: Patch['colour'], nu: number, nv: number, o: Partial<Patch> & { readonly flat?: number; /** Rounded over at the top, as a shoulder is. */ readonly cap?: boolean } = {}): void {
+function limb(b: Brush, a: Vec3, c: Vec3, r: number, r2: number, colour: Patch['colour'], nu: number, nv: number, o: Partial<Patch> & { readonly flat?: number; /** Rounded over at the top, as a shoulder is, so its dark middle begins lower or it would look over it. */ readonly cap?: boolean } = {}): void {
   const d = unit([c[0] - a[0], c[1] - a[1], c[2] - a[2]]), x = unit(cross(d, abs(d[0]) > 0.9 ? [0, 0, 1] : [1, 0, 0])), y = cross(d, x), flat = o.flat ?? 1;
-  strand(b, [a, c], { r: min(r, r2) * 0.96, tip: r2 * 0.9, colour: mix3(typeof colour === 'function' ? colour(0.5, 0.5) : colour, DARK, 0.3), n: 2, hard: 12, ao: 190, sun: 9 });
+  strand(b, [o.cap ? mix3(a, c, 0.16) : a, c], { r: min(r, r2) * 0.96, tip: r2 * 0.9, colour: mix3(typeof colour === 'function' ? colour(0.5, 0.5) : colour, DARK, 0.3), n: 2, hard: 12, ao: 190, sun: 9 });
   patch(b, (u, v) => { const t = u * TAU, w = mix(r, r2, v) * (o.cap ? sqrt(clamp(0.2 + v * 4)) : 1), p = w * cos(t) * flat, q = w * sin(t); return [mix(a[0], c[0], v) + x[0] * p + y[0] * q, mix(a[1], c[1], v) + x[1] * p + y[1] * q, mix(a[2], c[2], v) + x[2] * p + y[2] * q]; },
     { nu, nv, colour, under: 0.7, ...o, away: (p) => { const t = (p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1] + (p[2] - a[2]) * d[2]; return [a[0] + d[0] * t, a[1] + d[1] * t, a[2] + d[2] * t]; } });
 }
+/** One of the few marks that somebody is known by, such as an eye. It is there however little is agreed on, and all of them come and go together as the body does. */
+const mark = (b: Brush, p: Vec3, n: Vec3, along: Vec3, long: number, wide: number, colour: Vec3, hard: number, alpha = 1): void => { dab(b, firm(p), n, along, long, wide, colour, { hard, alpha, rand: 111 }); };
+/** Whatever has its middle nearer the viewer is laid over the rest. So the strokes since `from` that come within `reach` of a mark that faces along `axis` lie as much deeper as keeps them behind it in a head that is bowed or turned. */
+const clear = (b: Brush, from: number, at: Vec3, axis: 0 | 2, reach: number): void => {
+  const { pos, n } = b.cloud, out = at[axis], q = out < 0 ? -1 : 1, one = axis ? 0 : 2;
+  for (let i = from * 3; i < n * 3; i += 3) { const x = pos[i + one]! - at[one], y = pos[i + 1]! - at[1], d = sqrt(x * x + y * y); if (d < reach) pos[i + axis] = q * min(q * pos[i + axis]!, max(q * out - 0.05 * reach - 0.85 * d, 0.2 * q * out)); }
+};
 /** One solid mass, darker than what will be painted over it. */
 const mass = (b: Brush, at: Vec3, r: Vec3, colour: Vec3, o: { readonly dark?: number; readonly along?: Vec3; readonly ao?: number; readonly sway?: number } = {}): void => {
   b.cloud.push(at, o.along ? facing([0, 0, 1], o.along) : [0, 0, 0, 1], [r[0] * 0.42, r[1] * 0.42, r[2] * 0.42], mix3(colour, DARK, o.dark ?? 0.25), 1, { kind: KIND.CORE, hard: 14, ao: o.ao ?? 190, sun: 10, sway: o.sway ?? 0 });
@@ -129,6 +139,7 @@ interface Figure {
   readonly head: number; readonly chin: number; readonly shoulder: number; readonly across: number; readonly hip: number; readonly hipX: number;
   readonly ankle: number; readonly leg: number; readonly upper: number; readonly fore: number;
   readonly cut: Cut; readonly hat: Hat; readonly hair: Hair; readonly beard: number; readonly held: Held; readonly left: boolean; readonly old: boolean;
+  /** Where a long cloak bends: how high, and how far back the cloth lies there. */ readonly bend: Vec3;
 }
 const NO = /^(none|no|nothing|bare|without)\b/;
 function figure(seed: number, p: Params): Figure {
@@ -143,7 +154,7 @@ function figure(seed: number, p: Params): Figure {
   const beard = p['beard'] === undefined ? (/beard/.test(about) ? 0.8 : !child && w(7) < 0.26 ? 0.3 + 0.7 * w(8) : 0) : p['beard'] === false || NO.test(wordsOf(p['beard'])) ? 0 : /long|great|full/.test(wordsOf(p['beard'])) ? 1 : 0.6;
   const c = said(p, 'carries', 'carried', 'holds'), held: Held = c === undefined ? (child || w(9) < 0.55 ? 'none' : (['staff', 'lantern', 'basket', 'book', 'sack', 'bundle', 'pole', 'jar', 'tool'] as const)[(w(10) * 9) | 0]!) : c === false || NO.test(wordsOf(c)) ? 'none'
     : kindIn(c, [[/lantern|lamp|light|candle/, 'lantern'], [/basket|pail|bucket|creel/, 'basket'], [/book|ledger|roll|scroll|paper|letter|list|slate|tablet/, 'book'], [/jar|jug|pot|flask|bottle|urn/, 'jar'], [/sack|bag|pack/, 'sack'], [/net/, 'net'], [/oar|paddle/, 'oar'], [/pole|hook|spear|gaff|lance|rod|snuffer/, 'pole'], [/staff|stick|cane|crook/, 'staff'], [/tool|spade|hoe|hammer|axe|rake|shovel|scythe|pick|broom|wrench/, 'tool']]) ?? 'bundle';
-  return { h, build, wide, head, chin, shoulder: chin - 0.08 * k, across: (0.152 + 0.045 * build) * k, hip, hipX: 0.082 * wide, ankle, leg: (hip - ankle) / 2, upper: 0.168 * h, fore: 0.15 * h, cut, hat, hair, beard, held, left: w(11) < 0.15, old };
+  return { h, build, wide, head, chin, shoulder: chin - 0.08 * k, across: (0.152 + 0.045 * build) * k, hip, hipX: 0.082 * wide, ankle, leg: (hip - ankle) / 2, upper: 0.168 * h, fore: 0.15 * h, cut, hat, hair, beard, held, left: w(11) < 0.15, old, bend: [0, hip * 0.87, 0.2 * wide + 0.03] };
 }
 const DYES = ['madder', 'indigo', 'ochre', 'moss', 'slate', 'umber', 'undyed', 'plum', 'teal', 'rust', 'ash', 'ink', 'rose', 'sage', 'russet', 'cream'] as const;
 const SKINS = [0xeac7a8, 0xdcae87, 0xc99368, 0xb27a50, 0x966040, 0x7b4c33, 0x5f3a29, 0x47291f].map(rgb);
@@ -162,31 +173,36 @@ const person: Painter = (b) => {
   const long = f.cut === 'robe' || (f.cut !== 'coat' && (p['skirt'] !== undefined || r() < 0.36)), skirt = colourIn(b, p['skirt']) ?? (f.cut === 'robe' ? lead : legs);
 
   // trunk
-  const top = f.cut === 'coat' || f.cut === 'robe' ? lead : inner, belly = 1 + 0.35 * clamp(f.build - 0.55) * 2;
+  // Under a poncho nobody sees the trunk, so it is of the same cloth: where one bends and it comes through, that is a fold.
+  const top = f.cut === 'coat' || f.cut === 'robe' || f.cut === 'poncho' ? lead : inner, belly = 1 + 0.35 * clamp(f.build - 0.55) * 2;
   mass(b, [0, mix(hip, shoulder, 0.68), 0], [0.15 * w, 0.17 * k, 0.1 * w], top); mass(b, [0, mix(hip, shoulder, 0.18), 0], [0.135 * w, 0.17 * k, 0.1 * w * belly], top);
   lathe(b, [[shoulder + 0.05 * k, 0.05 * w, 0.055 * w], [shoulder + 0.016 * k, across * 0.5, 0.08 * w], [shoulder - 0.04 * k, across * 0.83, 0.1 * w], [shoulder - 0.13 * k, across * 0.94, 0.118 * w], [mix(hip, shoulder, 0.42), 0.142 * w * sqrt(belly), 0.108 * w * belly], [hip + 0.03 * k, 0.15 * w * sqrt(belly), 0.115 * w * belly], [hip - 0.07 * k, 0.152 * w, 0.118 * w]],
-    { nu: 15, nv: 5, tuck: true, folds: 5, deep: 0.03, colour: (u, v) => (abs(u - 0.5) < 0.045 && v < 0.36 && f.cut !== 'plain' ? mix3(top, trim, 0.7) : shade(top, 1.05 - 0.2 * v)), ao: (_, v) => 0.95 - 0.25 * v });
-  if (f.cut !== 'robe' || r() < 0.7) lathe(b, [[hip + 0.08 * k, 0.166 * w * sqrt(belly), 0.134 * w * belly], [hip + 0.045 * k, 0.17 * w * sqrt(belly), 0.138 * w * belly]], { nu: 14, nv: 1, flow: 'u', colour: boot, over: 0.35, fat: 1.05 });
-  if (trimmed) dab(b, [0, hip + 0.062 * k, -0.15 * w * belly], [0, 0.1, -1], [1, 0, 0], 0.03 * k, 0.022 * k, b.stuff('bronze'), { hard: 11 });
+    { nu: 19, nv: 5, tuck: true, folds: 5, deep: 0.018, colour: (u, v) => (abs(u - 0.5) < 0.045 && v < 0.36 && f.cut !== 'plain' ? mix3(top, trim, 0.7) : shade(top, 1.05 - 0.2 * v)), ao: (_, v) => 0.95 - 0.25 * v });
+  if (f.cut !== 'poncho' && (f.cut !== 'robe' || r() < 0.7)) lathe(b, [[hip + 0.08 * k, 0.166 * w * sqrt(belly), 0.134 * w * belly], [hip + 0.045 * k, 0.17 * w * sqrt(belly), 0.138 * w * belly]], { nu: 14, nv: 1, flow: 'u', colour: boot, over: 0.35, fat: 1.05 });
+  if (trimmed && f.cut !== 'poncho') dab(b, [0, hip + 0.062 * k, -0.15 * w * belly], [0, 0.1, -1], [1, 0, 0], 0.03 * k, 0.022 * k, b.stuff('bronze'), { hard: 11 });
   limb(b, [0, shoulder + 0.02 * k, 0.005], [0, f.chin + 0.03, -0.004], 0.05 * w, 0.047 * k, shade(skin, 0.8), 6, 1, { ao: () => 0.6 });
 
   // a skirt of some kind hangs from the hip and swings on its own
+  let hem = hip, over = legs, behind = legs;
   if (f.cut === 'coat' || long || f.cut === 'plain') {
     b.part('skirt', [0, hip, 0]);
-    const hem = f.cut === 'coat' ? hip * 0.44 : long ? 0.13 * k + 0.05 * r() : hip * 0.74, flare = f.cut === 'coat' ? 1.5 : long ? (f.cut === 'cloak' ? 1.28 : 1.62) : 1.18, c = f.cut === 'coat' || f.cut === 'robe' ? lead : long ? skirt : top, open = f.cut === 'coat' ? 0.16 : 0, half = f.cut === 'cloak';
+    hem = f.cut === 'coat' ? hip * 0.44 : long ? 0.13 * k + 0.05 * r() : hip * 0.74;
+    const flare = f.cut === 'coat' ? 1.5 : long ? (f.cut === 'cloak' ? 1.28 : 1.62) : 1.18, c = f.cut === 'coat' || f.cut === 'robe' ? lead : long ? skirt : top, open = f.cut === 'coat' ? 0.16 : 0, half = f.cut === 'cloak'; over = behind = c;
     lathe(b, [[hip + 0.05 * k, 0.148 * w * sqrt(belly), 0.114 * w * belly], [mix(hip, hem, 0.3), 0.172 * w, 0.142 * w * belly], [mix(hip, hem, 0.7), 0.155 * w * mix(1, flare, 0.72), 0.14 * w * mix(1, flare, 0.72)], [hem, 0.155 * w * flare, 0.142 * w * flare]],
       // Under a cloak only the front of it is ever seen, and the rest would push through the cloth at every step.
-      { nu: half ? 11 : long ? 21 : 17, nv: long ? 5 : 3, ...(open ? { from: open, to: TAU - open } : half ? { from: -1.5, to: 1.5 } : {}), folds: long ? 8 : 6, deep: 0.075, colour: (_, v) => dusty(shade(c, 1.02 - 0.12 * v), long ? v : v * 0.8), sway: (_, v) => 16 * v * v, ao: (_, v) => 0.9 - 0.12 * v, under: 1.1 });
+      { nu: half ? 11 : long ? 23 : 21, nv: long ? 5 : 3, ...(open ? { from: open, to: TAU - open } : half ? { from: -1.5, to: 1.5 } : {}), folds: long ? 8 : 6, deep: 0.075, colour: (_, v) => dusty(shade(c, 1.02 - 0.12 * v), long ? v : v * 0.8), sway: (_, v) => 16 * v * v, ao: (_, v) => 0.9 - 0.12 * v, under: 1.1 });
     if (trimmed && (long || f.cut === 'coat')) lathe(b, [[hem + 0.03 * k, 0.167 * w * flare, 0.154 * w * flare], [hem - 0.02 * k, 0.169 * w * flare, 0.156 * w * flare]], { fat: 1.05, nu: half ? 10 : 19, nv: 1, flow: 'u', ...(open ? { from: open, to: TAU - open } : half ? { from: -1.5, to: 1.5 } : {}), colour: dusty(trim, 0.88), sway: () => 15, under: 0, over: 0.1 });
-    if (long && f.cut !== 'robe' && r() < 0.5) lathe(b, [[hip + 0.05 * k, 0.16 * w, 0.13 * w * belly], [mix(hip, hem, 0.35), 0.19 * w, 0.17 * w * belly], [mix(hip, hem, 0.74), 0.21 * w, 0.225 * w]], { nu: 7, nv: 4, from: -0.75, to: 0.75, folds: 3, deep: 0.05, colour: COLOURS['linen']!, sway: (_, v) => 14 * v });
+    if (long && f.cut !== 'robe' && r() < 0.5) { over = COLOURS['linen']!; lathe(b, [[hip + 0.05 * k, 0.16 * w, 0.13 * w * belly], [mix(hip, hem, 0.35), 0.19 * w, 0.17 * w * belly], [mix(hip, hem, 0.74), 0.21 * w, 0.225 * w]], { nu: 7, nv: 4, from: -0.75, to: 0.75, folds: 3, deep: 0.05, colour: over, sway: (_, v) => 14 * v }); }
   }
 
   // legs and feet
+  // As far down as a skirt hangs they are of its cloth, so where a knee lifts it that reads as a fold and not as a hole. An apron hangs before them only.
+  const knee = f.ankle + f.leg, clad = (y: number, under: Vec3, u = 0.5): Vec3 => (long || y > hem ? shade(abs(u - 0.5) < 0.24 ? over : behind, 0.94) : under);
   for (const s of [-1, 1] as const) {
-    const n = s < 0 ? 'L' : 'R', x = s * f.hipX, knee = f.ankle + f.leg;
-    b.part('thigh' + n, [x, hip, 0]); if (!long) limb(b, [x, hip - 0.02, 0], [x, knee - 0.015, 0], 0.074 * w, 0.052 * w, legs, 8, 3); else strand(b, [[x, hip, 0], [x, knee, 0]], { r: 0.05 * w, colour: shade(legs, 0.7), n: 2 });
+    const n = s < 0 ? 'L' : 'R', x = s * f.hipX;
+    b.part('thigh' + n, [x, hip, 0]); if (!long) limb(b, [x, hip - 0.02, 0], [x, knee - 0.015, 0], 0.074 * w, 0.052 * w, (u, v) => clad(mix(hip, knee, v), legs, u), 8, 3); else strand(b, [[x, hip, 0], [x, knee, 0]], { r: 0.05 * w, colour: clad(knee, legs), n: 2 });
     b.part('shin' + n, [x, knee, 0]);
-    limb(b, [x, knee + 0.02, 0], [x, f.ankle, 0.006], 0.052 * w, 0.038 * w, (_, v) => (v > 0.38 ? shade(boot, 1.06 - 0.2 * v) : legs), 8, 3);
+    limb(b, [x, knee + 0.02, 0], [x, f.ankle, 0.006], 0.052 * w, 0.038 * w, (u, v) => clad(mix(knee, f.ankle, v), v > 0.38 ? shade(boot, 1.06 - 0.2 * v) : legs, u), 8, 3);
     mass(b, [x, 0.042 * k, -0.035 * k], [0.044 * k, 0.04 * k, 0.12 * k], boot, { dark: 0.45 });
     for (const a of [-1, 1]) dab(b, [x + a * 0.034 * k, 0.034 * k, -0.045 * k], [a, 0.25, -0.1], [0, 0, -1], 0.075 * k, 0.027 * k, boot, { ao: 190 });
     for (let i = 0; i < 8; i++) { const t = i / 7, a = (i & 1 ? 1 : -1) * 0.5; dab(b, [x + a * 0.05 * k, (0.082 - 0.045 * t) * k, (0.03 - 0.145 * t) * k], [a, 0.8, -0.4 * t], [0, -0.25, -1], 0.05 * k, 0.026 * k, shade(boot, 1.15 + 0.2 * r()), { ao: 210 }); }
@@ -197,17 +213,21 @@ const person: Painter = (b) => {
   const sleeve = f.cut === 'coat' || f.cut === 'robe' ? lead : inner, loose = f.cut === 'robe' ? 1 : f.cut === 'coat' ? 0.35 : 0.1, under = f.cut === 'cloak' || f.cut === 'cape' || f.cut === 'poncho', upper = under ? shade(lead, 0.9) : sleeve, slim = under ? 0.8 : 1;
   for (const s of [-1, 1] as const) {
     const n = s < 0 ? 'L' : 'R', x = s * across, y = shoulder - 0.045 * k, elbow = y - f.upper, wrist = elbow - f.fore;
-    b.part('arm' + n, [x, y, 0]); if (!under) mass(b, [x, y, 0], [0.05 * w, 0.05 * w, 0.05 * w], sleeve); limb(b, [x, y + 0.026 * k * slim, 0], [x, elbow - 0.01, 0], 0.052 * w * slim, (0.041 + 0.012 * loose) * w * slim, upper, 8, 3, { cap: true, tuck: true });
+    b.part('arm' + n, [x, y, 0]); if (!under) mass(b, [x, y, 0], [0.05 * w, 0.05 * w, 0.05 * w], sleeve); limb(b, [x, y + (under ? -0.05 : 0.026) * k, 0], [x, elbow - 0.01, 0], 0.052 * w * slim, (0.041 + 0.012 * loose) * w * slim, upper, 10, 3, { cap: true, tuck: true });
     if (!under) for (let i = 0; i < 5; i++) { const a = (i / 4 - 0.5) * 2.6; dab(b, [x + s * 0.024 * w * cos(a), y + 0.034 * w, 0.034 * w * sin(a)], [s * 0.6 * cos(a), 0.8, 0.8 * sin(a)], [s, -0.75, 0], 0.052 * w, 0.026 * w, shade(sleeve, 1 + 0.12 * r()), { ao: 240 }); }
-    b.part('fore' + n, [x, elbow, 0]); limb(b, [x, elbow + 0.015, 0], [x, wrist + 0.012, 0], (0.041 + 0.012 * loose) * w, (0.031 + 0.045 * loose) * w, sleeve, 8, 2, { sway: (_, v) => 10 * loose * v });
+    b.part('fore' + n, [x, elbow, 0]); limb(b, [x, elbow + 0.015, 0], [x, wrist + 0.012, 0], (0.041 + 0.012 * loose) * w, (0.031 + 0.045 * loose) * w, sleeve, 8, 2, { cap: true, tuck: true, sway: (_, v) => 10 * loose * v });
     if (trimmed) limb(b, [x, wrist + 0.045 * k, 0], [x, wrist + 0.012 * k, 0], (0.039 + 0.049 * loose) * w, (0.041 + 0.052 * loose) * w, mix3(trim, sleeve, 0.35), 8, 1, { flow: 'u', fat: 0.8, under: 0, over: 0.1, sway: () => 10 * loose });
-    mass(b, [x, wrist - 0.045 * k, -0.004], [0.03 * k, 0.052 * k, 0.034 * k], skin, { dark: 0.2 });
+    mass(b, [x, wrist - 0.045 * k, -0.004], [0.032 * k, 0.054 * k, 0.036 * k], skin, { dark: 0.1, ao: 215 });
     for (let i = 0; i < 5; i++) dab(b, [x + s * 0.018 * k, wrist - (0.02 + 0.016 * i) * k, (i - 2) * 0.012 * k], [s, 0.1, -0.2], [0, -1, -0.15], 0.032 * k, 0.012 * k, shade(skin, 0.95 + 0.2 * r()), { ao: 225 });
+    // An arm held out is seen from the end of its fist: four fingers bent over, a thumb, and the palm.
+    for (let i = 0; i < 4; i++) dab(b, [x + s * 0.004 * k, wrist - (0.088 + 0.004 * (i & 2)) * k, (i - 1.8) * 0.014 * k], [s * 0.3, -0.8, (i - 3) * 0.4], [1, -0.3 * s, 0], 0.027 * k, 0.012 * k, shade(skin, 1.22 - 0.06 * i), { ao: 250, hard: 6 });
+    dab(b, [x - s * 0.004 * k, wrist - 0.05 * k, -0.04 * k], [-s * 0.2, -0.1, -1], [s * 0.25, -1, 0], 0.046 * k, 0.02 * k, shade(skin, 1.04), { ao: 240, hard: 5 });
+    dab(b, [x - s * 0.034 * k, wrist - 0.05 * k, -0.004], [-s, 0, -0.1], [0, -1, 0], 0.05 * k, 0.036 * k, shade(skin, 0.95), { ao: 215 });
   }
 
   // cloak: open in front, dark inside
   if (f.cut === 'cloak' || f.cut === 'cape' || f.cut === 'poncho') {
-    b.part('cloak', [0, shoulder + 0.03 * k, 0.02]);
+    const first = b.cloud.n; b.part('cloak', [0, shoulder + 0.03 * k, 0.02]);
     const hem = f.cut === 'cloak' ? (0.13 + 0.14 * r()) * k : f.cut === 'cape' ? hip * 0.98 : hip * 0.72, gap = f.cut === 'poncho' ? 0 : f.cut === 'cape' ? 0.42 : 0.5 + 0.2 * r(), wd = f.cut === 'cape' ? 0.97 : 1, side = across + 0.075 * w, colour = (u: number, v: number): Vec3 => (trimmed && gap > 0 && abs(u - 0.5) > 0.48 ? mix3(trim, lead, 0.45) : dusty(shade(lead, 1.08 - 0.16 * v), f.cut === 'cloak' ? v : 0));
     const rows: (readonly [number, number, number, number])[] = [[shoulder + 0.07 * k, 0.062 * w, 0.068 * w, 0.008], [shoulder + 0.035 * k, side * 0.48, 0.1 * w, 0.012], [shoulder - 0.006 * k, side * 0.76, 0.12 * w, 0.014], [shoulder - 0.07 * k, side * 0.91, 0.138 * w, 0.017], [shoulder - 0.2 * k, side * 1.03, 0.16 * w, 0.022], [mix(shoulder, hem, 0.45), side * 1.1 * wd, 0.2 * w * wd, 0.035], [hem, side * 1.3 * wd, 0.265 * w * wd, 0.05]];
     const cloth: Lathe = { nu: f.cut === 'cloak' ? 25 : 21, nv: f.cut === 'cloak' ? 7 : 4, from: gap || PI, to: gap ? TAU - gap : PI + TAU, folds: 7, deep: 0.075, sunk: 0.055, sloped: true, colour, sway: (_, v) => 30 * v * v, ao: (_, v) => 0.98 - 0.12 * v, over: 0.26, tuck: true };
@@ -223,6 +243,8 @@ const person: Painter = (b) => {
         mass(b, at, [hw * 0.75, hh * 0.7, hd * 0.55], lead, { dark: 0.3 });
         lathe(b, [[shoulder + 0.095 * k, 0.1 * w, 0.095 * w, 0.03], [shoulder + 0.045 * k, 0.128 * w, 0.125 * w, 0.034]], { nu: 11, nv: 1, flow: 'u', from: 0.5, to: TAU - 0.5, colour: shade(lead, 1.06), over: 0.3 });
       } }
+    // The lowest row of a long cloak hangs from the rest of it, so that it can fall straight while the back is bent.
+    if (f.cut === 'cloak') { const train = b.part('train', f.bend), { pos, obj, n } = b.cloud; for (let i = first; i < n; i++) if (pos[i * 3 + 1]! < f.bend[1]) obj[i] = train; }
   }
 
   b.part('head', [0, f.chin, 0.004]);
@@ -236,21 +258,24 @@ function paintHead(b: Brush, f: Figure, skin: Vec3, hair: Vec3, hat: Vec3, lead:
   const on = (a: number, t: number, out = 1): Vec3 => { const q = t * PI, jaw = 1 - 0.24 * clamp((t - 0.55) * 2.4) * (0.5 + 0.5 * abs(cos(a))); return [c[0] + rx * out * jaw * sin(q) * sin(a), c[1] + R * out * cos(q), c[2] - rz * out * jaw * sin(q) * cos(a) - 0.012 * k * clamp((t - 0.5) * 3) * cos(a)]; };
   const nearest = (p: Vec3): Vec3 => [c[0], mix(c[1], p[1], 0.35), c[2]];
   mass(b, c, [rx * 0.93, R * 0.93, rz * 0.93], skin, { dark: 0.18 });
+  const first = b.cloud.n;
   patch(b, (u, v) => on((u - 0.5) * 3.7, 0.2 + 0.7 * v), { nu: 9, nv: 6, away: nearest, under: 0, fat: 1.12, over: 0, wander: 0.05,
     colour: (u, v) => { const t = 0.2 + 0.7 * v, front = clamp(1 - abs(u - 0.5) * 3), cheek = front * clamp(1 - abs(t - 0.6) * 7) * clamp(abs(u - 0.5) * 9); let s = mix3(skin, [0.78, 0.34, 0.24], 0.17 * cheek); s = shade(s, 1.06 - 0.24 * clamp((t - 0.68) * 4)); return shadowed < 1 && t < 0.52 ? shade(s, shadowed) : s; }, ao: (_, v) => 0.97 - 0.25 * v });
   // as much face as can be told from across a room
   const dark = mix3(shade(skin, 0.36), [0.16, 0.1, 0.12], 0.4), face = (x: number, t: number, lift: number): Vec3 => { const q = on(x, t); return [q[0], q[1], q[2] - lift]; };
+  for (const m of [face(-0.47, 0.5, 0.013), face(0.47, 0.5, 0.013), face(0, 0.695, 0.009)]) clear(b, first, m, 2, 0.06 * k);
   for (const s of [-1, 1]) {
-    dab(b, face(s * 0.5, 0.485, 0.009), [s * 0.35, 0.05, -1], [1, 0, 0], 0.026 * k, 0.017 * k, mix3(skin, dark, 0.42), { hard: 3, alpha: 0.75 });
-    dab(b, face(s * 0.47, 0.5, 0.013), [s * 0.3, 0, -1], [1, 0, 0], 0.0125 * k, 0.0085 * k, [0.1, 0.075, 0.08], { hard: 12 });
-    dab(b, face(s * 0.49, 0.435, 0.013), [s * 0.3, 0.1, -1], [1, s * (f.old ? -0.12 : 0.1), 0], 0.026 * k, 0.0062 * k, f.hair === 'bald' ? dark : mix3(shade(hair, 0.75), dark, 0.25), { hard: 6 });
+    mark(b, face(s * 0.5, 0.485, 0.009), [s * 0.35, 0.05, -1], [1, 0, 0], 0.026 * k, 0.017 * k, mix3(skin, dark, 0.42), 3, 0.75);
+    mark(b, face(s * 0.47, 0.5, 0.013), [s * 0.3, 0, -1], [1, 0, 0], 0.0125 * k, 0.0085 * k, [0.1, 0.075, 0.08], 12);
+    mark(b, face(s * 0.49, 0.435, 0.013), [s * 0.3, 0.1, -1], [1, s * (f.old ? -0.12 : 0.1), 0], 0.026 * k, 0.0062 * k, f.hair === 'bald' ? dark : mix3(shade(hair, 0.75), dark, 0.25), 6);
     if (f.hair !== 'long' && f.hair !== 'cloud' && f.hat !== 'hood') mass(b, [c[0] + s * rx * 1.0, c[1] - R * 0.08, c[2] + 0.008], [0.012 * k, 0.028 * k, 0.018 * k], skin, { dark: 0.12 });
   }
-  dab(b, face(0, 0.555, 0.016), [0.1, 0.25, -1], [0, 1, 0.25], 0.028 * k, 0.007 * k, shade(mix3(skin, [1, 0.9, 0.76], 0.1), 1.08), { hard: 6 });
-  dab(b, face(0.02, 0.605, 0.014), [0, -0.7, -1], [1, 0, 0], 0.014 * k, 0.007 * k, mix3(skin, dark, 0.55), { hard: 5 });
-  dab(b, face(0, 0.695, 0.009), [0, -0.1, -1], [1, 0, 0], 0.021 * k, 0.0048 * k, mix3(shade(skin, 0.58), [0.5, 0.16, 0.14], 0.4), { hard: 7 });
+  mark(b, face(0, 0.555, 0.016), [0.1, 0.25, -1], [0, 1, 0.25], 0.028 * k, 0.007 * k, shade(mix3(skin, [1, 0.9, 0.76], 0.1), 1.08), 6);
+  mark(b, face(0.02, 0.605, 0.014), [0, -0.7, -1], [1, 0, 0], 0.014 * k, 0.007 * k, mix3(skin, dark, 0.55), 5);
+  mark(b, face(0, 0.695, 0.009), [0, -0.1, -1], [1, 0, 0], 0.021 * k, 0.0048 * k, mix3(shade(skin, 0.58), [0.5, 0.16, 0.14], 0.4), 7);
   if (f.beard > 0) { const n = round((14 + 22 * f.beard) * b.density); for (let i = 0; i < n; i++) { const a = (r() * 2 - 1) * 1.45, t = mix(0.62 + 0.03 * abs(a), 0.87, r()), q = on(a, t, 1.05); if (abs(a) < 0.3 && t > 0.66 && t < 0.72) continue; const drop = R * 0.62 * f.beard * clamp((t - 0.7) * 5) * (1 - abs(a) * 0.4) * (0.6 + 0.4 * r()); dab(b, [q[0] * (1 - 0.2 * drop / R), q[1] - drop * 0.5, q[2] - 0.006], [q[0] * 4, -0.1, -1], [(r() - 0.5) * 0.4, -1, 0.1], 0.026 * k + drop * 0.5, 0.012 * k, shade(hair, 0.85 + 0.35 * r()), { hard: 7 }); } }
 
+  const hairs = b.cloud.n;
   // hair
   const covered = f.hat === 'cap' || f.hat === 'wrap' || f.hat === 'kerchief' || f.hat === 'tall' || f.hat === 'broad' || f.hat === 'reed' ? 1 : f.hat === 'hood' ? 2 : 0, line = (a: number): number => mix(0.3, f.hair === 'short' || f.hair === 'bald' ? 0.63 : 0.7, clamp((abs(a) - 1.05) * 1.5)), lock = (u: number, v: number): Vec3 => shade(hair, 0.92 + 0.22 * sin(u * 37 + v * 3) * 0.6);
   if (f.hair !== 'bald' && covered < 2) {
@@ -259,19 +284,22 @@ function paintHead(b: Brush, f: Figure, skin: Vec3, hair: Vec3, hat: Vec3, lead:
   }
   if (f.hair === 'cloud' && covered < 2) clump(b, [c[0], c[1] + R * (covered ? -0.02 : 0.22), c[2] + rz * 0.2], [rx * 1.5, R * (covered ? 0.75 : 1.15), rz * 1.32], round(64 * b.density), { size: 0.03 * k, colour: (d, g) => shade(hair, 0.9 + 0.35 * clamp(d[1]) + 0.2 * g()), shell: 7, hard: 7 });
   if (f.hair === 'cloud' && covered === 0) for (let i = 0; i < 8; i++) { const q = on((r() - 0.5) * 2, 0.24 + 0.05 * r(), 1.22); dab(b, q, [q[0], 0.4, -1], [r() - 0.5, -0.6, 0], 0.035 * k, 0.018 * k, shade(hair, 1.1), { hard: 6 }); }
-  if (f.hair === 'long') { const end = f.shoulder - 0.13 * k - 0.1 * (b.seed % 3) * k; patch(b, (u, v) => { const a = mix(1.05, TAU - 1.05, u), t = v < 0.42 ? on(a, 0.42 + 0.7 * v, 1.12) : null, side = on(a, 0.7, 1.16), y = mix(side[1], end, (v - 0.42) / 0.58); return t ?? [side[0] * (1.05 + 0.25 * v), y, mix(side[2], 0.13 * f.wide * (abs(u - 0.5) < 0.36 ? 1 : 0.2), clamp((v - 0.42) * 2.4)) + 0.01]; }, { nu: 12, nv: 7, away: [0, c[1] - R, 0], colour: lock, over: 0.3, wander: 0.15, sway: (_, v) => 16 * v * v, ao: (_, v) => 0.95 - 0.2 * v }); }
+  if (f.hair === 'long') { const end = f.shoulder - 0.13 * k - 0.1 * (b.seed % 3) * k; patch(b, (u, v) => { const a = mix(1.05, TAU - 1.05, u), t = v < 0.42 ? on(a, 0.42 + 0.7 * v, 1.12) : null, side = on(a, 0.7, 1.16), y = mix(side[1], end, (v - 0.42) / 0.58); return t ?? [side[0] * (1.05 + 0.25 * v), y, mix(side[2], 0.13 * f.wide * mix(0.2, 1, ease((0.5 - abs(u - 0.5)) / 0.24)), clamp((v - 0.42) * 2.4)) + 0.01]; }, { nu: 12, nv: 7, away: [0, c[1] - R, 0], colour: lock, over: 0.3, wander: 0.15, sway: (_, v) => 16 * v * v, ao: (_, v) => 0.95 - 0.2 * v }); }
   if (f.hair === 'tail') { const z = c[2] + rz * 1.08; strand(b, [[0, c[1] + R * 0.2, z], [0.01, c[1] - R * 0.5, z + 0.045], [0.02, f.shoulder - 0.12 * k, z + 0.045]], { r: 0.03 * k, tip: 0.014 * k, colour: shade(hair, 0.8), tipColour: hair, tipSway: 30, n: 5 }); for (let i = 0; i < 9; i++) { const t = r(), q = along([[0, c[1] + R * 0.2, z], [0.01, c[1] - R * 0.5, z + 0.045], [0.02, f.shoulder - 0.12 * k, z + 0.045]], t); dab(b, [q[0] + 0.02 * (r() - 0.5), q[1], q[2] + 0.024], [r() - 0.5, 0.2, 1], [0, -1, 0.2], 0.05 * k, 0.012 * k, shade(hair, 0.95 + 0.4 * r()), { sway: 24 * t * t }); } }
   if (f.hair === 'bun') { const q: Vec3 = [0, c[1] + R * (covered ? -0.1 : 0.72), c[2] + rz * (covered ? 1.12 : 0.72)]; mass(b, q, [0.045 * k, 0.042 * k, 0.045 * k], hair, { dark: 0.3 }); for (let i = 0; i < 12; i++) { const a = r() * TAU, e = r() * PI - PI / 2, n: Vec3 = [cos(a) * cos(e), sin(e), sin(a) * cos(e)]; dab(b, [q[0] + n[0] * 0.044 * k, q[1] + n[1] * 0.042 * k, q[2] + n[2] * 0.044 * k], n, [-sin(a), 0.4, cos(a)], 0.03 * k, 0.012 * k, shade(hair, 0.95 + 0.35 * r())); } }
   if (f.hair === 'braid') { const s = b.seed & 1 ? 1 : -1, line2: Vec3[] = [[s * rx * 0.8, c[1] - R * 0.35, c[2] + rz * 0.5], [s * rx * 1.25, f.shoulder + 0.05 * k, -0.02], [s * rx * 1.1, f.shoulder - 0.13 * k, -0.145 * f.wide], [s * rx * 1.0, f.shoulder - 0.3 * k, -0.15 * f.wide]]; for (let i = 0; i < 12; i++) { const q = along(line2, i / 11), t = 0.024 * k * (1 - 0.35 * (i / 11)); mass(b, q, [t, t * 1.25, t], hair, { dark: 0.22 }); dab(b, [q[0] + s * 0.004, q[1], q[2] - t * 0.9], [0.2 * s, 0.1, -1], [i & 1 ? 0.7 : -0.7, -1, 0], t * 1.25, t * 0.5, shade(hair, 1.12), {}); } dab(b, line2[3]!, [0, 0, -1], [1, 0, 0], 0.02, 0.01, trim, { hard: 11 }); }
 
+  // Curls stand round a face and never lie across it.
+  if (f.hair === 'cloud') for (const m of [face(-0.47, 0.5, 0.013), face(0.47, 0.5, 0.013), face(0, 0.695, 0.009)]) clear(b, hairs, [m[0], m[1], m[2] + 0.03 * k], 2, 0.09 * k);
   // hats
   const brim = (y: number, inn: number, out: number, droop: number, tilt: number): void => {
     const at = (u: number, v: number): Vec3 => { const a = u * TAU + PI, q = mix(inn, out, v) * (1 + 0.025 * sin(a * 3 + b.seed)); return [q * sin(a), y - droop * v * v - tilt * cos(a) * v, c[2] - q * cos(a) * 1.04]; };
     patch(b, at, { nu: 17, nv: 3, flow: 'u', away: [0, y - 3, 0], colour: (u, v) => shade(hat, 0.98 + 0.08 * sin(u * 60 + v * 9)), over: 0.35 });
     patch({ ...b, seed: b.seed + 9 }, (u, v) => { const q = at(u, v); return [q[0], q[1] - 0.008, q[2]]; }, { nu: 12, nv: 2, flow: 'u', away: [0, y + 3, 0], colour: mix3(shade(hat, 0.45), DARK, 0.25), under: 0, over: 0, ao: () => 0.5 });
   };
-  const y0 = c[1] + R * 0.38, dome = (up: number, wide: number, flatTop: number, colour: Patch['colour'], nu = 12, nv = 4, flow: 'u' | 'v' = 'u'): void => { mass(b, [0, y0 + up * 0.35, c[2]], [rx * wide * 0.92, up * 0.7, rz * wide * 0.92], hat, { dark: 0.35 }); lathe(b, [[y0 + up, 0.008, 0.008, c[2]], [y0 + up * 0.97, rx * wide * flatTop, rz * wide * flatTop, c[2]], [y0 + up * 0.55, rx * wide * 0.96, rz * wide * 0.96, c[2]], [y0 - R * 0.1, rx * wide, rz * wide, c[2]]], { nu, nv, flow, colour, over: 0.3 }); };
-  if (f.hat === 'broad') { brim(y0 + 0.004, rx * 0.95, R * 1.85, 0.035 * k, 0.02 * k); dome(R * 0.78, 1.16, 0.62, (_, v) => (v > 0.7 ? mix3(trim, DARK, 0.15) : hat)); }
+  // Whatever is worn sits over the brows, or there would be a mouth and no eyes.
+  const y0 = c[1] + R * (f.hat === 'tall' ? 0.6 : 0.38), dome = (up: number, wide: number, flatTop: number, colour: Patch['colour'], nu = 12, nv = 4, flow: 'u' | 'v' = 'u'): void => { mass(b, [0, y0 + up * 0.35, c[2]], [rx * wide * 0.92, up * 0.7, rz * wide * 0.92], hat, { dark: 0.35 }); lathe(b, [[y0 + up, 0.008, 0.008, c[2]], [y0 + up * 0.97, rx * wide * flatTop, rz * wide * flatTop, c[2]], [y0 + up * 0.55, rx * wide * 0.96, rz * wide * 0.96, c[2]], [y0 - R * 0.1, rx * wide, rz * wide, c[2]]], { nu, nv, flow, colour, over: 0.3 }); };
+  if (f.hat === 'broad') { brim(y0 + 0.004, rx * 0.95, R * 1.85, 0.035 * k, -0.02 * k); dome(R * 0.78, 1.16, 0.62, (_, v) => (v > 0.7 ? mix3(trim, DARK, 0.15) : hat)); }
   if (f.hat === 'reed') { const o = R * 2.15; lathe(b, [[y0 + R * 1.0, 0.006, 0.006, c[2]], [y0 + R * 0.62, o * 0.42, o * 0.42, c[2]], [y0 - R * 0.02, o, o, c[2]]], { nu: 18, nv: 5, colour: (u, v) => shade(hat, (0.95 + 0.14 * sin(u * 80)) * (v > 0.9 ? 0.8 : 1)), over: 0.35 }); lathe({ ...b, seed: b.seed + 9 }, [[y0 + R * 0.75, 0.03, 0.03, c[2]], [y0 + R * 0.4, o * 0.5, o * 0.5, c[2]], [y0 - R * 0.05, o * 0.97, o * 0.97, c[2]]], { nu: 11, nv: 3, colour: shade(hat, 0.36), under: 0, over: 0, ao: () => 0.45 }); mass(b, [0, y0 + R * 0.4, c[2]], [rx, R * 0.4, rz], hat, { dark: 0.6 }); }
   if (f.hat === 'cap') { dome(R * 0.82, 1.17, 0.7, (u, v) => (v > 0.68 ? shade(hat, 0.8 + 0.14 * sin(u * 90)) : hat), 13, 5, 'v'); if (b.seed & 1) mass(b, [0, y0 + R * 0.86, c[2]], [0.024 * k, 0.022 * k, 0.024 * k], trim, { dark: 0.1 }); }
   if (f.hat === 'tall') dome(R * 1.75, 1.13, 0.86, (_, v) => (v > 0.8 ? trim : shade(hat, 1.06 - 0.12 * v)), 16, 4, 'v');
@@ -436,13 +464,14 @@ const beast: Painter = (b) => {
     mass(b, [x, s.foot * 0.55, z - f.thick * 0.35], [f.thick * 0.95, s.foot * 0.62, f.thick * 1.25], [0.16, 0.13, 0.12], { dark: 0.1 });
   }
   // neck and head together
-  b.part('head', s.root);
+  b.part('head', s.root); const first = b.cloud.n;
   const dir: Vec3 = [0, sin(f.rise), -cos(f.rise)], poll: Vec3 = [0, s.root[1] + dir[1] * f.neck, s.root[2] + dir[2] * f.neck], F = f.face, nose: Vec3 = [0, poll[1] - F * 0.42, poll[2] - F * 0.9], nr = G * (f.kind === 'ox' ? 0.62 : 0.5);
   mass(b, s.root, [nr * 1.05, nr * 1.25, nr * 1.2], coat, { dark: 0.3 }); limb(b, [0, s.root[1] - 0.02, s.root[2] + G * 0.18], [0, poll[1], poll[2] + F * 0.06], nr * 1.22, F * 0.25, (u) => shade(coat, 1 + 0.1 * sin(u * TAU)), 8, 6, { flat: 0.78, over: 0.3 });
   mass(b, [0, poll[1] - F * 0.05, poll[2] - F * 0.12], [F * 0.24, F * 0.27, F * 0.3], coat, { dark: 0.2 }); limb(b, [0, poll[1] + F * 0.02, poll[2] + F * 0.08], nose, F * 0.27, F * 0.135, (_, v) => (v > 0.8 ? mix3(dark, [0.2, 0.14, 0.14], 0.5) : mix3(coat, v > 0.45 ? pale : coat, 0.35)), 8, 5, { flat: 0.82 });
   mass(b, nose, [F * 0.12, F * 0.12, F * 0.11], dark, { dark: 0.3 });
+  for (const q of [-1, 1]) clear(b, first, [q * F * 0.215, poll[1] - F * 0.03, poll[2] - F * 0.2], 0, F * 0.3);
   for (const q of [-1, 1]) {
-    dab(b, [q * F * 0.215, poll[1] - F * 0.03, poll[2] - F * 0.2], [q, 0.15, -0.35], [0, -0.4, -1], F * 0.075, F * 0.05, [0.07, 0.05, 0.05], { hard: 13 }); dab(b, [q * F * 0.226, poll[1] - F * 0.012, poll[2] - F * 0.215], [q, 0.3, -0.35], [0, 0, 1], F * 0.02, F * 0.016, [0.95, 0.92, 0.85], { hard: 12 });
+    mark(b, [q * F * 0.215, poll[1] - F * 0.03, poll[2] - F * 0.2], [q, 0.15, -0.35], [0, -0.4, -1], F * 0.075, F * 0.05, [0.07, 0.05, 0.05], 13); mark(b, [q * F * 0.226, poll[1] - F * 0.012, poll[2] - F * 0.215], [q, 0.3, -0.35], [0, 0, 1], F * 0.02, F * 0.016, [0.95, 0.92, 0.85], 12);
     const ear: Vec3 = f.kind === 'hound' || f.kind === 'fox' ? [q * 0.35, 1, 0.12] : [q * 1, 0.45, 0.25], e = unit(ear), base: Vec3 = [q * F * 0.17, poll[1] + F * 0.16, poll[2] + F * 0.04];
     strand(b, [base, [base[0] + e[0] * f.ears * 0.6, base[1] + e[1] * f.ears * 0.6, base[2] + e[2] * f.ears * 0.6], [base[0] + e[0] * f.ears, base[1] + e[1] * f.ears * 0.95, base[2] + e[2] * f.ears]], { r: f.ears * 0.24, tip: f.ears * 0.07, colour: shade(coat, 0.9), n: 4 });
     const horn = b.stuff('hide'), bone = mix3(horn, COLOURS['cream']!, 0.35), H = f.tall, o: Vec3 = [q * F * 0.1, poll[1] + F * 0.2, poll[2]];
@@ -470,7 +499,7 @@ const bird: Painter = (b) => {
   mass(b, [0, 0, 0], [L * 0.15, L * 0.145, L * 0.36], own, { dark: 0.3 });
   patch(b, (u, v) => { const a = u * TAU, q = sin(PI * (0.08 + 0.84 * v)) ** 0.7; return [L * 0.16 * q * sin(a), L * 0.155 * q * cos(a) + L * 0.02, mix(-L * 0.36, L * 0.36, v)]; }, { nu: 9, nv: 6, away: (p) => [0, 0, p[2]], colour: (u) => (cos(u * TAU) < -0.1 ? pale : own), over: 0.25 });
   mass(b, [0, L * 0.09, -L * 0.42], [L * 0.105, L * 0.1, L * 0.125], own, { dark: 0.12 }); strand(b, [[0, L * 0.09, -L * 0.52], [0, L * 0.06, -L * 0.68]], { r: L * 0.032, tip: L * 0.008, colour: beak, n: 3 });
-  for (const s of [-1, 1]) dab(b, [s * L * 0.095, L * 0.115, -L * 0.45], [s, 0.2, -0.3], [0, 0, 1], L * 0.022, L * 0.02, [0.05, 0.04, 0.05], { hard: 13 });
+  for (const s of [-1, 1]) mark(b, [s * L * 0.095, L * 0.115, -L * 0.45], [s, 0.2, -0.3], [0, 0, 1], L * 0.022, L * 0.02, [0.05, 0.04, 0.05], 13);
   for (let i = 0; i < 7; i++) { const a = (i / 6 - 0.5) * 0.7; for (const n of [1, -1]) dab(b, [sin(a) * L * 0.28, L * 0.02 + n * 0.004, L * (0.36 + 0.2 * cos(a))], [0, n, 0], [sin(a), 0, cos(a)], L * 0.2, L * 0.05, i & 1 ? dark : own, { hard: 9 }); }
   /** A wing as rows of feathers from t0 to t1 of the span. */
   const wing = (s: number, t0: number, t1: number, n: number): void => {
@@ -623,6 +652,8 @@ class Stride {
   }
 }
 
+/** How far whoever is at something bends over it, radians. Any further and somebody seen from the side looks to be falling. */
+const BOW = 0.55;
 function personMover(seed: number, params: Params): Mover {
   const f = figure(seed, params), k = f.h / 1.75, r = dice(seed + 401), mood = Array.from({ length: 6 }, () => r()), is = new Stride(mood[0]!), l = f.leg * 2, robed = f.cut === 'robe', grip = GRIP[f.held], hip0: Vec3 = [0, f.hip, 0], arms = f.fore + 0.05 * k;
   const run = (v: number): number => ease((v - 1.9) / 1.4), length = (v: number): number => l * (0.95 + 0.56 * v) * (f.old ? 0.82 : 1) * (robed ? 0.9 : 1), duty = (v: number): number => mix(0.62, 0.37, run(v));
@@ -639,9 +670,9 @@ function personMover(seed: number, params: Params): Mover {
     // The hips ride as high as the leg on the ground lets them, dip as each foot lands when walking, and spring when running.
     let height = f.hip - 0.004; const cap = l * 0.992;
     for (const q of feet) if (q.g.down || on < 0.5) height = min(height, f.ankle + sqrt(max(0.01, cap * cap - q.at[2] ** 2)));
-    height = mix(f.hip - 0.006 - 0.004 * breath, height - 0.012 * k, on) + on * fast * k * (-0.05 + 0.05 * cos((phase * 2 - d) * TAU)) - 0.17 * f.h * up;
-    const yaw = 0.13 * cos(phase * TAU) * on * mix(1, 1.5, fast), sway = on * 0.022 * k * -sin(phase * TAU) * (1 - fast * 0.6) + (1 - on) * 0.014 * k * sin(t * 0.23), hips: Vec3 = [sway, height, 0.13 * f.h * up + 0.02 * k * (f.old ? 1 : 0)];
-    const lean = (f.old ? 0.17 : 0.02) + on * (0.035 * v + 0.12 * fast) + 0.95 * up + (1 - on) * 0.008 * breath, chest = about(hip0, turns(swing(-yaw * 0.8), roll(sway * 1.1), tilt(-lean)), hips), whole = times(W, chest);
+    height = mix(f.hip - 0.006 - 0.004 * breath, height - 0.012 * k, on) + on * fast * k * (-0.05 + 0.05 * cos((phase * 2 - d) * TAU)) - 0.19 * f.h * up;
+    const yaw = 0.13 * cos(phase * TAU) * on * mix(1, 1.5, fast), sway = on * 0.022 * k * -sin(phase * TAU) * (1 - fast * 0.6) + (1 - on) * 0.014 * k * sin(t * 0.23), hips: Vec3 = [sway, height, 0.08 * f.h * up + 0.02 * k * (f.old ? 1 : 0)];
+    const lean = (f.old ? 0.17 : 0.02) + on * (0.035 * v + 0.12 * fast) + BOW * up * (f.old ? 0.8 : 1) + (1 - on) * 0.008 * breath, chest = about(hip0, turns(swing(-yaw * 0.8), roll(sway * 1.1), tilt(-lean)), hips), whole = times(W, chest);
     put('body', times(whole, about([0, f.shoulder, 0], [1, 0, 0, 0, 1 + 0.004 * breath, 0, 0, 0, 1 + 0.02 * breath])));
 
     for (const { s, g, at } of feet) {
@@ -653,10 +684,14 @@ function personMover(seed: number, params: Params): Mover {
       put('thigh' + n, times(W, about([s * f.hipX, f.hip, 0], q.upper, S))); put('shin' + n, times(W, about([s * f.hipX, f.ankle + f.leg, 0], q.lower, q.joint)));
     }
     const wide = max(...feet.map((q) => abs(q.at[2]))), lead = feet[0]!.at[2] + feet[1]!.at[2];
-    put('skirt', times(W, about(hip0, turns(swing(yaw), tilt(-lean * 0.35 + 0.05 * v * on + lead * 0.18), [1 + 0.02 * on, 0, 0, 0, 1 - 0.1 * up, 0, 0, 0, 1 + (robed || f.cut === 'coat' ? 0.95 : f.cut === 'cloak' ? 0.45 : 0.8) * max(0, wide / l - 0.06) * on + 0.45 * up]), hips)));
+    // The lower the hips and the wider the hem swings, the shorter the skirt: what is too long for that lies in folds and not in the ground.
+    const back = -lean * 0.35 + 0.05 * v * on + lead * 0.18, deep = 1 + (robed || f.cut === 'coat' ? 0.95 : f.cut === 'cloak' ? 0.45 : 0.8) * max(0, wide / l - 0.06) * on + 0.45 * up, short = clamp((height - 0.02 * k - abs(sin(back)) * 0.24 * f.wide * deep) / (cos(back) * (f.hip - (f.cut === 'coat' ? 0.44 * f.hip : 0.13 * k))), 0.5);
+    put('skirt', times(W, about(hip0, turns(swing(yaw), tilt(back), [1 + 0.02 * on, 0, 0, 0, short, 0, 0, 0, deep]), hips)));
 
-    const neck = apply(chest, [0, f.shoulder + 0.03 * k, 0.02]);
-    put('cloak', times(W, about([0, f.shoulder + 0.03 * k, 0.02], turns(swing(-yaw * 0.4), roll(0.05 * on * sin(phase * TAU + 0.8)), tilt(-lean * 0.5 + on * (0.045 * v + 0.13 * fast) + 0.028 * on * sin(phase * 2 * TAU)), [1, 0, 0, 0, 1, 0, 0, 0, 1 + on * (0.12 + 0.22 * fast) + 0.12 * up]), neck)));
+    // The cloth lies on the back and goes where the back goes. In a run it lifts from it a little; the part below the hips trails, and hangs straight behind whoever bends. A poncho is closed in front, so there it hangs clear of a chest that leans.
+    const neck: Vec3 = [0, f.shoulder + 0.03 * k, 0.02], shawl = f.cut === 'poncho' ? min(lean, 0.3) * (1 - up) * (1 - fall) : 0, full = (1 + on * (0.1 + 0.2 * fast)) * (1 - 0.25 * fall) * (1 + 1.5 * shawl), flap = 0.028 * on * sin(phase * 2 * TAU), cape = times(chest, about(neck, turns(swing(yaw * 0.4), roll(0.05 * on * sin(phase * TAU + 0.8)), tilt(flap * 0.5 - 0.035 * on * fast + 0.4 * shawl * (1 - 0.6 * fast)), [1, 0, 0, 0, 1, 0, 0, 0, full])));
+    put('cloak', times(W, cape));
+    if (f.cut === 'cloak') { const at = apply(cape, f.bend), trail = on * (0.1 + 0.02 * v + 0.1 * fast) + 0.42 * up + (f.old ? 0.1 : 0) - flap; put('train', times(W, about(f.bend, turns(swing(-yaw * 0.4), roll(0.05 * on * sin(phase * TAU + 0.3)), tilt(-trail), [1, 0, 0, 0, clamp((at[1] - 0.08 * k) / (f.bend[1] - 0.1 * k), 0.5), 0, 0, 0, full]), at))); }
     const seek = (1 - on) * (1 - up) * (0.5 * ease(sin(t * 0.21 + mood[3]! * 6) * 2 - 0.6) - 0.5 * ease(-sin(t * 0.17 + mood[5]! * 6) * 2 - 0.6)), nod = lean * mix(0.86, 0.25, up) - 0.02 * on * sin(phase * 2 * TAU) - 0.012 * breath - 0.25 * fall, head = times(whole, about([0, f.chin, 0.004], turns(swing(yaw * 0.7 + seek), tilt(nod))));
     put('head', head); out.over = apply(W, [0, mix(f.h + 0.25, 0.7, fall), 0]);
 
@@ -672,7 +707,7 @@ function personMover(seed: number, params: Params): Mover {
       if (side === 'hug') to(s * 0.07 * k, f.shoulder - 0.27 * k + height - f.hip, -(0.2 + 0.035 * f.build) * k - lean * 0.35, 1, [s, -0.6, 0.35]);
       if (side === 'over') to(s * (f.across - 0.02 * k), f.shoulder + 0.03 * k + height - f.hip, -0.13 * k - lean * 0.4, 1, [s * 0.5, -1, -0.3]);
       if (grip === 'hug' && s < 0) to(-0.06 * k, f.shoulder - 0.33 * k + height - f.hip, -(0.19 + 0.035 * f.build) * k - lean * 0.35, 1 - is.hold, [-1, -0.6, 0.35]);
-      if (up > 0 && (s > 0 ? grip !== 'hug' : true)) { const work = sin((p.t - is.since) * 5.2 + (s > 0 ? 0 : 1.1)) * 0.05 * k; if (s > 0 && grip !== 'none') to(s * 0.3 * k, height + 0.16 * k, -0.24 * k, up); else to(s * 0.09 * k + work * 0.6, 0.36 * k + abs(work), -0.52 * k + work, up, [s, 0.2, 0.4]); }
+      if (up > 0 && (s > 0 ? grip !== 'hug' : true)) { const work = sin((p.t - is.since) * 5.2 + (s > 0 ? 0 : 1.1)) * 0.05 * k; if (s > 0 && grip !== 'none') to(s * 0.3 * k, height + 0.16 * k, -0.24 * k, up); else to(s * 0.09 * k + work * 0.6, 0.47 * k + abs(work), -0.5 * k + work, up, [s, 0.2, 0.4]); }
       if (fall > 0.01) to(s * (f.across + 0.3 * k), f.shoulder + (s > 0 ? 0.22 : -0.2) * k, 0.04 * k, fall, [s, 0, -0.4]);
       const q = bend(S, T, f.upper, arms, way), fore = times(W, about([S0[0], S0[1] - f.upper, 0], q.lower, q.joint));
       put('arm' + n, times(W, about(S0, q.upper, S))); put('fore' + n, fore);
