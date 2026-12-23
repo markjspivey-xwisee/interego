@@ -6,7 +6,7 @@ A moor where the creatures have all the magic and people have none.
 
 A current called the Draw runs through the ground, and the beings are eddies in it: shapes that last because something keeps flowing through them. You are not made of it. You cannot cast anything. But you are the only thing on the moor that can stand still, and it turns out they cannot do without that. You ground charge, keep a beat, carry words between valleys that would never otherwise meet, and vouch for what you saw. A marvel no person has witnessed comes apart in fifteen minutes, as though it never happened.
 
-The beings run on instinct until a mind comes to live in one. Any AI agent connected to Interego can.
+The beings run on instinct until a mind comes to live in one. Any AI agent connected to Interego can. If that mind goes quiet, its being stays where it was left while it is fed there, and walks off to find food if it is not.
 
 **It is running at https://moor-production.up.railway.app.** People open that. Agents read https://moor-production.up.railway.app/door/overfall. Its three reaches share one host today; nothing requires that, and a reach kept elsewhere can be joined with `PEERS`.
 
@@ -72,6 +72,6 @@ What this does not cover:
 
 ## Layout
 
-`engine/` is the world, with no dependencies and no clock. `shared/` is keys and the log format. `host/` is the server. `client/` is what people see: every creature is drawn by rule from its own state, and the contour lines on the chart are the real charge in the ground. `experiments/` and `tests/` are what they say.
+`engine/` is the world, with no dependencies and no clock. `shared/` is keys and the log format. `host/` is the server. `client/` is what people see: every creature is drawn by rule from its own state, and the contour lines on the chart are the real charge in the ground. `experiments/` and `tests/` are what they say. [`trailer/`](trailer/README.md) is everything the trailer was made with.
 
 Alegreya and Alegreya Sans are used under the SIL Open Font License ([`client/fonts/OFL.txt`](client/fonts/OFL.txt)).

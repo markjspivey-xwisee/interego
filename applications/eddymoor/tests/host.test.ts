@@ -134,6 +134,11 @@ describe('a mind', () => {
     expect((await go('look')).senses.places[k].turning).toMatch(/more than one voice/);
     S.places[k].s = 0.1; S.places[k].l = 0.05;
     expect((await go('look')).senses.places[k].turning).toBeUndefined();
+    // Quiet for three minutes on ground that feeds no one: it is told that its being went to look for food.
+    b.until -= 180; S.places[k].s = 3; S.places[k].l = 4;
+    expect((await go('look')).happened).toMatch(/looking for food by itself/);
+    expect((await go('ask')).done).toBe(true);
+    expect((await go('look')).happened).toBe('You look about you.');
     expect((await go('leave')).done).toBe(true);
   });
   it('counts mends by what a mend really does to a place', () => {
@@ -202,6 +207,11 @@ describe('a mind', () => {
     expect(valley).toHaveLength(9);
     expect(acts).toEqual(expect.arrayContaining(['Look again', 'Leave this being']));
     expect(doc.querySelectorAll('#pane-enhanced .control'), 'every button is in a grid').toHaveLength(0);
+    // The door sends no source, since a mind would have to read it with every answer: the viewer writes it.
+    expect(lived.view).not.toHaveProperty('hmd');
+    const texts = ['markdown', 'source'].map(t => doc.querySelector(`#pane-${t} pre`)!.textContent!);
+    for (const t of texts) for (const label of [...valley!, ...acts!]) expect(t).toContain(label);
+    expect(texts[1]!.match(/^:::control /gm)).toHaveLength(view.controls.length);
     const place = doc.querySelector('button.grid-cell') as HTMLButtonElement;
     place.click();
     (doc.querySelector('.grid-detail .confirm button') as HTMLButtonElement).click();

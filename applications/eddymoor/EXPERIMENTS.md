@@ -1,6 +1,6 @@
 # What has been measured
 
-Every kind of magic here is a small model from complexity science, and each makes a claim that could turn out false. `node experiments/all.mjs` tests all of them in about three minutes on four cores and exits non-zero if any fails. The numbers below are from the laws this directory ships.
+Every kind of magic here is a small model from complexity science, and each makes a claim that could turn out false. `node experiments/all.mjs` tests all of them in about four minutes on four cores and exits non-zero if any fails. The numbers below are from the laws this directory ships.
 
 | Claim | Result |
 |---|---|
@@ -23,10 +23,12 @@ Every kind of magic here is a small model from complexity science, and each make
 | Places settle more slowly before they turn | 0.66 on the same scale. p=0.0002. |
 | Beings make their own paths | Open ground is walked more unevenly with wakes than without: Gini 0.735 against 0.704. p=0.0027, 12 valleys. A small effect. |
 | Brews take off as the pot gets more varied | A brew lives 11%, 32%, 56% and 80% of the time with 2, 3, 4 and 5 things. |
+| A being does not starve because its mind went quiet | Half an hour after most places soured, 62 of 64 were alive, with nothing left 2% of the time. When they stood and waited it was 19 of 64 and 51%, and on instinct 42 of 64 and 35%. p=0.008 for each, 8 valleys. |
 | Six kinds go on sharing a valley | No kind was missing in the second half of a day. 0.35 were, on average, when new beings simply copied their neighbours. p=0.016, 8 valleys. |
 
 ## What did not hold
 
+- **"A being left by its mind can look after itself by instinct."** This was the first rule, and it passed when only one place was sour. In the live world, with seven of nine sour, a being stayed on sour ground, and later walked away from a place that was feeding it. Instinct shuns crowds more than sour ground. Now it goes to the nearest place that would feed it, and the experiment sours most of the valley.
 - **"Each kind is crowded most by its own kind."** The textbook condition for species to coexist. It made no difference here (p=0.66, 8 valleys), so the rule was taken out.
 - **"Two kinds live differently, so none goes missing."** Mirrels feeding on sour places and cairnbacks needing less looked decisive in six valleys chosen for exploring. It gave p=0.08 in 8 fresh ones and p=0.12 in 16 more. The rules stayed because they give those kinds something to do. They are not credited with keeping the six together.
 - **The warning signs were tested three times.** The first pass mark, a score of 0.65, was picked by eye, and slowness slipped to just under it when the laws changed. It was replaced by a test against guessing at p<0.01, which slowness passed once and missed once (p=0.011) with only 10 to 12 valleys that ever soured. The row above is one run on 28 new valleys, its size and bar fixed beforehand.

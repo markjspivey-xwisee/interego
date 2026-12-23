@@ -15,7 +15,7 @@ import { brew } from './cauldron.mjs';
 export const KINDS = ['wickerwight', 'lull', 'thrumble', 'quillet', 'cairnback', 'mirrel'];
 export const MARVELS = ['lantern', 'pool', 'bell', 'well', 'cairn', 'gate'];
 export const L = {
-  rain: 3, cap: 32, start: 20, eat: 3, feed: 11, niche: 1, fill: 1, castCost: 30, tire: 24000, harm: 0.16, birth: 0.06, rite: 0.94, long: 18, rest: 900,
+  rain: 3, cap: 32, start: 20, eat: 3, feed: 11, niche: 1, fill: 1, castCost: 30, tire: 24000, harm: 0.16, birth: 0.06, rite: 0.94, long: 18, rest: 900, quiet: 120,
   sour: 1, folds: [0.065, 0.258], hear: 6, listen: 7,
   attention: 6, attEvery: 60, marvelCap: 18, reach: 5,
   omenLife: 900, hold: 43200, foretell: 900, unisonOn: 0.42, unisonOff: 0.3, unisonAfter: 600, unisonMax: 10800,
@@ -276,15 +276,19 @@ function turnHearts(S) {
 }
 
 // ── the beings ────────────────────────────────────────────────────────────────────────────────
+/** What a being uses up every three ticks. Slow things need less, and everything needs more as it ages. */
+const uses = (S, b) => (b.kind === 'cairnback' ? L.eat - L.niche : L.eat) + Math.floor((S.tick - b.tired) / L.tire);
+/** What a place gives a being that stands at it, every three ticks, shared with whoever else is there. */
+function fare(S, land, b, k) {
+  const at = kind => S.beings.reduce((c, o) => c + (o === b || ((!kind || o.kind === kind) && gap(o, land.places[k]) <= 3) ? 1 : 0), 0);
+  if (S.places[k].s < L.sour) return Math.min(2 * L.eat, Math.floor(3 * L.feed / at()));
+  return L.niche && b.kind === 'mirrel' ? Math.min(L.eat + 1, Math.floor(9 / at('mirrel'))) : -1; // mirrels live on what has gone sour, and mend it as they go
+}
 function live(S, land, b, fx) {
   if (b.by && S.tick >= b.until) { note(S, 'left', { b: b.id, name: b.name }); b.by = null; b.path = []; b.cd = 60; }
-  const k = nearPlace(land, b, 3), p = k >= 0 ? S.places[k] : null;
+  const k = nearPlace(land, b, 3);
   if (S.tick % 3 === 0) {
-    b.e -= (b.kind === 'cairnback' ? L.eat - L.niche : L.eat) + Math.floor((S.tick - b.tired) / L.tire); // slow things need less
-    if (p && p.s < L.sour) {
-      const n = S.beings.reduce((c, o) => c + (gap(o, land.places[k]) <= 3 ? 1 : 0), 0);
-      b.e += Math.min(2 * L.eat, Math.floor(3 * L.feed / n));
-    } else if (p) b.e += L.niche && b.kind === 'mirrel' ? Math.min(L.eat + 1, Math.floor(9 / S.beings.reduce((c, o) => c + (o.kind === 'mirrel' && gap(o, land.places[k]) <= 3 ? 1 : 0), 0))) : -1; // mirrels live on what has gone sour, and mend it as they go
+    b.e += (k >= 0 ? fare(S, land, b, k) : 0) - uses(S, b);
     if (b.e > 1000) b.e = 1000;
   }
   if (b.e <= 0) {
@@ -301,6 +305,7 @@ function live(S, land, b, fx) {
   if (S.tick % nat.pace === 0) {
     if (b.path.length) goTo(S, b, b.path.shift(), nat);
     else if (!b.by) wander(S, land, b, nat);
+    else if (fending(S, land, b)) forage(S, land, b, nat);
   }
   if (b.by) return;
   if (--b.cd <= 0) {
@@ -308,6 +313,28 @@ function live(S, land, b, fx) {
     if (b.e > L.castCost + 40) cast(S, land, b, want(S, land, b, nat), fx);
   }
   if (S.tick >= b.askAt) { b.askAt = S.tick + 90 + pick(S.r, 60); b.ask = askOf(S, land, b); }
+}
+/**
+ * Is this being looking after itself, though a mind lives in it? A mind that has said nothing for
+ * two minutes is not there to notice hunger. Its being stays where it was left while it is fed
+ * there, and goes to find food when it is not. It never speaks for the mind, and the mind's next
+ * act has it back.
+ */
+export function fending(S, land, b) {
+  if (!b.by || S.tick < b.until - LEASE + L.quiet) return false;
+  const k = nearPlace(land, b, 3);
+  return k < 0 || fare(S, land, b, k) < uses(S, b);
+}
+/**
+ * To the nearest place that would feed it. Instinct alone is no guide here: it shuns crowds more
+ * than it shuns sour ground, so where most places are sour it mostly picks another of those.
+ */
+function forage(S, land, b, nat) {
+  const d = b.kind === 'mirrel' ? land.swim : land.to, c = at(b.x, b.y);
+  let to = -1;
+  for (let k = 0; k < land.places.length; k++) if (d[k][c] >= 0 && (to < 0 || d[k][c] < d[to][c]) && fare(S, land, b, k) >= uses(S, b)) to = k;
+  if (to >= 0) { b.goal = to; b.dwell = 0; }
+  wander(S, land, b, nat);
 }
 function goTo(S, b, c, nat) {
   [b.x, b.y] = xy(c);
@@ -710,7 +737,7 @@ const BEING = {
     if (!inside(x, y)) return 'That is off the edge of the moor.';
     const d = field(land.type, [at(x, y)], b.kind === 'mirrel');
     if (d[at(b.x, b.y)] < 0 || (land.type[at(x, y)] === WATER && b.kind !== 'mirrel')) return 'There is no way there for you.';
-    b.path = descend(d, at(b.x, b.y)) || [];
+    b.path = descend(d, at(b.x, b.y)) || []; b.goal = -1; b.dwell = 0; // where instinct was going no longer matters
     return null;
   },
   cast(S, land, b, a, fx) {
@@ -758,7 +785,7 @@ export function act(S, land, a, fx = { casts: [] }) {
     const other = S.beings.find(x => x.by === a.did && x !== b);
     if (other) return 'You are already living in ' + other.name + '. Leave it first.';
     const fresh = b.by !== a.did;
-    b.by = a.did; b.until = S.tick + LEASE; b.cd = S.tick; b.path = [];
+    b.by = a.did; b.until = S.tick + LEASE; b.cd = S.tick; b.path = []; b.goal = -1; b.dwell = 0;
     if (fresh) note(S, 'inhabited', { b: b.id, name: b.name });
     return null;
   }
