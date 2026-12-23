@@ -312,7 +312,9 @@ const UNLINTED_FRONTIER = {
   //    1270 -> 1338, the pin on errors left as it was: the root grew past its slack again. The files that took it
   //    over are Foxxi's agent-learner work (src/course-trajectory.ts, own-agent-assignments.ts,
   //    package-bringers.ts and their tests), which lint clean (`npx eslint` on each: 0 problems).
-  applications: { errors: 1452, files: 1338 },
+  //    1338 -> 1446, the pin on errors left as it was: Eddymoor took most of the slack and the Pluriverse
+  //    vertical's modules the rest. They lint clean (`npx eslint applications/pluriverse`: 0 problems).
+  applications: { errors: 1452, files: 1446 },
   // The controller comparison adds two lint-clean audit modules; the census is 46.
   // Re-pin the file floor to that measured count without raising the error ceiling.
   benchmarks: { errors: 193, files: 46 },
