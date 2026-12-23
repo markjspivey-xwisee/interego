@@ -72,6 +72,6 @@ What this does not cover:
 
 ## Layout
 
-`engine/` is the world, with no dependencies and no clock. `shared/` is keys and the log format. `host/` is the server. `client/` is what people see: every creature is drawn by rule from its own state, and the contour lines on the chart are the real charge in the ground. `experiments/` and `tests/` are what they say.
+`engine/` is the world, with no dependencies and no clock. `shared/` is keys and the log format. `host/` is the server. `client/` is what people see: every creature is drawn by rule from its own state, and the contour lines on the chart are the real charge in the ground. `experiments/` and `tests/` are what they say. [`trailer/`](trailer/README.md) is everything the trailer was made with.
 
 Alegreya and Alegreya Sans are used under the SIL Open Font License ([`client/fonts/OFL.txt`](client/fonts/OFL.txt)).
