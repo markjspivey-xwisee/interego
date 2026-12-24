@@ -1,0 +1,3 @@
+## 2026-12-24 — Pluriverse: the trailer no longer needs setuptools
+
+The trailer's list of Python packages held an old setuptools with two published weaknesses. It was there because `pyworld`, which reads the singers' pitch, asks `pkg_resources` for its own version number when it is loaded, and setuptools has had no `pkg_resources` since version 82. A newer one would have stopped the score from being made. `applications/pluriverse/trailer/sound/studio/voice.py` answers that one question now, and setuptools is off the list. Seven recordings were read with the old packages and the new: the results are the same to the bit.

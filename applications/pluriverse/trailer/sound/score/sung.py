@@ -1,6 +1,7 @@
 """One person singing a line in one breath. Every note is the nearest note of one slow scale that this singer really sang, moved by a tone or so and made longer or shorter where it is held; the voice slides from one to the next."""
-import functools, pyworld as pw
+import functools
 from studio import *
+from voice import pw
 from cast import _sing, _KERNEL, _T, _P
 VS = SOUND + '/dl/scales/'
 def held(f0):
