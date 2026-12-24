@@ -5,7 +5,7 @@ import type { Bundle, Called, Charter, Commit, Head, Hex, IngestReport, Pubkey, 
 import type { Store } from './store.js';
 import { schnorrSign, schnorrVerify } from '@interego/core/crypto';
 
-export interface Channel { send(text: string): void | Promise<void>; onText(fn: (text: string) => void): () => void; close?(): void; /** Whether anything said now would go anywhere. Left out by a channel that cannot tell. */ up?(): boolean }
+export interface Channel { send(text: string): void | Promise<void>; onText(fn: (text: string) => void): () => void; close?(): void; /** Whether anything said now would go anywhere. Left out by a channel that cannot tell. */ up?(): boolean; /** Why nothing would, where whoever carries it has said. */ why?(): string | null }
 
 /** Peers on this page that have been handed something and not finished with it. */
 let working = 0;
@@ -51,7 +51,7 @@ export function hub(opts: { readonly drop?: number; readonly repeat?: number; re
 export interface PeerStats {
   readonly heard: number; readonly sent: number; readonly refused: IngestReport['refused'];
   /** Who has been heard from lately. `by` and `name` are what they say of themselves: a hello is not signed. `by` is empty when they gave no key. */
-  readonly here: readonly { readonly by: Pubkey; readonly name: string; readonly universes: readonly { readonly u: UniverseId; readonly name: string }[]; /** Holds exactly what we do of what is shared. */ readonly inStep: boolean }[];
+  readonly here: readonly { readonly by: Pubkey; readonly name: string; readonly universes: readonly { readonly u: UniverseId; readonly name: string }[]; /** Holds exactly what we do of what is shared. */ readonly inStep: boolean; /** Which of all the hellos heard here was their last. It is a higher one each time that they are heard. */ readonly last: number }[];
   /** Commits asked for and not yet given. */
   readonly waiting: number;
 }
@@ -103,7 +103,7 @@ interface Other {
   asked: string; fresh: boolean;
   /** The number they last wanted signed, and the key that has signed one of ours, or ''. */
   q: string; signs: boolean; proven: Pubkey;
-  answered: string; quiet: number;
+  answered: string; quiet: number; last: number;
 }
 interface Job { readonly from: Other | undefined; readonly path: Raw | null; charters: readonly unknown[]; commits: readonly unknown[]; heads: readonly unknown[]; left: number; readonly added: { charters: number; heads: number; commits: number }; known: number; readonly refused: Map<string, IngestReport['refused'][number]> }
 /** The end of a channel that belongs to a key. */
@@ -132,7 +132,7 @@ export class Peer {
   private readonly refused = new Map<string, IngestReport['refused'][number]>();
   private readonly inbox: string[] = [];
   private queued = 0; private job: Job | null = null;
-  private spent = 0; private timer: ReturnType<typeof setTimeout> | null = null; private running = false; private counted = false; private shut = false;
+  private hellos = 0; private spent = 0; private timer: ReturnType<typeof setTimeout> | null = null; private running = false; private counted = false; private shut = false;
   private heard = 0; private sent = 0; private last = ''; private worlds = 0;
   /** The numbers we have asked to have signed, latest first. */
   private readonly asks: string[] = [newKeys('peer').pub.slice(0, 16)];
@@ -156,7 +156,7 @@ export class Peer {
     return {
       heard: this.heard, sent: this.sent, refused: [...this.refused.values()], waiting: lacks.size,
       here: [...this.others.values()].map((p) => ({
-        by: p.proven, name: p.name, universes: [...p.us].map(([u, e]) => ({ u, name: this.store.charters.get(u)?.name ?? e.name })), inStep: p.d === d || (p.ok === d && this.lacking(p) === null),
+        by: p.proven, name: p.name, universes: [...p.us].map(([u, e]) => ({ u, name: this.store.charters.get(u)?.name ?? e.name })), inStep: p.d === d || (p.ok === d && this.lacking(p) === null), last: p.last,
       })),
     };
   }
@@ -327,11 +327,11 @@ export class Peer {
     if (p && ((p.proven !== '' && !now) || (p.signs && sig === undefined))) return;
     if (!p) {
       if (this.others.size >= PEERS) { const out = [...this.others.values()].sort((a, b) => b.quiet - a.quiet || by(a.s, b.s))[0]; if (out) this.others.delete(out.s); }
-      this.others.set(s, p = { s, by: '', name: '', d: '', us: new Map(), ok: '', told: new Map(), need: [], at: 0, asked: '', fresh: false, q: '', signs: false, proven: '', answered: '', quiet: 0 });
+      this.others.set(s, p = { s, by: '', name: '', d: '', us: new Map(), ok: '', told: new Map(), need: [], at: 0, asked: '', fresh: false, q: '', signs: false, proven: '', answered: '', quiet: 0, last: 0 });
     }
     const us = new Map<UniverseId, { readonly name: string; readonly d: string }>();
     for (const x of list(m['us']).slice(0, OFFERS)) { const [u, name, d] = list(x); if (isHex(u) && typeof name === 'string' && isMark(d)) us.set(u, { name: name.slice(0, 120), d }); }
-    p.quiet = 0; p.us = us; p.d = short([...us].map(([u, e]) => [u, e.d]));
+    p.quiet = 0; p.last = ++this.hellos; p.us = us; p.d = short([...us].map(([u, e]) => [u, e.d]));
     p.by = key; p.name = typeof m['name'] === 'string' ? m['name'].slice(0, 120) : ''; p.q = isMark(m['q']) ? m['q'] : '';
     if (sig !== undefined) { p.signs = true; if (now) p.proven = key; }
     p.ok = ''; for (const x of list(m['ok']).slice(0, PEERS)) { const [who, d] = list(x); if (who === this.s && isMark(d)) p.ok = d; }

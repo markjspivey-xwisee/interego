@@ -12,6 +12,7 @@ import { Pluriverse, Refusal, type Landed, type Session } from '../src/engine.js
 import { writeBundle, type Channel, type Peer } from '../src/fed.js';
 import { twoWays } from '../src/multiverse.js';
 import type { LoadedPack } from '../src/pack.js';
+import { ANSWERS, RELAY, SILENT, Seal, noRoad, readMeeting, roomOf, whyGone, whyNot } from '../src/meet.js';
 import { outright } from '../src/replay.js';
 import { beginsAt, isOver, outOfTime, toCome } from '../src/quests.js';
 import type { Bring, News, Together, Walk } from '../src/together.js';
@@ -212,22 +213,34 @@ export async function loadWorlds(plv: Pluriverse): Promise<Opens | null> { let o
 export interface Road { readonly name: string; readonly channel: Channel }
 /** Longer than anything a peer writes. */
 const LONGEST = 2_000_000;
-/** Joins a relay: a WebSocket that repeats to everyone else what each one sends. When it breaks off it is dialled again, and what was missed is said again by whoever said it. */
-export function dial(address: string): Promise<Road> {
-  let url: URL;
-  try { url = new URL(address.trim()); if (!/^wss?:$/.test(url.protocol)) throw new TypeError('not a relay'); } catch { return Promise.reject(new Refusal('no-address', 'That is not an address a relay could have.', 'It begins with ws:// or wss://, as whoever started the relay was given it.')); }
+/** When a relay's next day begins, as the clock here has it. */
+const dawn = (): string => new Date(Math.ceil(Date.now() / 86_400_000) * 86_400_000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+/**
+ * Joins a relay: a WebSocket that repeats to everyone else what each one sends. When it breaks off it is dialled again, and what was missed is said again by whoever said
+ * it. Given a link to a meeting it goes to the room that is meant, and everything it says there is sealed. `answers` and `silent`: how long a room has to let one in, and
+ * may say nothing, in milliseconds.
+ */
+export function dial(address: string, { answers = ANSWERS, silent = SILENT } = {}): Promise<Road> {
+  const meeting = readMeeting(address), seal = meeting && new Seal(meeting); let url: URL;
+  const no = meeting ? null : noRoad(address); if (no) return Promise.reject(new Refusal('no-address', ...no));
+  try { url = new URL(meeting ? roomOf(meeting) : address.trim()); if (!/^wss?:$/.test(url.protocol)) throw new TypeError('not a relay'); } catch { return Promise.reject(new Refusal('no-address', 'That is not an address a relay could have.', 'It begins with ws:// or wss://, as whoever started the relay was given it. A link to meet somebody by has #meet= in it, and 26 letters after that.')); }
   return new Promise((done, fail) => {
-    const hears = new Set<(t: string) => void>(); let s: WebSocket, met = false, shut = false, wait = 1000;
-    const channel: Channel = { send: (t) => { if (s.readyState === WebSocket.OPEN) s.send(t); }, onText: (fn) => { hears.add(fn); return () => { hears.delete(fn); }; }, close: () => { shut = true; hears.clear(); s.close(); } };
+    const hears = new Set<(t: string) => void>(); let s: WebSocket, met = false, shut = false, inside = false, wait = 1000, why: string | null = null;
+    const channel: Channel = { send: (t) => { if (!inside || s.readyState !== WebSocket.OPEN) return; if (seal) for (const x of seal.close(t)) s.send(x); else s.send(t); }, onText: (fn) => { hears.add(fn); return () => { hears.delete(fn); }; }, close: () => { shut = true; hears.clear(); s.close(); }, up: () => inside, why: () => why };
+    const enter = (): void => { inside = true; wait = 1000; why = null; if (!met) { met = true; done({ name: meeting ? `the room of your link${meeting.relay === RELAY ? '' : ` at ${url.host}`}` : url.host, channel }); } }, hear = (t: string | null | undefined): void => { if (typeof t === 'string') for (const fn of [...hears]) fn(t); };
     const call = (): void => {
-      s = new WebSocket(url, { maxPayload: LONGEST, handshakeTimeout: 10_000 });
-      s.on('open', () => { wait = 1000; if (!met) { met = true; done({ name: url.host, channel }); } });
-      s.on('message', (d, binary) => { if (!binary) { const t = String(d as Buffer); for (const fn of [...hears]) fn(t); } });
+      const own = s = new WebSocket(url, { maxPayload: LONGEST, handshakeTimeout: 10_000 }); let late: ReturnType<typeof setTimeout> | undefined;
+      // A room has to let one in soon, and to be heard of now and then: a line that broke off without a word looks like one on which nobody says anything.
+      const heard = (ms: number): void => { if (!seal) return; clearTimeout(late); late = setTimeout(() => { own.terminate(); }, ms); if (met) late.unref(); }; heard(answers);
+      own.on('open', () => { if (!seal) enter(); });
+      // In a room only the relay itself says anything that can be read, and that is that one is let in.
+      own.on('message', (d, binary) => { if (binary) { if (inside) { heard(silent); hear(seal?.open(d as Buffer)); } } else if (!seal) hear(String(d as Buffer)); else if (String(d as Buffer) === 'in') { enter(); heard(silent); } });
       // A close follows every error, and is where it is dealt with.
-      s.on('error', () => undefined);
-      s.on('close', () => {
-        if (shut) return;
-        if (!met) { shut = true; fail(new Refusal('no-relay', `Nobody answered at ${url.host}.`, 'Check the address, and that the relay is running.')); return; }
+      own.on('error', () => undefined);
+      own.on('close', (code) => {
+        clearTimeout(late); inside = false; if (shut) return;
+        const no = seal ? whyNot(code, dawn()) : null; why = seal ? whyGone(code, dawn()) : null;
+        if (!met) { shut = true; fail(no ? new Refusal('no-relay', ...no) : meeting ? new Refusal('no-relay', `The relay did not answer at ${url.host}.`, 'See that this machine is online, wait a minute, and try again.') : new Refusal('no-relay', `Nobody answered at ${url.host}.`, 'Check the address, and that the relay is running.')); return; }
         setTimeout(() => { if (!shut) call(); }, wait).unref(); wait = Math.min(30_000, wait * 2);
       });
     };
@@ -505,6 +518,8 @@ export function sit(plv = new Pluriverse(newKeys('A visiting agent'), { driver: 
     ...(r.walk ? { together: { with: r.walk.walkers.filter((w) => w.here && !w.you).map((w) => ({ who: w.who, driver: w.driver ?? 'nobody said' })), ...((how) => once(r, how, { how }))(r.walk.over ? 'The walk is over. keep writes your part of it, and you go on alone.' : r.walk.alone ? 'Nobody is with you any more. This run is your own.' : 'Others are here, and time goes on while you think. A second is a second.') } } : {}),
   });
   /** What those who walk with you have said and done, apart from the world. Their words are theirs. */
+  /** That the others cannot be reached just now, and why, where that is so. */
+  const cutOff = (c: Company): { readonly unreachable?: string } => (c.road.channel.up?.() === false ? { unreachable: c.road.channel.why?.() ?? 'The relay cannot be reached. Trying again.' } : {});
   const aloud = (): { readonly company?: readonly object[] } => { const all = met?.told() ?? []; return all.length === 0 ? {} : { company: all.map((n) => ({ kind: n.kind, ...(n.who === undefined ? {} : { who: n.who }), ...(n.name === undefined ? {} : { name: n.name }), text: n.text })) }; };
 
   // ── acts, by a name that says what they are about and can be looked up again ──
@@ -573,7 +588,7 @@ export function sit(plv = new Pluriverse(newKeys('A visiting agent'), { driver: 
 
   // ── others ──
   const others = async (): Promise<Company> => {
-    if (!company) throw new Refusal('no-relay', 'This was started without a relay, so there is nobody else here.', 'Whoever starts it can give the address of one: PLURIVERSE_RELAY for the bridge, --with for the command line.');
+    if (!company) throw new Refusal('no-relay', 'This was started without a relay, so there is nobody else here.', 'Whoever starts it can give a link to meet by, or the address of a relay: PLURIVERSE_RELAY for the bridge, --with for the command line.');
     const c = typeof company === 'function' ? await company() : company;
     if (met !== c) { met = c; c.onBeat = beat; }
     return c;
@@ -839,7 +854,7 @@ export function sit(plv = new Pluriverse(newKeys('A visiting agent'), { driver: 
       return told({ ...state(r), ...landed(k, 'Nothing came of the run that anybody would find changed.'), ...(v ? { check: { result: v.result, why: v.why, ...(v.unproved.length > 0 ? { onTrust: v.unproved.length } : {}) }, how: 'You go on in the same run from the same spot. share, export or publish hands the universe on.' } : {}) }, { ...aloud(), name: plv.title(k.u), ...note(k), ...(v ? trusted(v) : {}), perceive: seen(r) });
     },
     company: async (args: Args) => {
-      const c = await others(), s = c.peer.stats(), wait = number(args, 'seconds');
+      const c = await others(), away = cutOff(c), s = c.peer.stats(), wait = number(args, 'seconds');
       if (wait !== undefined) patience(args, 1);
       // Until it has come, nobody here knows whose it is, only who gives it. "Your" would be read as whoever asks.
       const label = (x: { readonly u: UniverseId; readonly name: string }, giver: string): string => (plv.store.charters.has(x.u) ? plv.title(x.u) : /^your\s+(?=\S)/i.test(x.name) ? `${x.name.replace(/^your\s+/i, '')}, from ${giver}` : x.name.replace(/, as you walked it/, `, as ${giver} walked it`)), here = (): readonly { readonly by: Pubkey; readonly name: string; readonly universes: readonly { readonly u: UniverseId; readonly name: string }[]; readonly inStep: boolean }[] => c.peer.stats().here;
@@ -849,13 +864,13 @@ export function sit(plv = new Pluriverse(newKeys('A visiting agent'), { driver: 
       return told({
         relay: c.road.name, here: here().length, sharing: plv.shared().map(cut), ...(no.length === 0 ? {} : { refused: no.map((x) => ({ what: x.what, by: x.by, times: x.times })) }),
         asks: asks.map((a) => ({ ask: a.id, yours: a.yours, universe: cut(a.u), place: a.place, comingAlready: a.coming.length, wants: a.want, ...(a.cannot !== null ? { cannot: a.cannot } : a.need === null ? {} : { need: 'Some of that universe has still to come over. It comes by itself.' }) })),
-        ...(r && w ? { walking: state(r) } : {}), how: asks.some((a) => !a.yours && a.cannot === null) ? 'walk_together with ask joins whoever asks.' : 'walk_together with a run of yours asks the others to come. share gives them a universe. Whatever they share is here as well: begin_run and codex take its id.',
+        ...(r && w ? { walking: state(r) } : {}), ...away, how: 'unreachable' in away ? 'Nobody can be heard or asked until it is back. It is tried again by itself: call company again later.' : asks.some((a) => !a.yours && a.cannot === null) ? 'walk_together with ask joins whoever asks.' : 'walk_together with a run of yours asks the others to come. share gives them a universe. Whatever they share is here as well: begin_run and codex take its id.',
       }, { here: here().map((p) => ({ name: p.name, key: p.by.slice(0, 4), universes: Object.fromEntries(p.universes.map((x) => [cut(x.u), label(x, p.name)])), inStep: p.inStep })), asks: asks.map((a) => ({ ask: a.id, name: a.name })), ...aloud() });
     },
     share: async (args: Args) => {
       const c = await others(), u = universe(need(args, 'universe')), on = text(args, 'on') !== 'no';
       if (on && !plv.shared().includes(u)) { safe(u, args); plv.share(u, true); c.peer.hello(); } else if (!on) plv.share(u, false);
-      return told({ universe: cut(u), shared: on, ...elsewhere(u), sharing: plv.shared().map(cut), how: on ? 'Whoever is on the relay is given all of it, with everything ever said in it. Taking it back later does not take it from those who have it.' : 'Nobody is given it from you any more. Whoever has it keeps it.' }, { name: plv.title(u) });
+      return told({ universe: cut(u), shared: on, ...elsewhere(u), ...cutOff(c), sharing: plv.shared().map(cut), how: on ? 'Whoever is here with you is given all of it, with everything ever said in it. Taking it back later does not take it from those who have it.' : 'Nobody is given it from you any more. Whoever has it keeps it.' }, { name: plv.title(u) });
     },
     walk_together: async (args: Args) => {
       const c = await others(), id = text(args, 'ask'), said = text(args, 'run'), as = text(args, 'as'), n = patience(args, 30), r = said === undefined ? null : run(said), before = c.together.walk;
@@ -879,7 +894,7 @@ export function sit(plv = new Pluriverse(newKeys('A visiting agent'), { driver: 
       await until(() => c.together.walk !== before || (id !== undefined && !c.together.asks().some((a) => a.joined)), n);
       setOut();
       const w = walking();
-      if (c.together.walk === before || !w) return told({ walking: false, how: id === undefined ? 'Nobody has come yet, and you go on asking. Call this again to wait longer. When they come, your run is the walk.' : 'You have not set out yet. Look at company, and call this again.' }, aloud());
+      if (c.together.walk === before || !w) return told({ walking: false, ...cutOff(c), how: id === undefined ? 'Nobody has come yet, and you go on asking. Call this again to wait longer. When they come, your run is the walk.' : 'You have not set out yet. Look at company, and call this again.' }, aloud());
       return setting1(w);
     },
     speak: async (args: Args) => {

@@ -14,6 +14,7 @@ import { Company, createPluriverseHandlers, dial, loadWorlds, meantBy, openRelay
 import { likeliest, newKeys, plainly } from '../src/bytes.js';
 import { gist, kept } from '../src/codex.js';
 import { Pluriverse, Refusal, type Landed } from '../src/engine.js';
+import { linkTo, newMeeting, readMeeting } from '../src/meet.js';
 import { twoWays } from '../src/multiverse.js';
 import { outright } from '../src/replay.js';
 import { hashOf, scanOf } from '../src/scans.js';
@@ -34,7 +35,7 @@ const HELP = `Pluriverse
   play [universe]                          stand in it and act, a line at a time; help says what a line can be
                                            Where you have been before you go on where you left off. --original: as it was written
                                            --place <place>  --as <who>  --script <file>
-                                           --with <address>: with whoever else is on that relay
+                                           --with <link or address>: with whoever else is at that meeting, or on that relay
   begin <name> --turns <what it turns over>   a universe of your own           --question <words>  --place <its first place>
                                            --now <year>: whatever is built or born later is still to come
   say <universe> <entry> <what> <words>    says something of an entry: say "My Row" Marta wants "One quiet loaf."
@@ -54,7 +55,9 @@ const HELP = `Pluriverse
                                            --change: with its workings, to be changed and given back in the page's Codex
   splats <universe> [place] --out <file>   a place as a .spz, .ply or .splat that any splat viewer opens
                                            --sky: with its sky and far hills   --density <0.1 to 3>
-  relay [--port <n>]                       starts a relay on this machine, for others to meet on
+  meet                                     makes a link that somebody else can open, wherever they are, to meet you
+                                           --at <its host>: over a relay of your own in the internet, made with deploy/Dockerfile.pluriverse-relay
+  relay [--port <n>]                       starts a relay on this machine for whoever has its address. meet makes no links for it
                                            --host <its address>: for other machines too   --word <word>: the end of its address
 
 An agent of yours can do any of this, and say so with --model <name>: it has a key and universes of its own then. It can also be run from here, a turn at a time.
@@ -66,7 +69,7 @@ Its command is given each charge on its standard input and answers on its standa
                                            --together: with whoever else is there, as it is with --with
 
   For both: --times <turns>  --every <seconds between them>  --patience <seconds it may take>  --model <what it goes by>
-            --with <address>: over a relay   --bridge <address>: by a bridge that is running, where its worlds are kept
+            --with <link or address>: over a relay   --bridge <address>: by a bridge that is running, where its worlds are kept
 
 A universe is named by its name, in quotes when it has spaces, or by the start of its id.`;
 const LINES = `  look [thing]        what is here, or one thing closely
@@ -107,7 +110,7 @@ async function carryOut(argv: readonly string[], desk: Desk): Promise<number> {
   // Who drives it is said as far as it is known. Lines out of a file could be anybody's, and nothing is claimed for them.
   const model = flags.get('model'), driver: Driver | null = model !== undefined || desk.driver === 'model' || command === 'seat' ? 'model' : desk.driver === 'person' || (desk.typed === true && !flags.has('script')) ? 'person' : null;
   /** What only looks leaves nothing behind. Anything else may sign, and settles first whose key this folder has. */
-  const looks = ['list', 'read', 'history', 'diff', 'check', 'publish', 'export', 'book', 'splats', 'relay'].includes(command);
+  const looks = ['list', 'read', 'history', 'diff', 'check', 'publish', 'export', 'book', 'splats', 'relay', 'meet'].includes(command);
   const own = new Shelf(desk.home), { shelf, keys } = model === undefined || command === 'walk' ? { shelf: own, keys: own.key(() => newKeys(desk.typed === true ? 'Somebody at a keyboard' : 'Somebody'), !looks) } : shelfOf(desk.home, model.trim() === '' ? undefined : model);
   const plv = new Pluriverse(keys, { driver }), mine = join(desk.home, 'universes.txt');
   /** The worlds that come with the engine and, for an agent of yours, those that you have. */
@@ -313,6 +316,15 @@ async function carryOut(argv: readonly string[], desk: Desk): Promise<number> {
     return 0;
   };
 
+  const meet = (): number => {
+    const at = flags.get('at')?.trim().replace(/^wss?:\/\//, '').replace(/\/+$/, ''), link = linkTo(newMeeting(at)), m = readMeeting(link);
+    if (!m && at?.includes('/')) throw new Refusal('no-address', 'That is the address of a relay without rooms, so no link can be made for it.', 'Give the others the address itself. They join with play --with and that address.');
+    if (!m) throw new Refusal('no-address', 'That is not an address a relay could have.', 'Give its host alone: relay.example.org, or relay.example.org:8443.');
+    say(link);
+    say(`Whoever opens this comes into one room with everybody else who has it. The page asks them first. The link does not run out and cannot be taken back: to be rid of somebody, make a new one. What is said there is sealed under a key that is only in the link. Whoever runs the relay at ${m.relay} can see the internet address of everybody who is there, with which program, when, and how much is sent, and when the same link is used again. They cannot read it.`);
+    aside('Go there yourself with play --with, and the link in quotes, or open it. For an agent, give it to the bridge as PLURIVERSE_RELAY.');
+    return 0;
+  };
   const relay = async (): Promise<number> => {
     const port = Number(flags.get('port') ?? 0), host = flags.get('host')?.trim(), word = flags.get('word');
     if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Refusal('needs-words', 'Which port?', 'Give a number up to 65535, or leave it out.');
@@ -393,7 +405,7 @@ async function carryOut(argv: readonly string[], desk: Desk): Promise<number> {
       const ask = hands(company);
       // A universe that somebody else shares takes a moment to come over.
       if (company) for (let i = 0; i < 10 && refusal(await ask('openings', { universe: rest[0] ?? '' })) !== null; i++) { await ask('company', { seconds: 1 }); await new Promise((ok) => setTimeout(ok, 500)); }
-      if (flags.has('share') && company) say('Whoever is on that relay is given this universe, with everything ever said in it. It cannot be taken back.');
+      if (flags.has('share') && company) say('Whoever is there with you is given this universe, with everything ever said in it. It cannot be taken back.');
       const r = await sitIn(ask, m, { ...turns, universe: rest[0] ?? '', role, share: company !== null && flags.has('share') });
       say(r.written === 0 ? 'Nothing was written in.' : `${some(r.written, 'proposal')} written in as only possible, in ${name(universe(r.universe))}, until a person takes ${r.written === 1 ? 'it' : 'them'} up.`); return 0;
     } finally { company?.close(); save(); }
@@ -412,7 +424,7 @@ async function carryOut(argv: readonly string[], desk: Desk): Promise<number> {
     } finally { await agents.close(); }
   };
 
-  const commands: Readonly<Record<string, () => number | Promise<number>>> = { list, read, play, begin, say: tell, council, history, publish, seat, walk, relay, fork, diff, converge, check, export: give, import: takeIn, book, splats };
+  const commands: Readonly<Record<string, () => number | Promise<number>>> = { list, read, play, begin, say: tell, council, history, publish, seat, walk, meet, relay, fork, diff, converge, check, export: give, import: takeIn, book, splats };
   try {
     const go = Object.hasOwn(commands, command) ? commands[command] : undefined;
     if (!go) { say(`There is no command ${command}.`); desk.out(`${HELP}\n`); return 2; }

@@ -1765,8 +1765,10 @@ class Run implements Session {
     return `Walked in ${this.place.name}${did.length === 0 ? '' : `: ${did.slice(0, 6).join(', ')}${did.length > 6 ? ' and more' : ''}`}.`.slice(0, LIMITS.text);
   }
   onward(): { readonly place: Id; readonly as: Id; readonly clock: number; readonly cast: readonly CastMember[] } {
-    const { state } = this.sim, cast = state.beings.map((b): CastMember => {
+    const { state } = this.sim, cast = state.beings.flatMap((b): CastMember | CastMember[] => {
       const m = this.sim.cast.find((x) => x.who === b.id), here = { who: b.id, at: [b.x, b.y, b.z] as const, carries: [...b.carries] };
+      // Whoever walked with you goes on by themselves. Those who only came for it are not here any more, and whoever lives here does as they do.
+      if (this.part !== undefined && m && m.driver !== 'rule' && b.id !== this.part) return m.by !== undefined && b.id === visitorId(m.by) ? [] : { ...here, driver: 'rule' };
       return m && m.driver !== 'rule' ? { ...here, ...(m.driver === undefined ? {} : { driver: m.driver }), did: [...(state.did[b.id] ?? [])], ...(m.name === undefined ? {} : { name: m.name }), ...(m.wears === undefined ? {} : { wears: m.wears }) } : { ...here, driver: 'rule' };
     });
     return { place: this.place.id, as: this.who, clock: state.tick, cast };

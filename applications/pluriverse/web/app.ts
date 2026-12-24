@@ -63,6 +63,10 @@ export interface App {
   join(name: string, channel: Channel, at?: string): Peer;
   /** The relay that was joined last here, by its address, or null. */
   readonly relayed: string | null;
+  /** Opens the sheet with a link to send to somebody who is somewhere else, or to make one. */
+  meet(r?: Road): void;
+  /** Goes to a relay, or into the room of a link, and gives the road there. Where one is on it already it is that one. `off`: whether nobody waits for it any more; then it is null. */
+  reach(at: string, off?: () => boolean): Promise<Road | null>;
   /** Stops listening to a channel, and closes it. */
   quit(r: Road): void;
   /** The walk you are in with others, for as long as anybody else is in step. Nothing may take you out of it without your word: ask goAlone first. */
