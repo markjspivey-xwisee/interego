@@ -26246,10 +26246,9 @@ ${e.add[1]}`, had = id2 === null ? void 0 : scene.values(id2, e.add[1])[0];
         if (it === me) return { need: "You cannot be your own witness. Ask somebody who has met you.", quiet: true };
         const there = side3 && !side3.now ? f.values(me, SWORE).includes(`${it}|${side3.key}`) : f.values(it, "vouched").some((v) => idOf(v) === me);
         if (there) return { need: "Your name is on it already.", quiet: true };
-        const most = f.word(me), had = sworn(me, f);
-        if (most > 0 && had.length >= most) return { need: `You stand behind ${listed(had.slice(0, 3).map(name))}. Take your name off ${had.length > 1 ? "one of them" : "it"} first.` };
-        const worth = f.firm > 0 || sides.length > 0 || f.values(it, "vouched").length > 0;
-        return { bind: { ...base, "?side": side3?.key ?? "" }, ...worth ? {} : { quiet: true } };
+        const most = f.word(me), had = sworn(me, f), quiet = f.firm > 0 || sides.length > 0 || f.values(it, "vouched").length > 0 ? {} : { quiet: true };
+        if (most > 0 && had.length >= most) return { need: `You stand behind ${listed(had.slice(0, 3).map(name))}. Take your name off ${had.length > 1 ? "one of them" : "it"} first.`, ...quiet };
+        return { bind: { ...base, "?side": side3?.key ?? "" }, ...quiet };
       }
       case "ask": {
         if (!person2 || it === me) return null;
@@ -29899,7 +29898,8 @@ ${f.in ?? ""}`, x = sides.get(k);
       const [dx, dz] = [far2[0] - near3[0], far2[1] - near3[1]], beyond = (b2) => ((b2.x - near3[0]) * dx + (b2.z - near3[1]) * dz) / (dx * dx + dz * dz) > 0.9, since3 = names2.sworn(s.id), given2 = by1.has(who);
       const back2 = all.filter((b2) => b2 !== me && !beyond(b2)).map((b2) => scene.name(b2.id)), mine = beyond(me);
       const over4 = { text: mine && back2.length > 0 ? `You are over. Wait here for ${listed(back2)}` : `${cap2(name)} holds now. Go over it, ${others.length === 1 ? "both" : "all"} of you`, done: mine && back2.length === 0, ...mine ? {} : { at: at(far2) } }, title = `Over ${name}, together`, why2 = `It holds nobody until ${need2} stand behind it, and there are ${all.length} of you.`;
-      if (short2 <= 0) return since3 !== null && since3 < 1800 && !over4.done ? [{ short: 0, q: { id: `company:${s.id}`, title, why: why2, from: "company", about: s.id, ...over4.at ? { at: over4.at } : {}, done: false, steps: [{ text: `Stand behind ${name}`, done: true }, over4] } }] : [];
+      if (short2 <= 0 && since3 !== null && over4.done) names2.been(s.id, since3).now();
+      if (short2 <= 0) return since3 !== null && since3 < 1800 && !over4.done && !names2.been(s.id, since3).yes ? [{ short: 0, q: { id: `company:${s.id}`, title, why: why2, from: "company", about: s.id, ...over4.at ? { at: over4.at } : {}, done: false, steps: [{ text: `Stand behind ${name}`, done: true }, over4] } }] : [];
       if (can.length < short2) return [];
       const has2 = had === 0 ? "nobody behind it" : `${had} ${had === 1 ? "name" : "names"} of ${need2}`, more = can.length > short2 ? short2 === 1 ? "one of you" : `${short2} of you` : can.length === 1 ? "" : "each of you";
       const text3 = given2 || !can.includes(me) ? `Your name is on ${name}. Wait for ${others.length === 1 ? others[0] : "the others"} to stand behind it too` : `Stand behind ${name}${more === "" ? "" : `, ${more}`}. It has ${has2}, and it will not hold anybody until it has ${need2}`;
@@ -29907,6 +29907,11 @@ ${f.in ?? ""}`, x = sides.get(k);
     });
     found2.sort((a, b2) => Number(b2.q.about === lead?.about) - Number(a.q.about === lead?.about) || a.short - b2.short || by(a.q.id, b2.q.id));
     const alone = stuck && lead ? { id: "company:alone", title: lead.title, why: "You are not alone here, and what it asks for next takes whoever does it into a world of their own.", from: "company", done: false, steps: [{ text: `\u201C${lead.title}\u201D goes on when each of you walks alone again. Until then, look about together`, done: false }] } : null;
+    const other = found2.length > 0 || !alone ? void 0 : quests.find((x) => {
+      const n = x.steps.findIndex((s2) => !s2.done), s = x.from === "thread" && x !== lead ? threads(world).find((y) => y.id === x.id)?.steps[n] : void 0;
+      return !x.done && s?.done !== void 0 && s.done !== null && !s.done.some(lone) && (x.steps[n]?.at ?? x.at) !== void 0;
+    });
+    if (other && alone) return [other, alone, ...quests.filter((x) => x !== other)];
     const q = found2[0]?.q ?? alone;
     if (!q) return quests;
     const after2 = stuck || lead?.from !== "thread" ? 0 : quests.indexOf(lead) + 1;
@@ -35622,6 +35627,10 @@ There are ${tale(many6)} of these.`);
   var OFFERED = 6e3;
   var NEARBY = 8e3;
   var ASTRAY = 6e3;
+  var shownFrom = (d) => {
+    const reach2 = Math.round(d.reach * 1e3), near3 = Math.min(NEARBY, reach2 + OFFERED);
+    return d.id === "look" ? near3 : Math.max(reach2, near3);
+  };
   var cap5 = (s) => s.charAt(0).toUpperCase() + s.slice(1);
   var MARK4 = /^(vouch-one|vouch-both|vouch-elsewhere|vouch-together|settled|settled-elsewhere|held-sworn|met|heard|fell):(.+)$/;
   var Planner = class {
@@ -35665,12 +35674,30 @@ There are ${tale(many6)} of these.`);
       const conds = s.done ?? [], bare4 = conds.flatMap((c) => "not" in c && isTriple(c.not) && c.not[1] === "did" && typeof c.not[2] === "string" && c.not[2].startsWith("held-sworn:") ? [c.not[2].slice(11)] : []);
       this.clean = bare4;
       const got = satisfy(conds, this.bind, this.scene);
-      if ("failed" in got) return this.bring(got.failed, this.bind, 0, /* @__PURE__ */ new Set(), conds);
+      if ("failed" in got) {
+        const l = this.bring(got.failed, this.bind, 0, /* @__PURE__ */ new Set(), conds);
+        return l && this.spoils(l, got.failed, conds) ? null : l;
+      }
       for (const c of s.undone ?? []) {
         const l = this.bring({ not: c }, this.bind, 0, /* @__PURE__ */ new Set(), s.undone ?? []);
         if (l && l.length > 0) return l;
       }
       return (s.undone ?? []).length > 0 && "bind" in satisfy(s.undone ?? [], this.bind, this.scene) ? null : [{ do: "wait", ticks: TICKS, says: "That is so. In a moment it counts.", here: true }];
+    }
+    /**
+     * Whether the one deed that is left to do would bring what is asked first and with it undo something else the same step asks for, which is so as yet: an ash that answers once more, with nothing
+     * but a hum. Then it is no way there, and doing it could lose the story.
+     */
+    spoils(l, failed2, conds) {
+      const a = l.length === 1 ? l[0] : void 0;
+      if (a?.do !== "deed") return false;
+      const { base, arg } = parseDeed(a.deed), d = this.known.get(base), t = d && attempt(d, arg, this.who, a.on, this.place.id, this.scene);
+      if (!d || !t || !("bind" in t)) return false;
+      const all = [...d.pays, ...flatEffects(d.then)], made2 = all.find((e) => "make" in e), then = imagine(all, { ...t.bind, "?made": { ref: made2 && "make" in made2 ? made2.make.id : ":made" } }, this.scene), got = satisfy([failed2], this.bind, then);
+      if (!("bind" in got)) return false;
+      if (!conds.some((c) => c !== failed2 && this.holds(c) && "failed" in satisfy([c], got.bind, then))) return false;
+      this.why = `\u201C${phrase(d, arg, t.bind, this.scene)}\u201D would not bring back what is wanted any more.`;
+      return true;
     }
     /** The acts that make a pattern true, the first of them first. Empty when it is true already, null when nothing here does it. */
     bring(c, bind, deep2, seen2, among = []) {
@@ -35819,7 +35846,12 @@ There are ${tale(many6)} of these.`);
       const own7 = this.mine(id2) ? [] : this.perform("vouch", id2, deep2, seen2);
       if (!own7) return null;
       if (own7.length > 0) return own7;
-      return this.least(people.map((x) => () => this.perform("ask", x, deep2 + 1, seen2)));
+      const met = whom ?? people.filter((x) => !this.scene.values(x, "state").includes("unmet")), reach2 = Math.round((this.known.get("ask")?.reach ?? 0) * 1e3);
+      for (const x of met.filter((y) => (this.feet.far("ask", y) ?? Infinity) <= reach2)) {
+        const l = this.perform("ask", x, deep2 + 1, seen2);
+        if (l?.length === 1) return l;
+      }
+      return this.least((met.length > 0 ? met : people).map((x) => () => this.perform("ask", x, deep2 + 1, seen2)));
     }
     /** What a deed could be done to, the nearest to where the story points first. */
     targets(d) {
@@ -36084,7 +36116,7 @@ There are ${tale(many6)} of these.`);
       if (o && !o.ready) return { how: "none", asked: asked3, label: o.name, note: o.need ?? "That cannot be done now.", deed, ...on === null ? {} : { on }, chain };
       if (o) return { how: "do", asked: asked3, label: o.name, note: o.side?.says ?? o.why, deed, ...on === null ? {} : { on }, chain };
       const far2 = on === null ? 0 : feet.far(deed, on);
-      if (!d || far2 === null || far2 > Math.min(NEARBY, Math.round(d.reach * 1e3) + OFFERED)) return null;
+      if (!d || far2 === null || far2 > shownFrom(d)) return null;
       return { how: "do", asked: asked3, label: named3({ do: "deed", deed, on }, k), note: d.why, deed, ...on === null ? {} : { on }, chain };
     };
     const goTo = (at2, on, note2, chain) => ({ how: "go", asked: true, label: "Take me there", note: note2, at: at2, ...on === null ? {} : { on }, chain });
@@ -36177,19 +36209,21 @@ There are ${tale(many6)} of these.`);
     return t.steps.reduce((n, s, i) => s.done && "bind" in satisfy(s.done, bind, field2) ? i + 1 : n, 0);
   }
   function wayBack(p, world, did, now, held) {
-    if (!did.some((m3) => m3.endsWith("/lost"))) return null;
-    const lost = threads(world).find((t) => did.includes(mark4(t, "lost"))), other = leading(world, did);
-    if (!lost || other && other.steps.some((_, i) => did.includes(mark4(other, i + 1)))) return null;
+    const other = leading(world, did), begun3 = other !== void 0 && other.steps.some((_, i) => did.includes(mark4(other, i + 1)));
+    const stuck = begun3 && p.next?.how === "none" && p.next.asked && p.next.deed === void 0 && p.quests.find((q) => !q.done)?.id === other.id;
+    const lost = stuck ? other : begun3 || !did.some((m3) => m3.endsWith("/lost")) ? void 0 : threads(world).find((t) => did.includes(mark4(t, "lost")));
+    if (!lost) return null;
     for (const h of held()) {
       const then = threads(h.world).find((t) => t.id === lost.id), field2 = nowhere(h.world, p.who, h.did), bind = { "?me": { ref: p.who }, "?place": { ref: p.place } };
       if (!then?.lost || "bind" in satisfy(then.lost.when, bind, field2)) continue;
       const been = come(then, field2, bind), left = then.steps.slice(been).find((s) => s.done !== null);
       if (!left) continue;
       const spent2 = then.steps.flatMap((s) => (s.done ?? []).flatMap(named)).find((id2) => h.world.get(id2, "kind") === "thing" && ended(h.world, id2) === null && placeOf(h.world, id2) === placeOf(h.world, h.stone) && ["state", GONE].some((q) => JSON.stringify(now(id2, q)) !== JSON.stringify(h.world.all(id2, q))));
+      if (stuck && spent2 === void 0) continue;
       const names2 = { ...field2, name: (x) => h.world.text(x, "name", readable(x)) };
       const why2 = spent2 === void 0 ? been === 0 ? "In it, none of this has happened yet." : `In it, some of this has happened already. What is left can still be done: ${/^.*?[.!?](?=\s|$)/.exec(plain(left.text, names2))?.[0] ?? plain(left.text, names2)}` : `${cap5(h.world.text(spent2, "name", readable(spent2)))} is still there, where it was.`, label3 = "Go back to the moment you held", offer2 = p.offers.find((o) => o.ready && o.deed === "cross" && o.on === h.stone);
       return {
-        quest: { id: `${BACK}${lost.id}`, title: lost.name, why: why2, from: "thread", about: h.stone, at: h.at, done: false, steps: [{ text: `This story is lost here, and not in the moment you held. Go back to it at ${h.world.text(h.stone, "name", readable(h.stone)).replace(/^The /, "the ")}, and cross.`, done: false, at: h.at }] },
+        quest: { id: `${BACK}${lost.id}`, title: lost.name, why: why2, from: "thread", about: h.stone, at: h.at, done: false, steps: [{ text: `${stuck ? "This story can go no further here, and it can in the moment you held" : "This story is lost here, and not in the moment you held"}. Go back to it at ${h.world.text(h.stone, "name", readable(h.stone)).replace(/^The /, "the ")}, and cross.`, done: false, at: h.at }] },
         next: { how: offer2 ? "do" : "go", asked: true, label: label3, note: why2, on: h.stone, ...offer2 ? { deed: "cross" } : { at: h.at }, chain: [] }
       };
     }
@@ -36640,6 +36674,8 @@ ${p}`) ? place2.id : void 0;
     views = /* @__PURE__ */ new Map();
     scene;
     events = [];
+    /** What all who walk here have been over together since it got their names, by when it got them. It is no part of the world: only whoever is told what to do next asks for it. */
+    been = /* @__PURE__ */ new Set();
     /** See standWith. The state object stays the one it was, since whoever looks at a run holds on to it. */
     follow(o) {
       const from3 = o.state, to = this.state;
@@ -36752,6 +36788,10 @@ ${p}`) ? place2.id : void 0;
     names(id2) {
       return this.count(this.values(id2, "vouched"));
     }
+    /** Whether somebody is one whom nobody has met yet, in the eyes of this world: whatever they swear to, their name does not count. */
+    unmet(who) {
+      return who !== null && this.values(who, "state")[0] === "unmet";
+    }
     /** How many have sworn, each counted once. Someone nobody has met has no name to give. */
     count(vs) {
       let n = 0;
@@ -36760,7 +36800,7 @@ ${p}`) ? place2.id : void 0;
         const who = idOf(v);
         if (had.has(who)) continue;
         had.add(who);
-        if (who === null || this.values(who, "state")[0] !== "unmet") n++;
+        if (!this.unmet(who)) n++;
       }
       return n;
     }
@@ -37688,16 +37728,16 @@ ${p}`) ? place2.id : void 0;
           const side3 = this.accounts(it ?? "").find((a) => a.key === bind["?side"]);
           if (side3 && !side3.now) {
             const at = (this.sides.get(it ?? "") ?? [])[this.accounts(it ?? "").findIndex((a) => a.key === side3.key)], had = (at?.names ?? []).filter((x) => x !== who).length + this.state.beings.filter((b2) => b2.id !== who && this.values(b2.id, SWORE).includes(`${it}|${side3.key}`)).length;
-            return `${you ? "You stand" : `${them} stands`} behind the other account of ${name}: ${side3.says}${stood3(had + 1)}`;
+            return `${you ? "You stand" : `${them} stands`} behind the other account of ${name}: ${side3.says}${stood3(had + 1)} That is not how it is in this universe, and names alone do not change that: somebody has to settle it.`;
           }
-          return `${you ? "You stand" : `${them} stands`} behind ${name}.${stood3(n + 1)}`;
+          return `${you ? "You stand" : `${them} stands`} behind ${name}.${this.unmet(who) ? `${stood3(n)}${need2 > 0 ? ` ${noName(you ? "You" : them, you)}` : ""}` : stood3(n + 1)}`;
         }
         case "unvouch": {
           const mine = this.values(it ?? "", "vouched").some((v) => idOf(v) === who);
-          return `${you ? "You take your" : `${them} takes ${{ he: "his", she: "her", it: "its" }[says(who)[0]] ?? "their"}`} name off ${name}.${mine ? stood3(Math.max(0, n - 1)) : ""}`;
+          return `${you ? "You take your" : `${them} takes ${{ he: "his", she: "her", it: "its" }[says(who)[0]] ?? "their"}`} name off ${mine ? "" : "the other account of "}${name}.${mine ? stood3(Math.max(0, this.unmet(who) ? n : n - 1)) : ""}`;
         }
         case "ask":
-          return `${you ? "You ask" : `${them} asks`} ${name} to stand behind ${this.name(idOf(bind["?what"]) ?? "")}. ${cap6(name)} says yes${you ? `, and you owe ${it === null ? "them" : says(it)[1]} for it` : ""}.`;
+          return `${you ? "You ask" : `${them} asks`} ${name} to stand behind ${this.name(idOf(bind["?what"]) ?? "")}. ${cap6(name)} says yes${you ? `, and you owe ${it === null ? "them" : says(it)[1]} for it` : ""}.${this.unmet(it) && need2 > 0 ? ` ${noName(cap6(name))}` : ""}`;
         case "hold":
           return `${you ? "You hold" : `${them} holds`} this moment.`;
         case "look":
@@ -38232,6 +38272,12 @@ ${p}`) ? place2.id : void 0;
           const most = this.word(id2, this.values(id2, "word"));
           return most === 0 || sworn(id2, this.scene).length < most;
         },
+        been: (id2, ago) => {
+          const k2 = `${id2}|${this.state.tick - ago}`;
+          return { yes: this.been.has(k2), now: () => {
+            this.been.add(k2);
+          } };
+        },
         sworn: (id2) => {
           for (let i = this.entries.length - 1; i >= 0; i--) {
             const e = this.entries[i];
@@ -38394,7 +38440,19 @@ ${p}`) ? place2.id : void 0;
       const like2 = d.on.map((x) => x === p.who ? "you" : this.called(x)), all = like2.length > 3 ? `${like2.slice(0, 2).join(", ")} and ${like2.length - 2} more` : like2.length > 1 ? `${like2.slice(0, -1).join(", ")} and ${like2.at(-1) ?? ""}` : like2[0] ?? "";
       return { key: `${d.law} ${d.on.join()}`, text: `${cap6(all)}: ${d.law.charAt(0).toLowerCase()}${d.law.slice(1)}`, ticks: d.ticks };
     }
-    /** The next thing each law will do by itself to what is in sight, soonest first. */
+    /** How often a law has yet to do its part before there is nothing left of what it takes a little of each time: the rest of the way of a light that walks. Once, for any other. */
+    times(d, it) {
+      let n = 1;
+      if (d.every === void 0) return n;
+      for (const e of flatEffects(d.then)) if ("add" in e && e.add[0] === "?it" && e.add[2] < 0) {
+        for (const c of [...d.on, ...d.when]) if ("atLeast" in c && c.atLeast[0] === "?it" && c.atLeast[1] === e.add[1]) {
+          const has2 = this.values(it, e.add[1])[0];
+          if (typeof has2 === "number") n = Math.max(n, Math.ceil((has2 - c.atLeast[2] + 1) / -e.add[2]));
+        }
+      }
+      return n;
+    }
+    /** What each law will next have done by itself to what is in sight, soonest first. */
     soon(p) {
       const out = [], next2 = this.laws.map((d) => ({ d, ticks: this.until(d, this.state.tick) ?? -1 })).filter((x) => x.ticks > 0).sort((a, b2) => a.ticks - b2.ticks);
       let last2 = 0;
@@ -38403,18 +38461,18 @@ ${p}`) ? place2.id : void 0;
         last2 = ticks;
         const all = [...d.on, ...d.when];
         const ask = all.filter((c) => !("tide" in c) && !("hour" in c));
-        for (const it of d.on.length === 0 ? [this.place.id] : [p.who, ...p.sees.map((s) => s.id)]) if ("bind" in satisfy(ask, { "?me": { ref: it }, "?it": { ref: it }, "?place": { ref: this.place.id } }, this.scene)) out.push({ name: d.name, on: it, ticks });
+        for (const it of d.on.length === 0 ? [this.place.id] : [p.who, ...p.sees.map((s) => s.id)]) if ("bind" in satisfy(ask, { "?me": { ref: it }, "?it": { ref: it }, "?place": { ref: this.place.id } }, this.scene)) out.push({ name: d.name, on: it, ticks: ticks + (this.times(d, it) - 1) * (d.every ?? 0) });
       }
       return out.sort((a, b2) => a.ticks - b2.ticks || by(a.name, b2.name) || by(a.on, b2.on)).slice(0, 12);
     }
     /** What can be done here and now, the most sensible first. The order depends on what is so, and not on who breathed last. */
     offers(b2, about3) {
-      const out = [], bodies = [];
+      const out = [], bodies = [], reach2 = Math.max(NEARBY2, ...this.deeds.map((d) => byItself(d) ? 0 : shownFrom(d)));
       for (const id2 of /* @__PURE__ */ new Set([...this.present(), ...this.place.exits.map((e) => e.to), ...this.sides.keys()])) {
         const at = id2 === b2.id ? null : this.now(id2);
         if (!at) continue;
         const far2 = away(this.extent(id2, at), b2.x, b2.z);
-        if (far2 <= NEARBY2 || this.sides.has(id2)) bodies.push({ id: id2, far: far2 });
+        if (far2 <= reach2 || this.sides.has(id2)) bodies.push({ id: id2, far: far2 });
       }
       const add5 = (d, arg, on, far2, account) => {
         const t = attempt(d, arg, b2.id, on, this.place.id, this.scene);
@@ -38425,7 +38483,7 @@ ${p}`) ? place2.id : void 0;
         out.push({ rank: rank3, o: { deed: arg === null ? d.id : `${d.id}:${arg}`, ...on === null ? {} : { on }, name: told3 ? settling(told3, this.world) : phrase(d, arg, bind, this.scene), why: [d.id === "talk" && on !== null ? d.why.replace(/^They (\S+) what they\b/, (_x, say2) => {
           const [is2] = pronounOf(this.world, on);
           return is2 === "they" ? `They ${say2} what they` : `${cap6(is2)} ${say2}s what ${is2}`;
-        }) : d.why, ends2.trim(), owing(d, bind, (x) => this.name(x), true)].filter(Boolean).join(" "), ...account ? { side: { fact: account.key, says: account.says } } : {}, ready: ok, ...ok ? {} : { need: t.need }, far: metres3(far2) } });
+        }) : d.why, d.id === "ask" && this.unmet(on) ? noName(cap6(this.name(on))) : "", ends2.trim(), owing(d, bind, (x) => this.name(x), true)].filter(Boolean).join(" "), ...account ? { side: { fact: account.key, says: account.says } } : {}, ready: ok, ...ok ? {} : { need: t.need }, far: metres3(far2) } });
       };
       for (const d of this.deeds) {
         if (byItself(d)) continue;
@@ -38444,7 +38502,7 @@ ${p}`) ? place2.id : void 0;
               continue;
             }
           }
-          if (far2 > Math.min(NEARBY2, d.reach * 1e3 + 6e3)) continue;
+          if (far2 > shownFrom(d)) continue;
           if (far2 > 3e3 && (d.id === "look" || d.id === "vouch" && !this.wavers(id2))) continue;
           if (d.id === "give") {
             for (const x of b2.carries.slice(0, 4)) add5(d, x, id2, far2);
@@ -38496,6 +38554,7 @@ ${p}`) ? place2.id : void 0;
       return sha2563(canonical(this.state));
     }
   };
+  var noName = (who, you = false) => `${who} still ${you ? "count" : "counts"} as somebody nobody has met, and until that changes ${you ? "your" : "that"} name does not count.`;
   var lineOf = (w) => `want${tag(w.says ?? "").toString(36)}`;
   function inWords(s, all) {
     const other = all.find((x) => x !== s), out = [], m3 = (mm) => String(metres3(mm)), more = (a, b2, yes, no) => {

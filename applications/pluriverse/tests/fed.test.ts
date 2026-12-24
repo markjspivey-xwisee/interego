@@ -806,8 +806,12 @@ describe('walking together', () => {
     });
     expect(all.map(over), [...lines].join('\n')).toEqual([true, true]); expect(all.every((x) => x.w.walkers.every((m) => m.here))).toBe(true);
     expect([...lines].join('\n')).toMatch(/Stand behind the sworn bridge, one of you\. It has 1 name of 2[^]*holds now\. Go over it, both of you/);
+    // Once both have been over, that is done, wherever they go from there; and what is asked of them next is a story with something in it for two.
+    const [a, b] = all as [One, One], quest = (x: One): string => x.w.perceive().quests.find((q) => !q.done)?.id ?? ''; walkFor(way, all, 4); expect(all.map(quest)).not.toContain('company:sworn-bridge');
+    const p = a.w.perceive(), lead = p.quests.find((q) => !q.done), waits = p.quests.findIndex((q) => q.id === 'company:alone'); if (waits > 0) { expect(lead?.from).toBe('thread'); expect(p.next?.how).not.toBe('none'); }
+    a.set({ do: 'go', to: [20_500, 24_600] }); walkFor(way, all, 60); expect(all.map(quest)).not.toContain('company:sworn-bridge');
     // Whoever is lost is not waited for, and the story goes on.
-    const [a, b] = all as [One, One]; b.w.leave(); walkFor(way, all, 12); expect(a.w.perceive().quests.some((q) => q.from === 'company')).toBe(false);
+    b.w.leave(); walkFor(way, all, 12); expect(a.w.perceive().quests.some((q) => q.from === 'company')).toBe(false);
   }, 60_000);
 
   it('one walk is known for one by what each of the two keeps of it, though they lost each other and it ended otherwise for each', () => {

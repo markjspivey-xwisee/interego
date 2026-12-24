@@ -509,7 +509,11 @@ describe('the first thread of each world', () => {
         wander(w); w.go('a:spoon'); expect(w.try('take', 'a:spoon')).toBe(true); w.go('a:fire-red'); if (!w.try('burning', 'a:spoon')) { w.try('a:lighting'); expect(w.try('burning', 'a:spoon')).toBe(true); }
         byTheLine(w, 20, ticked(6)); const n = w.quest().steps.filter((x) => x.done).length; expect(n).toBe(6); w.wait(15); expect(w.quest().steps.filter((x) => x.done)).toHaveLength(5);
       }],
-      ['asks until there is only a hum, and goes back to the morning they held', (w) => { byTheLine(w, 20, ticked(6)); for (let k = 0; k < 3; k++) { w.wait(15); w.go('a:wall-orange'); w.try('resurrection'); } w.wait(5); expect(w.lost()).toBe(true);
+      ['asks until there is only a hum, and goes back to the morning they held', (w) => {
+        byTheLine(w, 20, ticked(6)); for (let k = 0; k < 2; k++) { w.wait(15); w.go('a:wall-orange'); w.try('resurrection'); } w.wait(12);
+        // It would answer once more, and with nothing but the hum. So that is not what comes next, and the way back is, though nothing is lost yet.
+        const last = w.s.perceive(); expect(w.lost()).toBe(false); expect(last.next).toMatchObject({ how: 'go', on: 'a:waystone', label: 'Go back to the moment you held', note: 'A plum-wood spoon is still there, where it was.' }); expect(nowLine(last.quests).text).toMatch(/^This story can go no further here, and it can in the moment you held\./);
+        w.go('a:wall-orange'); w.try('resurrection'); w.wait(5); expect(w.lost()).toBe(true);
         // The one button leads back, and says why.
         const far = w.s.perceive(); expect(far.next).toMatchObject({ how: 'go', on: 'a:waystone', label: 'Go back to the moment you held', note: 'A plum-wood spoon is still there, where it was.' }); expect(nowLine(far.quests).text).toContain('not in the moment you held');
         w.go('a:waystone'); expect(w.s.perceive().next).toMatchObject({ how: 'do', deed: 'cross', on: 'a:waystone', label: 'Go back to the moment you held' }); w.try('cross', 'a:waystone'); w.wait(2); expect(w.lost()).toBe(false); expect(nowLine(w.s.perceive().quests).text).not.toContain('is lost here'); }],
@@ -936,7 +940,7 @@ describe('the bridge', () => {
     const whole = await ask(), bare = await ask('application/json'), linked = await ask('application/ld+json, application/json;q=0.5'); expect(whole.r.headers.get('content-type')).toContain('application/ld+json'); expect(linked.a).toEqual(whole.a); expect(bare.r.headers.get('content-type')).toMatch(/^application\/json/);
     const { '@context': context, '@type': types, conformsToShape: shape, affordances, ...rest } = whole.a; expect(bare.a).toEqual(rest); expect(context).toBeDefined(); expect(affordances).toBeDefined();
     const links = [...(bare.r.headers.get('link') ?? '').matchAll(/<([^>]*)>; rel="([^"]*)"/g)].map(([, to, rel]) => ({ to: to as string, rel })), at = (rel: string): string[] => links.filter((l) => l.rel === rel).map((l) => l.to), url = (to: string | undefined): string => new URL(to ?? '', `${listener.base}/plv/codex`).href;
-    expect(at('type')).toEqual(types); expect(at('describedby')).toEqual([shape]); const named = await fetch(url(at('http://www.w3.org/ns/json-ld#context')[0])); expect(named.headers.get('content-type')).toContain('application/ld+json'); expect((await named.json() as { '@context': unknown })['@context']).toEqual(context);
+    expect(at('type')).toEqual(types); expect(at('describedby')).toEqual([shape]); const [there] = at('http://www.w3.org/ns/json-ld#context'), named = await fetch(url(there)); expect(named.headers.get('content-type')).toContain('application/ld+json'); expect((await named.json() as { '@context': unknown })['@context']).toEqual(context);
     expect((await fetch(url(links.find((l) => l.rel?.endsWith('#affordance'))?.to))).status).toBe(200);
     // From an address with a slash at its end the links are written so that they still lead there.
     const slash = `${listener.base}/plv/codex/`, link = (await fetch(slash, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: '{}' })).headers.get('link') ?? ''; expect((await fetch(new URL(/<([^>]*context\.jsonld)>/.exec(link)?.[1] ?? '', slash))).status).toBe(200);

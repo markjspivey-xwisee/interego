@@ -482,7 +482,8 @@ export function sit(plv = new Pluriverse(newKeys('A visiting agent'), { driver: 
   interface Walked { readonly kind: 'walked'; readonly tick: number; readonly who: Id; readonly on?: Id; readonly from: readonly number[]; readonly to?: readonly number[]; readonly text: string }
   const happened = (s: Session, events: readonly (SimEvent | Walked)[]): object[] => {
     const mine = (e: SimEvent | Walked): boolean => e.who === s.who || e.on === s.who;
-    const heard = events.filter((e) => e.text !== undefined && (mine(e) || !['arrived', 'blocked', 'refused'].includes(e.kind))), kept = heard.length <= 30 ? heard : [...heard.filter(mine).slice(-20), ...heard.filter((e) => !mine(e)).slice(-10)].sort((a, b) => a.tick - b.tick);
+    // What somebody hears who talks to one that walks here too is for them, and says nothing to the one they talked to.
+    const heard = events.filter((e) => e.text !== undefined && !(e.kind === 'did' && e.deed === 'talk' && e.who !== s.who) && (mine(e) || !['arrived', 'blocked', 'refused'].includes(e.kind))), kept = heard.length <= 30 ? heard : [...heard.filter(mine).slice(-20), ...heard.filter((e) => !mine(e)).slice(-10)].sort((a, b) => a.tick - b.tick);
     return kept.map((e) => ({ second: seconds(e.tick), kind: e.kind !== 'walked' && narrated(e) ? 'seen' : e.kind, who: e.who, name: nameOf1(s, e.who), ...(e.on === undefined ? {} : { on: e.on }), ...(e.kind === 'walked' ? { from: e.from, ...(e.to ? { to: e.to } : {}) } : {}), text: e.text }));
   };
   const whereabouts = (s: Session): V3 => { const b = s.sim.state.beings.find((x) => x.id === s.who); return b ? [b.x, b.y, b.z] : [0, 0, 0]; };

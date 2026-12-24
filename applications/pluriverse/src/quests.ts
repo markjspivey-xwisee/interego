@@ -414,7 +414,7 @@ const lone = (c: Cond): boolean => ('any' in c ? c.any.some(lone) : !('not' in c
  * bears anybody, `count` how many it has, and `sworn` how long ago one of them gave it theirs. It comes before a story whose next step nobody can take in company, and after one that goes on.
  * Where there is nothing of the kind, such a story says that it waits, and does not send anybody out of the walk by itself.
  */
-export function company(who: Id, scene: Scene, place: Place, world: World, quests: readonly Quest[], names: { readonly absent: ReadonlySet<Id>; readonly need: number; readonly count: (id: Id) => number; readonly sworn: (id: Id) => number | null; readonly free: (id: Id) => boolean }): readonly Quest[] {
+export function company(who: Id, scene: Scene, place: Place, world: World, quests: readonly Quest[], names: { readonly absent: ReadonlySet<Id>; readonly need: number; readonly count: (id: Id) => number; readonly sworn: (id: Id) => number | null; /** Whether all have been over it since then. */ readonly been: (id: Id, ago: number) => { readonly yes: boolean; readonly now: () => void }; readonly free: (id: Id) => boolean }): readonly Quest[] {
   const { state } = scene, all = state.beings.filter((b) => b.id === who || (b.id.startsWith(WALKER) && !names.absent.has(b.id))), me = all.find((b) => b.id === who), others = all.filter((b) => b !== me).map((b) => scene.name(b.id)), { need } = names;
   if (!me || others.length === 0 || need < 1) return quests;
   const lead = quests.find((x) => !x.done), t = lead?.from === 'thread' ? threads(world).find((x) => x.id === lead.id) : undefined, step = t?.steps[lead?.steps.findIndex((s) => !s.done) ?? -1], stuck = step?.done?.some(lone) ?? false;
@@ -426,7 +426,9 @@ export function company(who: Id, scene: Scene, place: Place, world: World, quest
     const [dx, dz] = [far[0] - near[0], far[1] - near[1]], beyond = (b: { readonly x: number; readonly z: number }): boolean => ((b.x - near[0]) * dx + (b.z - near[1]) * dz) / (dx * dx + dz * dz) > 0.9, since = names.sworn(s.id), given = by1.has(who);
     const back = all.filter((b) => b !== me && !beyond(b)).map((b) => scene.name(b.id)), mine = beyond(me);
     const over = { text: mine && back.length > 0 ? `You are over. Wait here for ${listed(back)}` : `${cap(name)} holds now. Go over it, ${others.length === 1 ? 'both' : 'all'} of you`, done: mine && back.length === 0, ...(mine ? {} : { at: at(far) }) }, title = `Over ${name}, together`, why = `It holds nobody until ${need} stand behind it, and there are ${all.length} of you.`;
-    if (short <= 0) return since !== null && since < 1800 && !over.done ? [{ short: 0, q: { id: `company:${s.id}`, title, why, from: 'company', about: s.id, ...(over.at ? { at: over.at } : {}), done: false, steps: [{ text: `Stand behind ${name}`, done: true }, over] } }] : [];
+    // Once all have been over, that is done, wherever they go from there.
+    if (short <= 0 && since !== null && over.done) names.been(s.id, since).now();
+    if (short <= 0) return since !== null && since < 1800 && !over.done && !names.been(s.id, since).yes ? [{ short: 0, q: { id: `company:${s.id}`, title, why, from: 'company', about: s.id, ...(over.at ? { at: over.at } : {}), done: false, steps: [{ text: `Stand behind ${name}`, done: true }, over] } }] : [];
     if (can.length < short) return [];
     const has = had === 0 ? 'nobody behind it' : `${had} ${had === 1 ? 'name' : 'names'} of ${need}`, more = can.length > short ? short === 1 ? 'one of you' : `${short} of you` : can.length === 1 ? '' : 'each of you';
     const text = given || !can.includes(me) ? `Your name is on ${name}. Wait for ${others.length === 1 ? others[0] : 'the others'} to stand behind it too` : `Stand behind ${name}${more === '' ? '' : `, ${more}`}. It has ${has}, and it will not hold anybody until it has ${need}`;
@@ -435,6 +437,9 @@ export function company(who: Id, scene: Scene, place: Place, world: World, quest
   // What the story speaks of first, and then what is short of the fewest.
   found.sort((a, b) => Number(b.q.about === lead?.about) - Number(a.q.about === lead?.about) || a.short - b.short || by(a.q.id, b.q.id));
   const alone: Quest | null = stuck && lead ? { id: 'company:alone', title: lead.title, why: 'You are not alone here, and what it asks for next takes whoever does it into a world of their own.', from: 'company', done: false, steps: [{ text: `“${lead.title}” goes on when each of you walks alone again. Until then, look about together`, done: false }] } : null;
+  // Another story that has a step for those who are together goes on meanwhile, and the one that waits is said after it.
+  const other = found.length > 0 || !alone ? undefined : quests.find((x) => { const n = x.steps.findIndex((s) => !s.done), s = x.from === 'thread' && x !== lead ? threads(world).find((y) => y.id === x.id)?.steps[n] : undefined; return !x.done && s?.done !== undefined && s.done !== null && !s.done.some(lone) && (x.steps[n]?.at ?? x.at) !== undefined; });
+  if (other && alone) return [other, alone, ...quests.filter((x) => x !== other)];
   const q = found[0]?.q ?? alone; if (!q) return quests;
   const after = stuck || lead?.from !== 'thread' ? 0 : quests.indexOf(lead) + 1; return [...quests.slice(0, after), q, ...quests.slice(after)];
 }

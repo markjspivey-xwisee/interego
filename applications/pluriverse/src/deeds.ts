@@ -441,10 +441,9 @@ function ownDeed(d: Deed, arg: string | null, me: Id, it: Id, place: Id, base: B
       if (it === me) return { need: 'You cannot be your own witness. Ask somebody who has met you.', quiet: true };
       const there = side && !side.now ? f.values(me, SWORE).includes(`${it}|${side.key}`) : f.values(it, 'vouched').some((v) => idOf(v) === me);
       if (there) return { need: 'Your name is on it already.', quiet: true };
-      const most = f.word(me), had = sworn(me, f);
-      if (most > 0 && had.length >= most) return { need: `You stand behind ${listed(had.slice(0, 3).map(name))}. Take your name off ${had.length > 1 ? 'one of them' : 'it'} first.` };
-      const worth = f.firm > 0 || sides.length > 0 || f.values(it, 'vouched').length > 0;
-      return { bind: { ...base, '?side': side?.key ?? '' }, ...(worth ? {} : { quiet: true as const }) };
+      const most = f.word(me), had = sworn(me, f), quiet = f.firm > 0 || sides.length > 0 || f.values(it, 'vouched').length > 0 ? {} : { quiet: true as const };
+      if (most > 0 && had.length >= most) return { need: `You stand behind ${listed(had.slice(0, 3).map(name))}. Take your name off ${had.length > 1 ? 'one of them' : 'it'} first.`, ...quiet };
+      return { bind: { ...base, '?side': side?.key ?? '' }, ...quiet };
     }
     case 'ask': {
       if (!person || it === me) return null;
