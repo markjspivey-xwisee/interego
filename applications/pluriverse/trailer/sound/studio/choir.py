@@ -2,7 +2,7 @@
 than a few steps from one that person really sang. A singer can hold as long as needed, open from 'oo' to 'ah' as they get louder, and be alone. A choir is many of them, none quite together."""
 import os, json, glob, functools, warnings, numpy as np
 warnings.filterwarnings('ignore')
-import pyworld as pw
+from voice import pw
 from dsp import *
 from dsp import _KERNEL, _T, _P
 from config import *
