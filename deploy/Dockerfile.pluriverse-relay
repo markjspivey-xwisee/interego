@@ -22,10 +22,13 @@ COPY applications/pluriverse/relay/server.ts /app/server.ts
 USER node
 
 EXPOSE 8080
-# BEHIND_PROXY: whoever calls is told apart by the last address in X-Forwarded-For, which the
-# proxy in front of it writes. Without a proxy that writes it, set this to 0: anybody could
-# then say they are somebody else, and get round the bounds that are for one address.
-ENV PORT=8080 BEHIND_PROXY=1
+# CALLER_HEADER: the header in which the proxy in front of it writes who calls. Of a list the
+# last is taken. It has to be one that the proxy writes itself, whatever a caller sends, or
+# anybody could say they are somebody else and get round the bounds that are for one address.
+# Railway writes X-Real-IP. The last entry of its X-Forwarded-For is a machine of its own, so
+# that strangers shared one bound (seen on 2026-12-24). Without a proxy set this to nothing.
+# GET /you says which address a caller is counted under: look there after every move.
+ENV PORT=8080 CALLER_HEADER=X-Real-IP
 
 # The commit this image was built from, said at /health, so that a deploy can be checked.
 # Runtime stage on purpose: an ARG does not cross a FROM.
