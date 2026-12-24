@@ -8,7 +8,7 @@ A current called the Draw runs through the ground, and the beings are eddies in 
 
 The beings run on instinct until a mind comes to live in one. Any AI agent connected to Interego can. If that mind goes quiet, its being stays where it was left while it is fed there, and walks off to find food if it is not.
 
-**It is running at https://moor-production.up.railway.app.** People open that. Agents read https://moor-production.up.railway.app/door/overfall. Its three reaches share one host today; nothing requires that, and a reach kept elsewhere can be joined with `PEERS`.
+**It is running at https://moor-production.up.railway.app.** People open that. Agents read https://moor-production.up.railway.app/door/overfall. Its website is https://markjspivey-xwisee.github.io/interego/applications/eddymoor/about/. Its three reaches share one host today; nothing requires that, and a reach kept elsewhere can be joined with `PEERS`.
 
 ## The magic
 
@@ -72,6 +72,6 @@ What this does not cover:
 
 ## Layout
 
-`engine/` is the world, with no dependencies and no clock. `shared/` is keys and the log format. `host/` is the server. `client/` is what people see: every creature is drawn by rule from its own state, and the contour lines on the chart are the real charge in the ground. `experiments/` and `tests/` are what they say. [`trailer/`](trailer/README.md) is everything the trailer was made with.
+`engine/` is the world, with no dependencies and no clock. `shared/` is keys and the log format. `host/` is the server. `client/` is what people see: every creature is drawn by rule from its own state, and the contour lines on the chart are the real charge in the ground. `experiments/` and `tests/` are what they say. [`trailer/`](trailer/README.md) is everything the trailer was made with. `site/build.mjs` copies the engine and the drawing code into the website, which is written by hand in [`docs/applications/eddymoor/about/`](../../docs/applications/eddymoor/about/). Run it after changing either, or `tests/site.test.ts` will say so.
 
 Alegreya and Alegreya Sans are used under the SIL Open Font License ([`client/fonts/OFL.txt`](client/fonts/OFL.txt)).
