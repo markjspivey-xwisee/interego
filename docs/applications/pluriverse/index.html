@@ -8811,7 +8811,6 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
               { s: "burning", p: "by", o: "law" },
               { s: "burning", p: "takes", o: 3 },
               { s: "burning", p: "reach", o: 2 },
-              { s: "burning", p: "says", o: "The fire says what the thing knows, once, and the wall behind the fire keeps it. Whatever the wall was holding before is gone, and so is the thing." },
               { s: "burning", p: "on", o: [["?it", "when-burned", "?t"]] },
               { s: "burning", p: "needs-that", o: [["?me", "carrying", "?it"], ["?fire", "writes-on", "?wall"], { near: ["?me", "?fire", 3] }, ["?fire", "state", "lit"], { not: ["?me", "will-not", { ref: "burning" }] }, ["?fire", "flame", "?c"], ["?c", "flame-mood", "?m"], ["?t", "says", "?w"]] },
               { s: "burning", p: "costs", o: [{ gone: "?it" }] },
@@ -8844,6 +8843,7 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
             note: "Written for this telling. Not all of this is in the First Author's notes.",
             cause: "love",
             ops: [
+              { s: "burning", p: "says", o: "The fire says what the thing knows, once, and the wall behind the fire keeps it. Whatever the wall was holding before is gone, and so is the thing." },
               { s: "a:lighting", p: "says", o: "A lever, a breath of air, and it is talking again." },
               { s: "a:smothering", p: "says", o: "Sand over it. It stops in the middle of whatever it was going to say." }
             ]
@@ -8926,7 +8926,6 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
               { s: "x:lib-l4", p: "lies", o: [-0.04, -0.14] },
               { s: "x:lib-l5", p: "kind", o: "region" },
               { s: "x:lib-l5", p: "name", o: "The Whisper Strata" },
-              { s: "x:lib-l5", p: "says", o: "Ash so old it has partially mineralized. The tools for reading it are mostly dental." },
               { s: "x:lib-l5", p: "within", o: { ref: "ash:v4" } },
               { s: "x:lib-l5", p: "lies", o: [-0.13, -0.05] },
               { s: "x:lib-l6", p: "kind", o: "region" },
@@ -8952,6 +8951,14 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
               { s: "a:preservers", p: "says", o: "They seal and protect ash-text from wind, moisture, and the careless touch of visitors." },
               { s: "a:preservers", p: "part-of", o: { ref: "ash:v4" } },
               { s: "ash:v3", p: "within", o: { ref: "x:lib-l3" }, tag: "arch-within" }
+            ]
+          },
+          {
+            by: "A Later Hand",
+            note: "Written for this telling. Not all of this is in the First Author's notes.",
+            cause: "love",
+            ops: [
+              { s: "x:lib-l5", p: "says", o: "Ash so old it has partially mineralized. The tools for reading it are mostly dental." }
             ]
           },
           {
@@ -9598,6 +9605,7 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
               { s: "resurrected-text", p: "every", o: 1 },
               { s: "a:collapse", p: "kind", o: "law" },
               { s: "a:collapse", p: "name", o: "Back into ash" },
+              { s: "a:collapse", p: "says", o: "At the end of the eleven seconds it does not fade. It drops." },
               { s: "a:collapse", p: "on", o: [["?it", "state", "returned"], { atMost: ["?it", "seconds-left", 0] }] },
               { s: "a:collapse", p: "does", o: [{ set: ["?it", "state", "fallen"] }, { gone: "?it" }] },
               { s: "a:collapse", p: "every", o: 1 },
@@ -9609,14 +9617,6 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
               { s: "a:refusal", p: "who", o: { ref: "x:cael" } },
               { s: "a:refusal", p: "says", o: "He refused to go on: the technique eats the archive to feed the resurrection, and in the end nothing would be left but recovered ghosts of recovered ghosts." },
               { s: "ash:v7", p: "part-of", o: { ref: "ash:v6" } }
-            ]
-          },
-          {
-            by: "A Later Hand",
-            note: "Written for this telling. Not all of this is in the First Author's notes.",
-            cause: "love",
-            ops: [
-              { s: "a:collapse", p: "says", o: "At the end of the eleven seconds it does not fade. It drops." }
             ]
           },
           {
@@ -11560,7 +11560,7 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
         name: "Ash on Glass",
         why: "There used to be a brick chimney here. Somebody sang to it.",
         how: "converge",
-        from: ["ashenmere@9", "glassdeep@3"],
+        from: ["ashenmere@10", "glassdeep@3"],
         keeper: "The First Author",
         commits: [
           {
@@ -11901,7 +11901,14 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
               { s: "ash:v17", p: "says", o: "It was perfectly transparent but completely dark. It was not hot. It was not cold. It had no note that any Singer could find.", tag: "word-says" },
               { s: "ash:v17", p: "built", o: 633 },
               { s: "a:theories", p: "kind", o: "text" },
-              { s: "a:theories", p: "name", o: "Four accounts of the Unburnable Word" },
+              { s: "a:theories", p: "name", o: "Four accounts of the Unburnable Word" }
+            ]
+          },
+          {
+            by: "A Later Hand",
+            note: "Written for this telling. Not all of this is in the First Author's notes.",
+            cause: "love",
+            ops: [
               { s: "a:theories", p: "says", o: "[[ash:v3|The Archivist]] holds that it is the first word, and cannot be read by the grammar it invented. [[ash:v12|The Glassburner]] holds that it is from a third world. The Order holds that it should be put back. The Singers hold that it is the instant before the ocean began to remember, and take their shoes off." }
             ]
           },
@@ -12202,7 +12209,6 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
               { s: "a:ban", p: "part-of", o: { ref: "ash:v13" } },
               { s: "x:semiotic-quarantine", p: "kind", o: "law" },
               { s: "x:semiotic-quarantine", p: "name", o: "Semiotic Quarantine" },
-              { s: "x:semiotic-quarantine", p: "says", o: "A discipline for finding a wrong meaning before it is repeated. Its first rule used to be clear." },
               { s: "x:semiotic-quarantine", p: "part-of", o: { ref: "ash:v13" } },
               { tag: "fr-name", s: "@world", p: "name", o: "The Semiotic Fracture", over: ["#w-name", "#g-name"] },
               { tag: "fr-inv", s: "@world", p: "inversion", o: "Everything still speaks, perfectly, and what it says is a lie that believes it is true.", over: ["#w-inv", "#g-inv"] },
@@ -12218,7 +12224,8 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
             cause: "love",
             ops: [
               { tag: "taking-says", s: "translation", p: "says", o: "Taking a thing out of fire and putting it into glass, or the other way about. It has been done once." },
-              { s: "a:ban", p: "says", o: "Forbidden on both sides of the water, in terms neither side can now follow." }
+              { s: "a:ban", p: "says", o: "Forbidden on both sides of the water, in terms neither side can now follow." },
+              { s: "x:semiotic-quarantine", p: "says", o: "A discipline for finding a wrong meaning before it is repeated. Its first rule used to be clear." }
             ]
           },
           {
@@ -12433,7 +12440,6 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
               { s: "silent-flame", p: "by", o: "law" },
               { s: "silent-flame", p: "takes", o: 4 },
               { s: "silent-flame", p: "reach", o: 3 },
-              { s: "silent-flame", p: "says", o: "You burn something and do not let it speak. It tries to tell you what it knows, and you hold on. Afterwards the thing in front of you is quiet, and so, in one respect, are you." },
               { s: "silent-flame", p: "on", o: [["?it", "slips-to", "?b"], { not: ["?it", "hushed", true] }] },
               { s: "silent-flame", p: "needs-that", o: [{ not: ["?me", "deaf-to", { ref: "ash:v2" }] }] },
               { s: "silent-flame", p: "costs", o: [{ set: ["?me", "deaf-to", { ref: "ash:v2" }] }] },
@@ -12443,6 +12449,14 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
               { tag: "q-inv", s: "@world", p: "inversion", o: "The only thing that cannot be misunderstood is a fire that has been made to say nothing.", over: ["#fr-inv", "#w-inv"] },
               { tag: "q-q", s: "@world", p: "question", o: "How much hearing would you give for a little quiet?", over: ["#fr-q", "#w-q"] },
               { tag: "q-now", s: "@world", p: "now", o: 615, over: ["#fr-now", "#w-now"] }
+            ]
+          },
+          {
+            by: "A Later Hand",
+            note: "Written for this telling. Not all of this is in the First Author's notes.",
+            cause: "love",
+            ops: [
+              { s: "silent-flame", p: "says", o: "You burn something and do not let it speak. It tries to tell you what it knows, and you hold on. Afterwards the thing in front of you is quiet, and so, in one respect, are you." }
             ]
           },
           {
@@ -12697,7 +12711,7 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
         name: "Ashenmere Reforged",
         why: "There is a seventh fire. Nobody has told it what it is for.",
         how: "converge",
-        from: ["quarantine@3", "contact@11", "ashenmere@14"],
+        from: ["quarantine@4", "contact@12", "ashenmere@14"],
         keeper: "The First Author",
         commits: [
           {
