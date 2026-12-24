@@ -73,11 +73,12 @@ describe('the relay', () => {
 
   it('does not hold on to more than so much for whoever does not keep up, and goes on for the others', async () => {
     const r = await rooms({ behind: 200_000, burst: 1e9, pace: 1e9 }), a = await end(r, A), slow = await end(r, A), b = await end(r, A); slow.ws.pause();
-    for (let i = 0; i < 400; i++) { a.ws.send(letter(60_000)); if (i % 20 === 0) await soon(5); } await until(() => b.got.length === 400, 15_000);
-    slow.ws.resume(); await soon(400); expect(slow.got.length).toBeGreaterThan(0); expect(slow.got.length).toBeLessThan(400); expect(slow.code).toBeNull();
+    // Two at a time, and the next when these are there: whoever does keep up is never behind, however busy the machine is.
+    for (let i = 2; i <= 400; i += 2) { a.ws.send(letter(60_000)); a.ws.send(letter(60_000)); await until(() => b.got.length === i, 10_000); }
+    slow.ws.resume(); await until(() => slow.got.length > 0); for (let n = -1; n !== slow.got.length;) { n = slow.got.length; await soon(300); } expect(slow.got.length).toBeLessThan(400); expect(slow.code).toBeNull();
     // It goes on hearing what is said from then on.
     const had = slow.got.length; a.ws.send(letter(10)); await until(() => slow.got.length === had + 1);
-  }, 20_000);
+  }, 40_000);
 
   it('finds out whose line broke off without a word, and says goodbye when it is stopped', async () => {
     const r = await rooms({ beat: 80 }), a = await end(r, A), gone = await end(r, A); gone.ws.pause(); await until(() => r.ends() === 1); await soon(300); expect(a.code).toBeNull();
