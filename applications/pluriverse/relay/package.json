@@ -1,0 +1,17 @@
+{
+  "name": "@interego/pluriverse-relay",
+  "version": "0.1.0",
+  "description": "The relay Pluriverse is met over: rooms under numbers nobody can guess, for sealed letters that it cannot read.",
+  "type": "module",
+  "private": true,
+  "main": "server.ts",
+  "scripts": {
+    "start": "node server.ts"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "dependencies": {
+    "ws": "^8.21.0"
+  }
+}
