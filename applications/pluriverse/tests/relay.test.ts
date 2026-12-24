@@ -9,7 +9,7 @@ import { BOUNDS, WHY, caller, openRooms, type Bounds, type Rooms } from '../rela
 
 const open: { close(): unknown }[] = [];
 afterEach(async () => { for (const x of open.splice(0).reverse()) await x.close(); });
-const rooms = async (bounds: Partial<Bounds> = {}, more: { proxied?: boolean; now?: () => number } = {}): Promise<Rooms> => { const r = await openRooms({ host: '127.0.0.1', bounds, ...more }); open.push(r); return r; };
+const rooms = async (bounds: Partial<Bounds> = {}, more: { proxied?: string; now?: () => number } = {}): Promise<Rooms> => { const r = await openRooms({ host: '127.0.0.1', bounds, ...more }); open.push(r); return r; };
 const A = 'a'.repeat(32), B = 'b'.repeat(32), soon = (ms = 60): Promise<void> => new Promise((ok) => { setTimeout(ok, ms); });
 /** One end, as bare as can be: what it was told, and how it ended. */
 interface End { readonly ws: WebSocket; readonly got: Buffer[]; readonly words: string[]; code: number | null; http: number | null }
@@ -48,7 +48,7 @@ describe('the relay', () => {
   });
 
   it('lets in only so many: to a room, from an address, in all, and in a minute, and says which it was', async () => {
-    const r = await rooms({ room: 2, address: 3, ends: 5, calls: 6 }, { proxied: true }), at = (n: number): Record<string, string> => ({ 'X-Forwarded-For': `6.6.6.6, 10.0.0.${n}` });
+    const r = await rooms({ room: 2, address: 3, ends: 5, calls: 6 }, { proxied: 'X-Forwarded-For' }), at = (n: number): Record<string, string> => ({ 'X-Forwarded-For': `6.6.6.6, 10.0.0.${n}` });
     await end(r, A, at(1)); await end(r, A, at(1)); expect((await end(r, A, at(2))).code).toBe(WHY.room);
     const third = await end(r, B, at(1)); expect((await end(r, B, at(1))).code).toBe(WHY.address);
     // What the caller itself writes in that header counts for nothing, and whoever leaves makes room.
@@ -58,7 +58,7 @@ describe('the relay', () => {
   });
 
   it('passes on only so much in a day, over all and for one address, and begins anew the next', async () => {
-    let t = Date.UTC(2030, 0, 1, 23); const r = await rooms({ share: 1000, day: 2000 }, { proxied: true, now: () => t }), at = (n: number): Record<string, string> => ({ 'X-Forwarded-For': `10.0.0.${n}` });
+    let t = Date.UTC(2030, 0, 1, 23); const r = await rooms({ share: 1000, day: 2000 }, { proxied: 'X-Forwarded-For', now: () => t }), at = (n: number): Record<string, string> => ({ 'X-Forwarded-For': `10.0.0.${n}` });
     const a = await end(r, A, at(1)), b = await end(r, A, at(2)), c = await end(r, A, at(3)); a.ws.send(letter(400)); await until(() => c.got.length === 1); expect([a, b, c].map((x) => x.code)).toEqual([null, null, null]);
     a.ws.send(letter(400)); await until(() => a.code !== null); expect(a.code).toBe(WHY.day); expect(b.code).toBeNull(); expect((await end(r, A, at(1))).code).toBe(WHY.day);
     b.ws.send(letter(400)); await until(() => b.code !== null && c.code !== null); expect([b.code, c.code]).toEqual([WHY.day, WHY.day]); expect((await end(r, B, at(9))).code).toBe(WHY.day); expect(r.sent()).toBe(2000);
@@ -83,6 +83,13 @@ describe('the relay', () => {
   it('finds out whose line broke off without a word, and says goodbye when it is stopped', async () => {
     const r = await rooms({ beat: 80 }), a = await end(r, A), gone = await end(r, A); gone.ws.pause(); await until(() => r.ends() === 1); await soon(300); expect(a.code).toBeNull();
     await r.close(); await until(() => a.code !== null); expect(a.code).toBe(1012);
+  });
+
+  it('says to whoever asks which address it counts them under', async () => {
+    const you = async (r: Rooms, headers: Record<string, string>): Promise<string> => (await fetch(`http://127.0.0.1:${r.port}/you`, { headers })).text(), both = { 'X-Real-IP': '10.0.0.7', 'X-Forwarded-For': '10.0.0.8, 10.0.0.9' };
+    // Without a header to look in, whatever a caller says of itself counts for nothing.
+    expect(await you(await rooms(), both)).toBe('This relay counts you under 127.0.0.1.\n'); expect(await you(await rooms({}, { proxied: 'X-Real-IP' }), both)).toContain('under 10.0.0.7.'); expect(await you(await rooms({}, { proxied: 'X-Forwarded-For' }), both)).toContain('under 10.0.0.9.');
+    expect(await you(await rooms({}, { proxied: 'X-Real-IP' }), {})).toContain('under 127.0.0.1.'); expect(await you(await rooms({}, { proxied: 'X-Real-IP' }), { 'X-Real-IP': '2001:db8:1:2:3::4' })).toContain('under 2001:db8:1:2::/64.');
   });
 
   /** A line on which frames are written by hand, as no honest end would write them. `op` is the first byte of a frame: 2 begins a letter, 0 goes on with it, 0x89 is a ping. */
@@ -111,7 +118,7 @@ describe('the relay', () => {
   });
 
   it('gives a whole network of IPv6 addresses only a few times what one address has', async () => {
-    const r = await rooms({ address: 1, network: 2 }, { proxied: true }), at = (net: string): Record<string, string> => ({ 'X-Forwarded-For': `2001:db8:${net}::1` });
+    const r = await rooms({ address: 1, network: 2 }, { proxied: 'X-Forwarded-For' }), at = (net: string): Record<string, string> => ({ 'X-Forwarded-For': `2001:db8:${net}::1` });
     expect((await end(r, A, at('1:1'))).words).toEqual(['in']); expect((await end(r, A, at('1:1'))).code).toBe(WHY.address); const b = await end(r, A, at('1:2')); expect(b.words).toEqual(['in']);
     expect((await end(r, A, at('1:3'))).code).toBe(WHY.address); expect((await end(r, A, at('2:1'))).words).toEqual(['in']); b.ws.close(); await until(() => r.ends() === 2); expect((await end(r, A, at('1:3'))).words).toEqual(['in']);
   });

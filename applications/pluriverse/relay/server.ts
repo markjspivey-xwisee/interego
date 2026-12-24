@@ -4,7 +4,8 @@
  * down of who came. How much each address sent in a day it counts in memory, because there is a limit. One file on its own, with `ws` and nothing else, because that is
  * all that its image holds.
  *
- * PORT (default 8080), HOST (default every address), INTEREGO_BUILD_SHA. BEHIND_PROXY=1 where something in front of it says in X-Forwarded-For who is calling.
+ * PORT (default 8080), HOST (default every address), INTEREGO_BUILD_SHA. CALLER_HEADER where something in front of it writes in that header who is
+ * calling, whatever the caller wrote there.
  */
 import { createServer } from 'node:http';
 import type { IncomingMessage } from 'node:http';
@@ -53,12 +54,13 @@ const HELLO = `This is a relay for Pluriverse, a game of worlds that many people
 It passes sealed letters between people who hold the same link. It cannot read them and does not keep them.
 Until the end of the day it remembers how much each internet address has sent, because there is a limit.
 The company that hosts it may keep a log of who called and when.
+At /you it says which address it counts you under.
 
 To meet somebody over it, open the game and look under Everything, Meet somebody:
 https://markjspivey-xwisee.github.io/interego/applications/pluriverse/
 `;
 
-export function openRooms(opts: { readonly port?: number; readonly host?: string; readonly proxied?: boolean; readonly build?: string; readonly bounds?: Partial<Bounds>; readonly now?: () => number } = {}): Promise<Rooms> {
+export function openRooms(opts: { readonly port?: number; readonly host?: string; /** The header in which the proxy in front of this writes who calls. Where it holds a list, the last is meant: that is the one the proxy wrote itself. */ readonly proxied?: string; readonly build?: string; readonly bounds?: Partial<Bounds>; readonly now?: () => number } = {}): Promise<Rooms> {
   const b: Bounds = { ...BOUNDS, ...opts.bounds }, now = opts.now ?? Date.now, rooms = new Map<string, Set<End>>(), addresses = new Map<string, number>();
   let ends = 0, waiting = 0, sent = 0, day = '', minute = 0;
   /** What each address had sent on today, and how often each called in this minute. Both are forgotten when that is over. */
@@ -73,15 +75,15 @@ export function openRooms(opts: { readonly port?: number; readonly host?: string
     res.setHeader('Strict-Transport-Security', 'max-age=31536000'); res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Cache-Control', 'no-store');
     const path = (req.url ?? '').split('?')[0], looks = req.method === 'GET' || req.method === 'HEAD';
     if (looks && path === '/health') { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ status: 'ok', service: 'pluriverse-relay', build: opts.build ?? 'unset' })); return; }
-    res.setHeader('Content-Type', 'text/plain; charset=utf-8'); res.statusCode = !looks ? 405 : path === '/' ? 200 : 404;
-    res.end(!looks ? 'There is nothing to send here.\n' : path === '/' ? HELLO : 'There is nothing here.\n');
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8'); res.statusCode = !looks ? 405 : path === '/' || path === '/you' ? 200 : 404;
+    res.end(!looks ? 'There is nothing to send here.\n' : path === '/' ? HELLO : path === '/you' ? `This relay counts you under ${from(req)[0]}.\n` : 'There is nothing here.\n');
   });
   http.headersTimeout = 10_000; http.requestTimeout = 10_000; http.maxConnections = b.ends + 400;
 
   // Its types do not know these three yet. Without them 120 callers who never finish a letter use up 500 MB.
   const held = { maxFragments: b.frames, maxBufferedChunks: b.bits, closeTimeout: 5000 };
   const sockets = new WebSocketServer({ noServer: true, maxPayload: b.letter, perMessageDeflate: false, autoPong: false, ...held });
-  const from = (req: IncomingMessage): readonly string[] => { const h = req.headers['x-forwarded-for'], last = opts.proxied === true ? (Array.isArray(h) ? h.at(-1) : h)?.split(',').at(-1) : undefined; return caller(last ?? req.socket.remoteAddress); };
+  const from = (req: IncomingMessage): readonly string[] => { const h = opts.proxied === undefined ? undefined : req.headers[opts.proxied.toLowerCase()], last = (Array.isArray(h) ? h.at(-1) : h)?.split(',').at(-1); return caller(last ?? req.socket.remoteAddress); };
   http.on('upgrade', (req, socket, head) => {
     socket.on('error', () => { socket.destroy(); });
     const room = /^\/([0-9a-f]{32})$/.exec(req.url ?? '')?.[1], who = from(req); turn();
@@ -148,8 +150,8 @@ export function openRooms(opts: { readonly port?: number; readonly host?: string
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const env = (name: string): string | undefined => { const x = process.env[name]?.trim(); return x === '' ? undefined : x; }, host = env('HOST'), build = env('INTEREGO_BUILD_SHA');
-  const relay = await openRooms({ port: Number(env('PORT') ?? 8080), proxied: env('BEHIND_PROXY') === '1', ...(host === undefined ? {} : { host }), ...(build === undefined ? {} : { build }) });
+  const env = (name: string): string | undefined => { const x = process.env[name]?.trim(); return x === '' ? undefined : x; }, host = env('HOST'), build = env('INTEREGO_BUILD_SHA'), caller1 = env('CALLER_HEADER');
+  const relay = await openRooms({ port: Number(env('PORT') ?? 8080), ...(caller1 === undefined ? {} : { proxied: caller1 }), ...(host === undefined ? {} : { host }), ...(build === undefined ? {} : { build }) });
   process.stdout.write(`pluriverse relay at port ${relay.port}\n`);
   // How busy it is, once an hour, for whoever pays for it. Never who.
   setInterval(() => { if (relay.ends() > 0 || relay.sent() > 0) process.stdout.write(`${relay.ends()} ends in ${relay.rooms()} rooms. ${Math.round(relay.sent() / 1e6)} MB sent on today.\n`); }, 3_600_000).unref();
