@@ -56,7 +56,7 @@ export function valleys(root) {
         breathe((d.e || []).filter(e => e.k === 'act').map(e => ({ act: e.a })));
         if (d.h) {
           if (stateHash(w.S) !== d.h) { close(); note.textContent = 'This is the valley as it was a moment ago.'; return; }
-          checked++; note.textContent = `Live. Your browser is working this valley out for itself, and has matched the host ${checked === 1 ? 'once' : `${checked} times`} so far.`;
+          checked++; note.textContent = `Live. Your browser is working this valley out for itself, and has matched the host ${['', 'once', 'twice'][checked] || `${checked} times`} so far.`;
         } else if (!checked) note.textContent = 'Live. Your browser is working this valley out for itself, and checks it against the host every thirty seconds.';
       };
     } catch {
