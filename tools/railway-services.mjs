@@ -54,7 +54,7 @@ export const IMAGE_PREFIX = 'ghcr.io/markjspivey-xwisee';
  * them gets a specific refusal instead of "unknown service", which reads like a typo.
  */
 export const SERVICES = {
-  // ★ TWENTY of the twenty-four rows below have an image that really is `interego-<service>`;
+  // ★ TWENTY-ONE of the twenty-five rows below have an image that really is `interego-<service>`;
   // the four that do not are css (interego-css-pgsl), postgres/redis (upstream images,
   // repo null) and health-bridge (built by Railway from source, repo null). This said "Thirteen" and the table has grown since - the numbers are stated
   // here because the whole point of the file is that the mapping is NOT derivable, and a
@@ -100,6 +100,9 @@ export const SERVICES = {
   // (2026-11-14), like the bridges above. A singleton for a plainer reason than theirs: a second
   // container would be a second world, with its own map, feed and guests.
   'coached-world-bridge': { repo: 'interego-coached-world-bridge', health: '/health', singleton: true, maxOverlapSeconds: 0, drainingMustBeUnset: true },
+  // The relay Pluriverse is met over (service created 2026-12-24). Not `relay`, which is Interego's own.
+  // A singleton because its rooms are in memory: of two containers each would have half of a room.
+  'pluriverse-relay': { repo: 'interego-pluriverse-relay', health: '/health', singleton: true, maxOverlapSeconds: 0, drainingMustBeUnset: true },
   bridge: { repo: 'interego-bridge', health: '/health' },
   dashboard: { repo: 'interego-dashboard', health: '/health' },
   'pgsl-browser': { repo: 'interego-pgsl-browser', health: '/health' },

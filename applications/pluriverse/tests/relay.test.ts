@@ -1,6 +1,8 @@
 /**
  * The relay strangers meet over: who hears whom, what it turns away, and what one caller, one room and one day can use up.
  */
+import { randomBytes } from 'node:crypto';
+import { connect, type Socket } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import { BOUNDS, WHY, caller, openRooms, type Bounds, type Rooms } from '../relay/server.js';
@@ -53,14 +55,14 @@ describe('the relay', () => {
     expect((await end(r, B, { 'X-Forwarded-For': '1.2.3.4, 10.0.0.1' })).code).toBe(WHY.address); third.ws.close(); await until(() => r.ends() === 2); expect((await end(r, B, at(1))).words).toEqual(['in']);
     expect((await end(r, B, at(1))).http).toBe(429);
     await end(r, B, at(3)); await end(r, 'c'.repeat(32), at(3)); expect((await end(r, 'd'.repeat(32), at(4))).code).toBe(WHY.full); expect(r.ends()).toBe(5);
-      });
+  });
 
   it('passes on only so much in a day, over all and for one address, and begins anew the next', async () => {
     let t = Date.UTC(2030, 0, 1, 23); const r = await rooms({ share: 1000, day: 2000 }, { proxied: true, now: () => t }), at = (n: number): Record<string, string> => ({ 'X-Forwarded-For': `10.0.0.${n}` });
     const a = await end(r, A, at(1)), b = await end(r, A, at(2)), c = await end(r, A, at(3)); a.ws.send(letter(400)); await until(() => c.got.length === 1); expect([a, b, c].map((x) => x.code)).toEqual([null, null, null]);
     a.ws.send(letter(400)); await until(() => a.code !== null); expect(a.code).toBe(WHY.day); expect(b.code).toBeNull(); expect((await end(r, A, at(1))).code).toBe(WHY.day);
     b.ws.send(letter(400)); await until(() => b.code !== null && c.code !== null); expect([b.code, c.code]).toEqual([WHY.day, WHY.day]); expect((await end(r, B, at(9))).code).toBe(WHY.day); expect(r.sent()).toBe(2000);
-    t += 3_600_000; expect((await end(r, A, at(1))).words).toEqual(['in']); expect(r.sent()).toBe(0);
+    t += 3_600_000; expect(r.sent()).toBe(0); expect((await end(r, A, at(1))).words).toEqual(['in']);
   });
 
   it('reads whoever sends too fast more slowly, and loses none of it', async () => {
@@ -82,9 +84,40 @@ describe('the relay', () => {
     await r.close(); await until(() => a.code !== null); expect(a.code).toBe(1012);
   });
 
-  it('counts one household as one caller', () => {
-    expect(['1.2.3.4', ' 1.2.3.4 ', '::ffff:1.2.3.4', '::ffff:102:304'].map(caller)).toEqual(['1.2.3.4', '1.2.3.4', '1.2.3.4', '1.2.3.4']);
-    expect(['2001:db8:1:2::1', '2001:DB8:1:2:ffff::9', '[2001:db8:1:2:3:4:5:6]', '2001:db8:1:2::1%eth0'].map(caller)).toEqual(Array.from({ length: 4 }, () => '2001:db8:1:2::/64')); expect(caller('2001:db8:1:3::1')).not.toBe(caller('2001:db8:1:2::1'));
-    expect(caller('::1')).toBe('0:0:0:0::/64'); expect([undefined, '', 'nonsense', '1.2.3.4:80'].map(caller)).toEqual(['unknown', 'unknown', 'unknown', 'unknown']);
+  /** A line on which frames are written by hand, as no honest end would write them. `op` is the first byte of a frame: 2 begins a letter, 0 goes on with it, 0x89 is a ping. */
+  const bare = async (r: Rooms, room: string): Promise<Socket> => {
+    const s = connect(r.port, '127.0.0.1'); open.push({ close: () => { s.destroy(); } }); s.on('error', () => undefined);
+    s.write(`GET /${room} HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${randomBytes(16).toString('base64')}\r\n\r\n`);
+    await new Promise<void>((ok) => { s.once('data', () => { ok(); }); }); return s;
+  };
+  const frame = (op: number, body = 'x'): Buffer => Buffer.concat([Buffer.from([op, 0x80 | body.length, 0, 0, 0, 0]), Buffer.from(body)]);
+
+  it('does not hold a letter that comes in crumbs, and takes one that comes in a few parts', async () => {
+    const r = await rooms({ frames: 8, bits: 16 }), b = await end(r, A), many = await bare(r, A); expect(r.ends()).toBe(2);
+    many.write(frame(2)); for (let i = 0; i < 6; i++) many.write(frame(0)); many.write(frame(0x80)); await until(() => b.got.length === 1); expect(String(b.got[0])).toBe('x'.repeat(8));
+    many.write(frame(2)); for (let i = 0; i < 8; i++) many.write(frame(0)); await until(() => r.ends() === 1);
+    // One frame, a byte at a time.
+    const slow = await bare(r, A); slow.setNoDelay(true); for (const x of frame(2, 'y'.repeat(100))) { slow.write(Buffer.from([x])); await soon(2); } await until(() => r.ends() === 1); expect(b.got.length).toBe(1); expect(b.code).toBeNull();
+  });
+
+  it('answers a ping, and lets whoever pings without end wait like whoever sends without end', async () => {
+    const r = await rooms({ burst: 20_000, pace: 20_000 }), a = await end(r, A); let pongs = 0; a.ws.on('pong', () => { pongs++; });
+    a.ws.ping('x'); await until(() => pongs === 1); const t = performance.now(); for (let i = 0; i < 38; i++) a.ws.ping('x'); a.ws.send(letter(10)); const b = await end(r, A); a.ws.send(letter(10, 9)); await until(() => b.got.some((x) => x[0] === 9)); expect(performance.now() - t).toBeGreaterThan(700); expect(a.code).toBeNull();
+  });
+
+  it('says that it is still there, so that a dead line can be told from a quiet one', async () => {
+    const r = await rooms({ beat: 60 }), a = await end(r, A); await until(() => a.words.length > 3); expect(new Set(a.words)).toEqual(new Set(['in']));
+  });
+
+  it('gives a whole network of IPv6 addresses only a few times what one address has', async () => {
+    const r = await rooms({ address: 1, network: 2 }, { proxied: true }), at = (net: string): Record<string, string> => ({ 'X-Forwarded-For': `2001:db8:${net}::1` });
+    expect((await end(r, A, at('1:1'))).words).toEqual(['in']); expect((await end(r, A, at('1:1'))).code).toBe(WHY.address); const b = await end(r, A, at('1:2')); expect(b.words).toEqual(['in']);
+    expect((await end(r, A, at('1:3'))).code).toBe(WHY.address); expect((await end(r, A, at('2:1'))).words).toEqual(['in']); b.ws.close(); await until(() => r.ends() === 2); expect((await end(r, A, at('1:3'))).words).toEqual(['in']);
+  });
+
+  it('counts one household as one caller, and knows the network it is in', () => {
+    expect(['1.2.3.4', ' 1.2.3.4 ', '::ffff:1.2.3.4', '::ffff:102:304'].map(caller)).toEqual(Array.from({ length: 4 }, () => ['1.2.3.4']));
+    expect(['2001:db8:1:2::1', '2001:DB8:1:2:ffff::9', '[2001:db8:1:2:3:4:5:6]', '2001:db8:1:2::1%eth0'].map(caller)).toEqual(Array.from({ length: 4 }, () => ['2001:db8:1:2::/64', '2001:db8:1::/48'])); expect(caller('2001:db8:1:3::1')).toEqual(['2001:db8:1:3::/64', '2001:db8:1::/48']);
+    expect(caller('::1')[0]).toBe('0:0:0:0::/64'); expect([undefined, '', 'nonsense', '1.2.3.4:80'].map(caller)).toEqual(Array.from({ length: 4 }, () => ['unknown']));
   });
 });

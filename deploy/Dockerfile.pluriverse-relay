@@ -4,7 +4,7 @@
 #  taken out (node 22.18 and later do that without being asked).
 #
 #  It holds rooms in memory, so there is one of it: two would each have half of a room.
-#  It keeps nothing, needs no volume and no secret, and says nothing of who called.
+#  It keeps no letters, needs no volume and no secret, and writes nothing down of who called.
 # ────────────────────────────────────────────────────────────
 
 ARG NODE_BASE=node:22-alpine
