@@ -1,0 +1,7 @@
+/* eslint-disable no-console -- a command-line script: what it prints is its answer */
+// node sound/score/feet.mjs [shots]: writes build/score/work/feet.json, every footfall of everybody who walks in the film, in film seconds of their shot.
+import fs from 'node:fs'; import path from 'node:path'; import { BUILD, RIG, stage } from '../../painter/engine.mjs';
+const OUT = path.join(BUILD, 'score/work'); fs.mkdirSync(OUT, { recursive: true }); const { feet } = await stage(path.join(RIG, 'src/feet.ts')), all = {};
+const file = (n) => { const w = path.join(BUILD, 'shots', n + '.json'); if (!fs.existsSync(w)) throw new Error('no shot file for ' + n + ': run python3 film/shots.py'); return w; };
+for (const n of process.argv.length > 2 ? process.argv.slice(2) : ['01a', '01b', '05', '06', '09a', '09b', '13', '21', '23', '24a', '25a', '25b', '25c', '25d', '25e', '25f', '25g', '27', '31']) { const from = file(n), shot = JSON.parse(fs.readFileSync(from, 'utf8')), x = await feet(shot); x.file = from.split('/').slice(-2).join('/'); x.gather = (shot.gather ?? []).find((g) => g.on === 'bridge~aa11bb')?.keys ?? null; all[n] = x; console.log(n, x.file, 'ticks', x.ticks.length, Object.values(x.people).map((p) => p.name + (p.me ? '*' : '')).join(', '), '| said', x.said.filter((s) => s.tick >= 0).map((s) => s.tick + ':' + s.kind + s.text.slice(0, 90)).slice(0, 6).join(' ; ')); }
+fs.writeFileSync(path.join(OUT, 'feet.json'), JSON.stringify(all)); process.exit(0);

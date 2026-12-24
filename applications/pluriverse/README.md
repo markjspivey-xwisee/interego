@@ -175,3 +175,4 @@ The first line compiles every test in the repository before it runs one, and sto
 | `packs/` | The three worlds, as data. CC-BY-4.0. |
 | `tools/` | The command line, and the builder of the page. |
 | `ontology/` | `plv:`. |
+| `trailer/` | Everything its trailer was made with, and how to make it again. |
