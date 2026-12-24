@@ -1,6 +1,6 @@
 # The Pluriverse trailer
 
-96.75 seconds, 24 frames a second, in two films: wide, 1920 x 1080 with a picture of 1920 x 804 in it, and vertical, 1080 x 1920. Everything they were made with is here, so they can be changed and made again. The finished videos are not kept in the repository.
+96.75 seconds, 24 frames a second, in two films: wide, 1920 x 1080 with a picture of 1920 x 804 in it, and vertical, 1080 x 1920. Everything they were made with is here, so they can be changed and made again. The finished videos lie with the page about it, `docs/applications/pluriverse/about/media/trailer.mp4` and `trailer-tall.mp4`.
 
 ## What is in it
 

@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>About Pluriverse</title>
+<meta name="claude:search" content="What Pluriverse is: a game and a tool for making worlds with other people. Trailer, pictures of its three worlds, how to make a world of your own alone, with others or with AI agents, and what isn’t done or tested yet.">
+<meta name="description" content="A game, and a tool for making worlds with other people. When people disagree about a world it splits in two, and the two can be joined again. It opens in a browser.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0c1218">
+<link rel="canonical" href="https://markjspivey-xwisee.github.io/interego/applications/pluriverse/about/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Pluriverse">
+<meta property="og:description" content="A game, and a tool for making worlds with other people. When people disagree about a world it splits in two, and the two can be joined again.">
+<meta property="og:url" content="https://markjspivey-xwisee.github.io/interego/applications/pluriverse/about/">
+<meta property="og:image" content="https://markjspivey-xwisee.github.io/interego/applications/pluriverse/about/media/card.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Two people in hooded cloaks, one red and one pale, on a wooden bridge over green water, with a bridge on either side of them.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="media/icon.png" sizes="180x180">
+<link rel="apple-touch-icon" href="media/icon.png">
+<link rel="preload" as="font" type="font/woff2" href="fonts/eb-garamond-latin-500-normal.woff2" crossorigin>
+<style>
+@font-face{font-family:"EB Garamond";src:url(fonts/eb-garamond-latin-400-normal.woff2) format("woff2");font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:"EB Garamond";src:url(fonts/eb-garamond-latin-500-normal.woff2) format("woff2");font-weight:500;font-style:normal;font-display:swap}
+@font-face{font-family:"EB Garamond";src:url(fonts/eb-garamond-latin-400-italic.woff2) format("woff2");font-weight:400;font-style:italic;font-display:swap}
+/* One look, night ink, whatever the reader's scheme: the pictures are the light in it. Upright words are ours. Leaning words are said in the worlds, letter for letter. Red is the visitor. */
+:root{
+  color-scheme:dark;--ground:#0c1218;--ink:#ebe5d6;--soft:#b9b7ab;--line:#ebe5d62b;--red:#b63a22;--redder:#c9482d;--paper:#ece6d6;--night:#10171d;
+  --side:max(clamp(20px,5vw,64px),env(safe-area-inset-left),env(safe-area-inset-right));--wide:1180px;
+  --brush:url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 60' preserveAspectRatio='none'%3e%3cpath fill-rule='evenodd' d='M9 9L20.1 6.6L31.2 5.2L42.3 7.1L53.4 7.3L64.4 6.3L75.5 6.8L86.6 5.4L97.7 5.6L108.8 5.6L119.9 6.6L131 7.5L142.1 6.3L153.1 5.9L164.2 3.5L175.3 3L186.4 3.2L197.5 4.9L208.6 6.4L219.7 6.4L230.8 6.8L241.9 5.5L252.9 5.2L264 4.4L275.1 3.6L286.2 4L297.3 3.1L308.4 2.7L319.5 2.9L330.6 2.5L341.6 2.9L352.7 3.9L363.8 4.6L374.9 6.9L386 8L395.4 10.5L393.9 11.5L388.9 12.4L396.1 14L394.3 15.3L387.6 15.9L390.7 17.4L390.3 18.6L387.1 19.2L390.6 20.2L389.8 21.8L387.3 22.6L392.6 24L392 25.3L387.6 26.2L393.4 27.5L392.1 29L387.2 29.6L391.4 31.1L390.8 32.3L386.7 33.2L390.2 34.5L389.5 36L386.8 36.6L393.5 37.7L392.4 39.4L387.3 39.9L395.9 41.4L394.7 42.9L388.3 43.4L390.4 45.1L390 46L386.8 46.9L389 48.3L388.7 49.7L387 50.3L395.4 51.6L394.1 53.4L387.5 53.8L386 54.7L374.9 54.7L363.8 55.2L352.7 54.8L341.6 54.9L330.6 54.3L319.5 55.4L308.4 55.4L297.3 56.5L286.2 56.4L275.1 55.9L264 55.5L252.9 56L241.9 55.7L230.8 56.1L219.7 55.9L208.6 55.5L197.5 54.9L186.4 55.1L175.3 55.1L164.2 55.4L153.1 54.7L142.1 55.5L131 54.7L119.9 54.2L108.8 54.9L97.7 55.2L86.6 54.4L75.5 55.4L64.4 55.4L53.4 55.4L42.3 55.4L31.2 56.5L20.1 55.2L9 53.1L8.5 52.7L7.1 51.5L6.9 49.5L8.5 47.7L4.7 46.9L4 44.7L7.9 42.6L4.3 41L3.7 39.7L7.9 37.4L5 36.7L4.2 34L7.1 32.2L3 31.4L2.3 29.3L8.4 27.2L3.9 25.9L3.2 24.7L8.7 22.2L7.6 21L7.4 19.1L7.7 17.1L5.5 15.8L4.9 14.5L7.9 12L5.1 10.7L4.4 8.6ZM371.5 45.2L381.9 44.5L388.8 45L381 46ZM374.3 25.7L390.1 24.4L400 25.3L388.8 26.9ZM382.4 26.8L398.3 25.9L400 26.5L397 27.6ZM361.8 37.3L371.1 36L377.3 36.9L370.4 38.6ZM372.1 41.6L384.3 40.8L392.4 41.4L383.3 42.5ZM376.7 13.6L389.3 12.9L397.6 13.4L388.2 14.3ZM383.9 38.8L401.2 37.4L400 38.4L399.8 40.2Z'/%3e%3c/svg%3e");
+  --dab:url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 12' preserveAspectRatio='none'%3e%3cpath fill-rule='evenodd' d='M6.3 2.2L13.3 0.6L20.3 0.8L27.3 1.2L34.3 1.5L41.3 0.9L48.3 1.1L55.2 1.2L62.2 1L69.2 0.9L76.2 0.8L83.2 0.8L90.2 1.4L92.6 3L92.4 3.6L91 4L93.9 4.6L93.4 5.3L91.2 5.6L94.1 6.3L93.7 6.9L91.5 7.4L93 8L92.6 8.8L90.7 9L93.9 9.6L93.5 10.4L90.7 10.8L90.2 10.6L83.2 11L76.2 11.1L69.2 10.8L62.2 11.2L55.2 11.2L48.3 10.9L41.3 11L34.3 10.9L27.3 10.9L20.3 10.7L13.3 10.7L6.3 10L5.5 10.5L3.9 9.9L3.7 8.9L6.1 8.2L4.7 7.6L4.5 6.7L5.9 6L5 5.4L4.9 4.7L6.2 3.6L5.3 3L5.2 2.1Z'/%3e%3c/svg%3e");
+  --edge:url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' width='1400' height='30' viewBox='0 0 1400 30'%3e%3cg%3e%3cpath d='M0 0L0 19.7L37.2 20.4L74.4 20.4L111.7 20.7L148.9 20L186.1 20.6L177.8 22.2L175.5 21L189.4 24.2L187.9 23L187.4 26.1L187.9 24.9L188.2 26.5L234.5 26.5L282.9 26L271.3 24L273 25.2L270.7 21.6L271.4 22.8L270.4 19.2L267.4 20.4L290.5 16.8L288.7 18L286.2 16.2L320.8 16.2L358.6 17.1L396.5 16.9L434.3 17.2L472.1 16.9L510 17.9L518.1 15.9L516.9 17.1L503.7 14.1L501.7 15.3L512.8 13.8L545.5 13.6L581 12.6L583.3 11.5L582.4 12.7L573.4 9.4L575.3 10.6L585.9 9L618.9 9.2L656.8 8.5L694.7 9.4L687.9 10.6L685 9.4L689.4 12.7L688.6 11.5L695.1 14.9L692.2 13.7L709.5 17L707.5 15.8L684.9 19.1L683.1 17.9L690.3 21.2L692.9 20L685.3 23.3L684.3 22.1L701.1 25.5L701.3 24.3L689.8 27.6L687.4 26.4L701.2 28.1L733.8 27.8L772.9 29L812 28.3L851.1 28.8L890.2 29.3L899 27.5L898.1 28.7L899.2 25.3L899.5 26.5L882.7 23L881.6 24.2L879 20.8L876.5 22L893.1 20.3L925.7 20.3L961.1 20.5L996.5 21.8L1032 21.6L1067.4 21.8L1073.7 20.7L1073.5 21.9L1062.8 19.6L1060.1 20.8L1074.9 19.6L1100.2 19.9L1133 19.2L1129.2 21.3L1131.9 20.1L1131.9 23.6L1133.7 22.4L1146.1 25.8L1145.7 24.6L1135.9 26.4L1173.7 26.2L1214.4 26.6L1255.1 26.3L1295.9 26.3L1336.6 25.7L1333.5 24L1332.3 25.2L1331.5 21.8L1329.4 23L1330.8 19.5L1333.7 20.7L1346.5 17.3L1347.3 18.5L1334.1 15.1L1333.1 16.3L1323 12.9L1321.6 14.1L1341.7 10.6L1343.9 11.8L1340.7 10.1L1370 20.3L1400 19.7L1400 0Z'/%3e%3c/g%3e%3c/svg%3e");
+  --edgetop:url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' width='1400' height='30' viewBox='0 0 1400 30'%3e%3cg transform='matrix(1 0 0 -1 0 30)'%3e%3cpath d='M0 0L0 21.5L36.9 21.3L73.8 22.1L110.6 22.1L147.5 22.4L184.4 22.2L221.3 22.5L217.5 21L214.7 22.2L207.6 18.5L208.8 19.7L216.6 16L216.7 17.2L227.7 15.3L261.6 15.2L301.9 14.5L342.3 14.1L341.5 15.6L344.4 14.4L348.5 17.7L350.1 16.5L348.3 19.9L348.8 18.7L348.3 20.3L380.1 19.9L417.9 19.7L455.7 19.1L444.7 17.2L442.7 18.4L448.5 14.7L450.4 15.9L445 12.2L442.7 13.4L458.3 11.5L489 11.3L522.4 11.1L529.4 12.5L528.6 11.3L530.6 14.6L529.4 13.4L517.4 16.8L517.7 15.6L531.4 18.9L529 17.7L517.2 21.1L518.4 19.9L529.3 21.6L572.6 22L622.8 21.8L612.5 22.4L609.8 21.2L627.6 22.6L624.7 21.4L629.7 22.1L658.2 22.7L693.6 23.2L728.9 23.1L764.3 23.8L799.6 23.9L793 22.1L795.8 23.3L793.8 20.2L792 21.4L785.7 18.2L785.5 19.4L802.8 17.9L836.1 17.8L872.5 18L909 18.6L945.5 18.5L981.9 19.1L1018.4 19.6L1026.7 18.6L1026.3 19.8L1011.6 18.4L1014 19.6L1025.2 18.9L1053.7 18.9L1089.1 19.3L1124.4 19.5L1159.8 19.4L1195.2 19.1L1230.5 19.3L1235.5 21.4L1237.1 20.2L1231.5 24L1231.8 22.8L1237.5 24.8L1269.8 24.8L1309 25.2L1318.7 23.6L1316.1 24.8L1308.1 21.5L1308.4 22.7L1312.4 21.1L1370 22.1L1400 21.5L1400 0Z'/%3e%3c/g%3e%3c/svg%3e");
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;scroll-behavior:smooth}
+body{margin:0;background:var(--ground);color:var(--ink);font:400 1.25rem/1.5 "EB Garamond","Iowan Old Style","Palatino Linotype",Georgia,serif;font-variant-numeric:oldstyle-nums;overflow-wrap:break-word}
+h1,h2,h3,h4,p,ol,ul,dl,dd,figure,blockquote{margin:0;padding:0}
+h1,h2,h3{font-weight:500;line-height:1.08;text-wrap:balance}
+p,li,dd{text-wrap:pretty}
+i,em.said,.said{font-style:italic}
+img,video{display:block;max-width:100%}
+a{color:inherit;text-decoration-thickness:1px;text-underline-offset:.18em}
+a:hover{text-decoration-thickness:2px}
+:focus-visible{outline:3px solid var(--paper);outline-offset:4px;border-radius:2px}
+.in{max-width:calc(var(--wide) + 2*var(--side));margin-inline:auto;padding-inline:var(--side)}
+.note{font-size:1.0625rem;line-height:1.45;color:var(--soft)}
+h2{font-size:clamp(2.1rem,1.5rem + 2.6vw,3.25rem)}
+.lead{font-size:clamp(1.35rem,1.2rem + .6vw,1.6rem);line-height:1.42;max-width:32em}
+
+/* A picture whose edges are painted. */
+.painted{-webkit-mask:linear-gradient(#000 0 0) 0 29px/100% calc(100% - 58px) no-repeat,var(--edgetop) 0 0/1400px 30px repeat-x,var(--edge) 0 100%/1400px 30px repeat-x;mask:linear-gradient(#000 0 0) 0 29px/100% calc(100% - 58px) no-repeat,var(--edgetop) 0 0/1400px 30px repeat-x,var(--edge) 0 100%/1400px 30px repeat-x}
+.painted.under{-webkit-mask:linear-gradient(#000 0 0) 0 0/100% calc(100% - 29px) no-repeat,var(--edge) 0 100%/1400px 30px repeat-x;mask:linear-gradient(#000 0 0) 0 0/100% calc(100% - 29px) no-repeat,var(--edge) 0 100%/1400px 30px repeat-x}
+
+.painted{-webkit-mask-position:0 29px,var(--x,0px) 0,calc(var(--x,0px) + 260px) 100%;mask-position:0 29px,var(--x,0px) 0,calc(var(--x,0px) + 260px) 100%}
+.painted.under{-webkit-mask-position:0 0,0 100%;mask-position:0 0,0 100%}
+#latterlight .painted{--x:-520px}#ashenmere .painted{--x:-910px}.pair>:nth-child(2) .painted{--x:-240px}#latterlight .pair>:nth-child(2) .painted{--x:-1130px}#ashenmere .pair>:nth-child(2) .painted{--x:-660px}
+.wash{position:relative;isolation:isolate}
+.wash::before{content:"";position:absolute;inset:-14px 0;z-index:-1;background:var(--w);-webkit-mask:linear-gradient(#000 0 0) 0 29px/100% calc(100% - 58px) no-repeat,var(--edgetop) -300px 0/1400px 30px repeat-x,var(--edge) -700px 100%/1400px 30px repeat-x;mask:linear-gradient(#000 0 0) 0 29px/100% calc(100% - 58px) no-repeat,var(--edgetop) -300px 0/1400px 30px repeat-x,var(--edge) -700px 100%/1400px 30px repeat-x}
+
+/* The strokes one presses. */
+.stroke{position:relative;isolation:isolate;display:inline-flex;align-items:center;min-height:64px;padding:12px 46px 14px 40px;font-size:1.75rem;line-height:1.1;font-weight:500;color:#fff6e6;text-decoration:none;transition:transform .12s}
+.stroke::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--red);-webkit-mask:var(--brush) 0/100% 100%;mask:var(--brush) 0/100% 100%}
+.stroke:hover::before{background:var(--redder)}.stroke:active{transform:translateY(1px) scale(.985)}
+.film{display:inline-flex;align-items:center;gap:.55em;min-height:48px;padding:6px 4px;font-size:1.3rem;font-weight:500;line-height:1.2}
+.film svg{flex:none;width:1em;height:1em}
+
+/* The top. */
+.top{display:grid;color:var(--night)}
+.top>*{grid-area:1/1;min-width:0}
+.top .painted{position:relative;background:#d9d3c6;min-height:min(max(100svh,600px),max(1100px,58vw))}
+.top img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 60%;color:transparent}
+.top .say{position:relative;padding-block:clamp(28px,6.4vh,72px) 48px}
+.top .note{color:var(--night);font-weight:500;margin-top:4px}
+.top :focus-visible,.last :focus-visible{outline-color:var(--night)}
+@media (max-aspect-ratio:4/5){.top .painted{min-height:min(max(100svh,600px),1400px)}.top img{object-position:50% 0}}
+@media (max-aspect-ratio:4/5) and (min-width:600px){.top img{object-position:50% 50%}}
+h1{font-size:min(11.9vw,13.5svh,6.6rem);letter-spacing:.1em;margin-right:-.1em;text-transform:uppercase;font-variant-numeric:lining-nums}
+.top .lead{margin-top:.55em;max-width:25em;font-weight:500}
+.go{display:flex;flex-wrap:wrap;align-items:center;gap:8px 30px;margin-top:18px}
+@media (min-aspect-ratio:4/5){.top .lead{max-width:29em}}
+@media (max-height:800px) and (min-aspect-ratio:4/5){.top img{object-position:50% 0}}
+@media (max-width:389px){.top .say{padding-top:22px}.top .lead{font-size:1.18rem;line-height:1.34;margin-top:.4em}.top .note{font-size:1rem;margin-top:0}.top .go{gap:8px 14px;margin-top:12px}.top .stroke{padding:12px 38px 14px 32px}.top .film{padding-inline:0}}
+@media (max-height:480px) and (orientation:landscape){.top .painted{min-height:max(100svh,400px)}.top .say{padding-top:14px}.top .lead{font-size:1.2rem;line-height:1.35;max-width:36em;margin-top:.3em}.top .go{margin-top:6px}.top .stroke{min-height:52px;font-size:1.5rem}.top .note{font-size:1rem;margin-top:0}}
+
+/* Large letters in a small window: a sand ground keeps them off the bridge. */
+@media (max-width:20em){.top .say{background:linear-gradient(#d9d3c6d9 calc(100% - 64px),transparent)}}
+
+section{padding-block:clamp(56px,9vw,112px)}
+section h2+p{margin-top:.7em}
+.two{display:grid;gap:28px clamp(32px,6vw,88px)}
+.two>div>p+p{margin-top:.8em}
+@media (min-width:860px){.two{grid-template-columns:1fr 1fr}.what h2{grid-column:1/-1}.what>div:last-child{padding-top:.25em}}
+.two p,.unis dd,footer .note{max-width:36em}
+
+/* One spot in several universes: which of the pictures is seen follows the choice, without a script. */
+.turn{margin:36px 0 0;border:0;padding:0;min-width:0}
+.turn legend{padding:0;margin-bottom:14px}
+.turn input{position:absolute;opacity:0;width:1px;height:1px}
+.names{display:flex;flex-wrap:wrap;gap:6px 10px;margin-left:-6px}
+.names label{position:relative;isolation:isolate;display:flex;align-items:center;min-height:48px;padding:6px 22px 8px;cursor:pointer;line-height:1.15}
+.names label::before{content:"";position:absolute;inset:0;z-index:-1;background:#ebe5d61f;-webkit-mask:var(--dab) 0/100% 100%;mask:var(--dab) 0/100% 100%}
+.names label:hover::before{background:#ebe5d63a}
+.stage{display:grid;grid-template-columns:minmax(0,1fr);margin-top:18px}
+.stage picture{display:block}
+.stage>*{grid-area:1/1;opacity:0;visibility:hidden;transition:opacity .55s,visibility 0s .55s}
+.stage img{width:100%;height:auto}
+.tells{display:grid;grid-template-columns:minmax(0,1fr);margin-top:14px}
+.tells>*{grid-area:1/1;visibility:hidden;opacity:0;transition:opacity .4s,visibility 0s .4s}
+.tells p{max-width:34em}
+@media (min-width:900px){.turn.side{display:grid;grid-template-columns:minmax(0,1fr) 20em;gap:0 44px}.side legend,.side .names{grid-column:1/-1}.side .tells{margin-top:18px;align-items:center}}
+.tells p+p{margin-top:.6em}
+/* The picture and what is said of it are seen together, in low windows too. */
+@media (min-width:900px){.turn:not(.side) .stage img{max-height:max(380px,calc(100svh - 230px));object-fit:cover;object-position:50% 25%}}
+@media (max-height:500px) and (min-width:600px){.turn{display:grid;grid-template-columns:minmax(0,58fr) minmax(0,42fr);grid-template-rows:auto auto 1fr;gap:0 24px;margin-top:20px}.turn .stage{grid-column:1;grid-row:1/4;margin-top:0;align-self:start}.turn legend{grid-column:2;margin-bottom:6px}.turn .names,.side .names{grid-column:2;grid-row:2;gap:2px 4px}.turn .tells{grid-column:2;grid-row:3;margin-top:8px;align-items:start}}
+/* On a phone the picture comes first, so that it's seen while one chooses. The buttons one can't see stand where the names are, or the page would jump. */
+@media (max-width:699px){.turn{display:flex;flex-direction:column}.turn .stage{order:1;margin-top:0}.turn .names{order:2;margin-top:12px}.turn .tells{order:3}.turn input{position:static;order:2;flex:none;margin:0 0 -1px}.tells>*{display:none}.t1:checked~.tells>:nth-child(1),.t2:checked~.tells>:nth-child(2),.t3:checked~.tells>:nth-child(3),.t4:checked~.tells>:nth-child(4),.t5:checked~.tells>:nth-child(5){display:block}}
+.t1:checked~.stage>:nth-child(1),.t2:checked~.stage>:nth-child(2),.t3:checked~.stage>:nth-child(3),.t4:checked~.stage>:nth-child(4),.t5:checked~.stage>:nth-child(5),
+.t1:checked~.tells>:nth-child(1),.t2:checked~.tells>:nth-child(2),.t3:checked~.tells>:nth-child(3),.t4:checked~.tells>:nth-child(4),.t5:checked~.tells>:nth-child(5){opacity:1;visibility:visible;transition:opacity .55s}
+.t1:checked~.names label:nth-child(1),.t2:checked~.names label:nth-child(2),.t3:checked~.names label:nth-child(3),.t4:checked~.names label:nth-child(4),.t5:checked~.names label:nth-child(5){color:#fff6e6;text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:.2em}
+.t1:checked~.names label:nth-child(1)::before,.t2:checked~.names label:nth-child(2)::before,.t3:checked~.names label:nth-child(3)::before,.t4:checked~.names label:nth-child(4)::before,.t5:checked~.names label:nth-child(5)::before{background:var(--red)}
+.t1:focus-visible~.names label:nth-child(1),.t2:focus-visible~.names label:nth-child(2),.t3:focus-visible~.names label:nth-child(3),.t4:focus-visible~.names label:nth-child(4),.t5:focus-visible~.names label:nth-child(5){outline:3px solid var(--paper);outline-offset:2px}
+
+@media (forced-colors:active){.stroke,.names label{border:2px solid}.names label::before{display:none}.t1:checked~.names label:nth-child(1),.t2:checked~.names label:nth-child(2),.t3:checked~.names label:nth-child(3),.t4:checked~.names label:nth-child(4),.t5:checked~.names label:nth-child(5){forced-color-adjust:none;background:Highlight;color:HighlightText}}
+
+/* The worlds. */
+.world{padding-block:0 clamp(48px,7vw,88px);background:var(--g)}
+.world .view{position:relative}
+.world .view .painted{height:min(92svh,820px)}
+.world .view img{width:100%;height:100%;object-fit:cover}
+.world .view::after{content:"";position:absolute;inset:35% 0 0;background:linear-gradient(transparent 52%,var(--g)),radial-gradient(ellipse 58% 96% at 10% 104%,color-mix(in srgb,var(--g) 94%,transparent) 30%,color-mix(in srgb,var(--g) 60%,transparent) 62%,transparent);pointer-events:none}
+.world .on{position:relative;z-index:1;margin-top:clamp(-250px,-24vw,-170px)}
+/* Held upright, the picture is seen whole, and the name comes after it. */
+@media (max-aspect-ratio:4/5){.world .view .painted{height:auto;aspect-ratio:4/5;max-height:88svh}.world .view img{object-position:var(--at,50%) 50%}.world .view::after{inset:86% 0 0;background:linear-gradient(transparent,var(--g))}.world .on{margin-top:-18px}}
+@media (max-height:480px) and (orientation:landscape){.world .view .painted{height:330px}.world .on{margin-top:-64px}}
+.world h3{font-size:clamp(2.7rem,2rem + 4.2vw,5.4rem)}
+.rule{font-size:clamp(1.55rem,1.25rem + 1.5vw,2.3rem);line-height:1.25;max-width:21em;margin-top:.35em;text-wrap:balance}
+.world .two{margin-top:36px}
+.unis{display:grid;gap:14px;margin-top:14px;align-content:start}
+.world h4{font-size:inherit;font-weight:400;color:var(--soft);margin:0}
+.unis dt{font-weight:500}
+.unis dd.said{font-style:italic}
+.unis dd{color:var(--soft);line-height:1.4}
+.pair{display:grid;gap:14px;margin-top:40px}
+.pair img{width:100%;height:auto;aspect-ratio:16/10;object-fit:cover}
+.pair figcaption{margin-top:8px}
+/* On a phone one slides from the first to the second. */
+@media (max-width:699px){.pair{grid-auto-flow:column;grid-auto-columns:84%;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;margin-inline:calc(-1*var(--side));padding-inline:var(--side);scroll-padding-inline:var(--side)}.pair>*{scroll-snap-align:start}}
+@media (min-width:700px){.pair{grid-template-columns:1fr 1fr;gap:24px}}
+
+/* Making one. */
+.ways{display:grid;grid-template-columns:minmax(0,1fr);gap:56px;margin-top:44px}
+.way{display:grid;grid-template-columns:minmax(0,1fr);gap:24px clamp(28px,5vw,72px);align-items:start}
+.way h3{font-size:1.9rem}
+.way p,.way li{max-width:33em}
+.way ol,.plain{list-style:none}
+.way ol{counter-reset:n;margin-top:14px;display:grid;gap:12px}
+.way li{counter-increment:n;position:relative;padding-left:2em}
+.way li::before{content:counter(n);position:absolute;left:0;color:var(--soft);font-variant-numeric:lining-nums}
+.way p{margin-top:.7em}
+b,strong{font-weight:500;color:#fffaf0}
+.screen{width:min(100%,300px);justify-self:center}
+.screen img{width:100%;height:auto;border-radius:22px;border:1px solid var(--line)}
+.screen figcaption{margin-top:10px}
+@media (max-width:759px){.screen{display:grid;grid-template-columns:min(220px,62%) minmax(0,1fr);gap:16px;align-items:end;width:100%;justify-self:start}}
+@media (min-width:760px){.way{grid-template-columns:minmax(0,1fr) 220px}}
+@media (min-width:1100px){.ways{grid-template-columns:repeat(2,minmax(0,1fr));gap:72px 64px}.way{grid-template-columns:minmax(0,1fr) 230px;gap:28px}}
+pre{margin:14px 0 0;padding:14px 16px;white-space:pre-wrap;overflow-wrap:break-word;background:#ebe5d612;font:400 .9375rem/1.5 ui-monospace,"SF Mono",Menlo,Consolas,monospace;max-width:100%}
+.open{border-top:1px solid var(--line)}
+.plain{display:grid;gap:18px 56px;margin-top:32px}
+@media (min-width:860px){.plain{grid-template-columns:1fr 1fr}}
+details summary{cursor:pointer;min-height:44px;display:flex;align-items:center;gap:.5em;list-style:none;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:.18em}
+details summary::-webkit-details-marker{display:none}
+.end{display:grid;gap:26px;justify-items:start}
+.last{display:grid;padding:0;color:var(--night)}
+.last>*{grid-area:1/1;min-width:0}
+.last .painted{position:relative;background:#d9d3c6;min-height:clamp(600px,78svh,860px)}
+.last img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 60%;color:transparent}
+.last .end{position:relative;width:100%;padding-block:clamp(48px,7vw,84px) 48px;gap:14px;align-content:start}
+.last .lead{font-weight:500;text-wrap:balance}.last .note{color:var(--night);font-weight:500}
+@media (max-aspect-ratio:4/5){.last .painted{min-height:clamp(600px,76svh,900px)}.last img{object-position:50% 0}}
+@media (max-aspect-ratio:4/5) and (min-width:600px){.last img{object-position:50% 50%}}
+footer{padding-block:40px 64px}
+footer details p{margin-top:.4em}
+footer p+p{margin-top:.8em}
+footer nav{display:flex;flex-wrap:wrap;gap:4px 28px;margin-bottom:22px}
+footer nav a{display:inline-flex;align-items:center;min-height:44px}
+
+dialog{width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:0;background:#000;color:var(--ink)}
+dialog[open]{display:grid;grid-template-rows:auto auto minmax(0,1fr)}
+#lost:not(:empty){padding:0 20px 14px}
+html:has(dialog[open]){overflow:hidden}
+dialog :focus-visible{outline-offset:-3px}
+dialog video{width:100%;height:100%;object-fit:contain;background:#000}
+dialog button{justify-self:end;min-height:48px;padding:8px 20px;margin-right:env(safe-area-inset-right);font:inherit;font-weight:500;color:inherit;background:none;border:0;cursor:pointer;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:.18em}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important}html{scroll-behavior:auto}}
+@media print{:root{--ink:#111;--soft:#333}b,strong{color:#000}.stroke,.turn .names label{color:#111!important}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="painted under">
+    <picture>
+      <source media="(max-aspect-ratio:4/5)" srcset="media/top-tall-1080.webp" width="1080" height="2160">
+      <img src="media/top-wide-1200.webp" srcset="media/top-wide-1200.webp 1200w,media/top-wide-2400.webp 2400w" sizes="100vw" width="2400" height="1500" fetchpriority="high" alt="Two people in hooded cloaks, one red and one pale, walk a wooden bridge over green water toward a sandy island with a willow and a hall.">
+    </picture>
+  </div>
+  <div class="say"><div class="in">
+    <h1>Pluriverse</h1>
+    <p class="lead">A game, and a tool for making worlds with other people. You walk about, follow stories and say what’s there. When people disagree the world splits in two, and the two can be joined again.</p>
+    <p class="go"><a class="stroke" href="https://markjspivey-xwisee.github.io/interego/applications/pluriverse/">Play</a>
+    <a class="film" href="media/trailer.mp4" data-tall="media/trailer-tall.mp4"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 1.2 14.6 8 2.5 14.8Z" fill="currentColor"/></svg>Watch the trailer</a></p>
+    <p class="note">About 4 MB. Not tried on a real phone yet.</p>
+  </div></div>
+</header>
+
+<main>
+<section>
+  <div class="in two what">
+    <h2>What it is</h2>
+    <div>
+      <p class="lead">You walk about in a world that people wrote. The houses, the people, the laws and the stories are there because somebody said so and signed it. Say something yourself, and it stands there too.</p>
+    </div>
+    <div>
+      <p>It opens in a browser. There’s nothing to install and no account.</p>
+      <p>You’re alone there at first. The people you meet belong to the stories.</p>
+      <p>No server keeps the world, and nobody owns it. A world is the history of everything that was said in it, and anybody who has a copy of it has the whole world.</p>
+      <p>The game works each place out from what was said, the same way on every machine, and paints it in tens of thousands of soft brush strokes. The more people stand behind a thing, the firmer it’s painted.</p>
+    </div>
+  </div>
+</section>
+
+<section class="wash" style="--w:#0d2226">
+  <div class="in">
+    <h2>What happens when two people disagree</h2>
+    <p class="lead">In Vouchsafe, one of the three worlds, two villages agree that there’s one bridge. They don’t agree where. So the world can split into two versions, one for each bridge. A version of a world is called a universe.</p>
+    <fieldset class="turn side">
+      <legend class="note">The same shore in three universes. Choose one.</legend>
+      <input type="radio" name="shore" id="s1" class="t1" aria-describedby="s1-says" checked><input type="radio" name="shore" id="s2" class="t2" aria-describedby="s2-says"><input type="radio" name="shore" id="s3" class="t3" aria-describedby="s3-says">
+      <div class="names"><label for="s1">Low bridge</label><label for="s2">High bridge</label><label for="s3">Both bridges</label></div>
+      <div class="stage">
+        <img class="painted" loading="lazy" src="media/shore-low.webp" width="1440" height="960" alt="A shore with green water. One wooden bridge crosses on the left.">
+        <img class="painted" loading="lazy" src="media/shore-high.webp" width="1440" height="960" alt="The same shore. The bridge on the left is gone, and one crosses on the right.">
+        <img class="painted" loading="lazy" src="media/shore-both.webp" width="1440" height="960" alt="The same shore with both bridges.">
+      </div>
+      <div class="tells">
+        <div id="s1-says"><p><i class="said" data-pack="vouchsafe">Low bridge. By the well. My mother drew water over it, so don’t tell me it isn’t there.</i></p><p>That’s what they say in the first village. Here enough people have put their names to it, so the low bridge holds. Where the game begins it’s still one name short.</p></div>
+        <div id="s2-says"><p><i class="said" data-pack="vouchsafe">High bridge. I was carried over it. I remember the underside of my father’s chin.</i></p><p>That’s the other village. You don’t have to win the argument. You begin a second universe from the same moment, and there the names go to the high bridge. You don’t have to ask, and the first universe stays as it was.</p></div>
+        <div id="s3-says"><p><i class="said" data-pack="vouchsafe">There were always two bridges.</i></p><p>Bring the two universes together, and where both have changed the same thing the game never picks a winner for you. One side can win, both can stand, a new account can take their place, each can be true in its own part, or, as here, there were always two.</p></div>
+      </div>
+    </fieldset>
+  </div>
+</section>
+
+<section class="in" style="padding-bottom:40px">
+  <h2>Three worlds come with it</h2>
+  <p class="lead">Each has one rule that isn’t true in our world. Other universes have split off from it, and some were joined again. There are fifteen in all, and you can walk in every one.</p>
+  <p class="note" style="margin-top:14px">The trailer and the pictures above were painted by a slower program and look finer than the game. The pictures from here on were taken in the game, at its finest setting.</p>
+</section>
+
+<section class="world" id="vouchsafe" style="--g:#10282c" aria-labelledby="vouchsafe-name">
+  <div class="view"><div class="painted">
+    <picture><source media="(max-aspect-ratio:4/5)" srcset="media/vouchsafe-tall.webp" width="1080" height="1350"><img loading="lazy" src="media/vouchsafe-1200.webp" srcset="media/vouchsafe-1200.webp 1200w,media/vouchsafe-2400.webp 2400w" sizes="100vw" width="2400" height="1350" alt="Sunset in Vouchsafe. Somebody in a straw hat and a long ochre cloak looks across the water at two cottages and a willow. The bridge to them can partly be seen through."></picture>
+  </div></div>
+  <div class="in on">
+    <h3 id="vouchsafe-name">Vouchsafe</h3>
+    <p class="rule"><i class="said" data-pack="vouchsafe">A thing is as solid as the people who will swear to it.</i></p>
+    <div class="two">
+      <div><p>An island where two villages have to keep agreeing that it’s an island. A bridge that only one person will swear to lets you fall through it. Put your name behind it as well, and it holds you.</p><p>It’s the same with people. Somebody whom only one person has met is hard to see.</p>
+        <blockquote style="margin-top:1.4em"><p><i class="said" data-pack="vouchsafe">A man swore alone to a house, and slept in it alone, and was found in the morning in a field.</i></p><p class="note">Ambrose Tull, in Vouchsafe</p></blockquote></div>
+      <div><h4>Its other universes</h4>
+      <dl class="unis">
+        <div><dt>The Winter Assize <span class="note">split off</span></dt><dd class="said" data-pack="vouchsafe">In 371 the Assize stopped listening to both villages and swore to the low bridge. It was a good decision. You can count what it cost.</dd></div>
+        <div><dt>The Hush <span class="note">split off</span></dt><dd class="said" data-pack="vouchsafe">One evening everybody thought it would be kinder not to bring her up. Nobody was asked. It carried.</dd></div>
+        <div><dt>The Door Held Open <span class="note">joined from two</span></dt><dd class="said" data-pack="vouchsafe">In one morning Wren is known by everybody, and in the other she is not mentioned. She has put her foot in the gap.</dd></div>
+      </dl></div>
+    </div>
+    <div class="pair"><figure><img class="painted" loading="lazy" src="media/vouchsafe-b.webp" width="1200" height="750" alt="Dusk at the Harbour. A stone gate hung with lanterns stands firm, with a ship behind it. The wall on both sides of it is only a scatter of see-through stones."><figcaption class="note">The Harbour.</figcaption></figure><figure><img class="painted" loading="lazy" src="media/vouchsafe-c.webp" width="1200" height="750" alt="Snow at dusk in The Winter Assize. Two people cross a firm plank bridge towards a lamp and a hut with a lit window."><figcaption class="note">The Winter Assize.</figcaption></figure></div>
+  </div>
+</section>
+
+<section class="world" id="latterlight" style="--g:#0d1733;--at:90%" aria-labelledby="latterlight-name">
+  <div class="view"><div class="painted">
+    <picture><source media="(max-aspect-ratio:4/5)" srcset="media/latterlight-tall.webp" width="1080" height="1350"><img loading="lazy" src="media/latterlight-1200.webp" srcset="media/latterlight-1200.webp 1200w,media/latterlight-2400.webp 2400w" sizes="100vw" width="2400" height="1350" alt="Dusk by the sea. Somebody in a red hooded cloak, and a little way off a golden likeness of the same person, still standing where they stood a moment ago."></picture>
+  </div></div>
+  <div class="in on">
+    <h3 id="latterlight-name">Latterlight</h3>
+    <p class="rule"><i class="said" data-pack="latterlight">Light walks here, at three metres a second, and a person can run at four.</i></p>
+    <div class="two">
+      <div><p>A cold coast where light is slower than a runner. Stand still, run a little way and look back, and you see yourself still standing there. You see a boat ten miles out where it was an hour and a half ago.</p><p>So people ring bells, run with the news, and keep records of how late everything is.</p>
+        <blockquote style="margin-top:1.4em"><p><i class="said" data-pack="latterlight">Every evening the man she married comes along the causeway and lifts his hand to her lamp. He has been dead three years. He is getting farther off.</i></p><p class="note">Of Linnet Vey, who lights the lamps in Latterlight</p></blockquote></div>
+      <div><h4>Its other universes</h4>
+      <dl class="unis">
+        <div><dt>One Minute Early <span class="note">split off</span></dt><dd class="said" data-pack="latterlight">On day 296 of 410 the lamplighter lit the pier lamp a minute before the stroke. She said the sea sounded odd.</dd></div>
+        <div><dt>The Bell Line Kept <span class="note">split off</span></dt><dd class="said" data-pack="latterlight">In 396 somebody proposed that a bell which had not heard properly should say so.</dd></div>
+        <div><dt>The Quiet Coast <span class="note">joined from two</span></dt><dd class="said" data-pack="latterlight">Take the morning when the lamp was early and the year when the bell asked, and put them together. Nobody drowns and nobody goes to war. Then see who is missing.</dd></div>
+      </dl></div>
+    </div>
+    <div class="pair"><figure><img class="painted" loading="lazy" src="media/latterlight-b.webp" width="1200" height="750" alt="Night in The Quiet Coast. A timber hall with a glowing door, a fire, and a great dish on a lattice tower."><figcaption class="note">The Quiet Coast.</figcaption></figure><figure><img class="painted" loading="lazy" src="media/latterlight-c.webp" width="1200" height="750" alt="Evening in One Minute Early. A large glass dome with a lamp burning inside it, and a windmill far off."><figcaption class="note">One Minute Early.</figcaption></figure></div>
+  </div>
+</section>
+
+<section class="world" id="ashenmere" style="--g:#1f100c" aria-labelledby="ashenmere-name">
+  <div class="view"><div class="painted">
+    <picture><source media="(max-aspect-ratio:4/5)" srcset="media/ashenmere-tall.webp" width="1080" height="1350"><img loading="lazy" src="media/ashenmere-1200.webp" srcset="media/ashenmere-1200.webp 1200w,media/ashenmere-2400.webp 2400w" sizes="100vw" width="2400" height="1350" alt="Evening in Ashenmere. Somebody in a long brown robe stands between two tall orange fires, in front of brick walls. Embers drift up into the sky."></picture>
+  </div></div>
+  <div class="in on">
+    <h3 id="ashenmere-name">Ashenmere</h3>
+    <p class="rule"><i class="said" data-pack="ashenmere">Fire is memory and ash is language: to read a book here is to burn it.</i></p>
+    <div class="two">
+      <div><p>A library built around fires. Put a thing into the fire and it says what it knew, once, and then it’s gone. So nobody reads anything lightly, and every book on the shelf is one that nobody has read.</p><p>In the universes around it, people tried to remember in other ways. In Glassdeep you sink a thing to hear it. Beside them all lies Thornveil, a garden joined to none of them, where sound hardens.</p>
+        <blockquote style="margin-top:1.4em"><p><i class="said" data-pack="ashenmere">You put the thing in the fire and the wall says what it knew, and then you have not got the thing. I did my gran’s slipper. It was all about somebody else.</i></p><p class="note">Wick, in Ashenmere</p></blockquote></div>
+      <div><h4>Its other universes</h4>
+      <dl class="unis">
+        <div><dt>Glassdeep <span class="note">split off</span></dt><dd class="said" data-pack="ashenmere">What if memory did not require destruction? In Ashenmere you must burn a thing to make it speak. Here you sink it.</dd></div>
+        <div><dt>Four more</dt><dd>Silent Flame, The Semiotic Fracture, Ash on Glass and Ashenmere Reforged. You can turn to each of them below.</dd></div>
+      </dl></div>
+    </div>
+    <div class="pair"><figure><img class="painted" loading="lazy" src="media/ashenmere-b.webp" width="1200" height="750" alt="The Gray Archive. A row of red, green, orange and blue fires, each burning in front of its own brick wall, while ash falls."><figcaption class="note">The Gray Archive.</figcaption></figure><figure><img class="painted" loading="lazy" src="media/ashenmere-c.webp" width="1200" height="750" alt="Night in Ashenmere Reforged. Tall pale pink fires, a sailing ship with lit windows standing on dry land, and a broken brick tower."><figcaption class="note">Ashenmere Reforged.</figcaption></figure></div>
+  </div>
+</section>
+
+<section class="wash" style="--w:#14121c">
+  <div class="in">
+    <h2>One spot in five universes</h2>
+    <p class="lead">Where several universes have the same place, you can turn from one to the next without taking a step: swipe the name at the top, or press Q or R. This is one spot in the library at Ashenmere.</p>
+    <fieldset class="turn">
+      <legend class="note">The same spot, the same view. Choose a universe.</legend>
+      <input type="radio" name="spot" id="u1" class="t1" aria-describedby="u1-says" checked>
+      <input type="radio" name="spot" id="u2" class="t2" aria-describedby="u2-says">
+      <input type="radio" name="spot" id="u3" class="t3" aria-describedby="u3-says">
+      <input type="radio" name="spot" id="u4" class="t4" aria-describedby="u4-says">
+      <input type="radio" name="spot" id="u5" class="t5" aria-describedby="u5-says">
+      <div class="names"><label for="u1">Ashenmere</label><label for="u2">Silent Flame</label><label for="u3">The Semiotic Fracture</label><label for="u4">Ash on Glass</label><label for="u5">Ashenmere Reforged</label></div>
+      <div class="stage">
+        <picture><source media="(max-width:699px)" srcset="media/turn-ashenmere-tall.webp" width="900" height="1125"><img class="painted" loading="lazy" src="media/turn-ashenmere.webp" width="1600" height="900" alt="Orange dusk full of drifting embers. Three brick towers stand on the hills, and one small fire burns."></picture>
+        <picture><source media="(max-width:699px)" srcset="media/turn-silent-tall.webp" width="900" height="1125"><img class="painted" loading="lazy" src="media/turn-silent.webp" width="1600" height="900" alt="The same spot under a grey midday sky. White fires burn in the hollow, and a sailing ship stands beside them."></picture>
+        <picture><source media="(max-width:699px)" srcset="media/turn-fracture-tall.webp" width="900" height="1125"><img class="painted" loading="lazy" src="media/turn-fracture.webp" width="1600" height="900" alt="The same spot in green mist under a green sky, with a sailing ship and a carter holding a lantern."></picture>
+        <picture><source media="(max-width:699px)" srcset="media/turn-glass-tall.webp" width="900" height="1125"><img class="painted" loading="lazy" src="media/turn-glass.webp" width="1600" height="900" alt="The same spot at night. The middle brick tower has become a cluster of glowing crystal."></picture>
+        <picture><source media="(max-width:699px)" srcset="media/turn-reforged-tall.webp" width="900" height="1125"><img class="painted" loading="lazy" src="media/turn-reforged.webp" width="1600" height="900" alt="The same spot in a pink dawn. A very tall pale fire burns where the middle tower stood, with a sailing ship beside it."></picture>
+      </div>
+      <div class="tells">
+        <div id="u1-says"><p>It’s dusk, and three brick towers stand on the hills.</p></div>
+        <div id="u2-says"><p>Two universes joined. The fires burn white, and a ship stands where there was none.</p><p><i class="said" data-pack="ashenmere">Every fire in the Library has been asked to say nothing. The bread is not going well.</i></p></div>
+        <div id="u3-says"><p>Split off from Ash on Glass. Green mist fills the hollow, and a carter waits with a lantern.</p><p><i class="said" data-pack="ashenmere">They sent out for bread. Everybody here understands everybody, perfectly.</i></p></div>
+        <div id="u4-says"><p>Ashenmere and Glassdeep joined. The middle tower has turned to glass.</p><p><i class="said" data-pack="ashenmere">There used to be a brick chimney here. Somebody sang to it.</i></p></div>
+        <div id="u5-says"><p>Three universes joined. Where the tower stood there’s a fire, taller than the tower was.</p><p><i class="said" data-pack="ashenmere">There is a seventh fire. Nobody has told it what it is for.</i></p></div>
+      </div>
+    </fieldset>
+    <p style="margin-top:32px;max-width:36em">The game begins in Vouchsafe. To go to another world press <b>Everything</b>, then <b>Loom</b>, the map of every universe, and tap its name.</p>
+    <p class="go"><a class="stroke" href="https://markjspivey-xwisee.github.io/interego/applications/pluriverse/">Play</a></p>
+  </div>
+</section>
+
+<section id="make">
+  <div class="in">
+    <h2>Make a world of your own</h2>
+    <p class="lead">You can start from one of the three, or from nothing. Either way it stays in your browser until you hand it on.</p>
+    <div class="ways">
+      <div class="way"><div>
+        <h3>Alone</h3>
+        <p>To begin a world from nothing:</p>
+        <ol><li>When the opening words have gone, press <b>Everything</b>, then <b>Loom</b>, then <b>Begin a world</b>.</li><li>Give it a name, and say one thing that’s different there. The game then asks what you’re called.</li><li>You stand on bare ground. Put something down: a house, a tree, somebody to live there. Then give them a story.</li></ol>
+        <p>To change a world that’s already there, press <b>Everything</b>, then <b>Build</b>, and do the same. Your own universe splits off at that moment, and the one it came from stays as it was.</p>
+      </div><figure class="screen"><img loading="lazy" src="media/screen-own-world.webp" width="780" height="1688" alt="The game on a phone. Somebody stands on a green field in front of a painted stone house. A note says: The salt house is here now. Undo. The large button says: Begin a story."><figcaption class="note">A world called Saltless, a few minutes old. It has one house.</figcaption></figure></div>
+      <div class="way"><div>
+        <h3>In writing</h3>
+        <p>Every world can also be read, in the <b>Codex</b>. Tap a sentence to see who says so. You can back it, say something different, or write down how somebody in the world tells it.</p>
+        <p>What you write is there when you walk back in.</p>
+      </div><figure class="screen"><img loading="lazy" src="media/screen-codex.webp" width="780" height="1688" alt="The Codex on a phone, open at the sworn bridge. It says who swears to the low bridge and who to the high one. Below is a button: Write in it."><figcaption class="note">The bridge again, as the Codex has it: one bridge, told two ways.</figcaption></figure></div>
+      <div class="way"><div>
+        <h3>With other people</h3>
+        <p>In the <b>Loom</b>, tap a universe, open <b>Hand it on</b>, and copy it as text or save it as a file. A friend opens that with <b>Take one in</b> and has all of it. What they change splits off from yours. When they hand it back, you bring the two together. What only one of you changed is taken over, and you see what it replaces. What you both changed is put side by side, to settle or to leave open.</p>
+        <p>You can also walk in it at the same time, up to four of you. One of you runs a relay, a small program that passes messages between you. The <a href="https://github.com/markjspivey-xwisee/interego/tree/master/applications/pluriverse#the-first-five-minutes">source code</a> says how. So far it was only tested on one machine.</p>
+      </div><figure class="screen"><img loading="lazy" src="media/screen-loom.webp" width="780" height="1688" alt="The Loom on a phone. Fifteen small islands hang on threads that part and join, most with the name of a universe beside them."><figcaption class="note">The Loom: every universe, where it split off and where two were joined.</figcaption></figure></div>
+      <div class="way"><div>
+        <h3>With AI agents</h3>
+        <p>An agent can do what you can: walk, talk, build, begin a universe and bring two together, by the same rules and under a name of its own. It joins over MCP, the way AI assistants reach their tools, or over plain HTTP. You start the program it connects to on your own machine:</p>
+        <pre><code>npx tsx applications/pluriverse/<wbr>bridge/server.ts</code></pre>
+        <p>Its worlds are kept on that machine, apart from the ones in your browser. They pass between the two as text or a file.</p>
+        <p>There’s also a council of six seats that looks a world over and proposes what’s missing. On its own it goes by fixed rules, and no AI is asked. You can hand its questions to an agent.</p>
+      </div><figure class="screen"><img loading="lazy" src="media/screen-council.webp" width="780" height="1688" alt="A proposal in the Council on a phone: Brother Hask and Cael, over the violet kiln. Below are three buttons: Take it up, See it first, Leave it."><figcaption class="note">A proposal from the council. You take it up, see it first, or leave it.</figcaption></figure></div>
+    </div>
+    <p class="note" style="margin-top:36px">The command is run in a copy of the <a href="https://github.com/markjspivey-xwisee/interego/tree/master/applications/pluriverse">source code</a>, which says how to set it up.</p>
+  </div>
+</section>
+
+<section class="open">
+  <div class="in">
+    <h2>What isn’t done or tested yet</h2>
+    <ul class="plain">
+      <li><b>It has only been seen in one browser engine.</b> That’s Chromium, drawing without a graphics card. Nobody has tried it on a real phone, in Safari or in Firefox, and we don’t know how fast it runs on your machine.</li>
+      <li><b>Nobody hosts a relay.</b> To walk together over the internet one of you has to run one, behind a proxy with a web certificate, and nobody has tried that. Walking together was only tested on one machine.</li>
+      <li><b>It isn’t a finished game.</b> There’s no combat and there are no levels.</li>
+      <li><b>Few AI agents have tried it.</b> Each one found something to mend. None has sat in the council by itself yet.</li>
+      <li><b>The people in the three worlds are made up.</b> They were written for the game, and anybody could sign as them.</li>
+      <li><b>One person can pass for ten.</b> Everybody signs with a key, and ten keys count as ten people until you give them less weight.</li>
+      <li><b>What you share can’t be taken back.</b> Anybody who has a copy keeps it, and what you unsay stays in the history.</li>
+      <li><b>Your worlds and your key live in your browser.</b> If you clear its data they’re gone, so save both somewhere else. The key isn’t locked until you give it a phrase.</li>
+      <li><b>It hasn’t met the live Interego network.</b> Interego is what it’s built on. So far the two have only met in tests.</li>
+    </ul>
+    <p class="note" style="margin-top:28px">The <a href="https://github.com/markjspivey-xwisee/interego/tree/master/applications/pluriverse#what-is-genuinely-not-here">full list</a> is in the source code.</p>
+  </div>
+</section>
+
+<section class="last">
+  <div class="painted"><picture>
+      <source media="(max-aspect-ratio:4/5)" srcset="media/top-tall-1080.webp" width="1080" height="2160">
+      <img src="media/top-wide-1200.webp" srcset="media/top-wide-1200.webp 1200w,media/top-wide-2400.webp 2400w" sizes="100vw" width="2400" height="1500" loading="lazy" alt="">
+    </picture></div>
+  <div class="in end">
+    <h2>Go in and look around</h2>
+    <p class="lead">You start on a shingle bank in Vouchsafe, and one button says what to do next.</p>
+    <p class="go" style="margin:0"><a class="stroke" href="https://markjspivey-xwisee.github.io/interego/applications/pluriverse/">Play</a></p>
+  </div>
+</section>
+</main>
+
+<footer><div class="in">
+  <nav aria-label="More"><a href="https://github.com/markjspivey-xwisee/interego/tree/master/applications/pluriverse">Source code and how it works</a><a href="https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv.html">Its vocabulary, for developers</a><a href="https://markjspivey-xwisee.github.io/interego/">Interego, which it’s built on</a></nav>
+  <p class="note">Nobody speaks in the trailer. Its words are on the screen. Its music was written for it. Sound made from recordings by Ircam (TinySOL), VocalSet, Alexander Holm and Chisato Yamauchi (Salamander piano), and the St. Nicholas Chapel room responses of Zerwas and Kayku. CC BY 4.0 and 3.0; altered. <a href="https://github.com/markjspivey-xwisee/interego/tree/master/applications/pluriverse/trailer/CREDITS.md">All credits</a></p>
+  <details class="note"><summary>The words in the trailer</summary><p>Two people swore to it. Now one does. That bridge has one name on it. It needs two. A thing is as solid as the people who will swear to it. I want two people to say that they have met me. Elsewhere, nobody did. Light is slow here. He has been dead three years. He is getting farther off. Her parents met in the war. Here, there was no war. Here you burn a spoon to hear what it knew. He said her name into the bowl of me to see if it would hold. Turn the world. Low bridge. High bridge. There were always two bridges. Say there is a third. Ask somebody to stand behind it with you. Go in anywhere. Say otherwise. Hello. We have met. Pluriverse. It opens in a browser. Bring somebody. No names, that’s a view.</p></details>
+  <p class="note">Ashenmere, with Glassdeep and Thornveil, is by Mark Spivey / Foxxi Mediums Inc. Vouchsafe and Latterlight were written for Pluriverse. The worlds are under CC BY 4.0 and the code is under the MIT licence. The lettering is EB Garamond, under the <a href="fonts/OFL.txt">SIL Open Font License</a>.</p>
+</div></footer>
+
+<dialog id="film" aria-label="The trailer"><button type="button">Close</button><p id="lost" class="note" role="status"></p><video controls playsinline preload="none" aria-label="The trailer"></video></dialog>
+<script>
+// The trailer plays over the page: the upright film where the window is upright. Without this script the link opens the film itself.
+const link = document.querySelector('.film'), box = document.getElementById('film'), film = box.querySelector('video'), lost = document.getElementById('lost');
+link.addEventListener('click', (e) => {
+  if (!box.showModal || e.metaKey || e.ctrlKey || e.shiftKey) return;
+  e.preventDefault();
+  const src = matchMedia('(orientation:portrait)').matches ? link.dataset.tall : link.getAttribute('href');
+  if (film.error || film.getAttribute('src') !== src) film.src = src;
+  box.showModal(); film.play().catch(() => {});
+});
+box.querySelector('button').addEventListener('click', () => box.close());
+box.addEventListener('close', () => film.pause());
+film.addEventListener('ended', () => { if (document.fullscreenElement) document.exitFullscreen(); box.close(); });
+film.addEventListener('error', () => { lost.textContent = 'The trailer didn’t load. Close this and try again.'; });
+film.addEventListener('loadstart', () => { lost.textContent = ''; });
+</script>
+</body>
+</html>
