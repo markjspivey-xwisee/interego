@@ -67,7 +67,7 @@ jobs:
   scope:
     name: "Is CI green, and what needs deploying?"
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     permissions:
       actions: read        # the CI gate reads this commit's other workflow runs
       contents: read
@@ -95,6 +95,11 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           SELF_WORKFLOW: Auto-deploy master
+          # An hour, not the tool's own half hour. CodeQL's JavaScript scan of master took 34 and 33
+          # minutes on e9eb4ccd and bdefb246 (2026-12-24), both ended green, and the gate had given
+          # up on each a few minutes before. Waiting longer lets nothing through: what is still
+          # running at the end is refused as before. The job's own limit above must stay the longer.
+          CI_GATE_TIMEOUT_MS: '3600000'
         run: node tools/ci-green-for-sha.mjs "${{ github.sha }}"
 
       - name: Which services would master build differently?
