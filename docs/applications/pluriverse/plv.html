@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Pluriverse (plv:), the vocabulary</title>
+<link rel="alternate" type="text/turtle" href="plv.ttl" />
+<link rel="describedby" type="text/turtle" href="plv.ttl" />
+<style>
+  :root { color-scheme: light dark; --ground: #f6f1e6; --ink: #1d232a; --quiet: #5c6570; --line: #d8cfbd; --link: #1f6f63; }
+  @media (prefers-color-scheme: dark) { :root { --ground: #0c1218; --ink: #e8e2d2; --quiet: #9aa3ab; --line: #26303a; --link: #6cc3b3; } }
+  body { margin: 0 auto; max-width: 44rem; padding: 2.5rem 1.25rem 5rem; background: var(--ground); color: var(--ink); font: 1.05rem/1.55 "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif; }
+  h1 { font-size: 1.9rem; font-weight: 500; margin: 0 0 .4rem; text-wrap: balance; }
+  h2 { font-size: 1.3rem; font-weight: 500; margin: 2.8rem 0 .6rem; }
+  a { color: var(--link); text-underline-offset: .15em; }
+  code, pre { font: .86em/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  code { overflow-wrap: anywhere; }
+  pre { overflow-x: auto; padding: .9rem 1rem; border: 1px solid var(--line); }
+  .term { border-top: 1px solid var(--line); padding: .7rem 0 .8rem; scroll-margin-top: 1rem; }
+  .term:target { border-top: 2px solid var(--link); }
+  .term p { margin: 0; } .term span, .m { color: var(--quiet); font-size: .88rem; }
+  .term code { font-size: .95em; }
+  li { margin: .25rem 0; }
+</style>
+</head>
+<body>
+<h1>Pluriverse <code>plv:</code></h1>
+<p>The words in which a universe is described when it is kept in a pod: who founded it, who keeps it, where it stands, what is disputed in it, and which places can be walked in. A vertical application of Interego, and not part of the protocol. What a universe's people signed is the JSON under plv:bundle; everything else in such a document describes that JSON, was signed by nobody, and can be worked out again from it. What a world may contain (people, places, laws, tongues) is not listed here: those are the subjects and predicates of its own claims, and any world may add to them.</p>
+<p><a href="plv.ttl">plv.ttl</a> says the same to a machine, shapes included. The words live at <code>https://markjspivey-xwisee.github.io/interego/applications/pluriverse/plv#</code>.</p>
+<h2>What such a document looks like</h2>
+<pre>&lt;urn:plv:universe:5d1c...&gt; a plv:Universe ;
+  dct:title "The Hush" ;
+  dct:description "Nobody was asked. It carried." ;
+  plv:began plv:Fork ;
+  plv:from &lt;urn:plv:universe:8bfc...&gt; ;
+  plv:keeper &lt;did:key:zQ3s...&gt; ;
+  plv:openParadoxes 1 ;
+  plv:openParadox &lt;urn:plv:paradox:aef85e588e5ca5f5&gt; ;
+  plv:bundle "{\"charters\":[...],\"commits\":[...],\"heads\":[...],\"plv\":1}" .</pre>
+<h2>How to check one</h2>
+<ol>
+<li>Parse the JSON under <a href="#bundle"><code>plv:bundle</code></a>. It holds <code>charters</code>, <code>heads</code> and <code>commits</code>.</li>
+<li>For each thing in it, take away <code>id</code> and <code>sig</code>, write the rest as JSON in the form RFC 8785 gives (keys sorted, no spaces, numbers as JavaScript writes them), and hash that with sha256. It must come to <code>id</code>.</li>
+<li><code>sig</code> must be a BIP-340 signature of <code>id</code>, read as 32 bytes, by the key in <code>by</code>, or for a commit in <code>author</code>.</li>
+<li>A head counts only when its key is among the <code>keepers</code> of the charter whose id is its <code>u</code>.</li>
+<li>Where the universe stands is every commit such heads name, together with all of their parents. Nothing else in the document is needed for that.</li>
+</ol>
+<h2>What there is</h2>
+<div class="term" id="Universe"><p><code>plv:Universe</code> <span>class</span></p><p>A named, moving point in a signed history of claims. Its id is the sha256 of its charter, so only its keepers can ever move it, and everyone who speaks of it speaks of the same one. Two universes that share a past share the very commits.</p><p class="m">a kind of prov:Entity</p></div>
+<div class="term" id="Beginning"><p><code>plv:Beginning</code> <span>class</span></p><p>How a universe came to be: from nothing, as a branch of one other, or out of several.</p></div>
+<div class="term" id="Head"><p><code>plv:Head</code> <span>class</span></p><p>What one keeper has said about where a universe stands: that it includes these commits. The heads of all keepers count together and always; none supersedes another, and nothing a keeper has signed can be dropped. There is one of these for each keeper of each universe, at an address made from both.</p><p class="m">a kind of prov:Entity</p></div>
+<div class="term" id="Commit"><p><code>plv:Commit</code> <span>class</span></p><p>One act of saying: claims made, taken back or settled together, signed by one voice and resting on the commits it names as parents. Its id is the sha256 of its canonical body.</p><p class="m">a kind of prov:Entity</p></div>
+<div class="term" id="Claim"><p><code>plv:Claim</code> <span>class</span></p><p>That something is so, perhaps so, or not so: a subject, a predicate and a value, with the years and the telling it holds in. The same claim made by different people is one claim with several voices, and has one address in every universe.</p><p class="m">a kind of prov:Entity</p></div>
+<div class="term" id="Paradox"><p><code>plv:Paradox</code> <span>class</span></p><p>Claims that cannot all be held at once. It is described and kept, not resolved: a universe may hold two accounts of one thing on purpose. The same dispute has the same address in every universe it occurs in.</p><p class="m">a kind of prov:Entity &middot; near to iep:CoherenceObstruction</p></div>
+<div class="term" id="Place"><p><code>plv:Place</code> <span>class</span></p><p>Somewhere in a universe that can be built from its claims and walked in.</p><p class="m">a kind of prov:Location</p></div>
+<div class="term" id="Playthrough"><p><code>plv:Playthrough</code> <span>class</span></p><p>A run through a place, kept: where the universe stood, what was done at which tick, and how it ended. Anyone can play the same inputs again and compare endings. That shows these inputs lead here. It does not show who chose them.</p><p class="m">a kind of prov:Activity</p></div>
+<div class="term" id="Voice"><p><code>plv:Voice</code> <span>class</span></p><p>A key that has signed something. A key is not a person: one person may have many, and one key may be used by several.</p><p class="m">a kind of prov:Agent</p></div>
+<div class="term" id="Root"><p><code>plv:Root</code> <span>a beginning</span></p><p>Founded on the grammar every world shares, and on nothing else.</p></div>
+<div class="term" id="Fork"><p><code>plv:Fork</code> <span>a beginning</span></p><p>Began as a branch of one other universe, and shares all of its past up to there.</p></div>
+<div class="term" id="Convergence"><p><code>plv:Convergence</code> <span>a beginning</span></p><p>Began by bringing several histories together. Where they disagree, both accounts are kept.</p></div>
+<h2>What is said of it</h2>
+<div class="term" id="began"><p><code>plv:began</code> <span>property</span></p><p>How the universe came to be.</p><p class="m">of <a href="#Universe">plv:Universe</a> &middot; gives <a href="#Beginning">plv:Beginning</a></p></div>
+<div class="term" id="from"><p><code>plv:from</code> <span>property</span></p><p>A universe it was branched from or brought together out of. Kept under this name, and only aligned to PROV, because an Interego relay copies PROV's own word for it into the unsealed part of what it publishes.</p><p class="m">of <a href="#Universe">plv:Universe</a> &middot; gives <a href="#Universe">plv:Universe</a> &middot; a kind of prov:wasDerivedFrom</p></div>
+<div class="term" id="leftAt"><p><code>plv:leftAt</code> <span>property</span></p><p>A commit where the universe it came from stood at that moment.</p><p class="m">of <a href="#Universe">plv:Universe</a> &middot; gives <a href="#Commit">plv:Commit</a> &middot; a kind of prov:wasDerivedFrom</p></div>
+<div class="term" id="founder"><p><code>plv:founder</code> <span>property</span></p><p>Whose key signed the charter.</p><p class="m">of <a href="#Universe">plv:Universe</a> &middot; gives <a href="#Voice">plv:Voice</a> &middot; a kind of prov:wasAttributedTo</p></div>
+<div class="term" id="keeper"><p><code>plv:keeper</code> <span>property</span></p><p>A key that can move the universe. Named in the charter, and fixed there.</p><p class="m">of <a href="#Universe">plv:Universe</a> &middot; gives <a href="#Voice">plv:Voice</a></p></div>
+<div class="term" id="quorum"><p><code>plv:quorum</code> <span>property</span></p><p>How many keepers must agree before a founding claim is overturned. Any one of them can add.</p><p class="m">of <a href="#Universe">plv:Universe</a> &middot; gives xsd:nonNegativeInteger</p></div>
+<div class="term" id="keysArePublic"><p><code>plv:keysArePublic</code> <span>property</span></p><p>True when the keepers' keys come from public phrases, so that anyone could sign as them. Such a universe is for reading and for branching from; that it moved proves nothing.</p><p class="m">of <a href="#Universe">plv:Universe</a> &middot; gives xsd:boolean</p></div>
+<div class="term" id="head"><p><code>plv:head</code> <span>property</span></p><p>What a keeper has said about where it stands.</p><p class="m">of <a href="#Universe">plv:Universe</a> &middot; gives <a href="#Head">plv:Head</a></p></div>
+<div class="term" id="standsAt"><p><code>plv:standsAt</code> <span>property</span></p><p>A commit it stands on now: the newest of all that its keepers' heads name. More than one means that it has been spoken from two places and not yet knit.</p><p class="m">of <a href="#Universe">plv:Universe</a> &middot; gives <a href="#Commit">plv:Commit</a></p></div>
+<div class="term" id="commits"><p><code>plv:commits</code> <span>property</span></p><p>How many commits lie in its past, all of them in the bundle.</p><p class="m">of <a href="#Universe">plv:Universe</a> &middot; gives xsd:nonNegativeInteger</p></div>
+<div class="term" id="missing"><p><code>plv:missing</code> <span>property</span></p><p>How many commits its heads name that whoever wrote this had not been given.</p><p class="m">of <a href="#Universe">plv:Universe</a> &middot; gives xsd:nonNegativeInteger</p></div>
+<div class="term" id="voices"><p><code>plv:voices</code> <span>property</span></p><p>How many keys have signed something in its past.</p><p class="m">of <a href="#Universe">plv:Universe</a> &middot; gives xsd:nonNegativeInteger</p></div>
+<div class="term" id="claims"><p><code>plv:claims</code> <span>property</span></p><p>How many claims stand in it now, those made only as perhaps or as not so included.</p><p class="m">of <a href="#Universe">plv:Universe</a> &middot; gives xsd:nonNegativeInteger</p></div>
+<div class="term" id="openParadoxes"><p><code>plv:openParadoxes</code> <span>property</span></p><p>How many disputes are open. At most forty are described; this is the whole number.</p><p class="m">of <a href="#Universe">plv:Universe</a> &middot; gives xsd:nonNegativeInteger</p></div>
+<div class="term" id="heldParadoxes"><p><code>plv:heldParadoxes</code> <span>property</span></p><p>How many disputes somebody has said to let stand.</p><p class="m">of <a href="#Universe">plv:Universe</a> &middot; gives xsd:nonNegativeInteger</p></div>
+<div class="term" id="asks"><p><code>plv:asks</code> <span>property</span></p><p>How many sayings would change how other people's words are read here, and wait for a keeper to accept them.</p><p class="m">of <a href="#Universe">plv:Universe</a> &middot; gives xsd:nonNegativeInteger</p></div>
+<div class="term" id="playthroughs"><p><code>plv:playthroughs</code> <span>property</span></p><p>How many runs have been kept in it. At most forty are described, the latest ones.</p><p class="m">of <a href="#Universe">plv:Universe</a> &middot; gives xsd:nonNegativeInteger</p></div>
+<div class="term" id="viewHash"><p><code>plv:viewHash</code> <span>property</span></p><p>A hash over what stands: claims, laws and disputes, and not who said them. Two universes with the same one have come to say the same.</p><p class="m">of <a href="#Universe">plv:Universe</a> &middot; gives xsd:string</p></div>
+<div class="term" id="openParadox"><p><code>plv:openParadox</code> <span>property</span></p><p>A dispute that nobody has settled or agreed to let stand.</p><p class="m">of <a href="#Universe">plv:Universe</a> &middot; gives <a href="#Paradox">plv:Paradox</a></p></div>
+<div class="term" id="place"><p><code>plv:place</code> <span>property</span></p><p>A place in it that has been said to exist, and so can be built and walked in.</p><p class="m">of <a href="#Universe">plv:Universe</a> &middot; gives <a href="#Place">plv:Place</a></p></div>
+<div class="term" id="playthrough"><p><code>plv:playthrough</code> <span>property</span></p><p>A run through one of its places that was kept.</p><p class="m">of <a href="#Universe">plv:Universe</a> &middot; gives <a href="#Playthrough">plv:Playthrough</a></p></div>
+<div class="term" id="bundle"><p><code>plv:bundle</code> <span>property</span></p><p>What was signed, as canonical JSON: {plv: 1, charters, heads, commits}, written as RFC 8785 has it: keys sorted and nothing between them. The id of each thing is the sha256 of its own canonical JSON without id and sig, and sig is a BIP-340 signature of that id by the key in by, or in a commit author. Check those before believing anything else in the document.</p><p class="m">of <a href="#Universe">plv:Universe</a> &middot; gives xsd:string</p></div>
+<div class="term" id="headOf"><p><code>plv:headOf</code> <span>property</span></p><p>The universe a head speaks of.</p><p class="m">of <a href="#Head">plv:Head</a> &middot; gives <a href="#Universe">plv:Universe</a></p></div>
+<div class="term" id="includes"><p><code>plv:includes</code> <span>property</span></p><p>A commit the keeper says the universe includes, and with it everything in that commit's past.</p><p class="m">of <a href="#Head">plv:Head</a> &middot; gives <a href="#Commit">plv:Commit</a></p></div>
+<div class="term" id="seq"><p><code>plv:seq</code> <span>property</span></p><p>A count the keeper adds, for showing which head came later. It decides nothing.</p><p class="m">of <a href="#Head">plv:Head</a> &middot; gives xsd:nonNegativeInteger</p></div>
+<div class="term" id="signedBy"><p><code>plv:signedBy</code> <span>property</span></p><p>Whose key signed it.</p><p class="m">gives <a href="#Voice">plv:Voice</a> &middot; a kind of prov:wasAttributedTo</p></div>
+<div class="term" id="id"><p><code>plv:id</code> <span>property</span></p><p>The sha256 of the commit's canonical body, in 64 hexadecimal digits.</p><p class="m">of <a href="#Commit">plv:Commit</a> &middot; gives xsd:string</p></div>
+<div class="term" id="parent"><p><code>plv:parent</code> <span>property</span></p><p>A commit it was said on top of.</p><p class="m">of <a href="#Commit">plv:Commit</a> &middot; gives <a href="#Commit">plv:Commit</a> &middot; a kind of prov:wasDerivedFrom</p></div>
+<div class="term" id="note"><p><code>plv:note</code> <span>property</span></p><p>What whoever signed it wrote beside it.</p><p class="m">of <a href="#Commit">plv:Commit</a> &middot; gives xsd:string</p></div>
+<div class="term" id="atom"><p><code>plv:atom</code> <span>property</span></p><p>The same commit as an atom of the content-addressed lattice, whose value is the commit's canonical body. One commit is one atom on every pod.</p><p class="m">of <a href="#Commit">plv:Commit</a> &middot; gives pgsl:Atom</p></div>
+<div class="term" id="paradoxKind"><p><code>plv:paradoxKind</code> <span>property</span></p><p>What sort of quarrel it is: clash, axiom, denial, ghost, hollow, time, cycle, dangling, space, rule or unfounded.</p><p class="m">of <a href="#Paradox">plv:Paradox</a> &middot; gives xsd:string</p></div>
+<div class="term" id="says"><p><code>plv:says</code> <span>property</span></p><p>The claim, or what is in dispute, in one plain sentence.</p><p class="m">gives xsd:string</p></div>
+<div class="term" id="about"><p><code>plv:about</code> <span>property</span></p><p>What the thing in dispute is called, where one can be named.</p><p class="m">of <a href="#Paradox">plv:Paradox</a> &middot; gives xsd:string</p></div>
+<div class="term" id="between"><p><code>plv:between</code> <span>property</span></p><p>One of the claims that cannot all be held.</p><p class="m">of <a href="#Paradox">plv:Paradox</a> &middot; gives <a href="#Claim">plv:Claim</a></p></div>
+<div class="term" id="subject"><p><code>plv:subject</code> <span>property</span></p><p>The id, within its universe, of what the claim is about.</p><p class="m">of <a href="#Claim">plv:Claim</a> &middot; gives xsd:string</p></div>
+<div class="term" id="predicate"><p><code>plv:predicate</code> <span>property</span></p><p>What the claim says of it, in the world's own vocabulary.</p><p class="m">of <a href="#Claim">plv:Claim</a> &middot; gives xsd:string</p></div>
+<div class="term" id="value"><p><code>plv:value</code> <span>property</span></p><p>What it is said to be, as canonical JSON. An object with ref points at another entry by its id.</p><p class="m">of <a href="#Claim">plv:Claim</a> &middot; gives xsd:string</p></div>
+<div class="term" id="modality"><p><code>plv:modality</code> <span>property</span></p><p>How sure whoever said it was: Asserted, Hypothetical or Counterfactual, as Interego uses those words.</p><p class="m">of <a href="#Claim">plv:Claim</a> &middot; gives iep:ModalStatusEnum</p></div>
+<div class="term" id="scope"><p><code>plv:scope</code> <span>property</span></p><p>The id of the place or the telling it holds in. Absent: everywhere.</p><p class="m">of <a href="#Claim">plv:Claim</a> &middot; gives xsd:string</p></div>
+<div class="term" id="fromYear"><p><code>plv:fromYear</code> <span>property</span></p><p>The first year it holds, by the world's own count. Absent: always was.</p><p class="m">of <a href="#Claim">plv:Claim</a> &middot; gives xsd:integer</p></div>
+<div class="term" id="untilYear"><p><code>plv:untilYear</code> <span>property</span></p><p>The year it stops holding, itself not included. Absent: still so.</p><p class="m">of <a href="#Claim">plv:Claim</a> &middot; gives xsd:integer</p></div>
+<div class="term" id="saidBy"><p><code>plv:saidBy</code> <span>property</span></p><p>A voice that said it.</p><p class="m">of <a href="#Claim">plv:Claim</a> &middot; gives <a href="#Voice">plv:Voice</a> &middot; a kind of prov:wasAttributedTo</p></div>
+<div class="term" id="entity"><p><code>plv:entity</code> <span>property</span></p><p>The id the place goes by in the claims of its universe.</p><p class="m">of <a href="#Place">plv:Place</a> &middot; gives xsd:string</p></div>
+<div class="term" id="playedAt"><p><code>plv:playedAt</code> <span>property</span></p><p>The place the run went through.</p><p class="m">of <a href="#Playthrough">plv:Playthrough</a> &middot; gives <a href="#Place">plv:Place</a> &middot; a kind of prov:atLocation</p></div>
+<div class="term" id="keptIn"><p><code>plv:keptIn</code> <span>property</span></p><p>The commit that holds the inputs of the run and what it changed. Whose key signed that is said there.</p><p class="m">of <a href="#Playthrough">plv:Playthrough</a> &middot; gives <a href="#Commit">plv:Commit</a> &middot; a kind of prov:generated</p></div>
+<div class="term" id="year"><p><code>plv:year</code> <span>property</span></p><p>The year of the world it was played in.</p><p class="m">of <a href="#Playthrough">plv:Playthrough</a> &middot; gives xsd:integer</p></div>
+<div class="term" id="ticks"><p><code>plv:ticks</code> <span>property</span></p><p>How long it ran, in ticks, twenty to a second.</p><p class="m">of <a href="#Playthrough">plv:Playthrough</a> &middot; gives xsd:nonNegativeInteger</p></div>
+<div class="term" id="engine"><p><code>plv:engine</code> <span>property</span></p><p>The version of the simulation it was played on. Another version may end it differently.</p><p class="m">of <a href="#Playthrough">plv:Playthrough</a> &middot; gives xsd:string</p></div>
+<div class="term" id="beganAs"><p><code>plv:beganAs</code> <span>property</span></p><p>A hash of the place as it was built when the run began.</p><p class="m">of <a href="#Playthrough">plv:Playthrough</a> &middot; gives xsd:string</p></div>
+<div class="term" id="endedAs"><p><code>plv:endedAs</code> <span>property</span></p><p>A hash of everything in the simulation when the run ended: what a replay has to come to.</p><p class="m">of <a href="#Playthrough">plv:Playthrough</a> &middot; gives xsd:string</p></div>
+<div class="term" id="key"><p><code>plv:key</code> <span>property</span></p><p>The x-only secp256k1 public key, in 64 hexadecimal digits. The address of a voice is the same key as a did:key.</p><p class="m">of <a href="#Voice">plv:Voice</a> &middot; gives xsd:string</p></div>
+<h2>What it has to hold</h2>
+<p>SHACL shapes, in the same file. Each is for the class it is named after.</p>
+<div class="term" id="UniverseShape"><p><code>plv:UniverseShape</code> <span>shape</span></p><p>What a document about a universe has to say for a stranger to be able to use it. That the bundle is sound is beyond a shape: its ids and signatures have to be checked.</p></div>
+<div class="term" id="HeadShape"><p><code>plv:HeadShape</code> <span>shape</span></p><p>One keeper's word on where a universe stands.</p></div>
+<div class="term" id="CommitShape"><p><code>plv:CommitShape</code> <span>shape</span></p><p>A commit that is described: one the universe stands on, or one that keeps a run.</p></div>
+<div class="term" id="ClaimShape"><p><code>plv:ClaimShape</code> <span>shape</span></p><p>A claim that is one side of a dispute.</p></div>
+<div class="term" id="ParadoxShape"><p><code>plv:ParadoxShape</code> <span>shape</span></p><p>A dispute that is open.</p></div>
+<div class="term" id="PlaceShape"><p><code>plv:PlaceShape</code> <span>shape</span></p><p>A place that can be walked in.</p></div>
+<div class="term" id="PlaythroughShape"><p><code>plv:PlaythroughShape</code> <span>shape</span></p><p>A run that can be played again and compared.</p></div>
+<div class="term" id="VoiceShape"><p><code>plv:VoiceShape</code> <span>shape</span></p><p>A key that signed something.</p></div>
+</body>
+</html>

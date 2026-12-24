@@ -1,0 +1,45 @@
+{
+ "about": "A street at noon.",
+ "world": {
+  "voice": "traveller 7716",
+  "pack": "latterlight",
+  "universe": "trunk",
+  "place": "fifth-post",
+  "at": [
+   40,
+   40
+  ],
+  "facing": 0,
+  "hour": 500
+ },
+ "camera": {
+  "eye": [
+   [
+    0,
+    [
+     7.0,
+     1.9,
+     8.1
+    ]
+   ]
+  ],
+  "aim": [
+   [
+    0,
+    [
+     1.4,
+     1.6,
+     0.1
+    ]
+   ]
+  ],
+  "mm": 28
+ },
+ "walker": "hidden",
+ "seen": "camera",
+ "ground": {
+  "reach": 0
+ },
+ "seconds": 0.5,
+ "density": 1
+}

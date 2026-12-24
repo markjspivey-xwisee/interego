@@ -305,6 +305,24 @@ describe('★ a short listing is a wait until the deadline, not a refusal on sig
   });
 });
 
+describe('★ auto-deploy waits longer than the slowest check on master takes', () => {
+  // 2026-12-24: CodeQL's JavaScript scan took 34.4 minutes on e9eb4ccd and 33.4 on bdefb246. Both
+  // were green; the gate had refused each at 30 minutes, so neither commit was ever considered.
+  const SLOWEST_SEEN_MINUTES = 35;
+  const text = readFileSync(fileURLToPath(new URL('../.github/workflows/auto-deploy.yml', import.meta.url)), 'utf8');
+  const scope = text.slice(text.indexOf('\n  scope:'), text.indexOf('\n  build:'));
+  const waitMinutes = Number(/CI_GATE_TIMEOUT_MS: '(\d+)'/.exec(scope)?.[1]) / 60_000;
+  const jobMinutes = Number(/timeout-minutes: (\d+)/.exec(scope)?.[1]);
+
+  it('gives the slowest scan seen half as long again', () => {
+    expect(waitMinutes).toBeGreaterThanOrEqual(SLOWEST_SEEN_MINUTES * 1.5);
+  });
+
+  it('ends its wait before the job is stopped, so a refusal says what was still running', () => {
+    expect(jobMinutes).toBeGreaterThanOrEqual(waitMinutes + 10);
+  });
+});
+
 describe('a GitHub outage is polled again; a refusal is final', () => {
   const answer = (status: number) => async () => ({ ok: false, status, json: async () => ({}) }) as unknown as Response;
   const ask = (status: number) => runsForSha('a'.repeat(40), { repo: 'o/r', token: 't', self: 'x', fetchFn: answer(status) }).catch((e: unknown) => e);

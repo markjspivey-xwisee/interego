@@ -312,7 +312,9 @@ const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 // past the 35 of slack over 710. 721 leaves ten modules of headroom. Nothing was removed, excluded or skipped.
 // 2026-11-20: the tracked tree reached 758 with the test of a unit served from an approved outside
 // address, the whole 37 of slack over 721. 748 leaves ten modules of headroom. Nothing was removed, excluded or skipped.
-export const MIN_TEST_MODULES = 748;
+// 2026-12-22: the tracked tree reached 788 with the Eddymoor and Pluriverse tests, past the 38 of slack
+// over 748. 778 leaves ten modules above it. Nothing was removed, excluded or skipped.
+export const MIN_TEST_MODULES = 778;
 
 /**
  * How far below the real module count MIN_TEST_MODULES may sit before that is itself a

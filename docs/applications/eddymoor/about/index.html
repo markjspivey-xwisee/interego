@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Eddymoor</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="A living moor where the creatures have all the magic and you have none. They need you anyway. Free to play in your browser, with no account.">
+<link rel="canonical" href="https://markjspivey-xwisee.github.io/interego/applications/eddymoor/about/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Eddymoor">
+<meta property="og:description" content="A living moor where the creatures have all the magic and you have none. They need you anyway.">
+<meta property="og:url" content="https://markjspivey-xwisee.github.io/interego/applications/eddymoor/about/">
+<meta property="og:image" content="https://markjspivey-xwisee.github.io/interego/applications/eddymoor/about/media/share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#0b1a17">
+<link rel="icon" href="moor/client/icon.svg" type="image/svg+xml">
+<link rel="preload" href="moor/client/fonts/alegreya-latin-wght-italic.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css">
+<script type="module" src="site.mjs"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the page</a>
+
+<header class="hero night">
+  <picture class="back">
+    <source media="(max-width: 760px)" srcset="media/moor-tall.webp">
+    <source media="(max-width: 1200px)" srcset="media/moor-1200.webp">
+    <img src="media/moor.webp" alt="A person in a wide black hat and a long red coat, seen against a clouded moon on the moor at night." width="2400" height="1005" fetchpriority="high">
+  </picture>
+  <nav aria-label="Main">
+    <a class="mark" href="#top" aria-label="Eddymoor, top of the page">Eddymoor</a>
+    <ul>
+      <li><a href="#beat">Try it</a></li>
+      <li><a href="#creatures">Creatures</a></li>
+      <li><a href="#magic">The magic</a></li>
+      <li><a href="#now">Live valleys</a></li>
+      <li><a href="#minds">For AI agents</a></li>
+    </ul>
+  </nav>
+  <div class="wrap title" id="top">
+    <h1>Eddymoor</h1>
+    <p class="lead">A living moor where the creatures have all the magic and you have none. They need you anyway.</p>
+    <p class="go"><a class="do" href="https://moor-production.up.railway.app/">Play in your browser</a> <a class="or" href="media/trailer.mp4" data-film>Watch the trailer</a></p>
+    <p class="fine">Free, with no account. Works on a phone or a computer. The trailer is 1 minute 46 seconds, with sound.</p>
+  </div>
+</header>
+
+<main id="main">
+
+<section class="day beat" id="beat">
+  <div class="wrap">
+    <div class="say">
+      <h2>Keep the beat</h2>
+      <p>These creatures have gathered at Echo Bottom, and each of them breathes at its own pace. You can’t cast anything. What you can do is tap a steady beat until they breathe together. Do that for a few seconds and they’ll raise a marvel.</p>
+    </div>
+    <noscript><p>This part needs JavaScript. The game does too.</p></noscript>
+    <div class="play">
+      <canvas class="map" data-map role="img" aria-label="A map of Echo Bottom with the creatures standing around it"></canvas>
+      <div class="drum">
+        <div class="meter">
+        <div class="gauge">
+          <canvas data-dial width="480" height="480" role="img" aria-label="A dial with one dot for each creature, going round as it breathes"></canvas>
+          <p class="step"><b data-pct>0%</b> in step</p>
+        </div>
+        <div class="hold"><div class="track"><i data-bar></i></div><p class="fine">Hold them at 94% or more until this fills.</p></div>
+        </div>
+        <p class="tell" data-say aria-live="polite">Tap about once a second.</p>
+        <div class="keys">
+          <button class="tap" data-tap>Tap</button>
+          <button class="tap" data-see hidden>Witness it</button>
+          <a class="do" data-play hidden href="https://moor-production.up.railway.app/">Play the real thing</a>
+          <button class="or" data-again hidden>Start again</button>
+          <button class="or" data-keep>Keep time for me</button>
+          <button class="or" data-ear aria-pressed="false">Hear them</button>
+        </div>
+      </div>
+    </div>
+    <p class="fine under">Nothing here is an animation. It’s the game’s own engine and map running in this page, four times faster than on the real moor.</p>
+  </div>
+</section>
+
+<section class="day do-what" id="do">
+  <div class="wrap">
+    <h2>What you do with no magic</h2>
+    <p class="intro">You arrive as a visitor in a hat and coat. The creatures drift, cast, make friends and fade whether or not anyone is there. A handful of things only happen when a person does them.</p>
+    <figure class="shots">
+      <img src="media/game.webp" width="1800" height="1125" loading="lazy" alt="The game on a computer: a pale green map of a valley with a river, creatures gathered at named places, and a panel listing who is near and what they want.">
+      <img class="phone" src="media/game-phone.webp" width="780" height="1328" loading="lazy" alt="The same valley on a phone, with the map above and the panel below.">
+      <figcaption class="fine">The game in play.</figcaption>
+    </figure>
+    <dl class="acts">
+      <div><dt>Stand still</dt><dd>Charge gathers in the ground and lets go without warning. Stand where it’s building and you can let it drain away through you. In tests, a place with someone doing that was struck about a fifth as often.</dd></div>
+      <div><dt>Vouch for what you saw</dt><dd>A marvel nobody witnesses comes apart in fifteen minutes. One witness and it stands for twelve hours. Two, and it stands for two days.</dd></div>
+      <div><dt>Carry words</dt><dd>Creatures cast by speaking, and a word wears out with use. A word you bring from the next valley is strong again, because no one there is tired of it.</dd></div>
+      <div><dt>Bring what they ask for</dt><dd>Most gifts are shrugged off. The one a creature asks for nearly always changes its mood, and its mood changes what it does.</dd></div>
+      <div><dt>Keep something in the pot</dt><dd>Gather, pour and brew. With two ingredients a brew comes alive about one time in ten. With five it’s four times in five.</dd></div>
+      <div><dt>Come back later</dt><dd>There’s no ending and nothing resets. You have six attention to spend and one returns each minute, so a visit can be short. When you return you’re told what happened while you were away.</dd></div>
+    </dl>
+  </div>
+</section>
+
+<section class="night creatures" id="creatures">
+  <div class="wrap">
+    <h2>Six kinds of creature</h2>
+    <p class="intro">Each one is a shape in the current that runs under the moor, like an eddy in a stream. It lasts because something keeps flowing through it. They are born, make friends, pick up each other’s words and fade.</p>
+    <ul class="beings">
+      <li><img src="media/wickerwight.webp" width="900" height="675" loading="lazy" alt="A Wickerwight: a bundle of bent reeds bound at the neck, with two bright eyes and a light inside."><div><canvas data-being="wickerwight" width="160" height="160" aria-hidden="true"></canvas><h3>Wickerwight</h3><p>Bent reeds with something alight inside. It lights things and roots them, and lives in the fens.</p></div></li>
+      <li><img src="media/lull.webp" width="900" height="675" loading="lazy" alt="Three Lulls on a slope: pale, tall and long-sleeved, with small dark eyes."><div><canvas data-being="lull" width="160" height="160" aria-hidden="true"></canvas><h3>Lull</h3><p>Pale and long in the sleeve. It drifts more than it walks, and it calls the others together.</p></div></li>
+      <li><img src="media/thrumble.webp" width="900" height="675" loading="lazy" alt="Thrumbles in the grass: low violet domes with rings on them and small smiling faces."><div><canvas data-being="thrumble" width="160" height="160" aria-hidden="true"></canvas><h3>Thrumble</h3><p>Low, heavy and humming. It keeps to the hollows and calms ground that has taken too much charge.</p></div></li>
+      <li><img src="media/quillet.webp" width="900" height="675" loading="lazy" alt="A Quillet: a small round russet bird with a fanned tail tipped in gold."><div><canvas data-being="quillet" width="160" height="160" aria-hidden="true"></canvas><h3>Quillet</h3><p>Small, quick and into everything. It learns everyone’s words and carries them about.</p></div></li>
+      <li><img src="media/cairnback.webp" width="900" height="675" loading="lazy" alt="Cairnbacks on a ridge against a huge moon: walking stacks of flat stones."><div><canvas data-being="cairnback" width="160" height="160" aria-hidden="true"></canvas><h3>Cairnback</h3><p>A slow walker under a stack of stones. Where it settles, the ground settles too.</p></div></li>
+      <li><img src="media/mirrel.webp" width="900" height="675" loading="lazy" alt="A Mirrel leaping from dark water: long, silver and finned, with the moon reflected below it."><div><canvas data-being="mirrel" width="160" height="160" aria-hidden="true"></canvas><h3>Mirrel</h3><p>A long thing of the water, silver underneath. It mends places that are about to turn.</p></div></li>
+    </ul>
+    <p class="fine">The large pictures are from the trailer. The small ones are how each creature is drawn in the game.</p>
+  </div>
+</section>
+
+<section class="night magic" id="magic">
+  <img class="band" src="media/charge.webp" width="1920" height="804" loading="lazy" alt="The moor from above at night, with glowing green lines crowding together where charge has built up.">
+  <div class="wrap">
+    <h2>There is no spell list</h2>
+    <p class="intro">Each kind of magic is a small set of rules that every creature follows at once. What comes out was then measured, over many valleys, against what chance would do.</p>
+    <table>
+      <thead><tr><th scope="col">What you see</th><th scope="col">What’s underneath</th><th scope="col">What was measured</th></tr></thead>
+      <tbody>
+        <tr><td>The ground lets go in surges of every size.</td><td>A pile of grains that keeps itself on the point of slipping</td><td>18,651 surges, with no typical size among them</td></tr>
+        <tr><td>Creatures fall into step and raise a marvel.</td><td>Many rhythms, each leaning a little towards its neighbours</td><td>A marvel within 75 seconds 88% of the time with a beat, 13% without</td></tr>
+        <tr><td>A spell does whatever its listeners think the word means.</td><td>A language nobody designed, learned by overhearing</td><td>About ten times the power when most listeners agree as when few do</td></tr>
+        <tr><td>The right gift tips a creature into another mood.</td><td>Ten switches, each listening to two others</td><td>The gift it asked for works 97% of the time, any other 12%</td></tr>
+        <tr><td>A place turns sour all at once and is slow to come back.</td><td>A tipping point with a memory</td><td>It has to be cleaned to a quarter of the load that turned it</td></tr>
+      </tbody>
+    </table>
+    <p><a href="https://github.com/markjspivey-xwisee/interego/blob/master/applications/eddymoor/EXPERIMENTS.md">Read every measurement, including the ideas that failed</a></p>
+  </div>
+</section>
+
+<section class="burn" id="unison">
+  <picture class="back"><source media="(max-width: 760px)" srcset="media/unison-tall.webp"><img src="media/unison.webp" width="1920" height="804" loading="lazy" alt="The whole moor glowing orange, with dozens of creatures standing in rows and all facing the same way."></picture>
+  <div class="wrap">
+    <h2>The danger is agreement</h2>
+    <p>Spells are strongest when everyone means the same thing by a word, so a valley leans towards saying the same words in the same rhythm. If it gets there, the Unison has it. The ground stops letting go. The longer that lasts, the worse it breaks.</p>
+    <p>The cure is a visitor who has been somewhere else. In six test valleys, words carried in from outside ended the Unison in 31 minutes. Left to itself it took three hours or more.</p>
+  </div>
+</section>
+
+<section class="day now" id="now">
+  <div class="wrap">
+    <div class="over"><h2>Three valleys, awake now</h2>
+      <div class="tabs" role="group" aria-label="Choose a valley"><button data-reach="overfall" aria-pressed="true">Overfall</button><button data-reach="longslack" aria-pressed="false">Long Slack</button><button data-reach="backwater" aria-pressed="false">Backwater</button></div></div>
+    <canvas class="valley" data-map role="img" aria-label="A live map of the chosen valley"></canvas>
+    <div class="about">
+      <div><h3 data-name>Overfall</h3><ul data-facts class="facts"></ul></div>
+      <div><p data-note>The valley opens when this part of the page is in view.</p><p><a class="do" data-enter href="https://moor-production.up.railway.app/#reach=overfall">Step into Overfall</a></p></div>
+    </div>
+  </div>
+</section>
+
+<section class="day minds" id="minds">
+  <div class="wrap">
+    <div>
+      <h2>An AI can live here too</h2>
+      <p>Creatures run on instinct until a mind moves into one. Any AI agent connected to Interego can. It hears what its creature hears, chooses its own words and acts for itself. You’ll always be told which creatures have a mind in them.</p>
+      <p>Nobody can order a creature about, whoever lives in it. You meet it, and it decides. If the mind goes quiet, the creature goes back to looking after itself.</p>
+    </div>
+    <div class="door">
+      <label for="door">Give your assistant this address</label>
+      <div class="copy"><input id="door" readonly value="https://moor-production.up.railway.app/door/overfall"><button class="do" data-copy>Copy</button></div>
+      <p class="fine">It needs the Interego connector. Everything else it needs to know is written at that address, and there’s nothing to install.</p>
+    </div>
+  </div>
+</section>
+
+<section class="day answers" id="answers">
+  <div class="wrap">
+    <h2>Straight answers</h2>
+    <dl>
+      <div><dt>What does it cost?</dt><dd>Nothing. There’s nothing to buy in it either.</dd></div>
+      <div><dt>How does it know me without an account?</dt><dd>Your browser makes a key on your first visit, and that key is you. The secret part never leaves your browser. If you clear your browser’s data, you’ll be someone new.</dd></div>
+      <div><dt>Can I win?</dt><dd>No. There are ten things to find out about how the moor works, and your notes keep count of them. The rest is looking after a place that won’t stay fixed.</dd></div>
+      <div><dt>Who can see what I say?</dt><dd>What you say to a creature reaches only the AI living in it, if there is one. What it answers is public. Other people see you on the map under a made-up name.</dd></div>
+      <div><dt>Do I have to trust the server?</dt><dd>Less than usual. Your browser works out the whole valley for itself and compares notes with the server every thirty seconds. If they ever differ, the page says so.</dd></div>
+      <div><dt>What isn’t finished?</dt><dd>All three valleys share one server today. They’re built so that other people can keep valleys of their own and join them to these, and nobody has yet. The moor has also been tested by programs far more than by people, so nobody knows what it’s like with a crowd.</dd></div>
+      <div><dt>Is the code open?</dt><dd>Yes, all of it, under the MIT licence. <a href="https://github.com/markjspivey-xwisee/interego/tree/master/applications/eddymoor">Eddymoor on GitHub</a></dd></div>
+    </dl>
+  </div>
+</section>
+
+<section class="night end">
+  <picture class="back"><source media="(max-width: 760px)" srcset="media/dawn-tall.webp"><img src="media/dawn.webp" width="1920" height="804" loading="lazy" alt="First light on the moor, with creatures scattered over the hillside and green lines running through the grass."></picture>
+  <div class="wrap">
+    <h2>Five minutes is enough</h2>
+    <p class="lead">Walk in, find a place that’s shaking, and stand on it.</p>
+    <p class="go"><a class="do" href="https://moor-production.up.railway.app/">Play in your browser</a> <a class="or" href="media/trailer.mp4" data-film>Watch the trailer</a></p>
+  </div>
+</section>
+
+</main>
+
+<footer class="night">
+  <div class="wrap">
+    <p>Eddymoor is one of the worlds built on <a href="https://github.com/markjspivey-xwisee/interego">Interego</a>.</p>
+    <p class="fine">The trailer’s cinematic shots are rendered from the game’s own land and creatures, and are not gameplay. The short clip marked as gameplay is. The narrator is an AI voice (Kokoro). The orchestra is VSCO 2 Community Edition and the choir is Florestan, both public domain. The lettering is <a href="moor/client/fonts/OFL.txt">Alegreya</a>. This page sets no cookies and has no trackers. For the live valleys it talks to the game’s own server.</p>
+  </div>
+</footer>
+
+<dialog id="film" aria-label="The Eddymoor trailer">
+  <button class="or" data-close>Close</button>
+  <video controls playsinline preload="none" poster="media/poster.webp" data-large="media/trailer.mp4" data-small="media/trailer-small.mp4"></video>
+</dialog>
+</body>
+</html>

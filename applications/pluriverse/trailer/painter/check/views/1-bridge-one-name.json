@@ -1,0 +1,49 @@
+{
+ "about": "A bridge that has one name of two, in the morning.",
+ "world": {
+  "voice": "traveller 7716",
+  "pack": "vouchsafe",
+  "universe": "vouchsafe",
+  "place": "hard",
+  "at": [
+   21.4,
+   20.8
+  ],
+  "facing": 768,
+  "hour": 290,
+  "cast": [
+   {
+    "who": "wren",
+    "at": [
+     23.2,
+     22.7
+    ]
+   }
+  ]
+ },
+ "camera": {
+  "eye": [
+   [
+    0,
+    [
+     26.3,
+     5.0,
+     21.95
+    ]
+   ]
+  ],
+  "aim": [
+   [
+    0,
+    [
+     8,
+     3.2,
+     20.9
+    ]
+   ]
+  ],
+  "mm": 30
+ },
+ "seconds": 0.5,
+ "density": 1
+}

@@ -1,0 +1,65 @@
+{
+ "about": "Two people near the lens with a low sun on their faces.",
+ "world": {
+  "voice": "traveller 7716",
+  "pack": "vouchsafe",
+  "universe": "vouchsafe",
+  "place": "hard",
+  "at": [
+   17,
+   0.8
+  ],
+  "facing": 768,
+  "hour": 690,
+  "acts": [
+   {
+    "do": "sworn",
+    "on": "bridge~aa11bb",
+    "many": 0
+   }
+  ],
+  "cast": [
+   {
+    "who": "voice:traveller 4330",
+    "facing": 768,
+    "at": [
+     17.8,
+     -0.8
+    ]
+   }
+  ]
+ },
+ "camera": {
+  "eye": [
+   [
+    0,
+    {
+     "on": "walker",
+     "up": 1.55,
+     "off": [
+      -3.0,
+      0,
+      -3.4
+     ]
+    }
+   ]
+  ],
+  "aim": [
+   [
+    0,
+    {
+     "on": "walker",
+     "up": 1.2,
+     "off": [
+      0.4,
+      0,
+      -0.8
+     ]
+    }
+   ]
+  ],
+  "mm": 34
+ },
+ "seconds": 0.5,
+ "density": 1
+}

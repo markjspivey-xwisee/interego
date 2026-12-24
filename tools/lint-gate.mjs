@@ -91,7 +91,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
  * The gate now reads the directory its own tooling lives in, so a lint error in the code
  * that enforces lint can no longer merge.
  */
-const TARGETS = ['packages', 'tests', 'tools'];
+const TARGETS = ['packages', 'tests', 'tools', 'docs'];
 
 /**
  * ── ★ THE EXPANSION, AS A CEILING RATHER THAN AS 185 PER-FILE PINS. ──────────────────────
@@ -312,7 +312,11 @@ const UNLINTED_FRONTIER = {
   //    1270 -> 1338, the pin on errors left as it was: the root grew past its slack again. The files that took it
   //    over are Foxxi's agent-learner work (src/course-trajectory.ts, own-agent-assignments.ts,
   //    package-bringers.ts and their tests), which lint clean (`npx eslint` on each: 0 problems).
-  applications: { errors: 1452, files: 1338 },
+  //    1338 -> 1446, the pin on errors left as it was: Eddymoor took most of the slack and the Pluriverse
+  //    vertical's modules the rest. They lint clean (`npx eslint applications/pluriverse`: 0 problems).
+  //    1446 -> 1495 (2026-12-23), the pin on errors left as it was: 1467 were there when it was measured again, and
+  //    the sources of the Pluriverse trailer add 28. They lint clean (`npx eslint applications/pluriverse/trailer`: 0 problems).
+  applications: { errors: 1452, files: 1495 },
   // The controller comparison adds two lint-clean audit modules; the census is 46.
   // Re-pin the file floor to that measured count without raising the error ceiling.
   benchmarks: { errors: 193, files: 46 },
@@ -743,7 +747,10 @@ const BASELINE = {};
 // 2026-11-17: merging master (#938's files among them) brings it to 721; the gate named 686.
 // 2026-11-18: merging master (the local-node sweep test among its files) brings it to 723; the gate named 688.
 // 2026-11-18: merging master (the mutation-gate shard files among them) brings it to 726; the gate named 691.
-export const MIN_FILES = 695;
+// 694 -> 710, on the round that gave Eddymoor a website. `docs/` joined TARGETS with its first
+// scripts: 4 written for the page, and 12 copied into it from the game, so that what a visitor plays
+// there is the game's own engine. They came in with no errors, so there is nothing to pin.
+export const MIN_FILES = 710;
 
 /**
  * How far below the real linted-file count MIN_FILES may sit before that is itself a failure.

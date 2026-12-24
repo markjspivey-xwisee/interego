@@ -1,0 +1,19 @@
+/* eslint-disable no-console -- a command-line script: what it prints is its answer */
+/* global drawn -- check/engine.ts puts it into the page */
+// Whether the film's own painter still draws what the engine's shaders draw. Each view in check/views is opened by the rig's stage; the same strokes, poses, light, eye, size and moment are then drawn once by Chromium
+// with the engine's own renderer (WebGL2, on the processor) and once by native/film.node in its plain setting, and laid side by side.
+//   node painter/check/same.mjs [view ...] [--size 1920x804] [--out folder]      (PLV_ENGINE chooses the engine, as everywhere.)
+// In the folder (build/painter/same if none is named), for each view: <view>.png the engine, ours and eight times the difference, one under another.
+import fs from 'fs'; import http from 'http'; import path from 'path'; import { spawnSync } from 'child_process'; import { BUILD, ENGINE, RIG, SOFT, bundle, chromium, stageFile } from '../engine.mjs';
+const a = process.argv.slice(2), opt = (k, d) => { const i = a.indexOf(k); return i < 0 ? d : a.splice(i, 2)[1]; }, [w, h] = opt('--size', '1920x804').split('x'), out = path.resolve(opt('--out', path.join(BUILD, 'painter/same'))), here = path.join(RIG, 'check/views'), names = a.length ? a : fs.readdirSync(here).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)).sort();
+fs.mkdirSync(out, { recursive: true }); const state = await stageFile(path.join(RIG, 'check/state.ts')), page = await bundle(path.join(RIG, 'check/engine.ts'), { format: 'iife', platform: 'browser', banner: {} });
+console.log('engine:', ENGINE); const b = await chromium(SOFT);
+try {
+  for (const n of names) {
+    const dir = path.join(out, '.' + n); fs.mkdirSync(dir, { recursive: true }); const view = JSON.parse(fs.readFileSync(path.join(here, n + '.json'), 'utf8')), r = spawnSync(process.execPath, ['--max-old-space-size=6000', state, path.join(here, n + '.json'), String(view.frame ?? 0), w, h, dir], { encoding: 'utf8' }); if (r.status !== 0) { console.log(n, 'could not be painted:', (r.stderr || r.stdout).slice(0, 900)); process.exitCode = 1; continue; }
+    const srv = http.createServer((q, s) => { const f = q.url.slice(1), file = path.join(dir, path.basename(f)); if (/^state\.(bin|json)$/.test(f)) { s.end(fs.readFileSync(file)); return; } s.setHeader('content-type', f === 'a.js' ? 'text/javascript' : 'text/html'); s.end(f === 'a.js' ? page : '<!doctype html><body><script src="/a.js"></script>'); }); await new Promise((k) => srv.listen(0, '127.0.0.1', k));
+    const p = await b.newPage(); p.on('pageerror', (e) => console.log('ERR', e.stack?.slice(0, 600))); await p.goto(`http://127.0.0.1:${srv.address().port}/`); const { url, ...o } = await p.evaluate(() => drawn(false)); fs.writeFileSync(path.join(dir, 'engine.png'), Buffer.from(url.split(',')[1], 'base64')); const fine = await p.evaluate(() => drawn(true)).catch((e) => ({ error: String(e).slice(0, 200) })); if (fine.url && !fine.error) fs.writeFileSync(path.join(dir, 'fine.png'), Buffer.from(fine.url.split(',')[1], 'base64')); else console.log('no whole floats here:', fine.error); await p.close(); srv.close();
+    const laid = JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')).laid; console.log(`${n}: ${o.drawn} of ${o.splats} strokes, ${[...new Set(laid)].join(' and ')}${o.half ? '' : ', NOT in half floats'}${o.error ? ', GL error ' + o.error : ''}`);
+    console.log(spawnSync(process.env.PYTHON ?? 'python3', [path.join(RIG, 'check/compare.py'), path.join(dir, 'engine.png'), path.join(dir, 'ours.png'), path.join(out, n + '.png'), ...['ordered.png', 'fine.png'].map((f) => path.join(dir, f)).filter((f) => fs.existsSync(f))], { encoding: 'utf8' }).stdout.trimEnd()); if (!process.env.KEEP) fs.rmSync(dir, { recursive: true });
+  }
+} finally { await b.close(); }
