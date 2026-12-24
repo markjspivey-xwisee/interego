@@ -88,6 +88,8 @@ describe('Railway resource-limit floors', () => {
     expect(LIMIT_FLOORS['foxxi-bridge']).toEqual({ cpu: 2, memoryBytes: 2 * GIB });
     // health-bridge's floor is the cap it runs at on the live service: an override at it passes.
     expect(LIMIT_FLOORS['health-bridge']).toEqual({ cpu: 0.25, memoryBytes: 500_000_000 });
+    // Measured on 2026-12-24 with every end holding as much as the relay lets it.
+    expect(LIMIT_FLOORS['pluriverse-relay']).toEqual({ cpu: 1, memoryBytes: 500_000_000 });
     expect(classifyLimit('health-bridge', limit(0.25, 500_000_000)).verdict).toBe('ok');
     expect(classifyLimit('health-bridge', limit(0.25, 400_000_000)).verdict).toBe('BELOW-FLOOR');
     for (const name of Object.keys(LIMIT_FLOORS)) expect(serviceNames()).toContain(name);

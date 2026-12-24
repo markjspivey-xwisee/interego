@@ -252,6 +252,11 @@ export const SERVICES = {
  *   health-bridge its cap as set on the live service and read on 2026-11-11: 0.25 CPU /
  *                500000000 bytes. It runs at that cap, so that is the smallest allocation it is
  *                known to work with; what it looks like below it has not been observed.
+ *   pluriverse-relay 1 CPU / 500000000 bytes. Measured on 2026-12-24 with 800 ends that each
+ *                hold as much of an unfinished letter as they may, and then 200 that ping
+ *                without end and never read: 268 MB at the most. Letters that wait for slow
+ *                readers can add 100 MB (`waiting` in its BOUNDS). Raise those bounds and this
+ *                number is wrong. Below it, it is killed and every room is lost at once.
  *
  * ── WHY THIS TABLE IS SAFE TO WRITE DOWN AND THE IMAGE TAG WAS NOT ──────────
  * Same rule as SERVICES above: it holds no claim about what production IS. It records
@@ -260,7 +265,7 @@ export const SERVICES = {
  * Railway for it on every run.
  *
  * ── ONLY MEASURED SERVICES APPEAR ───────────────────────────────────────────
- * The other fourteen are absent, not zero. Inventing a plausible floor for a service
+ * The others are absent, not zero. Inventing a plausible floor for a service
  * nobody has starved is the transcription-rot that made deploy/railway/services.json
  * misleading twice. An override on a service with no row here is reported as
  * UNKNOWN-FLOOR — an unreviewed cap on unmeasured code is the risky case, not the safe
@@ -276,6 +281,7 @@ export const LIMIT_FLOORS = {
   relay: { cpu: 1, memoryBytes: 2 * 1024 * 1024 * 1024 },
   'foxxi-bridge': { cpu: 2, memoryBytes: 2 * 1024 * 1024 * 1024 },
   'health-bridge': { cpu: 0.25, memoryBytes: 500_000_000 },
+  'pluriverse-relay': { cpu: 1, memoryBytes: 500_000_000 },
 };
 
 /**
