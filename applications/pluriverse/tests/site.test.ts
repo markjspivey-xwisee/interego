@@ -7,8 +7,10 @@ import { describe, expect, it } from 'vitest';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url)), REPO = join(ROOT, '../..'), SITE = join(REPO, 'docs/applications/pluriverse/about');
 const html = readFileSync(join(SITE, 'index.html'), 'utf8');
-const plain = (s: string): string => s.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/’/g, "'").replace(/\s+/g, ' ').trim();
-const read = plain(html.replace(/<(style|script)>[\s\S]*?<\/\1>/g, ''));
+// What stands between the tags, as it is read: each sign that is written out is put back once, and the two kinds of apostrophe count as one.
+const SIGNS: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>', quot: '"' };
+const plain = (s: string): string => [...s.matchAll(/(?:^|>)([^<>]*)/g)].map((m) => m[1]!).join('').replace(/&(amp|lt|gt|quot);/g, (_, n: string) => SIGNS[n]!).replace(/’/g, "'").replace(/\s+/g, ' ').trim();
+const read = plain(html.slice(html.indexOf('<body>'), html.indexOf('<script>')));
 interface Universe { readonly id: string; readonly name: string; readonly why: string; readonly how: string; readonly from?: readonly string[] }
 const packs = Object.fromEntries(['vouchsafe', 'latterlight', 'ashenmere'].map((id) => { const text = readFileSync(join(ROOT, `packs/${id}.json`), 'utf8'); return [id, { all: text, universes: (JSON.parse(text) as { universes: Universe[] }).universes }]; }));
 
