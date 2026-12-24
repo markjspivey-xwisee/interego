@@ -92,8 +92,15 @@ describe('over a room', () => {
 
   it('the command line makes a link, and stands in a world with it', async () => {
     const r = await rooms(), home = mkdtempSync(join(tmpdir(), 'plv-meet-')), script = join(home, 'lines.txt'); writeFileSync(script, 'company 1\nquit\n'); open.push({ close: () => { rmSync(home, { recursive: true, force: true }); } });
-    const [plain, own, bad] = await Promise.all([cli(['meet'], home), cli(['meet', '--at', `127.0.0.1:${r.port}`], home), cli(['meet', '--at', 'not a host'], home)]);
+    const [plain, own, bad, whole, deep] = await Promise.all([cli(['meet'], home), cli(['meet', '--at', `127.0.0.1:${r.port}`], home), cli(['meet', '--at', 'not a host'], home), cli(['meet', '--at', 'HTTPS://relay.example.org/'], home), cli(['meet', '--at', 'wss://relay.example.org/worlds'], home)]);
+    expect(readMeeting(whole.out.split('\n')[0] ?? '')?.relay).toBe('relay.example.org'); expect(deep.code).toBe(1); expect(deep.out.replace(/\s+/g, ' ')).toContain('a relay without rooms');
     expect(readMeeting(plain.out.split('\n')[0] ?? '')?.relay).toBe(RELAY); expect(plain.out.replace(/\s+/g, ' ')).toContain('cannot read it'); expect(bad.code).toBe(1);
     const link = own.out.split('\n')[0] ?? '', it1 = await cli(['play', 'Vouchsafe', '--with', link, '--script', script], home); expect(it1.code, it1.out).toBe(0); expect(it1.out).toMatch(/[Nn]obody/); expect(it1.out).not.toContain(readMeeting(link)!.secret);
+  }, 90_000);
+
+  it('the command line says that the relay is away, and not that nobody is there', async () => {
+    const r = await rooms(), home = mkdtempSync(join(tmpdir(), 'plv-gone-')), script = join(home, 'lines.txt'), link = linkTo({ ...newMeeting(), relay: `127.0.0.1:${r.port}` }); writeFileSync(script, 'say hello\ncompany 3\ncompany\nquit\n'); open.push({ close: () => { rmSync(home, { recursive: true, force: true }); } });
+    const other = await dial(link), here = new Promise<void>((ok) => { other.channel.onText(() => { ok(); }); }), went = cli(['play', 'Vouchsafe', '--with', link, '--script', script], home); await here; other.channel.close?.(); await r.close();
+    const { out } = await went, said = out.replace(/\s+/g, ' '); expect(said).toContain('together asks them'); expect(said).not.toContain('walk_together'); expect(said).toContain('Until it is back nobody can be heard.');
   }, 90_000);
 });

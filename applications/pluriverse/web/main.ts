@@ -27,7 +27,7 @@ import { canLock, findHost, isLocked, lock, unlock } from './host.js';
 import type { Host } from './host.js';
 import { makeLoom, reaches } from './loom.js';
 import type { LoomPane } from './loom.js';
-import { alone, askedInto, lastRoom, makeMeet, neat } from './meet.js';
+import { alone, lastRoom, makeMeet, neat } from './meet.js';
 import { Keeping, byHand as didAny, openShelf, unite } from './shelf.js';
 import type { Kept, Last } from './shelf.js';
 import { makeSound } from './sound.js';
@@ -156,6 +156,8 @@ async function boot(): Promise<void> {
 
   /** When each was last told that you are here. */
   const greeted = new Map<Road['channel'], number>(), greet = (c: Road['channel'], p: Road['peer']): void => { greeted.set(c, performance.now()); p.hello(); };
+  /** Takes down the note that you were in a room when the page went, once you are in one. */
+  let wasIn = (): void => undefined;
   const company: Road[] = [], stale = new Set<Surface>(), bar = new Set<Surface>(['walk']);
   /** What has been said to somebody once and need not be again: `key:` that the key of this name is gone, `been:` what a page is for, `with:` how a walk with others set out, so that their part of it is known when it comes. */
   const said = new Set<string>(), /** The same, but only for as long as this page is open: opening it is nothing to write down. */ passing = new Set<string>(), barOf = (xs: readonly string[] = []): void => { for (const s of xs) if (SURFACES.some(([id]) => id === s)) bar.add(s as Surface); else said.add(s); };
@@ -264,9 +266,9 @@ async function boot(): Promise<void> {
       stood = stand(); stale.delete('walk'); app.reveal('loom'); if (w) drawBar(); save(); return u;
     },
     get relayed() { return halves.get(RELAY); },
-    join(name, channel, given) { const had = company.find((c) => c.channel === channel); if (had) return had.peer; const link = given === undefined ? null : neat(given), at = link ?? given; if (link !== null) lastRoom.put({ link, was: 'in' }); else if (at !== undefined) halves.put(RELAY, at); const peer = plv.company(channel); company.push({ ...(at === undefined ? {} : { at }), name, channel, peer, together: plv.together(channel) });
+    join(name, channel, given) { const had = company.find((c) => c.channel === channel); if (had) return had.peer; const link = given === undefined ? null : neat(given), at = link ?? given; if (link !== null) { lastRoom.put({ link, was: 'in' }); wasIn(); } else if (at !== undefined) halves.put(RELAY, at); const peer = plv.company(channel); company.push({ ...(at === undefined ? {} : { at }), name, channel, peer, together: plv.together(channel) });
       // A window that is not looked at has its clocks slowed to a turn in a minute, and whoever is in the room would think that it had gone. So it answers what it hears there.
-      const off = scans.join(channel), still = at === undefined ? undefined : channel.onText(() => { if (document.hidden && performance.now() - (greeted.get(channel) ?? 0) > 10_000) greet(channel, peer); }); leaving.set(channel, () => { off(); still?.(); greeted.delete(channel); }); greet(channel, peer); return peer; },
+      const off = scans.join(channel), still = at === undefined ? undefined : channel.onText(() => { if (!document.hidden) return; if (performance.now() - (greeted.get(channel) ?? 0) > 10_000) greet(channel, peer); if (performance.now() - beat > 250) turned(); }); leaving.set(channel, () => { off(); still?.(); greeted.delete(channel); }); greet(channel, peer); return peer; },
     meet(r) { meets.open(r); },
     async reach(at, off = () => false) {
       if (!host.relay) throw alone(app);
@@ -621,7 +623,7 @@ async function boot(): Promise<void> {
   };
   /** What stands on the screen of an asking goes when nobody asks it any more, and that is said. */
   const open = new Map<string, { readonly off: () => void; readonly name: string; readonly by: Pubkey; readonly r: Road }>();
-  const unasked = (): void => { if (open.size === 0) return; const now = new Map(company.flatMap((r) => r.together.asks().map((a) => [a.id, a] as const))); for (const [id, x] of [...open]) if (now.get(id)?.joined !== false) { open.delete(id); x.off(); if (!now.has(id)) heard.delete(id); if (company.includes(x.r) && !now.has(id) && !app.along && ![...now.values()].some((a) => a.by === x.by || a.joined)) ui.tell(`${x.name} asks no longer. You can ask them yourself, under Company in the Loom.`); } };
+  const unasked = (): void => { if (open.size === 0) return; const now = new Map(company.flatMap((r) => r.together.asks().map((a) => [a.id, a] as const))); for (const [id, x] of [...open]) if (now.get(id)?.joined !== false) { open.delete(id); x.off(); if (!now.has(id)) heard.delete(id); if (company.includes(x.r) && !now.has(id) && !app.along && ![...now.values()].some((a) => a.by === x.by || a.joined)) ui.tell(x.r.together.went(id) ?? `${x.name} asks no longer. You can ask them yourself, under Company in the Loom.`); } };
   /** While you walk with somebody nothing stands there of whoever else asks. If they still ask when it is over, that is told then. */
   const hush = (): void => { for (const [id, x] of [...open]) { open.delete(id); x.off(); heard.delete(id); } };
   /** What somebody gives out comes by itself. How each universe stood when it was last told of, and when that was. */
@@ -722,15 +724,14 @@ async function boot(): Promise<void> {
   if (gone1) ui.tell('You let go of the world you were standing in, in another window. It is not here any more.');
   probe.ready = true;
   // A phone puts a page away while its owner writes to somebody, and that may have been to send them the link.
-  const room = lastRoom.get(), sheet = askedInto.get();
-  if (opened !== null) meets.come(opened); else if (!lost && room && room.quiet !== true && host.relay && room.link !== sheet) { if (room.was === 'asked') meets.come(room.link); else meets.offer(room.link, 'You were in a room when this page closed. Whoever has its link can still come there.', 'You were in a room when this page closed.'); }
-  if (opened === null && sheet !== null && host.relay) meets.come(sheet);
+  if (opened !== null) meets.come(opened); else if (!lost && lastRoom.lost()) outOf('You were in a room when this page closed. To go back in, open its link again.', 'You were in a room when this page closed.');
 
+  function outOf(text: string, brief: string): void { wasIn = ui.tell(text, { stay: true, brief, seen: () => { if (lastRoom.get() === null) lastRoom.put(null); } }); }
   /** Whoever was walking with others when the page went is told so, and is shown the way back to where they were. */
-  function lostThem({ names, at, room: in1, u }: { readonly names: readonly string[]; readonly at?: string; /** Over a room: this window knows which, and nothing else that is kept does. */ readonly room?: boolean; readonly u?: UniverseId }): void {
-    lost = true; const who = names.length > 0 ? listed(names) : 'others', road = at ?? null, last = lastRoom.get(), host1 = ((): string => { try { return new URL(road!).host; } catch { return road ?? ''; } })();
+  function lostThem({ names, at, room: in1, u }: { readonly names: readonly string[]; readonly at?: string; /** Over a room. Which one it was is written down nowhere. */ readonly room?: boolean; readonly u?: UniverseId }): void {
+    lost = true; const who = names.length > 0 ? listed(names) : 'others', road = at ?? null, host1 = ((): string => { try { return new URL(road!).host; } catch { return road ?? ''; } })();
     const text = `You were walking with ${who} and lost ${names.length === 1 ? 'them' : 'one another'} when the page closed. ${u !== undefined && plv.store.charters.has(u) ? `Your part is kept in ${plv.card(u).name}.` : 'You had changed nothing there yet.'}`;
-    if (in1 === true && last?.was === 'in' && host.relay) { meets.offer(last.link, text, `You were walking with ${who}.`); return; }
+    if (in1 === true) { outOf(`${text} To go back to them, open the link of the room again.`, `You were walking with ${who}.`); return; }
     ui.tell(text, { stay: true, brief: `You were walking with ${who}.`, act: road !== null && host.relay ? { label: `Join ${host1} again`, run: () => { void rejoin(road).catch(ui.wrong); } } : { label: 'See who is here', run: () => { app.go('loom'); loom?.company(); } } });
   }
   const rejoin = async (at: string): Promise<void> => { const r = await app.reach(at); if (r) ui.tell(`Joined ${r.name}.`, { tone: 'good', act: { label: 'See who is here', run: () => { app.go('loom'); loom?.company(); } } }); };

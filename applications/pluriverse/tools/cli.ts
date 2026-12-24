@@ -91,7 +91,7 @@ interface Seen { readonly place: string; readonly hour: number; readonly at: rea
 interface Choice { readonly act: string; readonly label: string; readonly means: string; readonly need?: string; readonly asks?: readonly { readonly id: string; readonly label: string; readonly optional?: boolean; readonly oneOf?: string | readonly string[] | Readonly<Record<string, string>> }[] }
 interface Answer { readonly kind?: string; readonly run?: string; readonly universe?: string; readonly commit?: string | null; readonly check?: { readonly result: string; readonly why: string };
   readonly writtenByStrangers: { readonly happened?: readonly { readonly name: string; readonly kind: string; readonly text: string }[]; readonly perceive?: Seen; readonly choices?: readonly Choice[]; readonly lists?: Readonly<Record<string, readonly string[] | Readonly<Record<string, string>>>>; readonly wouldBe?: object; readonly held?: string; readonly crossed?: string; readonly name?: string; readonly note?: string; readonly did?: string; readonly company?: readonly { readonly kind: string; readonly name?: string; readonly text: string }[]; readonly here?: readonly { readonly name: string; readonly universes: Readonly<Record<string, string>> }[]; readonly asks?: readonly { readonly ask: string; readonly name: string }[] }
-  readonly goesOn?: string; readonly walking?: unknown; readonly asks?: readonly { readonly ask: string; readonly yours: boolean; readonly cannot?: string }[]; readonly nowDo?: string }
+  readonly goesOn?: string; readonly walking?: unknown; readonly unreachable?: string; readonly asks?: readonly { readonly ask: string; readonly yours: boolean; readonly cannot?: string }[]; readonly nowDo?: string }
 
 /** Does what one line at a terminal asks for. What cannot be done is said in a sentence, wherever it comes to light. */
 export async function main(argv: readonly string[], desk: Desk): Promise<number> {
@@ -279,7 +279,7 @@ async function carryOut(argv: readonly string[], desk: Desk): Promise<number> {
         const r = await ask('company', what === '' ? {} : { seconds: Number(what) });
         if (r.kind === 'refusal') { await answer(r); return true; }
         const { here = [], asks = [], company } = r.writtenByStrangers;
-        say(here.length === 0 ? 'Nobody else is here yet.' : `Here: ${here.map((x) => `${x.name}${Object.keys(x.universes).length === 0 ? '' : `, who shares ${Object.values(x.universes).join(', ')}`}`).join('; ')}.`);
+        say(r.unreachable !== undefined ? `${r.unreachable} Until it is back nobody can be heard.` : here.length === 0 ? 'Nobody else is here yet.' : `Here: ${here.map((x) => `${x.name}${Object.keys(x.universes).length === 0 ? '' : `, who shares ${Object.values(x.universes).join(', ')}`}`).join('; ')}.`);
         for (const x of asks) { const a = r.asks?.find((y) => y.ask === x.ask); say(a?.yours === true ? 'You ask for company.' : `${x.name} asks for company. ${a?.cannot ?? 'Type together to go along.'}`, 2); }
         heard(company); return true;
       }
@@ -287,10 +287,10 @@ async function carryOut(argv: readonly string[], desk: Desk): Promise<number> {
         const c = await ask('company', {}), theirs = c.asks?.find((a) => !a.yours && a.cannot === undefined);
         if (c.kind === 'refusal') { await answer(c); return true; }
         const r = await ask('walk_together', { run, ...(theirs ? { ask: theirs.ask } : {}), ...(what === '' ? {} : { others: Number(what) }), seconds: 45, ...(flags.has('anyway') ? { anyway: 'yes' } : {}) });
-        run = r.run ?? run; await answer(r); if (r.walking === false) say('Nobody has set out with you yet. Type together again to wait longer.');
+        run = r.run ?? run; await answer(r); if (r.walking === false) say(r.unreachable !== undefined ? `${r.unreachable} Type together again when it is back.` : 'Nobody has set out with you yet. Type together again to wait longer.');
         return true;
       }
-      if (verb === 'say') { const r = await ask('speak', { text: what }); if (r.kind === 'refusal') await answer(r); else heard(r.writtenByStrangers.company); return true; }
+      if (verb === 'say') { const r = await ask('speak', { text: what }); if (refusal(r as unknown as Reply)?.startsWith('Nobody is walking with you.') === true) say('Nobody is walking with you. company says who is here, and together asks them.'); else if (r.kind === 'refusal') await answer(r); else heard(r.writtenByStrangers.company); return true; }
       if (verb === 'alone') { await answer(await ask('go_alone', { run })); return true; }
       if (verb === 'look' && what === '') { show(); offers(); quest(); return true; }
       if (verb === 'choose') {
@@ -317,7 +317,7 @@ async function carryOut(argv: readonly string[], desk: Desk): Promise<number> {
   };
 
   const meet = (): number => {
-    const at = flags.get('at')?.trim().replace(/^wss?:\/\//, '').replace(/\/+$/, ''), link = linkTo(newMeeting(at)), m = readMeeting(link);
+    const at = flags.get('at')?.trim().replace(/^(?:wss?|https?):\/\//i, '').replace(/\/+$/, ''), link = linkTo(newMeeting(at)), m = readMeeting(link);
     if (!m && at?.includes('/')) throw new Refusal('no-address', 'That is the address of a relay without rooms, so no link can be made for it.', 'Give the others the address itself. They join with play --with and that address.');
     if (!m) throw new Refusal('no-address', 'That is not an address a relay could have.', 'Give its host alone: relay.example.org, or relay.example.org:8443.');
     say(link);

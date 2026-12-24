@@ -560,7 +560,7 @@ export function makeHands(app: App, walk: WalkPane): Hands {
         slider('How high', { min: 0, max: 24, step: 0.5, now: () => relief().high, tell: m1, set: (v) => say('relief', { kind: relief().kind, high: v, rough: relief().rough }, `the land rises ${v} metres`) }),
         slider('How rough', { min: 0, max: 1, step: 0.05, now: () => relief().rough, tell: (v) => (v < 0.1 ? 'smooth' : v < 0.4 ? 'gentle' : v < 0.7 ? 'broken' : 'wild'), set: (v) => say('relief', { kind: relief().kind, high: relief().high, rough: v }, `the ground is ${v < 0.1 ? 'smooth' : v < 0.4 ? 'gentle' : v < 0.7 ? 'broken' : 'wild'}`) }),
         slider('How far across', { min: 40, max: 160, step: 10, now: () => num('span', 80), tell: m1, set: (v) => say('span', v, `${v} metres across`) }),
-        ui.button('Another lie of the land', () => { say('salt', 1 + (crypto.getRandomValues(new Uint32Array(1))[0] ?? 0) % 1_000_000, 'the same land, otherwise laid'); }, { kind: 'quiet', title: 'The same shape with other hills and pebbles' })),
+        ui.button('Another lie of the land', () => { say('salt', 1 + ((crypto.getRandomValues(new Uint32Array(1))[0] ?? 0) >>> 12), 'the same land, otherwise laid'); }, { kind: 'quiet', title: 'The same shape with other hills and pebbles' })),
       part('What is underfoot', true, choices('Ground', GROUNDS, () => here().look.ground, (v) => say('ground', v, `the ground is ${v}`))),
       part('Water', wet(), noSea, seaRow, tideRow, tideTime),
       part('Sky', true, choices('Weather', WEATHERS, () => here().dials.weather, (v) => say('weather', v, `the weather is ${v}`)),

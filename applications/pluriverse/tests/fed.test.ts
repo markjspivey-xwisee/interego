@@ -28,7 +28,7 @@ import { Scans, apart, hashOf as nameOf, inMemory, scansIn } from '../src/scans.
 import type { Cupboard } from '../src/scans.js';
 import { createSim, standWith } from '../src/sim.js';
 import { Store } from '../src/store.js';
-import type { Offence, Together, Walk } from '../src/together.js';
+import type { Ask, Hearth, Offence, Together, Walk } from '../src/together.js';
 import { viewOf } from '../src/view.js';
 import { LIMITS } from '../src/vocab.js';
 import { comesDown, findPod, overRoom, scanShelf, zipped } from '../web/host.js';
@@ -772,7 +772,41 @@ describe('walking together', () => {
   it('whoever has said yes is told when the other takes that asking back and makes another', () => {
     const way = new Way({ delay: [2, 2] }), all = [ANN, BEN].map((k) => new One(k, YARD, way)), [a, b] = all as [One, One]; a.ask(2);
     const on = (n: number): void => { for (let i = 0; i < n; i++) { way.step(); for (const x of all) { x.t.beat(); x.news.push(...x.t.news().map((m) => m.text)); } } }; on(60); const { id } = b.t.asks()[0]!; b.t.join(id); on(60); expect(a.t.asks()[0]?.coming).toHaveLength(1);
-    a.ask(2); on(60); expect(b.news).toEqual(['Ann is not asking any more.']); expect(b.t.asks()).toMatchObject([{ joined: false }]); expect(b.t.asks()[0]?.id).not.toBe(id);
+    a.ask(2); on(80); expect(b.news).toEqual(['Ann is not asking any more.']); expect(b.t.asks()).toMatchObject([{ joined: false }]); expect(b.t.asks()[0]?.id).not.toBe(id);
+  });
+
+  it('two who ask each other and say yes still set out when the world of one is long on its way to the other', () => {
+    const way = new Way({ delay: [2, 2] }), all = [ANN, BEN].map((k) => new One(k, YARD, way)), low = all.reduce((x, y) => (x.me.pub < y.me.pub ? x : y)), high = all.find((x) => x !== low) as One; low.ask(2); high.ask(1);
+    const on = (n: number): void => { for (let i = 0; i < n; i++) { way.step(); for (const x of all) { x.t.beat(); x.news.push(...x.t.news().map((m) => m.text)); } } }; on(60);
+    // Until it is all there she cannot say that she comes, and her own asking has long been heard no more.
+    let there = false; const home = (high.t as unknown as { home: Hearth }).home, { lacks } = home; vi.spyOn(home, 'lacks').mockImplementation((g) => (there ? lacks.call(home, g) : 'It is on its way.'));
+    for (const x of all) x.come(); on(400); expect(all.map((x) => x.t.walk)).toEqual([null, null]); expect(high.t.asks()).toMatchObject([{ joined: true }]); expect(low.news).toEqual([`${high === all[0] ? 'Ann' : 'Ben'} is not asking any more. You still are.`]);
+    there = true; on(100); expect(low.t.walk?.run).toBe(high.t.walk?.run); expect(low.t.walk?.alone).toBe(false); expect(high.news.join(' ')).not.toContain('not asking');
+  });
+
+  it('a letter from an earlier asking, sent again by somebody else, takes nobody\'s yes away', () => {
+    const way = new Way({ delay: [2, 2] }), all = [ANN, BEN].map((k) => new One(k, YARD, way)), [a, b] = all as [One, One], third = way.join(), kept: string[] = []; third.onText((t) => { if (t.includes('"k":"ask"')) kept.push(t); });
+    const on = (n: number): void => { for (let i = 0; i < n; i++) { way.step(); for (const x of all) { x.t.beat(); x.news.push(...x.t.news().map((m) => m.text)); } } }; way.cut.add(1); a.ask(2); on(60); const old = kept.splice(0); expect(old.length).toBeGreaterThan(1); a.ask(2); on(60); way.cut.delete(1); on(60);
+    b.come(); const [{ id }] = b.t.asks() as [Ask]; for (const t of [...old, ...kept.splice(0)]) { third.send(t); on(30); } expect(b.news).toEqual([]); expect(b.t.asks()).toMatchObject([{ id, joined: true }]); expect(a.t.asks()[0]?.coming).toHaveLength(1);
+  });
+
+  it('a yes to somebody who asks under the number of another\'s asking is no yes to that other', () => {
+    const way = new Way({ delay: [1, 1] }), a = new One(ANN, YARD, way), b = new One(BEN, YARD, way), third = way.join(), sealed = (k: Keys, m: object): string => { const s = JSON.stringify(m); return `{"plv":"walk","s":"${schnorrSign(sha256(`pluriverse walk\n${s}`), k.priv)}","b":${s}}`; }; a.ask(1); let copy: Record<string, unknown> | null = null, n = 1e6;
+    third.onText((t) => { const m = JSON.parse(t) as { b: Record<string, unknown> }; if (m.b['k'] === 'ask') copy = m.b; }); const on = (k: number): void => { for (let i = 0; i < k; i++) { way.step(); a.t.beat(); b.t.beat(); if (copy && i % 10 === 0) third.send(sealed(CYN, { ...copy, by: CYN.pub, name: 'cyn', z: n++ })); } };
+    way.cut.add(1); on(50); way.cut.delete(1); for (let i = 0; i < 40 && b.t.asks().length === 0; i++) { way.step(); b.t.beat(); if (copy) third.send(sealed(CYN, { ...(copy as Record<string, unknown>), by: CYN.pub, name: 'cyn', z: n++ })); } expect(b.t.asks()).toMatchObject([{ by: CYN.pub }]);
+    b.come(); on(200); expect(a.t.walk).toBeNull(); expect(a.t.asks()).toMatchObject([{ yours: true, coming: [] }]);
+  });
+
+  it('whoever had not answered yet is told with whom they set out, and one whose yes came too late that it was without them', () => {
+    const way = new Way({ delay: [2, 2] }), all = [ANN, BEN, CYN].map((k) => new One(k, YARD, way)), [a, b, c] = all as [One, One, One]; a.ask(1);
+    const on = (n: number): void => { for (let i = 0; i < n; i++) { way.step(); for (const x of all) { x.t.beat(); x.news.push(...x.t.news().map((m) => m.text)); } } }; on(60); const { id } = c.t.asks()[0]!; expect(c.t.went(id)).toBeNull(); b.t.join(id); on(60);
+    expect(a.t.walk?.run).toBe(b.t.walk?.run); expect(c.t.asks()).toEqual([]); expect(c.t.went(id)).toBe('Ann has set out with ben. You can ask them when they are back.'); expect(c.news).toEqual([]); expect(c.t.refused().filter((x) => x.what !== 'another-run')).toEqual([]);
+  });
+
+  it('whoever took a yes back and gave it again while the others set out is told that they went, and nobody is blamed', () => {
+    const way = new Way({ delay: [4, 4] }), all = [ANN, BEN].map((k) => new One(k, YARD, way)), [a, b] = all as [One, One]; a.ask(2);
+    const on = (n: number): void => { for (let i = 0; i < n; i++) { way.step(); for (const x of all) { x.t.beat(); x.news.push(...x.t.news().map((m) => m.text)); } } }; on(60); b.come(); on(40); expect(a.t.asks()[0]?.coming).toHaveLength(1);
+    b.t.withdraw(); on(1); a.t.begin(); b.come(); on(60); expect(b.t.walk).toBeNull(); expect(b.news).toEqual(['Ann has set out without you.']); expect(b.t.refused().filter((x) => x.what !== 'another-run')).toEqual([]); expect(b.t.asks()).toEqual([]);
   });
 
   it('saying yes twice to the same asking says it once', () => {
