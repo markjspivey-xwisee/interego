@@ -1,0 +1,35 @@
+# ────────────────────────────────────────────────────────────
+#  The relay Pluriverse is met over: applications/pluriverse/relay/server.ts and `ws`, and
+#  nothing else of the repository. Node runs the file as it is written: its types are only
+#  taken out (node 22.18 and later do that without being asked).
+#
+#  It holds rooms in memory, so there is one of it: two would each have half of a room.
+#  It keeps nothing, needs no volume and no secret, and says nothing of who called.
+# ────────────────────────────────────────────────────────────
+
+ARG NODE_BASE=node:22-alpine
+FROM ${NODE_BASE}
+
+WORKDIR /app
+
+# From the committed lockfile, so that the image ships the tree that was looked at.
+COPY applications/pluriverse/relay/package.json applications/pluriverse/relay/package-lock.json /app/
+RUN npm ci --omit=dev --no-audit --no-fund
+
+COPY applications/pluriverse/relay/server.ts /app/server.ts
+
+# Not as root: it reads two files and listens above 1024.
+USER node
+
+EXPOSE 8080
+# BEHIND_PROXY: whoever calls is told apart by the last address in X-Forwarded-For, which the
+# proxy in front of it writes. Without a proxy that writes it, set this to 0: anybody could
+# then say they are somebody else, and get round the bounds that are for one address.
+ENV PORT=8080 BEHIND_PROXY=1
+
+# The commit this image was built from, said at /health, so that a deploy can be checked.
+# Runtime stage on purpose: an ARG does not cross a FROM.
+ARG GIT_SHA=unset
+ENV INTEREGO_BUILD_SHA=$GIT_SHA
+
+CMD ["node", "/app/server.ts"]

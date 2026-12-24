@@ -243,6 +243,10 @@ const HSTS_SOURCE: Record<string, string | typeof NOT_PUBLIC> = {
   // first thing in its request handler, before the rate limit and before any body is read, so a
   // 429 and a refused body carry it too (applications/coached-world/tests/shared-world.test.ts).
   'interego-coached-world-bridge': 'applications/coached-world/src/server.ts',
+  // The relay Pluriverse is met over is plain node:http with a WebSocket beside it. The header is the
+  // first thing its request handler sets; a call it turns down before that is written by hand and
+  // carries it too (applications/pluriverse/tests/relay.test.ts).
+  'interego-pluriverse-relay': 'applications/pluriverse/relay/server.ts',
   'interego-microsite': SHARED_CONF,
   'interego-main': SHARED_CONF,
   'interego-foxxi-dashboard': SHARED_CONF,
