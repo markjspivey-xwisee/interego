@@ -8585,9 +8585,9 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
     id: "ashenmere",
     title: "Ashenmere",
     inversion: "Fire is memory and ash is language: to read a book here is to burn it.",
-    credit: "Ashenmere, Glassdeep, Thornveil and what lies between them are by Mark Spivey / Foxxi Mediums Inc., from verse-protocol (adb3f47) and verse-thornveil (fa1974f). Ids beginning ash: and thorn: are its nodes, x: are people and places its prose names; claims tagged f1 to f86 are its facts. Of its 552 Ashenmere entries 533 were two template sentences with the names changed; the twelve of those with names of their own (ash:v20 to ash:v31) keep the name and the place in the tree and are written again here. The accounts signed The First Author are shortened and reworded from his notes. Ids beginning a: are new: the people, the two walkable levels, the spoon, the dates, and everything anyone says aloud.",
+    credit: "Ashenmere, Glassdeep, Thornveil and what lies between them are by Mark Spivey / Foxxi Mediums Inc., from verse-protocol (adb3f47) and verse-thornveil (fa1974f). Ids beginning ash: and thorn: are its nodes, x: are people and places its prose names; claims tagged f1 to f86 are its facts. Of its 552 Ashenmere entries 533 were two template sentences with the names changed; the twelve of those with names of their own (ash:v20 to ash:v31) keep the name and the place in the tree and are written again here. The accounts signed The First Author are shortened and reworded from the notes there. The accounts signed A Later Hand hold words that are not in those notes, and were written for Pluriverse. Ids beginning a: are new: the people, the two walkable levels, the spoon, the dates, and everything anyone says aloud.",
     license: "CC-BY-4.0",
-    voices: ["The First Author", "Orsel, Reader", "Cael", "The Archivist", "Brother Hask", "A Weaver", "Veris", "Syl", "The Listener", "The Kindler", "Wen", "Wick", "Isel Tarrow", "Hathe", "Ferrin", "Mother Annis", "Dorn", "Dareth", "Moss Tranter", "Bess Marl", "Tib Orrin"],
+    voices: ["The First Author", "A Later Hand", "Orsel, Reader", "Cael", "The Archivist", "Brother Hask", "A Weaver", "Veris", "Syl", "The Listener", "The Kindler", "Wen", "Wick", "Isel Tarrow", "Hathe", "Ferrin", "Mother Annis", "Dorn", "Dareth", "Moss Tranter", "Bess Marl", "Tib Orrin"],
     open: { universe: "ashenmere", place: "x:lib-l3" },
     universes: [
       {
@@ -8663,7 +8663,6 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
               { tag: "w-cal", s: "@world", p: "counts-by", o: { ref: "a:wall-years" } },
               { s: "a:wall-years", p: "kind", o: "calendar" },
               { s: "a:wall-years", p: "name", o: "Wall-years" },
-              { s: "a:wall-years", p: "says", o: "Counted from the oldest wall anyone could still read when somebody first thought of counting." },
               { s: "a:wall-years", p: "zero", o: 0 },
               { s: "ash:v1", p: "kind", o: "region" },
               { s: "ash:v1", p: "name", o: "Ashenmere" },
@@ -8724,6 +8723,14 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
               { op: "law", law: { k: "one", p: "seconds-left" } },
               { op: "law", law: { k: "one", p: "comes-from" } },
               { op: "law", law: { k: "one", p: "has-seen" } }
+            ]
+          },
+          {
+            by: "A Later Hand",
+            note: "Written for this telling. Not all of this is in the First Author's notes.",
+            cause: "love",
+            ops: [
+              { s: "a:wall-years", p: "says", o: "Counted from the oldest wall anyone could still read when somebody first thought of counting." }
             ]
           },
           {
@@ -8812,7 +8819,6 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
               { s: "burning", p: "refuses", o: "Have it in your hands, and stand at a lit fire that has a wall behind it." },
               { s: "a:lighting", p: "kind", o: "deed" },
               { s: "a:lighting", p: "name", o: "Bring the fire up" },
-              { s: "a:lighting", p: "says", o: "A lever, a breath of air, and it is talking again." },
               { s: "a:lighting", p: "by", o: "law" },
               { s: "a:lighting", p: "takes", o: 2 },
               { s: "a:lighting", p: "reach", o: 2.5 },
@@ -8823,7 +8829,6 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
               { s: "a:lighting", p: "refuses", o: "Whoever you are, you have said you would not light one." },
               { s: "a:smothering", p: "kind", o: "deed" },
               { s: "a:smothering", p: "name", o: "Bank the fire" },
-              { s: "a:smothering", p: "says", o: "Sand over it. It stops in the middle of whatever it was going to say." },
               { s: "a:smothering", p: "by", o: "law" },
               { s: "a:smothering", p: "takes", o: 2 },
               { s: "a:smothering", p: "reach", o: 2.5 },
@@ -8832,6 +8837,15 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
               { s: "a:smothering", p: "does", o: [{ set: ["?it", "state", "out"] }] },
               { s: "a:smothering", p: "costless-because", o: "The sand is in the bucket and goes back in the bucket." },
               { s: "a:smothering", p: "refuses", o: "No Burner banks a fire that has not finished." }
+            ]
+          },
+          {
+            by: "A Later Hand",
+            note: "Written for this telling. Not all of this is in the First Author's notes.",
+            cause: "love",
+            ops: [
+              { s: "a:lighting", p: "says", o: "A lever, a breath of air, and it is talking again." },
+              { s: "a:smothering", p: "says", o: "Sand over it. It stops in the middle of whatever it was going to say." }
             ]
           },
           {
@@ -8860,11 +8874,18 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
               { s: "a:listening", p: "takes", o: 6 },
               { s: "a:listening", p: "reach", o: 2.5 },
               { s: "a:listening", p: "on", o: [["?it", "holds-ash", "?t"], ["?t", "remembers", "?r"], { not: ["?it", "heard", true] }] },
-              { s: "a:listening", p: "says", o: "Under what a thing said there is what it remembers, and you can feel for it with your hands flat and your mouth shut. Your hands rub out the writing." },
               { s: "a:listening", p: "needs-that", o: [{ not: ["?it", "sealed", true] }, { not: ["?me", "will-not", "?it"] }, ["?it", "bears", "?w"]] },
               { s: "a:listening", p: "costs", o: [{ drop: ["?it", "bears", "?w"] }] },
               { s: "a:listening", p: "does", o: [{ set: ["?it", "heard", true] }, { set: ["?it", "bears", "?r"] }, { say: "The writing goes. What is under it is not writing, but you can read it." }] },
               { s: "a:listening", p: "refuses", o: "Either it is glazed, and nobody can feel through glaze, or there is a reason you will not." }
+            ]
+          },
+          {
+            by: "A Later Hand",
+            note: "Written for this telling. Not all of this is in the First Author's notes.",
+            cause: "love",
+            ops: [
+              { s: "a:listening", p: "says", o: "Under what a thing said there is what it remembers, and you can feel for it with your hands flat and your mouth shut. Your hands rub out the writing." }
             ]
           },
           {
@@ -9508,11 +9529,9 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
               { s: "a:smoke-burned", p: "kind", o: "event" },
               { s: "a:smoke-burned", p: "name", o: "The burning of On the Weight of Smoke" },
               { s: "a:smoke-burned", p: "when", o: 309 },
-              { s: "a:smoke-burned", p: "says", o: "A philosophical treatise, burned in the ordinary way, for the ordinary reason: somebody wanted to know what was in it." },
               { s: "a:smoke-burned", p: "led-to", o: { ref: "ash:v6" } },
               { s: "a:folio", p: "kind", o: "thing" },
               { s: "a:folio", p: "name", o: "On the Weight of Smoke" },
-              { s: "a:folio", p: "says", o: "It hung there for [[ash:v6|eleven seconds]], and then it came down on the floor, where it still is. The two people best placed to say what it is now do not agree." },
               { s: "a:folio", p: "within", o: { ref: "x:lib-l3" } },
               { s: "a:folio", p: "at", o: [0, -5] },
               { s: "a:folio", p: "size", o: [1.7, 0.7, 1.4] },
@@ -9529,16 +9548,25 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
               { s: "x:cael", p: "wears", o: { cloak: [120, 62, 40], hair: [58, 40, 34], skin: [176, 128, 98], height: 1.7, build: 1.1 } },
               { s: "x:resurrectionists", p: "kind", o: "faction" },
               { s: "x:resurrectionists", p: "name", o: "The Resurrectionists" },
-              { s: "x:resurrectionists", p: "says", o: "They meet on [[x:lib-l3|the third level]] after the lamps are down, and bring their own chairs." },
               { s: "x:resurrectionists", p: "built", o: 609 },
               { s: "x:resurrectionists", p: "aim", o: "They believe all burned texts can be recovered, and that the Library is not a graveyard but a dormant archive waiting to be awakened." },
               { s: "x:resurrectionists", p: "rival", o: { ref: "x:orthodoxy" } },
               { s: "x:orthodoxy", p: "kind", o: "faction" },
               { s: "x:orthodoxy", p: "name", o: "The Orthodoxy" },
-              { s: "x:orthodoxy", p: "says", o: "Scholars, not soldiers. They would like it known that they were against the Order as well." },
               { s: "x:orthodoxy", p: "built", o: 609 },
               { s: "x:orthodoxy", p: "aim", o: "They argue that resurrection corrupts: what comes back is not the original but a copy, like a translation of a translation." },
               { s: "x:orthodoxy", p: "rival", o: { ref: "x:resurrectionists" } }
+            ]
+          },
+          {
+            by: "A Later Hand",
+            note: "Written for this telling. Not all of this is in the First Author's notes.",
+            cause: "love",
+            ops: [
+              { s: "a:smoke-burned", p: "says", o: "A philosophical treatise, burned in the ordinary way, for the ordinary reason: somebody wanted to know what was in it." },
+              { s: "a:folio", p: "says", o: "It hung there for [[ash:v6|eleven seconds]], and then it came down on the floor, where it still is. The two people best placed to say what it is now do not agree." },
+              { s: "x:resurrectionists", p: "says", o: "They meet on [[x:lib-l3|the third level]] after the lamps are down, and bring their own chairs." },
+              { s: "x:orthodoxy", p: "says", o: "Scholars, not soldiers. They would like it known that they were against the Order as well." }
             ]
           },
           {
@@ -9570,7 +9598,6 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
               { s: "resurrected-text", p: "every", o: 1 },
               { s: "a:collapse", p: "kind", o: "law" },
               { s: "a:collapse", p: "name", o: "Back into ash" },
-              { s: "a:collapse", p: "says", o: "At the end of the eleven seconds it does not fade. It drops." },
               { s: "a:collapse", p: "on", o: [["?it", "state", "returned"], { atMost: ["?it", "seconds-left", 0] }] },
               { s: "a:collapse", p: "does", o: [{ set: ["?it", "state", "fallen"] }, { gone: "?it" }] },
               { s: "a:collapse", p: "every", o: 1 },
@@ -9582,6 +9609,14 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
               { s: "a:refusal", p: "who", o: { ref: "x:cael" } },
               { s: "a:refusal", p: "says", o: "He refused to go on: the technique eats the archive to feed the resurrection, and in the end nothing would be left but recovered ghosts of recovered ghosts." },
               { s: "ash:v7", p: "part-of", o: { ref: "ash:v6" } }
+            ]
+          },
+          {
+            by: "A Later Hand",
+            note: "Written for this telling. Not all of this is in the First Author's notes.",
+            cause: "love",
+            ops: [
+              { s: "a:collapse", p: "says", o: "At the end of the eleven seconds it does not fade. It drops." }
             ]
           },
           {
@@ -9670,7 +9705,6 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
               { s: "eastern-ashenmere", p: "within", o: { ref: "ash:v1" } },
               { s: "eastern-ashenmere", p: "lies", o: [38, -6] },
               { s: "eastern-ashenmere", p: "ruler", o: { ref: "x:first-speaker" }, t: [610, null] },
-              { s: "eastern-ashenmere", p: "says", o: "The Order's country. Every burn is witnessed, and every hearth has a chair beside it for the witness." },
               { s: "x:ash-wardens", p: "kind", o: "faction" },
               { s: "x:ash-wardens", p: "name", o: "The Ash Wardens" },
               { s: "x:ash-wardens", p: "member", o: { ref: "ash:v14" } },
@@ -9689,8 +9723,16 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
               { s: "a:founding", p: "name", o: "The founding of the Order" },
               { s: "a:founding", p: "when", o: 610 },
               { s: "a:founding", p: "who", o: { ref: "x:first-speaker", as: "said it, and would not have it written" } },
-              { s: "a:founding", p: "says", o: "Thirteen people and one large fire. There had been fourteen people." },
               { s: "ash:v6", p: "led-to", o: { ref: "a:founding" } }
+            ]
+          },
+          {
+            by: "A Later Hand",
+            note: "Written for this telling. Not all of this is in the First Author's notes.",
+            cause: "love",
+            ops: [
+              { s: "eastern-ashenmere", p: "says", o: "The Order's country. Every burn is witnessed, and every hearth has a chair beside it for the witness." },
+              { s: "a:founding", p: "says", o: "Thirteen people and one large fire. There had been fourteen people." }
             ]
           },
           {
@@ -10994,7 +11036,7 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
         name: "Glassdeep",
         why: "What if memory did not require destruction? In Ashenmere you must burn a thing to make it speak. Here you sink it.",
         how: "fork",
-        from: ["ashenmere@1"],
+        from: ["ashenmere@2"],
         keeper: "The First Author",
         commits: [
           {
@@ -11518,7 +11560,7 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
         name: "Ash on Glass",
         why: "There used to be a brick chimney here. Somebody sang to it.",
         how: "converge",
-        from: ["ashenmere@6", "glassdeep@3"],
+        from: ["ashenmere@9", "glassdeep@3"],
         keeper: "The First Author",
         commits: [
           {
@@ -11634,12 +11676,19 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
               { s: "translation", p: "by", o: "love" },
               { s: "translation", p: "takes", o: 4 },
               { s: "translation", p: "reach", o: 2 },
-              { s: "translation", p: "says", o: "It will burn in the glass for as long as there is glass. Something will be missing, and you will know it is missing, and you will not be able to say what." },
               { s: "translation", p: "on", o: [["?it", "when-burned", "?t"]] },
               { s: "translation", p: "needs-that", o: [["?me", "carrying", "?it"], ["ash:v12", "exists", true], { near: ["?me", "ash:v12", 5] }, ["?t", "in-glass", "?w"]] },
               { s: "translation", p: "costs", o: [{ gone: "?it" }] },
               { s: "translation", p: "does", o: [{ make: { id: "a:sung", kind: "thing", form: "crystal", name: "A new word", stuff: "fireword" } }, { set: ["?made", "bears", "?w"] }, { say: "She sings at it as if it had insulted her. Then it is glass." }] },
               { s: "translation", p: "refuses", o: "Bring something that will burn, and bring it to the Glassburner. Nobody else alive can do it." }
+            ]
+          },
+          {
+            by: "A Later Hand",
+            note: "Written for this telling. Not all of this is in the First Author's notes.",
+            cause: "love",
+            ops: [
+              { s: "translation", p: "says", o: "It will burn in the glass for as long as there is glass. Something will be missing, and you will know it is missing, and you will not be able to say what." }
             ]
           },
           {
@@ -12144,13 +12193,11 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
               { s: "ash:v11", p: "led-to", o: { ref: "ash:v13" } },
               { s: "translation", p: "kind", o: "deed" },
               { tag: "taking-name", s: "translation", p: "name", o: "Translation" },
-              { tag: "taking-says", s: "translation", p: "says", o: "Taking a thing out of fire and putting it into glass, or the other way about. It has been done once." },
               { tag: "taking-costless-because", s: "translation", p: "costless-because", o: "Nobody is allowed to do it, so nobody knows the price." },
               { s: "a:ban", p: "kind", o: "law" },
               { s: "a:ban", p: "name", o: "The ban on translation" },
               { s: "a:ban", p: "binds", o: { ref: "ash:v1" } },
               { s: "a:ban", p: "binds", o: { ref: "ash:v8" } },
-              { s: "a:ban", p: "says", o: "Forbidden on both sides of the water, in terms neither side can now follow." },
               { s: "a:ban", p: "broken", o: "It has been. Nobody can tell." },
               { s: "a:ban", p: "part-of", o: { ref: "ash:v13" } },
               { s: "x:semiotic-quarantine", p: "kind", o: "law" },
@@ -12163,6 +12210,15 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
               { tag: "fr-now", s: "@world", p: "now", o: 614, over: ["#w-now"] },
               { tag: "fr-tone", s: "@world", p: "tone", o: "Fluent, helpful, and wrong.", over: ["#f4", "#g-tone"] },
               { tag: "fr-ground", s: "@world", p: "ground-material", o: "whatever it was, yesterday", over: ["#f2", "#g-ground"] }
+            ]
+          },
+          {
+            by: "A Later Hand",
+            note: "Written for this telling. Not all of this is in the First Author's notes.",
+            cause: "love",
+            ops: [
+              { tag: "taking-says", s: "translation", p: "says", o: "Taking a thing out of fire and putting it into glass, or the other way about. It has been done once." },
+              { s: "a:ban", p: "says", o: "Forbidden on both sides of the water, in terms neither side can now follow." }
             ]
           },
           {
@@ -12351,7 +12407,7 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
         name: "Silent Flame",
         why: "Every fire in the Library has been asked to say nothing. The bread is not going well.",
         how: "converge",
-        from: ["fracture@3", "ashenmere@12"],
+        from: ["fracture@4", "ashenmere@18"],
         keeper: "The First Author",
         commits: [
           {
@@ -12641,7 +12697,7 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
         name: "Ashenmere Reforged",
         why: "There is a seventh fire. Nobody has told it what it is for.",
         how: "converge",
-        from: ["quarantine@3", "contact@10", "ashenmere@9"],
+        from: ["quarantine@3", "contact@11", "ashenmere@14"],
         keeper: "The First Author",
         commits: [
           {
