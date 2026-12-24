@@ -708,6 +708,21 @@ describe('what to do next', () => {
     expect(sim.perceive(WHO).quests.filter((q) => q.from === 'want')).toEqual([]); 
     expect([asked, pressed]).toEqual([['See that the lamp is out', 'Talk to Bel', 'See that the lamp is lit'], ['snuff lamp', 'talk bel', 'light lamp']]);
   });
+  it('and is no deed that would undo, with what it brings, something else that is asked for', () => {
+    // An ash that answers twice. The third time there is only a hum in it, and with that the story would be over.
+    const sim = tale([['?r', 'state', 'back'], { not: ['?r', 'comes-from', 'hum'] }], [['ash', 'kind', 'thing'], ['ash', 'name', 'the ash'], ['ash', 'form', 'post'], ['ash', 'at', [0, 1]], ['ash', 'within', ref('ford')], ['ash', 'holds', 'word'], ['word', 'then', 'hum'],
+      ['call', 'kind', 'deed'], ['call', 'name', 'Ask the ash'], ['call', 'costless-because', 'It is only ash.'], ['call', 'on', [['?it', 'holds', '?t']]], ['call', 'does', [{ make: { id: 'echo', kind: 'thing', form: 'tool', name: 'what came back' } }, { set: ['?made', 'state', 'back'] }, { set: ['?made', 'comes-from', '?t'] }]]], [0, 0, 1500]);
+    expect(next(sim)).toBe('do call ash'); sim.state.facts['ash'] = { ...sim.state.facts['ash'], holds: ['hum'] }; const n = sim.perceive(WHO).next; expect([n?.how, n?.deed]).toEqual(['none', undefined]); expect(n?.note).toBe('“Ask the ash” would not bring back what is wanted any more.');
+  });
+  it('and is to ask whoever one stands beside, before one walks to another, and nobody whose name does not count', () => {
+    const people = [...person('nan', 'Nan', [-9, 3]), ...person('kit', 'Kit', [-9, 0]), ['nan', 'state', 'unmet']] as const, all = town({ firm: 3 }).filter(([s, p]) => !(s === 'bel' && p === 'wants') && s !== 'rain');
+    const { sim } = stand([...all, ...people, ['tale', 'kind', 'thread'], ['tale', 'name', 'A tale'], ['tale', 'first', true], ['tale', 'step', [{ text: 'Get it its names.', done: { atLeast: ['bridge', 'vouched', 3] }, at: [-17, 2] }]]], { cast: [{ ...you, at: [-10_000, 0, 1000] }] });
+    expect(next(sim)).toBe('do vouch bridge'); act(sim, { do: 'deed', deed: 'vouch', on: 'bridge' }); act(sim, { do: 'go', to: 'kit' }); expect(next(sim)).toBe('do ask kit');
+  });
+  it('says of a light that walks when it will be there, and not when it next takes a step', () => {
+    const { sim } = stand(field(...lamp('lamp', 'the lamp', [0, 0]), ['lamp', 'to-go', 40], ['gets', 'kind', 'law'], ['gets', 'name', 'Light gets there'], ['gets', 'every', 3], ['gets', 'on', [['?it', 'kind', 'thing'], { atLeast: ['?it', 'to-go', 1] }]], ['gets', 'does', [{ add: ['?it', 'to-go', -3] }]]), { cast: [you] });
+    const soon = (): number => sim.perceive(WHO).soon.find((x) => x.name === 'Light gets there')?.ticks ?? 0, first = soon(); run(sim, 100); expect(soon()).toBe(first - 100); run(sim, first - 101); expect(now(sim, 'lamp', 'to-go')[0]).toBeGreaterThan(0); run(sim, 1); expect(now(sim, 'lamp', 'to-go')[0]).toBeLessThanOrEqual(0); expect(soon()).toBe(0);
+  });
   it('says what is in the way, where nothing brings it about', () => { const sim = tale(['lamp', 'state', 'glad']); act(sim, { do: 'go', to: 'lamp' }); const n = sim.perceive(WHO).next; expect(n?.how).toBe('none'); expect(n?.note.length).toBeGreaterThan(5); });
   it('why something is not to be found: nothing goes by that, it is not there yet, it is over, or it is somewhere else, and where', () => {
     const told = field(['@world', 'now', 5], ...LAMPS, ...lamp('lamp', 'the lamp', [-5, 0]), ['lamp', 'built', 12], ...lamp('old', 'the old lamp', [-5, 3]), ['old', 'fell', 3], ['yard', 'kind', 'place'], ['yard', 'name', 'The Yard'], ['ford', 'leads', { to: ref('yard'), at: [0, 14], name: 'Down to the Yard' }], ...lamp('oven', 'the oven', [2, 2]).map((x): Said => (x[1] === 'within' ? ['oven', 'within', ref('yard')] : x)));
@@ -831,6 +846,11 @@ describe('a name', () => {
       act(sim, { do: 'go', to: [-9_000, 0] }); const said = act(sim, { do: 'deed', deed: 'vouch', on: 'bridge' }).filter((e) => e.kind === 'did').map((e) => e.text ?? '').join(' '); return [said, s?.names.length ?? 0];
     };
     expect(count()[0]).toContain('It has 3 names, and 2 are enough.'); expect(count('unmet')[0]).toContain('It has 2 of 2 names.');
+    // Who asks somebody like that is told so beforehand and when it is given, and the number stays what it was.
+    const { sim } = stand([...town(), ...person('nan', 'Nan', [-9, 3]), ['nan', 'state', 'unmet'], ['nan', 'word', 3]], { cast: [{ ...you, at: [-10_000, 0, 1000] }] }), no = 'Nan still counts as somebody nobody has met, and until that changes that name does not count.', told = (es: readonly SimEvent[], who: Id): string => es.filter((e) => e.kind === 'did' && e.who === who).map((e) => e.text ?? '').join(' ');
+    expect(told(act(sim, { do: 'deed', deed: 'vouch', on: 'bridge' }), WHO)).toContain('It has 2 of 2 names.'); expect(sim.perceive(WHO).offers.find((o) => o.deed === 'ask' && o.on === 'nan')?.why).toContain(no);
+    const es = [...act(sim, { do: 'deed', deed: 'ask', on: 'nan' }), ...run(sim, 400)]; expect(told(es, WHO)).toContain(no); expect(now(sim, 'bridge', 'vouched')).toContainEqual(ref('nan')); expect(told(es, 'nan')).toBe(`Nan stands behind the low bridge. It has 2 of 2 names. ${no}`);
+    expect(told(act(sim, { do: 'deed', deed: 'unvouch', on: 'bridge' }), WHO)).toContain('It has 1 of 2 names.');
     // The place as it is built says the same.
     expect([count()[1], count('unmet')[1]]).toEqual([2, 1]);
   });

@@ -114,7 +114,7 @@ const MOVES = (choices: boolean, others: boolean): string => [
 const charge = (aim: string | undefined, how: string, choices: boolean, others: boolean, around: object): string => `You are in a world that many people wrote, as somebody in it, and you act there a move at a time. Each time you are told what is around you, and answer with one move.
 
 WHAT YOU ARE HERE FOR
-${aim === undefined ? 'Whatever you like. Under quests is what is unfinished here, and what to do next about it. comesFirst, where it is there, is a move towards the first of them, and can be given as it is.' : aim}
+${aim === undefined ? 'Whatever you like. Under quests is what is unfinished here, and what to do next about it. comesFirst is a move towards the first of them, and can be given as it is, with what it leaves to you under yours. Where it says nothing, nothing is asked of you.' : aim}
 
 ANSWER WITH
 One JSON object and nothing around it: one of these.
@@ -158,7 +158,7 @@ export async function walk(ask: Hands, mind: Mind, o: Turns & { readonly univers
   const turns = async (): Promise<void> => {
     for (let turn = 0; turn < o.times && !off(o); turn++) {
       now = must(await ask('perceive', { run })); goOn(now); see({ writtenByStrangers: { company: inside(now)['company'] } });
-      const { choices, lists, looked, wouldBe } = last, others = arr(obj(now['together'])['with']).length > 0, acts = arr(choices).map((x) => str(x['act'])), before = { ...(choices === undefined ? {} : { choices }), ...(lists === undefined ? {} : { lists }), ...(looked === undefined ? {} : { looked }), ...(wouldBe === undefined ? {} : { wouldBe }) };
+      const open = inside(now), { looked } = last, { choices, lists, wouldBe } = open['choices'] === undefined ? last : open, others = arr(obj(now['together'])['with']).length > 0, acts = arr(choices).map((x) => str(x['act'])), before = { ...(open['choices'] !== undefined ? {} : { ...(choices === undefined ? {} : { choices }), ...(lists === undefined ? {} : { lists }), ...(wouldBe === undefined ? {} : { wouldBe }) }), ...(looked === undefined ? {} : { looked }) };
       const did = await asked<{ readonly move: Reply; readonly r: Reply | null }>(mind, charge(o.aim, how, acts.length > 0, others, { ...inside(now), ...(now['toSay'] === undefined ? {} : { toSay: now['toSay'] }), ...(Object.keys(before).length === 0 ? {} : { last: before }), ...(diary.length === 0 ? {} : { soFar: diary.slice(-12) }) }), o, async (said) => {
         const move = moveIn(said);
         if (!move) return { no: 'That is not one JSON object.' };

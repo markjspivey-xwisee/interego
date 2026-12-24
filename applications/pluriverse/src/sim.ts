@@ -5,12 +5,12 @@ import { bearing, die, dist, isqrt, sin1024, cos1024, tag } from './fixed.js';
 import { WALKER, Refusal, by, canonical, sha256 } from './bytes.js';
 import { DRY, WADE, amount, away, canStep, cellAt, floats, heightAt, isHere, middle, nearest, open, outline, reach, route, weightOf, seaAt, toWorld, track } from './ground.js';
 import type { Firm, Outline } from './ground.js';
-import { MARKER, GONE, OWN, SWORE, aloud, asleep, attempt, become, byItself, enact, entryOf, gave, idOf, imagine, owing, parseDeed, phrase, plain, progress, readDeeds, readTell, readWant, reliedOn, satisfy, sworn, tallied, theyDo, touch, unpaid } from './deeds.js';
+import { MARKER, GONE, OWN, SWORE, aloud, asleep, attempt, become, byItself, enact, entryOf, flatEffects, gave, idOf, imagine, owing, parseDeed, phrase, plain, progress, readDeeds, readTell, readWant, reliedOn, satisfy, sworn, tallied, theyDo, touch, unpaid } from './deeds.js';
 import type { Account, Bind, Scene, Tell } from './deeds.js';
 import { SENT_FOR, TELL, decide } from './minds.js';
 import type { Want } from './minds.js';
 import { advance, askedOf, awaits, company, leading, losing, dueFor, lostBySettling, mark, movers, notHere, placeOf, posted, questsFor, serves, settling, toMeet, undoneSays, wayTo } from './quests.js';
-import { inVain, mendsOf, next } from './next.js';
+import { inVain, mendsOf, next, shownFrom } from './next.js';
 import type { Step, Thread } from './quests.js';
 import type { Asking, Feet, Passage } from './next.js';
 import { pronounOf, readable } from './view.js';
@@ -219,6 +219,8 @@ class Run implements Sim {
   private readonly views = new Map<Id, { readonly raw: Readonly<Record<string, readonly Val[]>>; readonly flat: Readonly<Record<string, Val>> }>();
   private readonly scene: Scene;
   private events: SimEvent[] = [];
+  /** What all who walk here have been over together since it got their names, by when it got them. It is no part of the world: only whoever is told what to do next asks for it. */
+  private readonly been = new Set<string>();
 
   constructor(readonly place: Place, readonly world: World, readonly cast: readonly CastMember[], readonly clock: number, private readonly ear?: Id) {
     const { ground: g, dials } = place;
@@ -341,8 +343,10 @@ class Run implements Sim {
   }
   private word(who: Id, own: readonly Val[]): number { const v = own[0]; return typeof v === 'number' ? v : this.dial('word'); }
   private names(id: Id): number { return this.count(this.values(id, 'vouched')); }
+  /** Whether somebody is one whom nobody has met yet, in the eyes of this world: whatever they swear to, their name does not count. */
+  private unmet(who: Id | null): boolean { return who !== null && this.values(who, 'state')[0] === 'unmet'; }
   /** How many have sworn, each counted once. Someone nobody has met has no name to give. */
-  private count(vs: readonly Val[]): number { let n = 0; const had = new Set<Id | null>(); for (const v of vs) { const who = idOf(v); if (had.has(who)) continue; had.add(who); if (who === null || this.values(who, 'state')[0] !== 'unmet') n++; } return n; }
+  private count(vs: readonly Val[]): number { let n = 0; const had = new Set<Id | null>(); for (const v of vs) { const who = idOf(v); if (had.has(who)) continue; had.add(who); if (!this.unmet(who)) n++; } return n; }
   private readonly accounts = (id: Id): readonly Account[] => {
     const l = this.sides.get(id);
     if (!l || l.length < 2) return [];
@@ -990,15 +994,15 @@ class Run implements Sim {
         const side = this.accounts(it ?? '').find((a) => a.key === bind['?side']);
         if (side && !side.now) {
           const at = (this.sides.get(it ?? '') ?? [])[this.accounts(it ?? '').findIndex((a) => a.key === side.key)], had = (at?.names ?? []).filter((x) => x !== who).length + this.state.beings.filter((b) => b.id !== who && this.values(b.id, SWORE).includes(`${it}|${side.key}`)).length;
-          return `${you ? 'You stand' : `${them} stands`} behind the other account of ${name}: ${side.says}${stood(had + 1)}`;
+          return `${you ? 'You stand' : `${them} stands`} behind the other account of ${name}: ${side.says}${stood(had + 1)} That is not how it is in this universe, and names alone do not change that: somebody has to settle it.`;
         }
-        return `${you ? 'You stand' : `${them} stands`} behind ${name}.${stood(n + 1)}`;
+        return `${you ? 'You stand' : `${them} stands`} behind ${name}.${this.unmet(who) ? `${stood(n)}${need > 0 ? ` ${noName(you ? 'You' : them, you)}` : ''}` : stood(n + 1)}`;
       }
       case 'unvouch': {
         const mine = this.values(it ?? '', 'vouched').some((v) => idOf(v) === who);
-        return `${you ? 'You take your' : `${them} takes ${{ he: 'his', she: 'her', it: 'its' }[says(who)[0]] ?? 'their'}`} name off ${name}.${mine ? stood(Math.max(0, n - 1)) : ''}`;
+        return `${you ? 'You take your' : `${them} takes ${{ he: 'his', she: 'her', it: 'its' }[says(who)[0]] ?? 'their'}`} name off ${mine ? '' : 'the other account of '}${name}.${mine ? stood(Math.max(0, this.unmet(who) ? n : n - 1)) : ''}`;
       }
-      case 'ask': return `${you ? 'You ask' : `${them} asks`} ${name} to stand behind ${this.name(idOf(bind['?what']) ?? '')}. ${cap(name)} says yes${you ? `, and you owe ${it === null ? 'them' : says(it)[1]} for it` : ''}.`;
+      case 'ask': return `${you ? 'You ask' : `${them} asks`} ${name} to stand behind ${this.name(idOf(bind['?what']) ?? '')}. ${cap(name)} says yes${you ? `, and you owe ${it === null ? 'them' : says(it)[1]} for it` : ''}.${this.unmet(it) && need > 0 ? ` ${noName(cap(name))}` : ''}`;
       case 'hold': return `${you ? 'You hold' : `${them} holds`} this moment.`;
       case 'look': return `${you ? 'You look' : `${them} looks`} closely at ${name}.`;
       // Nothing is settled or joined by the deed. It is where one turns to do so, and what is chosen comes after.
@@ -1397,6 +1401,7 @@ class Run implements Sim {
     for (let i = 0; i < 12; i++) { const q = quests.find((x) => !x.done), key = q && inVain(q, k0); if (!key) break; vain.add(key); quests = questsFor(who, this.scene, this.place, open, this.world, vain); }
     quests = [...company(who, this.scene, this.place, this.world, quests, { absent: this.absent,
       need: this.dial('firm'), count: (id) => this.names(id), free: (id) => { const most = this.word(id, this.values(id, 'word')); return most === 0 || sworn(id, this.scene).length < most; },
+      been: (id, ago) => { const k = `${id}|${this.state.tick - ago}`; return { yes: this.been.has(k), now: () => { this.been.add(k); } }; },
       sworn: (id) => { for (let i = this.entries.length - 1; i >= 0; i--) { const e = this.entries[i] as Entry; if (e.on === id && e.who.startsWith(WALKER) && parseDeed(e.deed).base === 'vouch') return this.state.tick - e.tick; } return null; },
     })];
     const offers = this.offers(b, quests.find((q) => !q.done)?.about), k: Asking = { ...k0, offers, quests };
@@ -1484,7 +1489,13 @@ class Run implements Sim {
     const like = d.on.map((x) => (x === p.who ? 'you' : this.called(x))), all = like.length > 3 ? `${like.slice(0, 2).join(', ')} and ${like.length - 2} more` : like.length > 1 ? `${like.slice(0, -1).join(', ')} and ${like.at(-1) ?? ''}` : like[0] ?? '';
     return { key: `${d.law} ${d.on.join()}`, text: `${cap(all)}: ${d.law.charAt(0).toLowerCase()}${d.law.slice(1)}`, ticks: d.ticks };
   }
-  /** The next thing each law will do by itself to what is in sight, soonest first. */
+  /** How often a law has yet to do its part before there is nothing left of what it takes a little of each time: the rest of the way of a light that walks. Once, for any other. */
+  private times(d: Deed, it: Id): number {
+    let n = 1; if (d.every === undefined) return n;
+    for (const e of flatEffects(d.then)) if ('add' in e && e.add[0] === '?it' && e.add[2] < 0) for (const c of [...d.on, ...d.when]) if ('atLeast' in c && c.atLeast[0] === '?it' && c.atLeast[1] === e.add[1]) { const has = this.values(it, e.add[1])[0]; if (typeof has === 'number') n = Math.max(n, Math.ceil((has - c.atLeast[2] + 1) / -e.add[2])); }
+    return n;
+  }
+  /** What each law will next have done by itself to what is in sight, soonest first. */
   private soon(p: Percept): Percept['soon'] {
     const out: { readonly name: string; readonly on: Id; readonly ticks: number }[] = [], next = this.laws.map((d) => ({ d, ticks: this.until(d, this.state.tick) ?? -1 })).filter((x) => x.ticks > 0).sort((a, b) => a.ticks - b.ticks);
     let last = 0;
@@ -1494,18 +1505,18 @@ class Run implements Sim {
       const all = [...d.on, ...d.when];
       // The hour and the tide will have come round by then, so they are not asked about now.
       const ask = all.filter((c) => !('tide' in c) && !('hour' in c));
-      for (const it of d.on.length === 0 ? [this.place.id] : [p.who, ...p.sees.map((s) => s.id)]) if ('bind' in satisfy(ask, { '?me': { ref: it }, '?it': { ref: it }, '?place': { ref: this.place.id } }, this.scene)) out.push({ name: d.name, on: it, ticks });
+      for (const it of d.on.length === 0 ? [this.place.id] : [p.who, ...p.sees.map((s) => s.id)]) if ('bind' in satisfy(ask, { '?me': { ref: it }, '?it': { ref: it }, '?place': { ref: this.place.id } }, this.scene)) out.push({ name: d.name, on: it, ticks: ticks + (this.times(d, it) - 1) * (d.every ?? 0) });
     }
     return out.sort((a, b) => a.ticks - b.ticks || by(a.name, b.name) || by(a.on, b.on)).slice(0, 12);
   }
   /** What can be done here and now, the most sensible first. The order depends on what is so, and not on who breathed last. */
   private offers(b: SimBeing, about: Id | undefined): Offer[] {
-    const out: { readonly o: Offer; readonly rank: number }[] = [], bodies: { readonly id: Id; readonly far: number }[] = [];
+    const out: { readonly o: Offer; readonly rank: number }[] = [], bodies: { readonly id: Id; readonly far: number }[] = [], reach = Math.max(NEARBY, ...this.deeds.map((d) => (byItself(d) ? 0 : shownFrom(d))));
     for (const id of new Set([...this.present(), ...this.place.exits.map((e) => e.to), ...this.sides.keys()])) {
       const at = id === b.id ? null : this.now(id);
       if (!at) continue;
       const far = away(this.extent(id, at), b.x, b.z);
-      if (far <= NEARBY || this.sides.has(id)) bodies.push({ id, far });
+      if (far <= reach || this.sides.has(id)) bodies.push({ id, far });
     }
     const add = (d: Deed, arg: string | null, on: Id | null, far: number, account?: Account): void => {
       const t = attempt(d, arg, b.id, on, this.place.id, this.scene);
@@ -1515,7 +1526,7 @@ class Run implements Sim {
       const ends = d.id === 'settle' && on !== null ? this.ends(on, b.id) : '', rank = (ok ? 0 : 1000) + (ends === '' ? 0 : 40) + this.sense(d, b.id, on) + (on !== null && on === about ? -30 : 0) + 6 * Math.floor(far / 2000);
       // A stone that stands for something told two ways is no name for it.
       const stone = d.id === 'settle' && on !== null ? this.siteOf.get(on)?.params['mark-of'] : undefined, told = stone === undefined ? undefined : this.world.paradoxes.find((x) => x.id === stone);
-      out.push({ rank, o: { deed: arg === null ? d.id : `${d.id}:${arg}`, ...(on === null ? {} : { on }), name: told ? settling(told, this.world) : phrase(d, arg, bind, this.scene), why: [d.id === 'talk' && on !== null ? d.why.replace(/^They (\S+) what they\b/, (_x, say: string) => { const [is] = pronounOf(this.world, on); return is === 'they' ? `They ${say} what they` : `${cap(is)} ${say}s what ${is}`; }) : d.why, ends.trim(), owing(d, bind, (x) => this.name(x), true)].filter(Boolean).join(' '), ...(account ? { side: { fact: account.key, says: account.says } } : {}), ready: ok, ...(ok ? {} : { need: t.need }), far: metres(far) } });
+      out.push({ rank, o: { deed: arg === null ? d.id : `${d.id}:${arg}`, ...(on === null ? {} : { on }), name: told ? settling(told, this.world) : phrase(d, arg, bind, this.scene), why: [d.id === 'talk' && on !== null ? d.why.replace(/^They (\S+) what they\b/, (_x, say: string) => { const [is] = pronounOf(this.world, on); return is === 'they' ? `They ${say} what they` : `${cap(is)} ${say}s what ${is}`; }) : d.why, d.id === 'ask' && this.unmet(on) ? noName(cap(this.name(on as Id))) : '', ends.trim(), owing(d, bind, (x) => this.name(x), true)].filter(Boolean).join(' '), ...(account ? { side: { fact: account.key, says: account.says } } : {}), ready: ok, ...(ok ? {} : { need: t.need }), far: metres(far) } });
     };
     for (const d of this.deeds) {
       if (byItself(d)) continue;
@@ -1525,7 +1536,7 @@ class Run implements Sim {
           const sides = this.accounts(id);
           if (sides.length > 0) { for (const s of sides) { const k = this.toSide(b.id, id, s.key) ?? far; if (k <= NEARBY + 4000) add(d, s.key, id, k, s); } continue; }
         }
-        if (far > Math.min(NEARBY, d.reach * 1000 + 6000)) continue;
+        if (far > shownFrom(d)) continue;
         if (far > 3000 && (d.id === 'look' || (d.id === 'vouch' && !this.wavers(id)))) continue;
         if (d.id === 'give') { for (const x of b.carries.slice(0, 4)) add(d, x, id, far); continue; }
         add(d, null, id, far);
@@ -1562,6 +1573,8 @@ class Run implements Sim {
   hash(): Hex { return sha256(canonical(this.state)); }
 }
 
+/** What is said where a name is given that does not count. */
+const noName = (who: string, you = false): string => `${who} still ${you ? 'count' : 'counts'} as somebody nobody has met, and until that changes ${you ? 'your' : 'that'} name does not count.`;
 /** What is remembered of a want that was said aloud, told by its words: a list of wants changes, and its places with it. */
 const lineOf = (w: Want): string => `want${tag(w.says ?? '').toString(36)}`;
 /** An account told from what tells its body apart from the others. */

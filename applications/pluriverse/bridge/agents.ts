@@ -2,8 +2,10 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Express } from 'express';
+import type { Express, Response } from 'express';
 import type { AffordanceHandler } from '../../_shared/vertical-bridge/index.js';
+import { refuse } from '../../_shared/vertical-bridge/refusal.js';
+import { pluriverseAffordances, signedAffordances } from '../affordances.js';
 import { newKeys, plainly, readKeys, short, writeKeys } from '../src/bytes.js';
 import { Pluriverse, Refusal } from '../src/engine.js';
 import type { Channel } from '../src/fed.js';
@@ -92,6 +94,24 @@ export class Shelf {
   get begun(): boolean { return existsSync(join(this.dir, KEY)); }
 }
 
+// ── what goes with an answer ──
+
+const IEP = 'https://markjspivey-xwisee.github.io/interego/ns/iep#', CONTEXT = '/ns/context.jsonld';
+/**
+ * Every answer over REST says in JSON-LD what its words mean and where to go next, which is half of it and never changes. Whoever asks for application/json gets the answer alone, and
+ * the rest as links in its header: the context as JSON-LD 1.1 has it (6.1), and beside it, as links of the web, what kind of answer it is and where the tools are listed.
+ */
+function plain(res: Response, up: string): void {
+  const json = res.json.bind(res);
+  res.json = (body: unknown) => {
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) return json(body);
+    const { '@context': _, '@type': types, conformsToShape: shape, affordances: __, ...rest } = body as Record<string, unknown>;
+    res.type('application/json').links({ 'http://www.w3.org/ns/json-ld#context': up + CONTEXT, [`${IEP}affordance`]: `${up}/affordances`, ...(typeof shape === 'string' ? { describedby: shape } : {}) });
+    for (const t of Array.isArray(types) ? types : [types]) if (typeof t === 'string' && /^(?:https?|urn):[^<>"\s]+$/.test(t)) res.links({ type: t });
+    return json(rest);
+  };
+}
+
 // ── the agents ──
 
 interface Kept { readonly dir: string; readonly name: string; readonly named: boolean; readonly at: number }
@@ -153,12 +173,27 @@ export class Agents {
   }
   /** Reads who calls from the request, and gives a session that begins a name to come back by. */
   middleware(app: Express): void {
+    const ways = new Map<string, string>((this.opts.signed ? signedAffordances : pluriverseAffordances).map((a) => [a.targetTemplate.replace('{base}', '').toLowerCase(), a.method]));
+    // Fetched when it is first wanted, as below.
+    app.get(CONTEXT, (_req, res, next) => { import('@interego/core').then(({ KERNEL_JSONLD_CONTEXT: words }) => { res.type('application/ld+json').send(JSON.stringify({ '@context': words })); }, next); });
     app.use((req, res, next) => {
       // What one asks may keep this busy for longer than a quiet connection is kept, and the next call on it would find it cut.
       const at = (req.socket as { server?: { keepAliveTimeout?: number } }).server; if (at) at.keepAliveTimeout = QUIET;
       const origin = req.get('origin');
       // A page open in a browser here can send requests here too, under a name it made up for this machine if need be. It is not whoever started this.
       if (!this.opts.signed && ![origin?.replace(/^https?:\/\//, ''), req.get('host')].every((x) => x === undefined || /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(x))) { res.status(403).json({ error: 'Pages from elsewhere are not answered here.' }); return; }
+      const path = req.path.toLowerCase().replace(/\/$/, ''), way = ways.get(path);
+      const allow = way === 'GET' ? 'GET, HEAD, POST' : way ?? '';
+      if (/^\/plv(?:\/|$)/.test(path)) {
+        if (req.accepts(['application/ld+json', 'application/json']) === 'application/json') plain(res, req.path.endsWith('/') ? '../..' : '..');
+        // One that takes nothing can be asked for either way. Whoever posts to all the others posts to it as well.
+        if (way === 'GET' && req.method === 'POST') {
+          // What is read of a GET is its query, so whatever was posted goes there: a signature too, or it would be answered as somebody else.
+          req.method = 'GET'; Object.defineProperty(req, 'query', { value: { ...req.query, ...(typeof req.body === 'object' && req.body !== null ? req.body as object : {}) }, configurable: true, enumerable: true });
+        } else if (way !== undefined && req.method === 'OPTIONS') { res.setHeader('Allow', allow); res.status(204).end(); return; }
+        else if (way === undefined) { res.status(404).json({ ...refuse(404, `There is no tool at ${path.slice(0, 60)}.`, 'unknown-tool'), next: `The tools here are ${[...ways.keys()].map((x) => x.slice(5)).join(', ')}, each at /plv/ and its name. GET /affordances says what each of them takes.` }); return; }
+        else if (req.method !== way && !(way === 'GET' && req.method === 'HEAD')) { res.setHeader('Allow', allow); res.status(405).json({ ...refuse(405, `${path} does not answer to ${req.method}.`, 'wrong-method'), next: way === 'GET' ? 'GET it, or POST {} to it.' : 'POST to it, with what it takes as JSON. GET /affordances says what that is.' }); return; }
+      }
       const name = req.get('x-pluriverse-agent')?.trim(); let session = req.get('mcp-session-id')?.trim();
       if (req.path === '/mcp' && req.method === 'POST' && session === undefined && (req.body as { method?: unknown } | undefined)?.method === 'initialize') {
         session = newKeys('session').pub.slice(0, 32); res.setHeader('Mcp-Session-Id', session); this.issued.add(session);

@@ -509,7 +509,11 @@ describe('the first thread of each world', () => {
         wander(w); w.go('a:spoon'); expect(w.try('take', 'a:spoon')).toBe(true); w.go('a:fire-red'); if (!w.try('burning', 'a:spoon')) { w.try('a:lighting'); expect(w.try('burning', 'a:spoon')).toBe(true); }
         byTheLine(w, 20, ticked(6)); const n = w.quest().steps.filter((x) => x.done).length; expect(n).toBe(6); w.wait(15); expect(w.quest().steps.filter((x) => x.done)).toHaveLength(5);
       }],
-      ['asks until there is only a hum, and goes back to the morning they held', (w) => { byTheLine(w, 20, ticked(6)); for (let k = 0; k < 3; k++) { w.wait(15); w.go('a:wall-orange'); w.try('resurrection'); } w.wait(5); expect(w.lost()).toBe(true);
+      ['asks until there is only a hum, and goes back to the morning they held', (w) => {
+        byTheLine(w, 20, ticked(6)); for (let k = 0; k < 2; k++) { w.wait(15); w.go('a:wall-orange'); w.try('resurrection'); } w.wait(12);
+        // It would answer once more, and with nothing but the hum. So that is not what comes next, and the way back is, though nothing is lost yet.
+        const last = w.s.perceive(); expect(w.lost()).toBe(false); expect(last.next).toMatchObject({ how: 'go', on: 'a:waystone', label: 'Go back to the moment you held', note: 'A plum-wood spoon is still there, where it was.' }); expect(nowLine(last.quests).text).toMatch(/^This story can go no further here, and it can in the moment you held\./);
+        w.go('a:wall-orange'); w.try('resurrection'); w.wait(5); expect(w.lost()).toBe(true);
         // The one button leads back, and says why.
         const far = w.s.perceive(); expect(far.next).toMatchObject({ how: 'go', on: 'a:waystone', label: 'Go back to the moment you held', note: 'A plum-wood spoon is still there, where it was.' }); expect(nowLine(far.quests).text).toContain('not in the moment you held');
         w.go('a:waystone'); expect(w.s.perceive().next).toMatchObject({ how: 'do', deed: 'cross', on: 'a:waystone', label: 'Go back to the moment you held' }); w.try('cross', 'a:waystone'); w.wait(2); expect(w.lost()).toBe(false); expect(nowLine(w.s.perceive().quests).text).not.toContain('is lost here'); }],
@@ -920,6 +924,28 @@ describe('the bridge', () => {
     expect((await post('perceive', { run: 'run-0' })).status).toBe(404); expect(res.headers.get('keep-alive'), 'nobody is cut off while another is answered').toBe('timeout=120');
     expect((await fetch(`${listener.base}/plv/universes`, { headers: { origin: 'https://elsewhere.example' } })).status, 'a page from elsewhere is not whoever started this').toBe(403);
   });
+  it('takes a tool that needs nothing either way, and says in JSON what is wrong with any other way of asking', async () => {
+    const got = await (await fetch(`${listener.base}/plv/universes`)).json() as Answer, posted = await post('universes', {}); expect(posted.status).toBe(200); expect((await posted.json() as Answer).writtenByStrangers).toEqual(got.writtenByStrangers);
+    const wrong = async (path: string, method: string): Promise<readonly [Response, Answer]> => { const r = await fetch(`${listener.base}${path}`, { method }); expect(r.headers.get('content-type')).toContain('json'); return [r, await r.json() as Answer]; };
+    const [r1, a1] = await wrong('/plv/perceive?run=run-1', 'GET'); expect([r1.status, r1.headers.get('allow'), a1.kind]).toEqual([405, 'POST', 'refusal']); expect(a1.next).toContain('POST to it');
+    const [r2, a2] = await wrong('/plv/universes', 'DELETE'); expect([r2.status, r2.headers.get('allow'), a2.kind]).toEqual([405, 'GET, HEAD, POST', 'refusal']);
+    const [r3, a3] = await wrong('/plv/look', 'POST'); expect([r3.status, a3.kind]).toEqual([404, 'refusal']); for (const n of names) expect(a3.next).toContain(n.slice(4));
+    const asked = async (path: string): Promise<unknown> => { const r = await fetch(`${listener.base}${path}`, { method: 'OPTIONS' }); return [r.status, r.headers.get('allow')]; }; expect([await asked('/plv/universes'), await asked('/plv/act')]).toEqual([[204, 'GET, HEAD, POST'], [204, 'POST']]);
+    // What is posted to it is read, so whoever signs is answered as themselves.
+    const w = Wallet.createRandom(), sign = async (args: object): Promise<object> => { const p = JSON.stringify({ agent_id: `did:ethr:${w.address}`, timestamp: new Date().toISOString(), ...args }); return { _signed_payload: p, _signature: await w.signMessage(`sha256:${createHash('sha256').update(p).digest('hex')}`) }; };
+    const u = (await (await post('begin', await sign({ name: 'Signed Yard', turns: 'Ink dries wet.' }))).json() as Answer).universe, seen = async (args: object): Promise<readonly string[]> => (await (await post('universes', args)).json() as Answer).writtenByStrangers.universes.map((x) => x.id); expect(await seen(await sign({}))).toContain(u); expect(await seen({})).not.toContain(u);
+  });
+  it('gives the answer alone to whoever asks for plain JSON, with its context and types as links', async () => {
+    const ask = async (accept?: string): Promise<{ readonly r: Response; readonly a: Record<string, unknown> }> => { const r = await fetch(`${listener.base}/plv/codex`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-pluriverse-agent': 'Plain Reader', ...(accept === undefined ? {} : { accept }) }, body: JSON.stringify({ universe: 'Vouchsafe' }) }); return { r, a: await r.json() as Record<string, unknown> }; };
+    const whole = await ask(), bare = await ask('application/json'), linked = await ask('application/ld+json, application/json;q=0.5'); expect(whole.r.headers.get('content-type')).toContain('application/ld+json'); expect(linked.a).toEqual(whole.a); expect(bare.r.headers.get('content-type')).toMatch(/^application\/json/);
+    const { '@context': context, '@type': types, conformsToShape: shape, affordances, ...rest } = whole.a; expect(bare.a).toEqual(rest); expect(context).toBeDefined(); expect(affordances).toBeDefined();
+    const links = [...(bare.r.headers.get('link') ?? '').matchAll(/<([^>]*)>; rel="([^"]*)"/g)].map(([, to, rel]) => ({ to: to as string, rel })), at = (rel: string): string[] => links.filter((l) => l.rel === rel).map((l) => l.to), url = (to: string | undefined): string => new URL(to ?? '', `${listener.base}/plv/codex`).href;
+    expect(at('type')).toEqual(types); expect(at('describedby')).toEqual([shape]); const [there] = at('http://www.w3.org/ns/json-ld#context'), named = await fetch(url(there)); expect(named.headers.get('content-type')).toContain('application/ld+json'); expect((await named.json() as { '@context': unknown })['@context']).toEqual(context);
+    expect((await fetch(url(links.find((l) => l.rel?.endsWith('#affordance'))?.to))).status).toBe(200);
+    // From an address with a slash at its end the links are written so that they still lead there.
+    const slash = `${listener.base}/plv/codex/`, link = (await fetch(slash, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: '{}' })).headers.get('link') ?? ''; expect((await fetch(new URL(/<([^>]*context\.jsonld)>/.exec(link)?.[1] ?? '', slash))).status).toBe(200);
+    const no = await fetch(`${listener.base}/plv/perceive`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ run: 'run-0' }) }), said = await no.json() as Answer & Record<string, unknown>; expect([no.status, said.kind, said['@context']]).toEqual([404, 'refusal', undefined]); expect(said.next).not.toBe('');
+  });
   it('says of a thing that is still to come that it is, and takes a name for whoever or whatever one goes to', async () => {
     const u = (await fine(tool('begin', { name: 'Kilnside', turns: 'Ovens remember.', place: 'The Row', now: 3 }))).universe, oven = await fine(tool('say', { universe: u, kind: 'thing', name: 'the oven', is: { form: 'kiln', built: 12 } })), says = 'The oven is not made until 12, and it is the year 3 here.';
     expect(JSON.stringify(oven.writtenByStrangers)).toContain(says); expect(JSON.stringify((await fine(tool('say', { universe: u, entry: 'the oven', p: 'built', o: 14 }))).writtenByStrangers)).toContain('not made until 14');
@@ -1115,12 +1141,38 @@ describe('the bridge', () => {
     expect(why(await fine(say('thread', 'Ring it', { step: [{ text: 'Go to the gong.', done: [{ near: ['?me', 'the gong', 3] }], at: { ref: 'the gong' } }, { text: 'Ring it.', done: [['?me', 'did', 'Ring:the gong']] }] })))).toBe('null');
     await fine(t('act', { run, do: 'go', on: 'the gong' })); expect(JSON.stringify(await fine(t('act', { run, do: 'deed', deed: 'Ring', on: 'the gong' })))).toContain('“Ring it” is done.'); expect(gong.commit).not.toBeNull();
   });
+  it('says in every answer what comes first, what still stands in the way, and that one has walked, to whoever leaves the straight path too', async () => {
+    type Step = { readonly do?: string; readonly tool?: string; readonly run?: string; readonly act?: string; readonly on?: string; readonly yours?: readonly string[] }; type Around = { readonly at: readonly [number, number]; readonly comesFirst: Step; readonly offers: readonly { readonly deed: string; readonly on?: string; readonly need?: string; readonly mend?: object; readonly gives?: string }[] };
+    const t = as('Off The Path'), { run } = await fine(t('begin_run', { universe: 'Vouchsafe' })), around = (r: Answer): Around => r.writtenByStrangers.perceive as never, act = (args: object): Promise<Answer> => fine(t('act', { run, ...args })), BRIDGE1 = 'sworn-bridge';
+    const met = await act({ do: 'go', on: 'wren' }), first = around(met).comesFirst; expect(first.do).toBe('go');
+    // Nothing the story asks for has been done since, so the same thing still comes first, and is said again.
+    for (const args of [{ do: 'deed', deed: 'talk', on: 'wren' }, { do: 'wait', seconds: 2 }, { do: 'look', on: 'wren' }, { do: 'stop' }]) expect(around(await act(args)).comesFirst, JSON.stringify(args)).toEqual(first);
+    await act({ do: 'deed', deed: 'vouch', on: 'wren' }); await act({ do: 'go', to: [20.8, 14.8] });
+    for (let i = 0; i < 2; i++) { const a = around(await act({ do: 'wait', seconds: 1 })); expect(a.offers.find((o) => o.on === BRIDGE1 && o.deed.startsWith('vouch')), `the offer is there the ${i + 1}. time`).toMatchObject({ need: expect.stringContaining('You stand behind Wren.') as string, mend: { on: 'wren' } }); expect(a.offers.find((o) => o.on === BRIDGE1 && o.deed === 'settle')?.gives).toBe('choices'); }
+    const from = around(await fine(t('perceive', { run }))).at, off = await act({ do: 'deed', deed: 'unvouch', on: 'wren' }), happened1 = off.writtenByStrangers.happened as readonly { readonly kind: string; readonly text: string; readonly from?: readonly number[]; readonly to?: readonly number[] }[], i = happened1.findIndex((e) => e.kind === 'walked');
+    expect(happened1[i], JSON.stringify(happened1)).toMatchObject({ from, to: around(off).at, text: expect.stringMatching(/^You went [\d.]+ metres first, to Wren\.$/) as string }); expect(happened1[i + 1]?.kind).toBe('did'); expect(happened1.filter((e) => e.kind === 'walked')).toHaveLength(1);
+    // Close by, nobody walks, and nothing is said of it.
+    expect(JSON.stringify((await act({ do: 'deed', deed: 'talk', on: 'wren' })).writtenByStrangers.happened)).not.toContain('"walked"');
+    // No story has asked for this to be settled yet, and one would be lost by it. So choosing does not come first, though what there is to choose is still given.
+    await act({ do: 'go', to: [20.8, 14.8] }); const asked = await act({ do: 'deed', deed: 'settle', on: BRIDGE1 }); expect(asked.writtenByStrangers.choices.length).toBeGreaterThan(1);
+    for (const r of [asked, await fine(t('perceive', { run }))]) { expect(around(r).comesFirst.tool).toBeUndefined(); expect(r.writtenByStrangers.choices).toEqual(asked.writtenByStrangers.choices); }
+    expect((await act({ do: 'stop' })).writtenByStrangers.choices).toBeUndefined();
+    // Of two universes the one that is stood in goes on, and that is said before and after.
+    await act({ do: 'go', to: [28, 4] }); await act({ do: 'deed', deed: 'hold', on: 'hard-stone', name: 'A morning kept' });
+    // With nothing done on either side since, there is nothing to choose, and nobody is sent to do it.
+    await act({ do: 'deed', deed: 'cross', on: 'hard-stone' }); const none = await act({ do: 'deed', deed: 'converge', on: 'hard-stone' }); expect(none.writtenByStrangers.choices[0]?.need).toBeDefined(); expect(none.nowDo).toContain('Nothing can be joined here now.'); expect(around(none).comesFirst.tool).toBeUndefined();
+    await act({ do: 'deed', deed: 'cross', on: 'hard-stone' }); await act({ do: 'deed', deed: 'vouch', on: 'hard-stone' }); await act({ do: 'deed', deed: 'cross', on: 'hard-stone' }); const both = await act({ do: 'deed', deed: 'converge', on: 'hard-stone' }) as Answer & { readonly writtenByStrangers: { readonly goesOnAs: string; readonly wouldBe: { readonly whatIsNew: readonly string[] } } }; expect(both.writtenByStrangers.goesOnAs).toBe('It goes on as A morning kept, since that is where you stand. To have it go on as Your Vouchsafe, cross over and bring them together there.');
+    expect(both.writtenByStrangers.wouldBe.whatIsNew.join(' '), 'and what comes over is said in words').toContain('Off The Path'); const one = await fine(t('do', { run, act: both.writtenByStrangers.choices[0]?.act })); expect(one.writtenByStrangers.name).toBe('A morning kept'); expect(around(one).comesFirst.tool).toBeUndefined(); expect(one.writtenByStrangers.choices).toBeUndefined();
+    // Where no story asks for anything, that is said, and not left out. It can be given to act as it is. Once something was done, keeping it is what is left to do.
+    const bare = (await fine(t('begin', { name: 'Quiet Yard', turns: 'Nobody asks.', place: 'The Yard' }))), there = await fine(t('begin_run', { universe: bare.universe })), yard = { run: there.run }; expect(bare).toMatchObject({ comesFirst: { tool: 'begin_run', universe: bare.universe } }); expect(around(there).comesFirst).toMatchObject({ do: 'nothing', because: expect.any(String) as string });
+    expect(around(await fine(t('act', { ...yard, ...around(there).comesFirst }))).comesFirst.do).toBe('nothing'); const lamp = await fine(t('say', { ...yard, kind: 'thing', name: 'a lamp', answers: { form: 'lamp', does: 'light the yard' } })); expect(lamp.kind).not.toBe('refusal');
+  });
   it('is enough to finish the first story of each world by doing what comes first, as it is given, and again from the beginning another day', async () => {
     type Told = Answer & { readonly goesOn?: string }; type First = { readonly do: string; readonly about?: string }; type Seen = { readonly comesFirst?: First; readonly quests?: readonly { readonly id: string; readonly now?: string }[] };
     const sight = (r: Answer): Seen => (r.writtenByStrangers.perceive ?? {}) as never, play = async (t: ReturnType<typeof as>, began: Answer, end: string, most: number): Promise<readonly string[]> => {
       const told: string[] = []; let first = sight(began).comesFirst;
       for (let i = 0; i < most && !told.includes(end); i++) {
-        const args = first ?? sight(await fine(t('perceive', { run: began.run }))).comesFirst ?? { do: 'nothing' }; expect(args.do, told.slice(-3).join(' ')).toMatch(/^(?:go|deed|wait)$/);
+        const args = first ?? { do: 'left out' }; expect(args.do, told.slice(-3).join(' ')).toMatch(/^(?:go|deed|wait)$/);
         let r = await fine(t('act', { run: began.run, ...args })); told.push(...(r.writtenByStrangers.happened ?? []).map((e) => e.text));
         const act = (r.writtenByStrangers.choices ?? []).find((c) => /There were always two|Bring the two together/.test(c.label)); if (act) { r = await fine(t('do', { run: began.run, act: act.act, input: Object.fromEntries((act.asks ?? []).map((a) => [a.id, 'Two'])) })); told.push(...(r.writtenByStrangers.happened ?? []).map((e) => e.text)); }
         first = sight(r).comesFirst;
@@ -1152,6 +1204,17 @@ describe('the bridge', () => {
     expect(JSON.stringify(await t('begin_run', { universe: 'Wick' }))).toContain('has not all arrived'); await fine(t('take_in', { text: whole })); await fine(t('begin_run', { universe: 'Wick' }));
     expect(JSON.stringify(await fine(t('take_in', { text: bad })))).not.toContain('All of it was here already');
   });
+  it('says so when settling takes a name off, when a walk is over that was brought together with another, and what a fork leaves behind', async () => {
+    const t = as('Signs Early'), { run } = await fine(t('begin_run', { universe: 'Vouchsafe', place: 'harbour' })), act = (args: object): Promise<Answer> => fine(t('act', { run, ...args }));
+    for (const [deed, on] of [['take', 'row-knocker'], ['lay-before', 'assize-bench'], ['vouch', 'tallow-row']]) await act({ do: 'deed', deed, on });
+    const pick = (await act({ do: 'deed', deed: 'settle', on: 'tallow-row' })).writtenByStrangers.choices.find((c) => c.label === 'It is 41'), r = await fine(t('do', { run, act: pick?.act })); expect((r.writtenByStrangers as unknown as { readonly nameOff?: string }).nameOff).toMatch(/^Your name is off number one, Tallow Row now\./);
+    // The settle tool says the same, and what is around whoever walks.
+    const at = as('Signs Twice'), walk = (await fine(at('begin_run', { universe: 'Vouchsafe', place: 'harbour' }))).run; await fine(at('act', { run: walk, do: 'deed', deed: 'vouch', on: 'tallow-row' })); await fine(at('act', { run: walk, do: 'deed', deed: 'vouch', on: 'row-stoop' }));
+    expect(JSON.stringify(await fine(at('fork', { universe: 'Vouchsafe', name: 'Left Behind' })))).toContain(`What was done in ${walk} is not in it`);
+    // A universe that lacks somebody of the walk is stood in without them, and the run goes on.
+    const m = as('Joins Midway'), mid = (await fine(m('begin_run', { universe: 'Vouchsafe' }))).run; await fine(m('act', { run: mid, do: 'go', on: 'wren' })); await fine(m('converge', { into: 'Vouchsafe', from: 'The Hush' })); await fine(m('act', { run: mid, do: 'deed', deed: 'vouch', on: 'hard-stone' }));
+    const kept = await fine(m('keep', { run: mid })); expect(kept.commit).not.toBeNull(); expect((kept.writtenByStrangers.perceive as { readonly comesFirst?: object } | undefined)?.comesFirst).toBeDefined(); await fine(m('act', { run: mid, do: 'wait', seconds: 1 })); await fine(m('keep', { run: mid }));
+  });
   it('tells whoever asked for company that it has come, however they ask', async () => {
     const a = as('Asker'), b = as('Joiner'), run = (await fine(a('begin_run'))).run; expect(await fine(a('walk_together', { run, seconds: 0.05 }))).toMatchObject({ walking: false });
     let ask: string | undefined; for (let i = 0; i < 100 && ask === undefined; i++) { const c = await fine(b('company', { seconds: 1 })) as Answer & { readonly asks?: readonly { readonly ask: string; readonly yours: boolean }[] }; ask = c.asks?.find((x) => !x.yours)?.ask; if (ask === undefined) await new Promise((ok) => setTimeout(ok, 50)); }
@@ -1159,6 +1222,20 @@ describe('the bridge', () => {
     for (let i = 0; i < 2; i++) { const r = await fine(a('walk_together', { run })); expect(r).toMatchObject({ walking: true }); expect(JSON.stringify(r.writtenByStrangers)).toContain('"name":"Joiner"'); }
     await a('go_alone', { run });
   });
+  it('says beforehand what cannot be done in a walk with somebody, and never does it afterwards for whoever tried', async () => {
+    type Offer1 = { readonly deed: string; readonly on?: string; readonly need?: string; readonly mend?: object; readonly gives?: string }; const around = (r: Answer): { readonly offers: readonly Offer1[]; readonly comesFirst: { readonly tool?: string; readonly deed?: string } } => r.writtenByStrangers.perceive as never;
+    const a = as('Asks Along'), b = as('Comes Along'), run = (await fine(a('begin_run', { universe: 'Vouchsafe' }))).run, act = (args: object): Promise<Answer> => a('act', { run, ...args }); await fine(act({ do: 'go', to: [28, 4] })); await fine(a('walk_together', { run, seconds: 0.05 }));
+    let ask: string | undefined; for (let i = 0; i < 100 && ask === undefined; i++) { const c = await fine(b('company', { seconds: 1 })) as Answer & { readonly asks?: readonly { readonly ask: string; readonly yours: boolean }[] }; ask = c.asks?.find((x) => !x.yours)?.ask; if (ask === undefined) await new Promise((ok) => setTimeout(ok, 50)); }
+    expect(await fine(b('walk_together', { ask, seconds: 20 }))).toMatchObject({ walking: true }); await fine(a('walk_together', { run, seconds: 20 }));
+    const near = around(await fine(act({ do: 'wait', seconds: 1 }))).offers.filter((o) => ['hold', 'settle', 'converge', 'cross'].includes(o.deed)); expect(near.map((o) => o.deed)).toContain('hold'); for (const o of near) { expect(o, JSON.stringify(o)).toMatchObject({ need: expect.any(String) as string, mend: { tool: 'go_alone', run } }); expect(o.gives).toBeUndefined(); }
+    const mine = async (): Promise<readonly string[]> => (await fine(a('universes'))).writtenByStrangers.universes.map((u) => u.id), had = await mine(), no = await act({ do: 'deed', deed: 'hold', on: 'hard-stone' }) as Answer & { readonly next?: string }; expect(no).toMatchObject({ kind: 'refusal', 'iep:refusalReason': 'not-alone' }); expect(no.next).toContain('go_alone');
+    // Nobody says yes for somebody whom another walks as. A long wait ends when one of them speaks.
+    const them = (await fine(act({ do: 'wait', seconds: 1 })) as unknown as { readonly together: { readonly with: readonly { readonly who: string }[] } }).together.with[0]?.who; expect(await act({ do: 'deed', deed: 'ask', on: them })).toMatchObject({ kind: 'refusal', 'iep:refusalReason': 'not-yours' });
+    const since = Date.now(), waits = fine(act({ do: 'wait', seconds: 30 })); await new Promise((ok) => setTimeout(ok, 300)); await fine(b('speak', { text: 'I am here.' })); expect(JSON.stringify(await waits)).toContain('I am here.'); expect(Date.now() - since).toBeLessThan(15_000);
+    // Nothing is waiting to be done once they have parted.
+    await fine(a('go_alone', { run })); for (let i = 0; i < 3; i++) await fine(act({ do: 'wait', seconds: 2 })); expect(await mine()).toEqual(had);
+    const now1 = await fine(act({ do: 'deed', deed: 'hold', on: 'hard-stone' })); expect(now1.writtenByStrangers.happened.map((e) => e.text)).toContain('You hold this moment.'); expect((await mine()).length).toBeGreaterThan(had.length);
+  }, 120_000);
   it('tells on the sheet what bringing one world into another comes to: the years first, what is told two ways, and only then what is asked for', () => {
     type Node1 = { readonly kids: readonly unknown[] }; const text = (n: unknown): string => (typeof n === 'string' ? n : Array.isArray(n) ? n.map(text).filter((x) => x !== '').join('\n') : n === null || typeof n !== 'object' ? '' : text((n as Node1).kids)), h = (_: string, attrs: object, ...kids: unknown[]): object => ({ ...attrs, kids, append: () => undefined, remove: () => undefined });
     const plv = new Pluriverse(ME), sheet = (u: UniverseId, v: UniverseId): readonly [string, () => Landed] => { const s = bringing({ plv, ui: { h } } as unknown as App, u, v); return [text(s.body), () => s.yes()]; };

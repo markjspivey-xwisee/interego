@@ -46,6 +46,8 @@ type Act = { readonly do: 'deed'; readonly deed: Id; readonly on: Id | null; rea
 const DEPTH = 7, BUDGET = 900;
 /** How near a thing is offered at all, over and above its reach, mm; and how far from where a story points a thing may be and still be what it means. */
 const OFFERED = 6000, NEARBY = 8000, ASTRAY = 6000;
+/** How far off a deed is put forward, mm: a little farther than it reaches, and as far as it does where that is a long way. A close look can be had from afar, and is not asked for from there. */
+export const shownFrom = (d: Deed): number => { const reach = Math.round(d.reach * 1000), near = Math.min(NEARBY, reach + OFFERED); return d.id === 'look' ? near : Math.max(reach, near); };
 const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 const MARK = /^(vouch-one|vouch-both|vouch-elsewhere|vouch-together|settled|settled-elsewhere|held-sworn|met|heard|fell):(.+)$/;
 
@@ -71,11 +73,23 @@ class Planner {
     const conds = s.done ?? [], bare = conds.flatMap((c) => ('not' in c && isTriple(c.not) && c.not[1] === 'did' && typeof c.not[2] === 'string' && c.not[2].startsWith('held-sworn:') ? [c.not[2].slice(11)] : []));
     this.clean = bare;
     const got = satisfy(conds, this.bind, this.scene);
-    if ('failed' in got) return this.bring(got.failed, this.bind, 0, new Set(), conds);
+    if ('failed' in got) { const l = this.bring(got.failed, this.bind, 0, new Set(), conds); return l && this.spoils(l, got.failed, conds) ? null : l; }
     // All of it is so, and it is not done: something that undoes it is so as well.
     for (const c of s.undone ?? []) { const l = this.bring({ not: c }, this.bind, 0, new Set(), s.undone ?? []); if (l && l.length > 0) return l; }
     // Nothing undoes it, so it is only a moment until it counts.
     return (s.undone ?? []).length > 0 && 'bind' in satisfy(s.undone ?? [], this.bind, this.scene) ? null : [{ do: 'wait', ticks: TICKS, says: 'That is so. In a moment it counts.', here: true }];
+  }
+
+  /**
+   * Whether the one deed that is left to do would bring what is asked first and with it undo something else the same step asks for, which is so as yet: an ash that answers once more, with nothing
+   * but a hum. Then it is no way there, and doing it could lose the story.
+   */
+  private spoils(l: readonly Act[], failed: Cond, conds: readonly Cond[]): boolean {
+    const a = l.length === 1 ? l[0] : undefined; if (a?.do !== 'deed') return false;
+    const { base, arg } = parseDeed(a.deed), d = this.known.get(base), t = d && attempt(d, arg, this.who, a.on, this.place.id, this.scene); if (!d || !t || !('bind' in t)) return false;
+    const all = [...d.pays, ...flatEffects(d.then)], made = all.find((e) => 'make' in e), then = imagine(all, { ...t.bind, '?made': { ref: made && 'make' in made ? made.make.id : ':made' } }, this.scene), got = satisfy([failed], this.bind, then); if (!('bind' in got)) return false;
+    if (!conds.some((c) => c !== failed && this.holds(c) && 'failed' in satisfy([c], got.bind, then))) return false;
+    this.why = `“${phrase(d, arg, t.bind, this.scene)}” would not bring back what is wanted any more.`; return true;
   }
 
   /** The acts that make a pattern true, the first of them first. Empty when it is true already, null when nothing here does it. */
@@ -187,7 +201,10 @@ class Planner {
     // Nobody can be asked to swear to what one does not swear to oneself.
     const own = this.mine(id) ? [] : this.perform('vouch', id, deep, seen); if (!own) return null;
     if (own.length > 0) return own;
-    return this.least(people.map((x) => () => this.perform('ask', x, deep + 1, seen)));
+    // Whoever nobody has met has no name to give, where there is somebody else. And whoever one stands beside is asked before one walks to another.
+    const met = whom ?? people.filter((x) => !this.scene.values(x, 'state').includes('unmet')), reach = Math.round((this.known.get('ask')?.reach ?? 0) * 1000);
+    for (const x of met.filter((y) => (this.feet.far('ask', y) ?? Infinity) <= reach)) { const l = this.perform('ask', x, deep + 1, seen); if (l?.length === 1) return l; }
+    return this.least((met.length > 0 ? met : people).map((x) => () => this.perform('ask', x, deep + 1, seen)));
   }
 
   /** What a deed could be done to, the nearest to where the story points first. */
@@ -401,7 +418,7 @@ export function next(k: Asking): Next {
     const o = offers.find((x) => x.deed === deed && (x.on ?? null) === on), base = parseDeed(deed), d = deeds.find((x) => x.id === base.base);
     if (o && !o.ready) return { how: 'none', asked, label: o.name, note: o.need ?? 'That cannot be done now.', deed, ...(on === null ? {} : { on }), chain };
     if (o) return { how: 'do', asked, label: o.name, note: o.side?.says ?? o.why, deed, ...(on === null ? {} : { on }), chain };
-    const far = on === null ? 0 : feet.far(deed, on); if (!d || far === null || far > Math.min(NEARBY, Math.round(d.reach * 1000) + OFFERED)) return null;
+    const far = on === null ? 0 : feet.far(deed, on); if (!d || far === null || far > shownFrom(d)) return null;
     return { how: 'do', asked, label: named({ do: 'deed', deed, on }, k), note: d.why, deed, ...(on === null ? {} : { on }), chain };
   };
   const goTo = (at: V3, on: Id | null, note: string, chain: readonly Mend[]): Next => ({ how: 'go', asked: true, label: 'Take me there', note, at, ...(on === null ? {} : { on }), chain });
@@ -491,22 +508,25 @@ function come(t: Thread, field: Field, bind: Bind): number {
   return t.steps.reduce((n, s, i) => (s.done && 'bind' in satisfy(s.done, bind, field) ? i + 1 : n), 0);
 }
 /**
- * The way back into a story that is lost, for as long as no other is under way: to a moment one held in which what lost it has not happened. `now` reads the run. What the
+ * The way back into a story that is lost, for as long as no other is under way, or into one that can go no further here: to a moment one held in which what lost it has not happened. `now` reads the run. What the
  * story needs and is still there says why, or what is left of it there. A moment in which it is done has nothing to go back for. Null where there is no such moment.
  */
 export function wayBack(p: Percept, world: World, did: readonly string[], now: (s: Id, p: string) => readonly Val[], held: () => readonly Held[]): { readonly quest: Quest; readonly next: Next } | null {
-  if (!did.some((m) => m.endsWith('/lost'))) return null;
-  const lost = threads(world).find((t) => did.includes(mark(t, 'lost'))), other = leading(world, did); if (!lost || (other && other.steps.some((_, i) => did.includes(mark(other, i + 1))))) return null;
+  const other = leading(world, did), begun = other !== undefined && other.steps.some((_, i) => did.includes(mark(other, i + 1)));
+  // Or it is in front still, and what it turns on is used up, so that nothing one can do here brings it on.
+  const stuck = begun && p.next?.how === 'none' && p.next.asked && p.next.deed === undefined && p.quests.find((q) => !q.done)?.id === other.id;
+  const lost = stuck ? other : begun || !did.some((m) => m.endsWith('/lost')) ? undefined : threads(world).find((t) => did.includes(mark(t, 'lost'))); if (!lost) return null;
   for (const h of held()) {
     const then = threads(h.world).find((t) => t.id === lost.id), field = nowhere(h.world, p.who, h.did), bind: Bind = { '?me': { ref: p.who }, '?place': { ref: p.place } };
     if (!then?.lost || 'bind' in satisfy(then.lost.when, bind, field)) continue;
     const been = come(then, field, bind), left = then.steps.slice(been).find((s) => s.done !== null); if (!left) continue;
     // Of what the steps speak of, the first that lies there still and is spent here.
     const spent = then.steps.flatMap((s) => (s.done ?? []).flatMap(speaksOf)).find((id) => h.world.get(id, 'kind') === 'thing' && ended(h.world, id) === null && placeOf(h.world, id) === placeOf(h.world, h.stone) && ['state', GONE].some((q) => JSON.stringify(now(id, q)) !== JSON.stringify(h.world.all(id, q))));
+    if (stuck && spent === undefined) continue;
     const names = { ...field, name: (x: Id): string => h.world.text(x, 'name', readable(x)) };
     const why = spent === undefined ? (been === 0 ? 'In it, none of this has happened yet.' : `In it, some of this has happened already. What is left can still be done: ${/^.*?[.!?](?=\s|$)/.exec(plain(left.text, names))?.[0] ?? plain(left.text, names)}`) : `${cap(h.world.text(spent, 'name', readable(spent)))} is still there, where it was.`, label = 'Go back to the moment you held', offer = p.offers.find((o) => o.ready && o.deed === 'cross' && o.on === h.stone);
     return {
-      quest: { id: `${BACK}${lost.id}`, title: lost.name, why, from: 'thread', about: h.stone, at: h.at, done: false, steps: [{ text: `This story is lost here, and not in the moment you held. Go back to it at ${h.world.text(h.stone, 'name', readable(h.stone)).replace(/^The /, 'the ')}, and cross.`, done: false, at: h.at }] },
+      quest: { id: `${BACK}${lost.id}`, title: lost.name, why, from: 'thread', about: h.stone, at: h.at, done: false, steps: [{ text: `${stuck ? 'This story can go no further here, and it can in the moment you held' : 'This story is lost here, and not in the moment you held'}. Go back to it at ${h.world.text(h.stone, 'name', readable(h.stone)).replace(/^The /, 'the ')}, and cross.`, done: false, at: h.at }] },
       next: { how: offer ? 'do' : 'go', asked: true, label, note: why, on: h.stone, ...(offer ? { deed: 'cross' } : { at: h.at }), chain: [] },
     };
   }
