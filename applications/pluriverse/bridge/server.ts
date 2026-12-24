@@ -1,6 +1,7 @@
 /**
  * Process entry. PORT (default 6130), HOST (default 127.0.0.1), BRIDGE_DEPLOYMENT_URL. PLURIVERSE_HOME: the folder agents are kept in (default .pluriverse in
- * yours). PLURIVERSE_NAME: what the first agent to come is called. PLURIVERSE_RELAY: the address of a relay to meet others on, which nothing else can give.
+ * yours). PLURIVERSE_NAME: what the first agent to come is called. PLURIVERSE_RELAY: the address of a relay to meet others on, or a link to a meeting,
+ * which nothing else can give.
  */
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -9,6 +10,7 @@ import { createVerticalBridge } from '../../_shared/vertical-bridge/index.js';
 import { installProcessSafetyNet } from '../../_shared/vertical-bridge/route-errors.js';
 import { pluriverseAffordances, signedAffordances } from '../affordances.js';
 import { Refusal } from '../src/engine.js';
+import { readMeeting } from '../src/meet.js';
 import { Agents } from './agents.js';
 import { dial } from './handlers.js';
 
@@ -29,7 +31,7 @@ const app = createVerticalBridge({ verticalName: 'pluriverse', affordances, hand
 /** The words the published graphs use, as they are at their own address. Read once: whoever asks a thousand times does not keep the disk busy. */
 const vocabulary = readFileSync(new URL('../ontology/plv.ttl', import.meta.url), 'utf8');
 app.get('/ns/plv', (_req, res) => { res.type('text/turtle').send(vocabulary); });
-const server = app.listen(port, host, () => { if (server.listening) process.stdout.write(`pluriverse bridge http://${host}:${port}${relay === undefined ? '' : `, with others at ${new URL(relay).host}`}${signed ? '. Every call has to be signed' : ''}\n`); });
+const server = app.listen(port, host, () => { if (server.listening) process.stdout.write(`pluriverse bridge http://${host}:${port}${relay === undefined ? '' : `, with others at ${readMeeting(relay)?.relay ?? new URL(relay).host}`}${signed ? '. Every call has to be signed' : ''}\n`); });
 // Nothing would hear it otherwise, and it would stay about for nothing.
 server.once('error', (e: NodeJS.ErrnoException) => { process.stderr.write(`[pluriverse-bridge] ${e.code === 'EADDRINUSE' ? `Something is listening at port ${port} already. Give another as PORT.` : e.message}\n`); process.exit(1); });
 // What was done in a run and not kept yet is written down before it goes.

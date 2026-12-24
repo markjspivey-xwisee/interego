@@ -58,7 +58,7 @@ const ERRANDS = 20, LENIENT = 4;
 /** What one may say at once, and how much in five seconds. */
 const WORDS = 200, LINES = 6;
 /** Beats between two askings, and after which an asking nobody repeats has lapsed. */
-const AGAIN = 20, LAPSE = 160, ASKS = 16;
+const AGAIN = 20, LAPSE = 160, ASKS = 16, HOLDS = 2 * AGAIN;
 /** How a walk goes and how its letters are written. Two who differ in it cannot be in one run, so an asking says it, and binds the place it names to it. A page from before this was said finds that the place comes out otherwise, and says so. */
 const SPEECH = `${ENGINE} 2`;
 const bound = (from: Hex): Hex => sha256(`pluriverse walk, ${SPEECH}\n${from}`);
@@ -155,7 +155,7 @@ class Tally {
   list(): readonly Refused[] { return [...this.all.values()].map((x) => ({ ...x })); }
 }
 
-interface Asked { readonly id: string; readonly by: Pubkey; readonly name: string; readonly ground: Ground; /** Whether their walks go as yours do. */ readonly alike: boolean; readonly want: number; readonly coming: Map<Pubkey, Comer>; heard: number; said: number }
+interface Asked { readonly id: string; readonly by: Pubkey; readonly name: string; readonly ground: Ground; /** Whether their walks go as yours do. */ readonly alike: boolean; readonly want: number; readonly coming: Map<Pubkey, Comer>; heard: number; said: number; /** The number of the newest letter that asked it. */ z: number }
 interface Comer { readonly by: Pubkey; readonly name: string; readonly mark: string; /** What the word can be closed with for them. */ readonly pub?: string | undefined; readonly member: CastMember; heard: number }
 /** What somebody brings with them: whom they drive, if it is not themselves, how they look, and what they have done before. */
 export interface Bring { readonly as?: Id; readonly wears?: CastMember['wears']; readonly did?: readonly string[] }
@@ -165,10 +165,12 @@ export class Together {
   /** The walk you are in, or were in last. */
   walk: Walk | null = null;
   private readonly asked = new Map<string, Asked>();
-  private mine: { readonly a: Asked; readonly from: Session; readonly on: ReturnType<Session['onward']>; readonly lend: boolean } | null = null;
+  private mine: { a: Asked; readonly from: Session; readonly on: ReturnType<Session['onward']>; readonly lend: boolean; /** Somebody you said yes to and heard no more. When they come after all, that is enough to set out. */ late?: Pubkey } | null = null;
   /** The walk that began from an asking which lent its universe out. */
   private lent: Walk | null = null;
-  private coming: { readonly id: string; readonly mark: string; readonly bring: Bring; readonly box: EncryptionKeyPair; ready: boolean; /** What you said of yourself when you said you would come. It is what the walk has to say of you. */ told: Raw | null } | null = null;
+  private coming: { readonly id: string; readonly to: Pubkey; readonly mark: string; readonly bring: Bring; readonly box: EncryptionKeyPair; ready: boolean; /** What you said of yourself when you said you would come. It is what the walk has to say of you. */ told: Raw | null } | null = null;
+  /** Askings that have come to a walk without you, and what is to be said of it. */
+  private readonly off = new Map<string, string>();
   private go: { readonly text: string; at: number } | null = null;
   private readonly tally = new Tally();
   private readonly tidings: News[] = [];
@@ -191,7 +193,8 @@ export class Together {
   /** Who asks to be walked with, yourself among them. */
   asks(): readonly Ask[] {
     const me = this.home.me().pub;
-    return [...this.asked.values()].sort((a, b) => by(a.id, b.id)).map((a) => ({
+    // Whoever has said they will come asks nobody themselves, as far as anybody here is told.
+    return [...this.asked.values()].filter((a) => !(this.coming && a === this.mine?.a)).sort((a, b) => by(a.id, b.id)).map((a) => ({
       id: a.id, by: a.by, name: a.name, yours: a.by === me, u: a.ground.u, place: a.ground.place, year: a.ground.year, want: a.want,
       coming: [...a.coming.values()].map((c) => ({ by: c.by, name: c.name })), joined: this.coming?.id === a.id, need: this.home.lacks(a.ground), cannot: a.alike ? null : `${OTHERWISE[0]} ${OTHERWISE[1]}`,
     }));
@@ -209,19 +212,33 @@ export class Together {
     const { sim } = from, me = this.home.me(), w = sim.world;
     const ground: Ground = { u: from.u, heads: uniq(from.heads), place: sim.place.id, year: w.year, ...(w.through === null ? {} : { through: w.through }), out: uniq(w.reading.out), from: sim.place.hash };
     if (this.mine) this.asked.delete(this.mine.a.id);
-    const a: Asked = { id: fresh(), by: me.pub, name: me.name, ground, alike: true, want, coming: new Map(), heard: this.beats, said: -AGAIN };
+    const a: Asked = { id: fresh(), by: me.pub, name: me.name, ground, alike: true, want, coming: new Map(), heard: this.beats, said: -AGAIN, z: 0 };
     this.asked.set(a.id, a); this.mine = { a, from, on: from.onward(), lend }; this.coming = null;
     this.beat();
     return this.asks().find((x) => x.id === a.id) as Ask;
   }
   /** Says you will come. What you lack is fetched first, and then it is told; they set out without you if it takes too long. */
   join(id: string, bring: Bring = {}): void {
+    if (this.coming?.id === id) return;
     const a = this.asked.get(id);
     if (!a || a.by === this.home.me().pub) throw new Refusal('moved-on', 'Nobody is asking that any more.', 'See who is asking now.');
     if (!a.alike) throw new Refusal('another-version', `You cannot walk with ${a.name}. ${OTHERWISE[0]}`, OTHERWISE[1]);
     if (this.walk && !this.walk.over && !this.walk.alone) throw new Refusal('already-there', 'You are walking with somebody.', 'Come to an end together first, or leave them.');
-    this.withdraw(); this.coming = { id, mark: fresh(), bring, box: generateKeyPair(), ready: false, told: null };
+    // Two who ask each other and both say yes at the same moment would both have stopped asking. So one of them, always the same, asks on, and only of the other, and says so.
+    if (!(this.mine && this.home.me().pub < a.by)) this.withdraw();
+    for (const k of [...this.mine?.a.coming.keys() ?? []]) if (k !== a.by) this.mine?.a.coming.delete(k);
+    this.coming = { id, to: a.by, mark: fresh(), bring, box: generateKeyPair(), ready: false, told: null };
     this.beat();
+  }
+  /** An asking that you did not say yes to, and that is no more since they have set out: with whom. Null where it is not known that they have. */
+  went(id: string): string | null { return this.off.get(id) ?? null; }
+  /**
+   * You do not go with them after all. If you asked others all the while, that begins afresh: whoever had said yes to it has let go of that since, and would be waited for
+   * in vain. Only where the other was heard no more it stays the same asking. They may have said yes to it and still be fetching what they lack.
+   */
+  private stay(same = false): void {
+    const to = this.coming?.to; this.coming = null; const m = this.mine; if (!m) return; delete m.late; if (same && to !== undefined) m.late = to;
+    this.asked.delete(m.a.id); m.a = { ...m.a, id: same ? m.a.id : fresh(), coming: new Map(), heard: this.beats, said: -AGAIN }; this.asked.set(m.a.id, m.a);
   }
   /** Takes back an asking of yours, or a word that you would come. */
   withdraw(): void { if (this.mine) this.asked.delete(this.mine.a.id); this.mine = null; this.coming = null; }
@@ -258,7 +275,8 @@ export class Together {
   private setOut(terms: Terms, marks: readonly (readonly [Pubkey, string, string])[], word: string | null): Walk {
     const me = this.home.me(), names = new Map(marks.map(([k, , n]) => [k, n])), mine = terms.cast.find((m) => m.by === me.pub) as CastMember;
     const w = new Walk(this.home.begin(terms, mine.who), short([terms, marks]), me, names, { post: (t) => { this.post(t); }, tally: this.tally, news: (n) => { this.tell(n); }, pulse: () => { this.pulse(); } }, word);
-    this.coming = null; this.walk = w; this.lines.clear();
+    for (const x of [this.mine?.a.id, this.coming?.id]) if (x !== undefined) this.asked.delete(x);
+    this.mine = null; this.coming = null; this.walk = w; this.lines.clear();
     this.tell({ kind: 'began', text: `You are walking with ${listed(w.walkers.filter((x) => !x.you).map((x) => x.name))}.` });
     w.speak();
     return w;
@@ -275,12 +293,12 @@ export class Together {
     }
     this.pulse();
     const me = this.home.me();
-    for (const a of [...this.asked.values()]) if (a !== this.mine?.a && this.beats - a.heard > LAPSE) { this.asked.delete(a.id); if (this.coming?.id === a.id) { this.coming = null; this.tell({ kind: 'unready', text: `${cap(a.name)} is not asking any more.` }); } }
+    for (const a of [...this.asked.values()]) if (a !== this.mine?.a && this.beats - a.heard > LAPSE) this.unasked(a, true);
     const { mine: m, coming: c } = this;
     if (m) {
       for (const x of [...m.a.coming.values()]) if (this.beats - x.heard > LAPSE) m.a.coming.delete(x.by);
-      if (m.a.coming.size >= m.a.want) this.begin();
-      else if (this.beats - m.a.said >= AGAIN) { m.a.said = this.beats; m.a.heard = this.beats; this.post(sealed(me, { k: 'ask', z: this.beats, by: me.pub, name: me.name, id: m.a.id, v: SPEECH, want: m.a.want, t: { ...m.a.ground, from: bound(m.a.ground.from) } as unknown as Raw, with: [...m.a.coming.values()].map((x) => [x.by, x.name]) })); }
+      if (c ? m.a.coming.has(c.to) : m.a.coming.size >= m.a.want || (m.late !== undefined && m.a.coming.has(m.late))) this.begin();
+      else if (this.beats - m.a.said >= AGAIN) { m.a.said = this.beats; m.a.heard = this.beats; this.post(sealed(me, { k: 'ask', z: this.beats, by: me.pub, name: me.name, id: m.a.id, v: SPEECH, want: m.a.want, ...(c ? { only: c.to } : {}), t: { ...m.a.ground, from: bound(m.a.ground.from) } as unknown as Raw, with: [...m.a.coming.values()].map((x) => [x.by, x.name]) })); }
     }
     const a = c ? this.asked.get(c.id) : undefined;
     if (c && a && this.beats - a.said >= AGAIN) {
@@ -288,12 +306,12 @@ export class Together {
       if (!c.ready && this.home.lacks(a.ground) === null) {
         try { c.ready = bound(this.home.place(a.ground).hash) === a.ground.from; if (!c.ready) throw new Refusal('not-alike', 'The place they are in comes out otherwise here.', 'Look for a newer copy of the engine.'); } catch (e) {
           if (!(e instanceof Refusal)) throw e;
-          this.coming = null; this.tell({ kind: 'unready', text: `You cannot walk with ${a.name}. ${e.message} ${e.next}` });
+          this.stay(); this.tell({ kind: 'unready', text: `You cannot walk with ${a.name}. ${e.message} ${e.next}` });
           return;
         }
       }
       const { as, wears, did } = c.bring;
-      if (c.ready) { c.told ??= { name: me.name, ...(this.home.driver === undefined ? {} : { driver: this.home.driver }), ...(as === undefined ? {} : { as }), ...(wears === undefined ? {} : { wears: wears as Raw }), ...(did === undefined ? {} : { did }) }; this.post(sealed(me, { k: 'come', z: this.beats, by: me.pub, id: c.id, m: c.mark, x: c.box.publicKey, ...c.told })); }
+      if (c.ready) { c.told ??= { name: me.name, ...(this.home.driver === undefined ? {} : { driver: this.home.driver }), ...(as === undefined ? {} : { as }), ...(wears === undefined ? {} : { wears: wears as Raw }), ...(did === undefined ? {} : { did }) }; this.post(sealed(me, { k: 'come', z: this.beats, by: me.pub, id: c.id, to: c.to, m: c.mark, x: c.box.publicKey, ...c.told })); }
     }
   }
   private pulse(): void {
@@ -378,20 +396,28 @@ export class Together {
       if (l.body['k'] === 'ask') this.heardAsk(from, l.body); else if (l.body['k'] === 'come') this.heardCome(from, l.body); else if (l.body['k'] === 'go') this.heardGo(from, l.body); else this.tally.add('malformed', { name: nameIn(l.body['name']), by: from });
     }
   }
+  /** Somebody does not ask any more, or not you. Whoever has said they would come is told. */
+  private unasked(a: Asked, lapsed = false): void { this.asked.delete(a.id); if (this.coming?.id === a.id) { this.stay(lapsed); this.tell({ kind: 'unready', text: `${cap(a.name)} is not asking any more.${this.mine ? ' You still are.' : ''}` }); } }
   private heardAsk(from: Pubkey, b: Raw): void {
-    const id = b['id'] as string, had = this.asked.get(id), t = b['t'], name = nameIn(b['name']), want = b['want'];
+    const id = b['id'] as string, had = this.asked.get(id), t = b['t'], name = nameIn(b['name']), want = b['want'], only = b['only'];
     const pairs = Array.isArray(b['with']) ? (b['with'] as readonly unknown[]).slice(0, COMPANY) : [], coming = new Map(pairs.flatMap((x): (readonly [Pubkey, Comer])[] => (Array.isArray(x) && typeof x[0] === 'string' && HEX64.test(x[0]) ? [[x[0], { by: x[0], name: nameIn(x[1]), mark: '', member: { who: visitorId(x[0]) }, heard: 0 }]] : [])));
-    if (had && had.by !== from) return;
-    if (!count(want, COMPANY - 1) || want < 1 || !isPlay(playOf(t))) { this.tally.add('malformed', { name, by: from }); return; }
+    if ((had && had.by !== from) || this.off.has(id)) return;
+    if (!count(want, COMPANY - 1) || want < 1 || (only !== undefined && (typeof only !== 'string' || !HEX64.test(only))) || !isPlay(playOf(t))) { this.tally.add('malformed', { name, by: from }); return; }
+    // A letter from before, sent again by whoever kept it, says nothing.
+    const z = count(b['z'], Number.MAX_SAFE_INTEGER) ? b['z'] : 0; if (had) { if (z <= had.z) return; had.z = z; }
+    // They have said yes to somebody themselves, and wait for nobody but them.
+    if (only !== undefined && only !== this.home.me().pub) { if (had) this.unasked(had); return; }
     if (had) { had.heard = this.beats; had.coming.clear(); for (const [k, c] of coming) had.coming.set(k, c); return; }
-    // One asking at a time from each, and so many in all.
-    for (const a of [...this.asked.values()]) if (a.by === from) this.asked.delete(a.id);
+    // One asking at a time from each, and so many in all. What they asked before may be sent again by somebody else, or asked in another window of theirs, so the one that stands goes only when it is heard no more.
+    const theirs1 = [...this.asked.values()].filter((a) => a.by === from); if (theirs1.some((a) => this.beats - a.heard <= HOLDS)) return;
+    for (const a of theirs1) this.unasked(a);
     if (this.asked.size >= ASKS) return;
-    this.asked.set(id, { id, by: from, name, ground: groundOf(t as Raw), alike: b['v'] === SPEECH, want, coming, heard: this.beats, said: -AGAIN });
+    this.asked.set(id, { id, by: from, name, ground: groundOf(t as Raw), alike: b['v'] === SPEECH, want, coming, heard: this.beats, said: -AGAIN, z });
   }
   private heardCome(from: Pubkey, b: Raw): void {
     const a = this.mine?.a, name = nameIn(b['name']), who = b['as'], driver = b['driver'], mark = b['m'], pub = isPub(b['x']) ? b['x'] : undefined;
-    if (!a || a.id !== b['id']) return;
+    // Somebody else may ask under the number of your asking, and a yes to them is none to you.
+    if (!a || a.id !== b['id'] || (b['to'] !== undefined && b['to'] !== a.by) || (this.coming && this.coming.to !== from)) return;
     const had = a.coming.get(from);
     if (had && had.mark === mark) { had.heard = this.beats; return; }
     const member = { who: who ?? visitorId(from), ...(driver === undefined ? {} : { driver }), name, ...(b['wears'] === undefined ? {} : { wears: b['wears'] }), ...(b['did'] === undefined ? {} : { did: b['did'] }) } as CastMember;
@@ -400,21 +426,23 @@ export class Together {
     a.coming.set(from, { by: from, name, mark, pub, member, heard: this.beats });
   }
   private heardGo(from: Pubkey, b: Raw): void {
-    const c = this.coming, a = c ? this.asked.get(c.id) : undefined, me = this.home.me().pub, t = b['t'], marks = b['marks'];
-    if (!c || !a || a.id !== b['id'] || a.by !== from) return;
+    const c = this.coming, a = this.asked.get(b['id'] as string), me = this.home.me().pub, t = b['t'], marks = b['marks'];
+    if (!a || a.by !== from) return;
     const bad = (): void => { this.tally.add('malformed', { name: a.name, by: from }); };
     if (!isPlay(playOf(t)) || !raw(t) || !Array.isArray(marks) || !marks.every((m): m is [Pubkey, string, string] => Array.isArray(m) && m.length === 3 && typeof m[0] === 'string' && isMark(m[1]) && typeof m[2] === 'string')) { bad(); return; }
     const terms: Terms = { ...groundOf(t), clock: t['clock'] as number, cast: t['cast'] as readonly CastMember[] }, driven = terms.cast.filter((m) => m.driver !== 'rule'), keys = driven.map((m) => m.by);
     if (canonical({ ...groundOf(t), from: bound(terms.from) }) !== canonical(a.ground) || driven.length < 2 || driven.length > COMPANY || driven.some((m) => m.by === undefined || !theirs(m.who, m.by)) || new Set(keys).size !== keys.length || new Set(terms.cast.map((m) => m.who)).size !== terms.cast.length || canonical([...keys].sort()) !== canonical(marks.map((m) => m[0]).sort())) { bad(); return; }
-    this.asked.delete(a.id);
+    this.asked.delete(a.id); this.off.set(a.id, `${cap(a.name)} has set out with ${listed(marks.filter((m) => m[0] !== from).map((m) => nameIn(m[2])))}. You can ask them when they are back.`); if (this.off.size > ASKS) this.off.delete(this.off.keys().next().value as string);
+    if (c?.id !== a.id) return;
     const mine = driven.find((m) => m.by === me);
-    if (!mine) { this.coming = null; this.tell({ kind: 'unready', text: `${cap(a.name)} has set out without you.` }); return; }
-    if (marks.find((m) => m[0] === me)?.[1] !== c.mark || (mine.who !== visitorId(me) && mine.who !== c.bring.as)) { bad(); this.coming = null; return; }
+    if (!mine) { this.stay(); this.tell({ kind: 'unready', text: `${cap(a.name)} has set out without you.` }); return; }
+    // They set out with a yes of yours that you have taken back since, and have not heard the one that you gave after it.
+    const late = marks.find((m) => m[0] === me)?.[1] !== c.mark; if (late || (mine.who !== visitorId(me) && mine.who !== c.bring.as)) { if (!late) bad(); this.stay(); this.tell({ kind: 'unready', text: `${cap(a.name)} has set out without you.` }); return; }
     // You sign for what is written of you, so it has to be what you said. Of somebody who lives there nothing but who drives them and what you did is yours to say.
-    if (!asTold(mine, mine.who === visitorId(me), c.told ?? {}) || marks.find((m) => m[0] === me)?.[2] !== nameIn(c.told?.['name'])) { this.coming = null; this.tally.add('malformed', { name: a.name, by: from }, 'Wrote down of you what you did not say.'); this.tell({ kind: 'unready', text: `You have not set out with ${a.name}. What they wrote down of you is not what you said of yourself. Go with somebody else, or ask others along yourself.` }); return; }
+    if (!asTold(mine, mine.who === visitorId(me), c.told ?? {}) || marks.find((m) => m[0] === me)?.[2] !== nameIn(c.told?.['name'])) { this.stay(); this.tally.add('malformed', { name: a.name, by: from }, 'Wrote down of you what you did not say.'); this.tell({ kind: 'unready', text: `You have not set out with ${a.name}. What they wrote down of you is not what you said of yourself. Go with somebody else, or ask others along yourself.` }); return; }
     const mineIn = Array.isArray(b['words']) ? (b['words'] as readonly unknown[]).find((x): x is [Pubkey, WrappedKey] => Array.isArray(x) && x[0] === me && raw(x[1])) : undefined; let word: string | null = null;
     try { word = mineIn ? unwrapKey(mineIn[1], c.box.secretKey)?.key ?? null : null; } catch { /* It is not closed as it should be, and then there is none. */ }
-    try { this.setOut(terms, marks.map(([k, m, n]) => [k, m, nameIn(n)] as const), word); } catch (e) { if (!(e instanceof Refusal)) throw e; this.coming = null; bad(); this.tell({ kind: 'unready', text: `You cannot walk with ${a.name}. ${e.message}` }); }
+    try { this.setOut(terms, marks.map(([k, m, n]) => [k, m, nameIn(n)] as const), word); } catch (e) { if (!(e instanceof Refusal)) throw e; this.stay(); bad(); this.tell({ kind: 'unready', text: `You cannot walk with ${a.name}. ${e.message}` }); }
   }
 }
 /** Said of somebody whose walks go otherwise: why, and what would help. */

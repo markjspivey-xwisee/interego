@@ -15,10 +15,12 @@ import { bringsAbout, changes } from '../src/deeds.js';
 import { twoWays } from '../src/multiverse.js';
 import { astray, outright } from '../src/replay.js';
 import type { Progress } from '../src/replay.js';
+import type { Ask } from '../src/together.js';
 import { writeBundle } from '../src/fed.js';
 import { bundleIn } from '../src/pod.js';
 import { nowhere } from '../src/next.js';
 import { beginsAt, losing, lostBySettling } from '../src/quests.js';
+import { readMeeting } from '../src/meet.js';
 import { again } from '../src/settle.js';
 import { inside } from '../src/view.js';
 import { PACKS } from '../packs/index.js';
@@ -246,13 +248,34 @@ const clock = (ticks: number): string => { const s = Math.round(ticks / TICKS); 
 // ── who is given what ───────────────────────────────────────────────────────────────────
 
 /** Whom a universe reaches once it is given out: every way out of this page, and everybody heard on it by name. It is one gift for all of them, so this is said before it is given. */
-export function reaches(app: Pick<App, 'company' | 'plv'>, roads: readonly Road[] = app.company): { /** Those there now, or nothing. */ readonly who: string; readonly says: string } {
+export function reaches(app: Pick<App, 'company' | 'plv'>, roads: readonly Road[] = app.company): { /** Those there now, or nothing. */ readonly who: string; readonly many: boolean; readonly says: string } {
   const { plv } = app, where = roads.map((r) => r.name.replace(/^(?:Your|Others) /, (x) => x.toLowerCase())), at = new Map<string, string>();
   for (const r of roads) if (r.channel.up?.() !== false) for (const x of r.peer.stats().here) if (x.by !== plv.me.pub) at.set(x.by || ` ${x.name}`, x.by ? plv.who(x.by).name : x.name || 'someone');
   // A name that two of them have, or that nobody chose, does not say who it is. The key does.
   const names = [...at], who = listed(names.map(([k, n]) => (k.startsWith(' ') ? `somebody who goes by ${n} and has not shown their key` : /^(someone|a walker)$/i.test(n) ? `whoever signs as ${plv.who(k).mark}` : names.some(([j, m]) => j !== k && m === n) ? `${n} ${plv.who(k).mark}` : n)));
-  if (roads.length === 0) return { who, says: 'This page can hear nobody yet. Whoever comes to a channel with you is given it.' };
-  return { who, says: `It goes to everyone who is on ${roads.length === 1 ? 'this channel' : 'a channel'} with you: ${listed(where)}. ${who ? `That is ${who} now, and whoever comes later.` : 'Nobody else is there now. Whoever comes is given it.'}` };
+  if (roads.length === 0) return { who, many: names.length > 1, says: 'This page can hear nobody yet. Whoever comes to a channel with you is given it.' };
+  return { who, many: names.length > 1, says: `It goes to everyone who is on ${roads.length === 1 ? 'this channel' : 'a channel'} with you: ${listed(where)}. ${who ? `That is ${who} now, and whoever comes later.` : 'Nobody else is there now. Whoever comes is given it.'}` };
+}
+
+/** A place and its universe, as they are spoken of. */
+export const whereIs = (plv: Pluriverse, u: UniverseId, place: string): string => { const c = plv.cards().find((x) => x.u === u), p = c?.places.find((x) => x.id === place); return c ? `${p ? `${p.name}, in ` : ''}${c.name}` : 'a universe that is on its way to you'; };
+/** What an asking of yours still waits for. */
+export const waits = (a: Ask): string => { const n = (x: number): string => ['nobody', 'one', 'two', 'three'][x] ?? String(x), left = a.want - a.coming.length; return a.coming.length === 0 ? `Nobody has said yes yet. You set out as soon as ${a.want === 1 ? 'somebody has' : `${n(a.want)} of them have`}.` : `${listed(a.coming.map((x) => x.name)).replace(/^./, (c) => c.toUpperCase())} will come.${left > 0 ? ` ${n(left).replace(/^./, (c) => c.toUpperCase())} more, and you set out.` : ' You set out in a moment.'}`; };
+/** What an asking that you said yes to still waits for. */
+export const comes = (a: Ask): string => `You have said you will come. ${a.need !== null ? `${a.need} It is on its way.` : a.want > Math.max(1, a.coming.length) ? 'It begins as soon as enough of you have said yes.' : 'It begins in a moment.'}`;
+/** Asks the others on a channel to step in where you stand. They can only begin from what they are given, so it is given with it. Says whether they were asked. */
+export async function askOut(app: App, r: Road): Promise<boolean> {
+  const { ui, plv } = app, cap1 = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1);
+  if (!await app.callMe()) return false;
+  for (const c of app.company) c.together.withdraw();
+  if (app.session?.changed) app.keep();
+  const s = app.session; if (!s) throw new Refusal('nowhere', 'You are not in a place yet.', 'Walk into one first.');
+  const given = plv.shared().includes(s.u), alarms = given ? [] : plv.manifest([s.u]).alarms, others = new Set(r.peer.stats().here.flatMap((x) => (x.by && x.by !== plv.me.pub ? [x.by] : []))).size, most = Math.min(3, others);
+  const to = reaches(app, [r]), { name } = plv.card(s.u);
+  const got = await ui.ask('Walk together', most > 1 ? [{ id: 'want', label: 'You set out when', need: true, value: '1', options: ['one of them has said yes', 'two of them have', 'three of them have'].slice(0, most).map((label, i) => ({ value: String(i + 1), label })) }] : [], 'Ask them',
+    `${to.who ? `${cap1(to.who)} ${to.many ? 'are' : 'is'}` : 'Whoever comes is'} asked to step in beside you in ${whereIs(plv, s.u, s.place.id)}. It is one world for all of you from then on, and each keeps what they themselves have done.${given ? '' : ` ${name} is given out for it at once, with all of its past, whether or not they say yes. ${to.says} That stops when you ask no longer, or when the walk is over. Whoever has it by then keeps it.`}${alarms.length > 0 ? ` Look at this first: something in it looks like a secret. ${alarms.slice(0, 5).join(' ')}` : ''}`);
+  if (!got) return false; const now1 = app.session; if (!now1 || now1.u !== s.u || now1.place.id !== s.place.id) throw new Refusal('moved-on', 'You are somewhere else by now.', 'Ask again from here.');
+  r.together.ask(now1, Number(got['want'] ?? '1'), !given); r.peer.hello(); return true;
 }
 
 // ── what a replay shows ─────────────────────────────────────────────────────────────────
@@ -962,34 +985,20 @@ export function makeLoom(app: App): LoomPane {
     if (shows && shown) { ui.closeSheet(); chosen = [shows.u]; aim(true); setTimeout(() => { if (shown && chosen?.[0] === shows.u) choose(shows.u); }, ui.reducedMotion || !newest ? 0 : 3600); }
   }
   /** Where an asking stands, in words. The universe may still be on its way here. */
-  const whereIs = (u: UniverseId, place: string): string => { const c = plv.cards().find((x) => x.u === u), p = c?.places.find((x) => x.id === place); return c ? `${p ? `${p.name}, in ` : ''}${c.name}` : 'a universe that is on its way to you'; };
   const cap1 = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1);
-  /** Asks the others on a channel to step in where you stand. They can only begin from what they are given, so it is given with it. */
-  async function askOut(r: Road): Promise<void> {
-    if (!await app.callMe()) return;
-    for (const c of app.company) c.together.withdraw();
-    if (app.session?.changed) app.keep();
-    const s = app.session; if (!s) throw new Refusal('nowhere', 'You are not in a place yet.', 'Walk into one first.');
-    const given = plv.shared().includes(s.u), alarms = given ? [] : plv.manifest([s.u]).alarms, others = new Set(r.peer.stats().here.flatMap((x) => (x.by && x.by !== plv.me.pub ? [x.by] : []))).size, most = Math.min(3, others);
-    const to = reaches(app, [r]), { name } = plv.card(s.u);
-    const got = await ui.ask('Walk together', most > 1 ? [{ id: 'want', label: 'You set out when', need: true, value: '1', options: ['one of them has said yes', 'two of them have', 'three of them have'].slice(0, most).map((label, i) => ({ value: String(i + 1), label })) }] : [], 'Ask them',
-      `${to.who ? `${cap1(to.who)} ${others > 1 ? 'are' : 'is'}` : 'Whoever comes is'} asked to step in beside you in ${whereIs(s.u, s.place.id)}. It is one world for all of you from then on, and each keeps what they themselves have done.${given ? '' : ` ${name} is given out for it at once, with all of its past, whether or not they say yes. ${to.says} That stops when you ask no longer, or when the walk is over. Whoever has it by then keeps it.`}${alarms.length > 0 ? ` Look at this first: something in it looks like a secret. ${alarms.slice(0, 5).join(' ')}` : ''}`);
-    if (!got) return; const now1 = app.session; if (!now1 || now1.u !== s.u || now1.place.id !== s.place.id) throw new Refusal('moved-on', 'You are somewhere else by now.', 'Ask again from here.');
-    r.together.ask(now1, Number(got['want'] ?? '1'), !given); r.peer.hello(); companySaid = ''; tellCompany();
-  }
   const told1 = (): void => { companySaid = ''; tellCompany(); };
   /** Those who walk, or would: on one channel. */
   const walkLines = (r: Road): Child[] => {
     const w = app.along, here = r.channel.up?.() !== false && r.peer.stats().here.some((x) => x.by !== undefined && x.by !== plv.me.pub), names = (xs: readonly { readonly name: string }[]): string => listed(xs.map((x) => x.name));
-    if (w) return r.together.walk !== w ? [] : [h('div', { class: 'acts' }, h('p', { class: 'says' }, `You are walking with ${names(w.walkers.filter((x) => !x.you && x.here))} in ${whereIs(w.u, w.place.id)}. Time goes on there while you read.`), ui.button('Go back to them', () => app.go('walk'), { kind: 'main' }))];
+    if (w) return r.together.walk !== w ? [] : [h('div', { class: 'acts' }, h('p', { class: 'says' }, `You are walking with ${names(w.walkers.filter((x) => !x.you && x.here))} in ${whereIs(plv, w.u, w.place.id)}. Time goes on there while you read.`), ui.button('Go back to them', () => app.go('walk'), { kind: 'main' }))];
     const asks = r.together.asks(), mine = asks.find((a) => a.yours);
     return [
-      ...asks.filter((a) => !a.yours).map((a) => h('div', { class: 'acts' }, h('p', { class: 'says' }, `${cap1(a.name)} asks who will walk with them in ${whereIs(a.u, a.place)}.`),
-        a.cannot !== null ? h('p', { class: 'note' }, a.cannot) : a.joined ? h('p', { class: 'note' }, a.need === null ? 'You have said you will come. It begins in a moment.' : `You have said you will come. ${a.need} It is on its way.`) : null,
+      ...asks.filter((a) => !a.yours).map((a) => h('div', { class: 'acts' }, h('p', { class: 'says' }, `${cap1(a.name)} asks who will walk with them in ${whereIs(plv, a.u, a.place)}.`),
+        a.cannot !== null ? h('p', { class: 'note' }, a.cannot) : a.joined ? h('p', { class: 'note' }, comes(a)) : null,
         a.cannot !== null ? null : a.joined ? ui.button('Stay here after all', () => { r.together.withdraw(); told1(); }, { kind: 'quiet' }) : ui.button('Go with them', async () => { await app.come(r, a.id); told1(); }, { kind: 'main' }))),
-      mine ? h('div', { class: 'acts' }, h('p', { class: 'says' }, `You have asked who will walk with you in ${whereIs(mine.u, mine.place)}.`), h('p', { class: 'note' }, mine.coming.length === 0 ? 'Nobody has said yes yet. The walk begins as soon as somebody has.' : `${cap1(names(mine.coming))} will come. ${mine.want - mine.coming.length} more, and you set out.`),
+      mine ? h('div', { class: 'acts' }, h('p', { class: 'says' }, `You have asked who will walk with you in ${whereIs(plv, mine.u, mine.place)}.`), h('p', { class: 'note' }, waits(mine)),
         mine.coming.length > 0 ? ui.button('Set out now', () => { r.together.begin(); }, { kind: 'main' }) : null, ui.button('Ask no longer', () => { r.together.withdraw(); told1(); }, { kind: 'quiet' }))
-        : here && !asks.some((a) => a.joined) && app.session ? h('div', { class: 'acts' }, ui.button('Walk together', () => askOut(r), { kind: asks.length > 0 ? 'quiet' : 'main' }), h('p', { class: 'need' }, `Ask them to step in beside you in ${whereIs(app.session.u, app.session.place.id)}.`)) : null,
+        : here && !asks.some((a) => a.joined) && app.session ? h('div', { class: 'acts' }, ui.button('Walk together', async () => { await askOut(app, r); told1(); }, { kind: asks.length > 0 ? 'quiet' : 'main' }), h('p', { class: 'need' }, `Ask them to step in beside you in ${whereIs(plv, app.session.u, app.session.place.id)}.`)) : null,
       r.channel.up?.() !== false && r.peer.stats().here.length > 0 && r.peer.stats().here.every((x) => x.by === plv.me.pub) ? h('p', { class: 'note' }, 'That is you, in another window with the same key. To walk together, open this page in another browser or on another device, or have somebody else come.') : null,
     ];
   };
@@ -1000,37 +1009,39 @@ export function makeLoom(app: App): LoomPane {
       here.length === 0 ? h('p', { class: 'says' }, 'This page has no way to hear anyone at the moment. Copy a universe and hand it over instead.') : null,
       owing ? h('div', { class: 'part' }, h('p', { class: 'says' }, `Your part of the walk with ${listed(owing)}${plv.card(app.u).mine ? ` is in ${nameOf(app.u)}, and they` : ' is only here, and they'} cannot have it until you give it out.`), h('div', { class: 'acts' }, ui.button('Give it out', async () => { if (app.session?.changed && !app.along) app.keep(); await app.give(app.u); told1(); }, { kind: 'main' }))) : null,
       ...parts.map((p) => h('div', { class: 'part' }, h('p', { class: 'says' }, `${cap1(p.name)}’s part of a walk you were in is here, in ${nameOf(p.u)}. ${cap1(nameOf(app.u))} does not hold it yet.`), h('div', { class: 'acts' }, ui.button('See the two together', () => openPreview(app.u, p.u))))),
-      ...here.map(({ r, n, s }) => h('div', { class: 'part' }, h('h3', {}, n), r.channel.up?.() === false ? h('p', { class: 'need no', role: 'status' }, 'This relay cannot be reached. Trying again.') : s.here.length === 0 ? h('p', { class: 'note' }, 'Nobody is here yet.') : null,
+      ...here.map(({ r, n, s }) => h('div', { class: 'part' }, h('h3', {}, cap1(n)), r.channel.up?.() === false ? h('p', { class: 'need no', role: 'status' }, r.channel.why?.() ?? 'This relay cannot be reached. Trying again.') : s.here.length === 0 ? h('p', { class: 'note' }, 'Nobody is here yet.') : null,
         s.here.length === 0 ? null : h('ul', { class: 'list' }, ...s.here.map((x) => {
-          const busy = x.universes.length > 0 || given.length > 0 || r.together.lending() !== null, step = !busy ? null : h('span', { class: `meta ${x.inStep ? 'ok' : 'wait'}` }, x.inStep ? 'in step' : s.waiting > 0 ? `waiting for ${s.waiting}` : 'catching up'), left = seen.get(`${n} ${x.by}`)?.stopped ?? new Map<UniverseId, number>();
+          const busy = x.universes.length > 0 || given.length > 0 || r.together.lending() !== null, step = !busy ? null : h('span', { class: `meta ${x.inStep ? 'ok' : 'wait'}` }, x.inStep ? 'in step' : s.waiting > 0 ? `waiting for ${s.waiting}` : 'catching up'), left = seen.get(`${roadOf(r)} ${x.by}`)?.stopped ?? new Map<UniverseId, number>();
           return h('li', {}, h('div', { class: 'spread' }, h('p', { class: 'says' }, x.by === plv.me.pub ? 'You, somewhere else' : (x.by ? plv.who(x.by).name : x.name) || 'someone', ' ', x.by ? (x.by !== plv.me.pub && plv.who(x.by).name.includes(plv.who(x.by).mark) ? null : h('span', { class: 'mark' }, plv.who(x.by).mark)) : h('span', { class: 'meta' }, 'has not shown their key')), step), h('p', { class: 'meta' }, x.universes.length ? `Gives out ${listed(x.universes.slice(0, 5).map((y) => called.get(y.u) ?? y.name))}${x.universes.length > 5 ? ' and others' : ''}.` : 'Gives nothing out.'),
             ...[...left].filter(([u]) => plv.store.heads(u).length > 0).slice(0, 5).map(([u, at]) => h('p', { class: 'meta' }, `No longer gives out ${nameOf(u)}. What you have of it is as of ${hour(at)}.`)));
         })),
-        ...[...seen].filter(([k, x]) => k.startsWith(`${n} `) && !s.here.some((y) => k === `${n} ${y.by}`) && Date.now() - x.last < 12 * 3600e3).slice(-6).map(([, x]) => h('p', { class: 'meta' }, `${cap1(x.name)} was here until ${hour(x.last)}.`)),
+        ...[...seen].filter(([k, x]) => k.startsWith(`${roadOf(r)} `) && !s.here.some((y) => k === `${roadOf(r)} ${y.by}`) && Date.now() - x.last < 12 * 3600e3).slice(-6).map(([, x]) => h('p', { class: 'meta' }, `${cap1(x.name)} was here until ${hour(x.last)}.`)),
         s.refused.length > 0 ? h('p', { class: 'need no' }, `${s.refused.length === 1 ? 'One thing that came was' : `${s.refused.length} things that came were`} refused: ${s.refused[0]!.why}`) : null, ...walkLines(r),
-        host.channels.some((c) => c.channel === r.channel) ? null : h('div', { class: 'row' }, ui.button('Leave this channel', async () => { if (app.along && r.together.walk === app.along && !await app.goAlone('You are about to leave the channel you walk over.')) return; app.quit(r); told1(); }, { kind: 'quiet' })))),
+        host.channels.some((c) => c.channel === r.channel) ? null : h('div', { class: 'row' }, r.at !== undefined && readMeeting(r.at) !== null ? ui.button('Show the link', () => { app.meet(r); }) : null, ui.button('Leave this channel', async () => { if (app.along && r.together.walk === app.along && !await app.goAlone('You are about to leave the channel you walk over.')) return; app.quit(r); told1(); }, { kind: 'quiet' })))),
       h('div', { class: 'part' }, h('h3', {}, 'What you give out'), h('p', { class: 'note' }, given.length === 0 ? (lent.length > 0 ? `Only ${listed(lent.map(nameOf))}, for your walk together, and until it is over.` : 'Nothing yet. Nobody is given anything until you say so.') : 'Whoever is here is given these, with all of their past, and whatever is said in them next.'), scans.files > 0 ? h('p', { class: 'note' }, `${scans.files === 1 ? 'The file of one scan goes' : `The files of ${scans.files} scans go`} with them, ${weight(scans.bytes)}, to whoever asks while you are here.`) : null, spoilt > 0 ? h('p', { class: 'note' }, `${spoilt === 1 ? 'A file that was sent for a scan was' : `${spoilt} files that were sent for scans were`} not what had been asked for, and ${spoilt === 1 ? 'was' : 'were'} thrown away.`) : null,
-        h('div', { class: 'pick' }, ...strands.filter((x) => x.tips.length > 0 && (given.includes(x.u) || plv.card(x.u).mine)).map((x) => { const box = h('input', { type: 'checkbox', checked: given.includes(x.u), onchange: () => { void (async () => { if (box.checked) await app.give(x.u); else { plv.share(x.u, false); for (const r of app.company) r.peer.hello(); ui.tell(`${nameOf(x.u)} is given out no longer. Whoever has it keeps what they have.`); } })().catch(refused).finally(() => { box.checked = plv.shared().includes(x.u); told1(); }); } }); return h('label', {}, box, h('span', {}, nameOf(x.u))); }))),
+        h('div', { class: 'pick' }, ...strands.filter((x) => x.tips.length > 0 && (given.includes(x.u) || plv.card(x.u).mine)).map((x) => { const box = h('input', { type: 'checkbox', 'aria-label': nameOf(x.u), checked: given.includes(x.u), onchange: () => { void (async () => { if (box.checked) await app.give(x.u); else { plv.share(x.u, false); for (const r of app.company) r.peer.hello(); ui.tell(`${nameOf(x.u)} is given out no longer. Whoever has it keeps what they have.`); } })().catch(refused).finally(() => { box.checked = plv.shared().includes(x.u); told1(); }); } }); return h('label', {}, box, h('span', {}, nameOf(x.u))); }))),
     ];
   };
   let companySaid = '', /** When a finger last came down on it: what is under a finger is not drawn afresh before it has been pressed. */ pressedAt = -1e9;
   /** Who has been here while this page was open, when they were last heard, and what they gave out and do so no longer. */
   const seen = new Map<string, { readonly name: string; readonly last: number; readonly gives: readonly UniverseId[]; readonly stopped: ReadonlyMap<UniverseId, number> }>();
+  /** Two rooms go by the same name, and are told apart by their links. */
+  const roadOf = (r: Road): string => r.at ?? r.name;
   const hour = (at: number): string => new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   const lookRound = (): void => {
     for (const r of app.company) if (r.channel.up?.() !== false) for (const x of r.peer.stats().here) {
-      if (x.by === '' || x.by === plv.me.pub) continue; const k = `${r.name} ${x.by}`, had = seen.get(k), gives = x.universes.map((y) => y.u), stopped = new Map(had?.stopped);
+      if (x.by === '' || x.by === plv.me.pub) continue; const k = `${roadOf(r)} ${x.by}`, had = seen.get(k), gives = x.universes.map((y) => y.u), stopped = new Map(had?.stopped);
       for (const u of had?.gives ?? []) if (!gives.includes(u)) stopped.set(u, had!.last); for (const u of gives) stopped.delete(u);
       seen.delete(k); seen.set(k, { name: plv.who(x.by).name, last: Date.now(), gives, stopped }); if (seen.size > 60) seen.delete(seen.keys().next().value!);
     }
   };
   setInterval(lookRound, 2000);
   /** Who is here changes by itself. It is written again only when it has. */
-  const tellCompany = (): void => { const said = JSON.stringify([[...seen].map(([k, x]) => [k, [...x.stopped]]), app.company.map((c) => [c.name, c.channel.up?.(), c.together.lending(), c.peer.stats().here, c.peer.stats().waiting, c.together.asks(), c.together.walk === app.along]), app.along?.walkers.map((x) => x.here), app.u, app.parts(), app.owing(), plv.shared(), strands.length]); if (!companyBody || said === companySaid) return; companySaid = said; const at = document.activeElement; if (at instanceof HTMLInputElement && companyBody.contains(at) && companyBody.childElementCount > 0) at.blur(); companyBody.replaceChildren(...companyLines().filter((x): x is Node => x instanceof Node)); };
+  const tellCompany = (): void => { const said = JSON.stringify([[...seen].map(([k, x]) => [k, [...x.stopped]]), app.company.map((c) => [c.name, c.channel.up?.(), c.together.lending(), c.peer.stats().here.map((x) => ({ ...x, last: 0 })), c.peer.stats().waiting, c.together.asks(), c.together.walk === app.along]), app.along?.walkers.map((x) => x.here), app.u, app.parts(), app.owing(), plv.shared(), strands.length]); if (!companyBody || said === companySaid) return; companySaid = said; const at = document.activeElement; if (at instanceof HTMLInputElement && companyBody.contains(at) && companyBody.childElementCount > 0) at.blur(); companyBody.replaceChildren(...companyLines().filter((x): x is Node => x instanceof Node)); };
   function openCompany(): void {
     companyBody = h('div', { class: 'those', onpointerdown: () => { pressedAt = performance.now(); } }); companySaid = '';
-    lay('Company', [], [h('p', { class: 'note' }, 'Anyone on the same channel is given what you give out, and you are given what they do. Between your own tabs nothing leaves this device. Whoever runs anything else that carries it, a relay for one, can read what passes through, and could keep it. Everything that comes is checked, and stands beside what is yours.'), companyBody],
-      host.relay ? [ui.button('Join a relay', async () => { const met: { r?: Awaited<ReturnType<NonNullable<typeof host.relay>>>; off?: boolean } = {}; const got = await ui.ask('Join a relay', [{ id: 'at', label: 'Its address', need: true, ...(app.relayed === null ? {} : { value: app.relayed }), hint: 'It begins with wss://, or with ws:// when it runs on this machine and the browser lets this page reach it. A relay repeats to everyone else what each one sends. Whoever runs it can read all of that, and could keep it.' }], 'Join', undefined, undefined, async (x) => { const r = await host.relay!(x['at']!); if (met.off) r.channel.close?.(); else met.r = r; }), { r } = met; if (!got || !r) { met.off = true; r?.channel.close?.(); return; } app.join(r.name, r.channel, got['at']!); companySaid = ''; tellCompany(); ui.tell(`Joined ${r.name}.`, { tone: 'good' }); })] : []);
+    lay('Company', [], [h('p', { class: 'note' }, 'Anyone on the same channel is given what you give out, and you are given what they do. Between your own tabs nothing leaves this device. Whoever runs anything else that carries it, a relay for one, can read what passes through, and could keep it. Only in a room that you have a link to is it sealed, so that they cannot. Everything that comes is checked, and stands beside what is yours.'), companyBody],
+      host.relay ? [ui.button('Meet somebody', () => { app.meet(); }, { kind: 'main' }), ui.button('Join a relay', async () => { const met: { r?: Road; off?: boolean } = {}; const got = await ui.ask('Join a relay', [{ id: 'at', label: 'Its address', need: true, unkept: true, ...(app.relayed === null ? {} : { value: app.relayed }), hint: 'It begins with wss://, or with ws:// when it runs on this machine and the browser lets this page reach it. A relay repeats to everyone else what each one sends. Whoever runs it can read all of that, and could keep it. A link that somebody sent you does here too, and what is said there is sealed.' }], 'Join', undefined, undefined, async (x) => { const r = await app.reach(x['at']!, () => met.off === true); if (r) met.r = r; }), { r } = met; if (!got || !r) { met.off = true; return; } companySaid = ''; tellCompany(); ui.tell(`Joined ${r.name}.`, { tone: 'good' }); })] : []);
     for (const c of app.company) c.peer.hello(); lookRound(); tellCompany();
   }
   function openList(): void {

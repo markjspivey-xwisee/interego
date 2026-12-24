@@ -7,6 +7,7 @@ import { openScan } from '../splat/cloud.js';
 import { hangScan } from '../splat/paint.js';
 import { SplatRenderer } from '../splat/renderer.js';
 import { NAMELESS, Refusal, newKeys, readKeys, writeKeys } from '../src/bytes.js';
+import { readMeeting } from '../src/meet.js';
 import { Pluriverse } from '../src/engine.js';
 import type { Landed } from '../src/engine.js';
 import type { LoadedPack } from '../src/pack.js';
@@ -26,6 +27,7 @@ import { canLock, findHost, isLocked, lock, unlock } from './host.js';
 import type { Host } from './host.js';
 import { makeLoom, reaches } from './loom.js';
 import type { LoomPane } from './loom.js';
+import { alone, lastRoom, makeMeet, neat } from './meet.js';
 import { Keeping, byHand as didAny, openShelf, unite } from './shelf.js';
 import type { Kept, Last } from './shelf.js';
 import { makeSound } from './sound.js';
@@ -152,6 +154,10 @@ async function boot(): Promise<void> {
   const ladder = makeLadder(Number.isInteger(step) ? step : 2, () => { fit(); try { localStorage.setItem('plv.fine', String(ladder.at)); } catch { /* Measured afresh next time. */ } });
   new ResizeObserver(fit).observe(frame); fit();
 
+  /** When each was last told that you are here. */
+  const greeted = new Map<Road['channel'], number>(), greet = (c: Road['channel'], p: Road['peer']): void => { greeted.set(c, performance.now()); p.hello(); };
+  /** Takes down the note that you were in a room when the page went, once you are in one. */
+  let wasIn = (): void => undefined;
   const company: Road[] = [], stale = new Set<Surface>(), bar = new Set<Surface>(['walk']);
   /** What has been said to somebody once and need not be again: `key:` that the key of this name is gone, `been:` what a page is for, `with:` how a walk with others set out, so that their part of it is known when it comes. */
   const said = new Set<string>(), /** The same, but only for as long as this page is open: opening it is nothing to write down. */ passing = new Set<string>(), barOf = (xs: readonly string[] = []): void => { for (const s of xs) if (SURFACES.some(([id]) => id === s)) bar.add(s as Surface); else said.add(s); };
@@ -260,8 +266,17 @@ async function boot(): Promise<void> {
       stood = stand(); stale.delete('walk'); app.reveal('loom'); if (w) drawBar(); save(); return u;
     },
     get relayed() { return halves.get(RELAY); },
-    join(name, channel, at) { const had = company.find((c) => c.channel === channel); if (had) return had.peer; if (at !== undefined) halves.put(RELAY, at); const peer = plv.company(channel); company.push({ ...(at === undefined ? {} : { at }), name, channel, peer, together: plv.together(channel) }); leaving.set(channel, scans.join(channel)); peer.hello(); return peer; },
-    quit(r) { if (app.along && r.together.walk === app.along) app.keep(); leaving.get(r.channel)?.(); leaving.delete(r.channel); r.together.close(); r.peer.close(); r.channel.close?.(); const i = company.indexOf(r); if (i >= 0) company.splice(i, 1); },
+    join(name, channel, given) { const had = company.find((c) => c.channel === channel); if (had) return had.peer; const link = given === undefined ? null : neat(given), at = link ?? given; if (link !== null) { lastRoom.put({ link, was: 'in' }); wasIn(); } else if (at !== undefined) halves.put(RELAY, at); const peer = plv.company(channel); company.push({ ...(at === undefined ? {} : { at }), name, channel, peer, together: plv.together(channel) });
+      // A window that is not looked at has its clocks slowed to a turn in a minute, and whoever is in the room would think that it had gone. So it answers what it hears there.
+      const off = scans.join(channel), still = at === undefined ? undefined : channel.onText(() => { if (!document.hidden) return; if (performance.now() - (greeted.get(channel) ?? 0) > 10_000) greet(channel, peer); if (performance.now() - beat > 250) turned(); }); leaving.set(channel, () => { off(); still?.(); greeted.delete(channel); }); greet(channel, peer); return peer; },
+    meet(r) { meets.open(r); },
+    async reach(at, off = () => false) {
+      if (!host.relay) throw alone(app);
+      const link = neat(at), there = (): Road | undefined => (link === null ? undefined : company.find((r) => r.at === link)), had = there(); if (had) return had;
+      const x = await host.relay(link ?? at), now = there(); if (off() || now) { x.channel.close?.(); return off() ? null : now ?? null; }
+      app.join(x.name, x.channel, link ?? at); return company.find((r) => r.channel === x.channel) ?? null;
+    },
+    quit(r) { if (r.at !== undefined && r.at === lastRoom.get()?.link) { const link = company.filter((x) => x !== r && x.at !== undefined && readMeeting(x.at) !== null).at(-1)?.at; lastRoom.put(link === undefined ? null : { link, was: 'in' }); } if (app.along && r.together.walk === app.along) app.keep(); leaving.get(r.channel)?.(); leaving.delete(r.channel); for (const a of r.together.asks()) { heard.delete(a.id); called.delete(a.by); } r.together.close(); r.peer.close(); r.channel.close?.(); const i = company.indexOf(r); if (i >= 0) company.splice(i, 1); meets.look(); unasked(); },
     get named() { return plv.who(me.pub).name !== NOBODY; },
     async callMe(again = false) {
       const now = plv.who(me.pub).name; if (now !== NOBODY && !again) return true;
@@ -270,6 +285,8 @@ async function boot(): Promise<void> {
     async come(r, ask) {
       if (!await app.callMe()) return;
       const s = walk?.session, mine = s?.sim.cast.find((m) => m.who === s.who), a = r.together.asks().find((x) => x.id === ask);
+      // It has begun already, because the other said yes to you a moment earlier.
+      if (app.along && r.together.walk === app.along && (!a || app.along.walkers.some((x) => x.by === a.by))) return;
       for (const o of company) if (o !== r) o.together.withdraw();
       // Whoever walks as somebody who lives where the others are comes as them.
       r.together.join(ask, { ...(s && a && s.u === a.u && s.place.id === a.place && s.who !== visitorId(me.pub) ? { as: s.who } : {}), ...(mine?.wears === undefined ? {} : { wears: mine.wears }) });
@@ -288,6 +305,7 @@ async function boot(): Promise<void> {
     onEvents(fn) { return walk?.onEvents(fn) ?? (() => undefined); },
   };
   probe.app = app;
+  const meets = makeMeet(app);
 
   /** A text to be copied by hand, and nothing claimed of it. A long one is shown by how it begins, for a phone is slow with all of it. */
   function byHand(what: string, text: string, why: string, note?: string, marked = false): void {
@@ -356,6 +374,7 @@ async function boot(): Promise<void> {
     ui.sheet('Everything here', [
       ui.h('ul', { class: 'list' }, ...SURFACES.filter(([s]) => panes[s]).map(([s, name, says]) => row(name, says, () => { ui.closeSheet(); app.go(s); }, s === state.surface)), hands ? row('Build', 'Put something down where you stand, and say what it is.', () => { ui.closeSheet(); app.go('walk'); hands?.build(); }) : null),
       ui.h('ul', { class: 'list' },
+        row('Meet somebody', host.relay ? 'Makes a link to send. Whoever opens it comes to you, wherever they are, and you can walk one world together.' : 'This page can make no link. The game opened by itself can, and this says where it is.', () => { ui.closeSheet(); meets.open(); }),
         row('Your key', 'What you make answers to it. Save it, lock it, or use one you saved.', openKey),
         row('What you are called', who === NOBODY ? 'You have not said yet.' : `${who}, to everybody else.`, () => { void app.callMe(true).then((yes) => { if (yes) openAll(); }).catch(ui.wrong); }),
         row('Where your worlds are kept', keeping?.full ? 'What is new is not kept anywhere yet.' : `${host.shelf.where.charAt(0).toUpperCase()}${host.shelf.where.slice(1)}.${owing1() ? ' You have no copy of it yet.' : ''}`, openStore)),
@@ -368,7 +387,11 @@ async function boot(): Promise<void> {
   const depth = (): number => ui.sheets + (hands?.busy ? 1 : 0) + trail.length + (state.surface === 'codex' || trail.includes('codex') ? book?.behind ?? 0 : 0);
   const undo = (): void => { undoing = true; try { if (ui.sheets > 0) ui.back(); else if (hands?.busy) hands.drop(); else if (state.surface === 'codex' && book && book.behind > 0) book.back(); else { const s = trail.pop(); if (s) app.go(s); } } catch (e) { ui.wrong(e); } finally { undoing = false; } };
   const markWay = (now: number): void => { if (now < barred) return; try { for (const d = depth(); stands < d; stands++) history.pushState({ plv: stands + 1 }, ''); } catch { barred = now + 20_000; } };
+  /** A link to a meeting that this page was opened with, or that was put in its address since. It goes out of the address at once: whoever looks over a shoulder, or is given that address, would have the key. */
+  const linked = (): string | null => { if (!location.hash.startsWith('#meet=')) return null; const link = location.href; try { history.replaceState({ plv: stands }, '', location.pathname + location.search); } catch { /* A frame may have no say in its address. */ } return link; }, opened = linked();
+  window.addEventListener('hashchange', () => { const link = linked(); if (link !== null) meets.come(link); });
   window.addEventListener('popstate', (e) => {
+    if (location.hash.startsWith('#meet=')) return;
     const n = (e.state as { readonly plv?: unknown } | null)?.plv, to = typeof n === 'number' ? n : 0, was = stands; stands = to; if (to >= was) return;
     // What this entry stood for was closed by hand already, so it closes nothing: on to the next that does, or away.
     if (depth() <= to) { try { history.go(Math.min(-1, depth() - 1 - to)); } catch { /* Then it is only one press more. */ } return; }
@@ -409,7 +432,7 @@ async function boot(): Promise<void> {
   // A page that is closed goes its own way: the others are told, and what was done with them is written down first.
   window.addEventListener('pagehide', () => {
     const w = app.along; if (w) try {
-      const names = fellows(w), at = company.find((r) => r.together.walk === w)?.at, had = plv.store.commits.size, u = app.keep(); halves.put(WITH, JSON.stringify({ names, ...(at === undefined ? {} : { at }), ...(plv.store.commits.size > had ? { u } : {}) }));
+      const names = fellows(w), at = company.find((r) => r.together.walk === w)?.at, had = plv.store.commits.size, u = app.keep(); halves.put(WITH, JSON.stringify({ names, ...(at === undefined ? {} : readMeeting(at) ? { room: true } : { at }), ...(plv.store.commits.size > had ? { u } : {}) }));
     } catch (e) { note(e); }
     keeper.leaving();
   });
@@ -591,14 +614,18 @@ async function boot(): Promise<void> {
   const reading = (): boolean => document.querySelector('.sheet:not([hidden]):not(.going) .those') !== null;
   /** Somebody asks, and is told of once, and not more often than anybody could mean it. */
   const invited = (r: Road, a: Ask, now: number): void => {
-    if (a.yours || a.joined || heard.has(a.id)) return; heard.add(a.id); if (reading()) return; if (now - (called.get(a.by) ?? -1e9) < 20_000) return; called.set(a.by, now);
+    if (a.yours || a.joined || heard.has(a.id) || reading() || meets.shows(r)) return;
+    // Whoever asks anew while their first asking still stands here is told of at once, in its place.
+    const old = [...open].find(([, x]) => x.by === a.by); if (!old && now - (called.get(a.by) ?? -1e9) < 20_000) return; heard.add(a.id); called.set(a.by, now); if (old) { open.delete(old[0]); old[1].off(); }
     if (a.cannot !== null) { ui.tell(`${cap(a.name)} asks who will walk with them, and you cannot. ${a.cannot}`); return; }
     const c = a.need === null ? plv.card(a.u) : null, at = c?.places.find((p) => p.id === a.place)?.name;
-    const off = ui.tell(`${cap(a.name)} asks who will walk with them${at && c ? ` in ${at}, in ${c.name}` : ', in a universe that is on its way to you'}.`, { stay: true, brief: `${cap(a.name)} asks who will walk with them.`, seen: () => { open.delete(a.id); }, act: { label: 'Go with them', run: () => { void app.come(r, a.id).then(() => { if (r.together.asks().some((x) => x.id === a.id && x.joined)) ui.tell('You have said you will come. It begins as soon as everything is here.'); }).catch(ui.wrong); } } }); open.set(a.id, { off, name: cap(a.name) });
+    const off = ui.tell(`${cap(a.name)} asks who will walk with them${at && c ? ` in ${at}, in ${c.name}` : ', in a universe that is on its way to you'}.`, { stay: true, brief: `${cap(a.name)} asks who will walk with them.`, seen: () => { open.delete(a.id); }, act: { label: 'Go with them', run: () => { void app.come(r, a.id).then(() => { if (r.together.asks().some((x) => x.id === a.id && x.joined)) ui.tell('You have said you will come. It begins as soon as everything is here and enough of you have said yes.'); }).catch(ui.wrong); } } }); open.set(a.id, { off, name: cap(a.name), by: a.by, r });
   };
   /** What stands on the screen of an asking goes when nobody asks it any more, and that is said. */
-  const open = new Map<string, { readonly off: () => void; readonly name: string }>();
-  const unasked = (): void => { if (open.size === 0) return; const now = new Map(company.flatMap((r) => r.together.asks().map((a) => [a.id, a] as const))); for (const [id, x] of [...open]) if (now.get(id)?.joined !== false) { open.delete(id); x.off(); if (!now.has(id) && !app.along) ui.tell(`${x.name} asks no longer. You can ask them yourself, under Company in the Loom.`); } };
+  const open = new Map<string, { readonly off: () => void; readonly name: string; readonly by: Pubkey; readonly r: Road }>();
+  const unasked = (): void => { if (open.size === 0) return; const now = new Map(company.flatMap((r) => r.together.asks().map((a) => [a.id, a] as const))); for (const [id, x] of [...open]) if (now.get(id)?.joined !== false) { open.delete(id); x.off(); if (!now.has(id)) heard.delete(id); if (company.includes(x.r) && !now.has(id) && !app.along && ![...now.values()].some((a) => a.by === x.by || a.joined)) ui.tell(x.r.together.went(id) ?? `${x.name} asks no longer. You can ask them yourself, under Company in the Loom.`); } };
+  /** While you walk with somebody nothing stands there of whoever else asks. If they still ask when it is over, that is told then. */
+  const hush = (): void => { for (const [id, x] of [...open]) { open.delete(id); x.off(); heard.delete(id); } };
   /** What somebody gives out comes by itself. How each universe stood when it was last told of, and when that was. */
   const stood0 = new Map<UniverseId, { key: string; next: string; at: number }>(); let toldAt = -1e9;
   /** Tells once of a universe that has come from somebody, and again when more has come of it, though not each time that they say something. */
@@ -621,10 +648,10 @@ async function boot(): Promise<void> {
     const now = performance.now(); if (now - beat > 1500) beat = now - 1000;
     while (beat <= now) { beat += 1000 / TICKS; for (const r of company) r.together.beat(); walk?.pulse(); }
     for (const r of company) {
-      const w = r.together.walk; if (w && !met.has(w)) { met.add(w); setOut(w); }
+      const w = r.together.walk; if (w && !met.has(w)) { met.add(w); hush(); setOut(w); }
       const n = r.together.news(); if (n.length > 0) tidings(n, w);
     }
-    if (now - looked < 500) return; looked = now;
+    if (now - looked < 500) return; looked = now; meets.look();
     const s = walk?.session; if (!app.along) for (const r of company) for (const a of r.together.asks()) {
       invited(r, a, now);
       if (a.yours && s && (s.u !== a.u || s.place.id !== a.place)) { r.together.withdraw(); ui.tell('You have gone on from where you asked them to come, so nobody is asked any more. You can ask again from here.'); }
@@ -691,18 +718,23 @@ async function boot(): Promise<void> {
       speak(...ofBetween() ?? [plv.card(state.u).name, premise(state.u)] as const); passing.add(`once:why:${state.u}`);
     }
   } catch (e) { fault(e); read(); } else { read(); if (blind instanceof Refusal && book?.leaf.includes('front')) note(blind); /* Its first page says so itself. */ else if (blind) fault(blind); }
-  if (run?.cast.some((m) => m.by !== undefined && m.by !== me.pub) && walk?.session?.changed) { lead = ''; const names = run.cast.flatMap((m) => (m.by !== undefined && m.by !== me.pub ? [m.name ?? plv.who(m.by).name] : [])); lostThem({ names, u: app.keep() }); }
+  let lost = false;
+  if (run?.cast.some((m) => m.by !== undefined && m.by !== me.pub) && walk?.session?.changed) { lead = ''; const names = run.cast.flatMap((m) => (m.by !== undefined && m.by !== me.pub ? [m.name ?? plv.who(m.by).name] : [])); lostThem({ names, room: true, u: app.keep() }); }
   else { const text = halves.get(WITH); halves.put(WITH, null); if (text !== null) try { lostThem(JSON.parse(text) as Parameters<typeof lostThem>[0]); } catch (e) { note(e); } }
   if (gone1) ui.tell('You let go of the world you were standing in, in another window. It is not here any more.');
   probe.ready = true;
+  // A phone puts a page away while its owner writes to somebody, and that may have been to send them the link.
+  if (opened !== null) meets.come(opened); else if (!lost && lastRoom.lost()) outOf('You were in a room when this page closed. To go back in, open its link again.', 'You were in a room when this page closed.');
 
+  function outOf(text: string, brief: string): void { wasIn = ui.tell(text, { stay: true, brief, seen: () => { if (lastRoom.get() === null) lastRoom.put(null); } }); }
   /** Whoever was walking with others when the page went is told so, and is shown the way back to where they were. */
-  function lostThem({ names, at, u }: { readonly names: readonly string[]; readonly at?: string; readonly u?: UniverseId }): void {
-    const who = names.length > 0 ? listed(names) : 'others', road = at ?? null, host1 = ((): string => { try { return new URL(road!).host; } catch { return road ?? ''; } })();
+  function lostThem({ names, at, room: in1, u }: { readonly names: readonly string[]; readonly at?: string; /** Over a room. Which one it was is written down nowhere. */ readonly room?: boolean; readonly u?: UniverseId }): void {
+    lost = true; const who = names.length > 0 ? listed(names) : 'others', road = at ?? null, host1 = ((): string => { try { return new URL(road!).host; } catch { return road ?? ''; } })();
     const text = `You were walking with ${who} and lost ${names.length === 1 ? 'them' : 'one another'} when the page closed. ${u !== undefined && plv.store.charters.has(u) ? `Your part is kept in ${plv.card(u).name}.` : 'You had changed nothing there yet.'}`;
+    if (in1 === true) { outOf(`${text} To go back to them, open the link of the room again.`, `You were walking with ${who}.`); return; }
     ui.tell(text, { stay: true, brief: `You were walking with ${who}.`, act: road !== null && host.relay ? { label: `Join ${host1} again`, run: () => { void rejoin(road).catch(ui.wrong); } } : { label: 'See who is here', run: () => { app.go('loom'); loom?.company(); } } });
   }
-  const rejoin = async (at: string): Promise<void> => { const r = await host.relay!(at); app.join(r.name, r.channel, at); ui.tell(`Joined ${r.name}.`, { tone: 'good', act: { label: 'See who is here', run: () => { app.go('loom'); loom?.company(); } } }); };
+  const rejoin = async (at: string): Promise<void> => { const r = await app.reach(at); if (r) ui.tell(`Joined ${r.name}.`, { tone: 'good', act: { label: 'See who is here', run: () => { app.go('loom'); loom?.company(); } } }); };
 
   // ── everything that can wait ──
   /** The place went on without them, by rule and never for longer than a few minutes of its own time. It is only so if they let it be. */
@@ -768,7 +800,7 @@ async function boot(): Promise<void> {
   let stirred = touched > 0; for (const e of ['pointerdown', 'keydown'] as const) window.addEventListener(e, () => { if (!stirred) { stirred = true; meet(); } }, { capture: true, passive: true });
   const meet = (): void => { for (const c of host.channels) if ((c.own || stirred) && !company.some((x) => x.channel === c.channel)) try { app.join(c.name, c.channel); } catch (e) { note(e); } };
   host.onChange(() => { meet(); for (const [s] of SURFACES) stale.add(s); if (state.surface !== 'walk' && stale.delete(state.surface)) panes[state.surface]?.refresh(); });
-  setInterval(() => { if (document.hidden) return; for (const c of company) c.peer.hello(); scans.beat(); alsoGiven(); if (askedOf.some((u) => !paused.has(u))) { givingOff(); askedOf = []; goOnGiving(); } }, 4000);
+  setInterval(() => { for (const c of company) if (!document.hidden || c.at !== undefined) greet(c.channel, c.peer); if (document.hidden) return; scans.beat(); alsoGiven(); if (askedOf.some((u) => !paused.has(u))) { givingOff(); askedOf = []; goOnGiving(); } }, 4000);
   while (rest.length > 0) { await idle(); try { await more(); } catch (e) { fault(e); } }
   /** Copies on the account are looked through as soon as there is one, and only then is what is here laid beside them. */
   let asked = false;

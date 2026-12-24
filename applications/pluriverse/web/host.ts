@@ -1,6 +1,7 @@
 /** What the page can reach beyond itself, wherever it is running. Everything here may be absent; the page works without any of it. */
 import { Refusal, sha256 } from '../src/bytes.js';
 import type { Channel } from '../src/fed.js';
+import { ANSWERS, RELAY, SILENT, Seal, noRoad, readMeeting, roomOf, whyGone, whyNot } from '../src/meet.js';
 import { inPlaceOf } from '../src/pod.js';
 import { inMemory } from '../src/scans.js';
 import type { Cupboard } from '../src/scans.js';
@@ -147,6 +148,8 @@ export async function unlock(text: string, phrase: string): Promise<string | nul
   try { return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unhexed(of('start')) }, k, unhexed(of('locked')))); } catch { return null; }
 }
 
+/** When a relay's next day begins, as the clock here has it. */
+const dawn = (): string => new Date(Math.ceil(Date.now() / 86_400_000) * 86_400_000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 /**
  * A channel over a room that carries four kilobytes at a time and may drop any of them. Long text is folded and cut; a letter that arrives with
  * a piece missing is forgotten, and whoever sent it will say it again, because peers repeat themselves until they agree.
@@ -201,22 +204,32 @@ function overTabs(): Channel | null {
   } catch { return null; }
 }
 function overSocket(address: string): Promise<{ readonly name: string; readonly channel: Channel }> {
-  let url: URL;
-  try { url = new URL(/^wss?:\/\//.test(address.trim()) ? address.trim() : `wss://${address.trim()}`); } catch { return Promise.reject(new Refusal('no-address', 'That is not an address a relay could have.', 'It looks like wss://relay.example.org/worlds.')); }
+  const meeting = readMeeting(address), seal = meeting && new Seal(meeting); let url: URL;
+  const no = meeting ? null : noRoad(address); if (no) return Promise.reject(new Refusal('no-address', ...no));
+  try { url = new URL(meeting ? roomOf(meeting) : /^wss?:\/\//.test(address.trim()) ? address.trim() : `wss://${address.trim()}`); } catch { return Promise.reject(new Refusal('no-address', 'That is not an address a relay could have.', 'It looks like wss://relay.example.org/worlds, or it is a link that somebody sent you, with #meet= in it.')); }
   // A browser that keeps a page from the machine it is on says no more than that the line closed.
   const near = /^(?:localhost|.*\.localhost|127(?:\.\d+){3}|\[::1\])$/.test(url.hostname), over = location.protocol === 'https:';
   return new Promise((done, fail) => {
-    const hears = new Set<(t: string) => void>(); let s: WebSocket, met = false, shut = false, wait = 1000;
-    const channel: Channel = { send: (t) => { if (s.readyState === WebSocket.OPEN) s.send(t); }, onText: (fn) => { hears.add(fn); return () => { hears.delete(fn); }; }, close: () => { shut = true; hears.clear(); s.close(); }, up: () => s.readyState === WebSocket.OPEN };
+    const hears = new Set<(t: string) => void>(); let s: WebSocket, met = false, shut = false, inside = false, wait = 1000, why: string | null = null, hang = (): void => undefined;
+    const channel: Channel = { send: (t) => { if (!inside || s.readyState !== WebSocket.OPEN) return; if (seal) for (const x of seal.close(t)) s.send(x as Uint8Array<ArrayBuffer>); else s.send(t); }, onText: (fn) => { hears.add(fn); return () => { hears.delete(fn); }; }, close: () => { shut = true; hears.clear(); hang(); }, up: () => inside && s.readyState === WebSocket.OPEN, why: () => why };
+    const enter = (): void => { inside = true; wait = 1000; why = null; if (!met) { met = true; done({ name: meeting ? `the room of your link${meeting.relay === RELAY ? '' : ` at ${url.host}`}` : url.host, channel }); } }, hear = (t: string | null): void => { if (t !== null) for (const fn of hears) fn(t); };
     const dial = (): void => {
-      try { s = new WebSocket(url); } catch { fail(new Refusal('no-relay', `This page may not reach ${url.host}.`, over ? 'A page served over https reaches a relay on another machine only where its address begins with wss.' : 'Check the address, or give each other the text of a universe instead: Copy this universe, and Take one in.')); return; }
-      s.addEventListener('open', () => { wait = 1000; if (!met) { met = true; done({ name: url.host, channel }); } });
-      s.addEventListener('message', (e) => { if (typeof e.data === 'string') for (const fn of hears) fn(e.data); });
-      s.addEventListener('close', () => {
-        if (shut) return;
-        if (!met) { shut = true; fail(new Refusal('no-relay', `Nobody answered at ${url.host}.`, near && over ? 'See that the relay is running, and that the browser lets this page reach devices on your network: it asks once, and what you answered is among its permissions for this page.' : 'Check the address, or give each other the text of a universe instead: Copy this universe, and Take one in.')); return; }
+      let own: WebSocket, over1 = false, late: ReturnType<typeof setTimeout> | undefined;
+      try { s = own = new WebSocket(url); } catch { fail(new Refusal('no-relay', `This page may not reach ${url.host}.`, over ? 'A page served over https reaches a relay on another machine only where its address begins with wss.' : 'Check the address, or give each other the text of a universe instead: Copy this universe, and Take one in.')); return; }
+      const gone = (code: number): void => {
+        if (over1) return; over1 = true; clearTimeout(late); inside = false; if (shut) return;
+        const no = seal ? whyNot(code, dawn()) : null; why = seal ? whyGone(code, dawn()) : null;
+        if (!met) { shut = true; fail(no ? new Refusal('no-relay', ...no) : meeting ? new Refusal('no-relay', `The relay did not answer${meeting.relay === RELAY ? '' : ` at ${url.host}`}.`, 'See that you are online, wait a minute, and try again.') : new Refusal('no-relay', `Nobody answered at ${url.host}.`, near && over ? 'See that the relay is running, and that the browser lets this page reach devices on your network: it asks once, and what you answered is among its permissions for this page.' : 'Check the address, or give each other the text of a universe instead: Copy this universe, and Take one in.')); return; }
         setTimeout(() => { if (!shut) dial(); }, wait); wait = Math.min(30_000, wait * 2);
-      });
+      };
+      hang = () => { own.close(); gone(1006); };
+      // A room has to let one in soon, and to be heard of now and then. A line that broke off without a word looks like one on which nobody says anything.
+      const heard = (ms: number): void => { if (!seal || over1) return; clearTimeout(late); late = setTimeout(hang, ms); }; heard(ANSWERS);
+      own.binaryType = 'arraybuffer';
+      own.addEventListener('open', () => { if (!seal && !over1) enter(); });
+      // In a room only the relay itself says anything that can be read, and that is that one is let in.
+      own.addEventListener('message', (e) => { if (over1) return; if (typeof e.data !== 'string') { if (inside) heard(SILENT); if (seal && inside && e.data instanceof ArrayBuffer) hear(seal.open(new Uint8Array(e.data))); } else if (!seal) hear(e.data); else if (e.data === 'in') { enter(); heard(SILENT); } });
+      own.addEventListener('close', (e) => { gone(e.code); });
     };
     dial();
   });

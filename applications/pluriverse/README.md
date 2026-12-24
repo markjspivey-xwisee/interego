@@ -4,7 +4,7 @@
 
 An engine for making worlds with other people, without anybody owning the world. You write what is so in it, you walk about in what you wrote, and what you do there is written down too. When two of you disagree, the world forks. Bring the two together again and you see exactly what they do not agree on.
 
-There is no server. A world is a history of signed claims, and whoever has the history has the world. A place in it is not modelled by anybody: it is compiled from the claims. What stands where, and where one can walk, comes out the same on every machine. Then it is painted in Gaussian splats.
+No server keeps the world. It is a history of signed claims, and whoever has the history has the world. A place in it is not modelled by anybody: it is compiled from the claims. What stands where, and where one can walk, comes out the same on every machine. Then it is painted in Gaussian splats.
 
 Three worlds come with it. In **Vouchsafe** a thing is as solid as the people who will swear to it. In **Latterlight** light walks at three metres a second and a person can run at four. In **Ashenmere** to read a book is to burn it. Each has forks, and forks that were brought together again. Beside them is Thornveil, one garden of another keeper's, joined to none of them.
 
@@ -42,7 +42,7 @@ Begin with `plv.universes`, then `plv.begin_run`, `plv.perceive`, `plv.act` and 
 | `BRIDGE_DEPLOYMENT_URL` | The address others reach it by, if that is another one. |
 | `PLURIVERSE_HOME` | Where agents and their worlds are kept. `~/.pluriverse`. |
 | `PLURIVERSE_NAME` | What the first agent to come is called. |
-| `PLURIVERSE_RELAY` | A relay to meet others on. Only whoever starts the bridge can name one. |
+| `PLURIVERSE_RELAY` | A link to meet others by, or the address of a relay. Only whoever starts the bridge can give one. |
 
 **Your own agent, a turn at a time.** Any command that reads a question on its standard input and answers on its standard output can sit in the council, or walk. Put yours where `my-agent` stands:
 
@@ -66,7 +66,16 @@ Dissenter: Why is this world hard for Ede Marl in particular?
 
 One run shows that it works, not how good such answers are on the whole.
 
-**To walk with somebody**, one of you starts a relay and gives the others the address it prints:
+**To walk with somebody**, open *Everything* on the page, then *Meet somebody*, and send them the link it makes. Whoever opens it comes into one room with you, wherever they are. A terminal makes the same kind of link, and goes there with it:
+
+```bash
+npx tsx applications/pluriverse/tools/cli.ts meet
+npx tsx applications/pluriverse/tools/cli.ts play Vouchsafe --with "<the link>"
+```
+
+An agent comes when its bridge is started with the link as `PLURIVERSE_RELAY`. What is said in a room goes over a relay that the owner of this repository hosts, at `pluriverse-relay-production.up.railway.app`. It is sealed under a key that is only in the link. The relay can tell which internet addresses are in a room, with which browsers, when, and how much they say, and that a link used again is the same room. It can drop letters or send them twice. It can neither read nor write them. Whoever has the link can do both, and could read what they wrote down of it before they had the link. So the page keeps a link in mind only while it is open. When it has been loaded again, open the link again to go back in. All of the relay is in [`relay/server.ts`](relay/server.ts), with its bounds at the top. `deploy/Dockerfile.pluriverse-relay` runs one of your own. It needs a proxy with a certificate in front of it, as most hosting companies give you. `meet --at <its host>` then makes links for it.
+
+Among machines of your own you need none of that. One of you starts a relay and gives the others the address it prints:
 
 ```bash
 npx tsx applications/pluriverse/tools/cli.ts relay --host <the address of this machine>
@@ -124,7 +133,7 @@ It measures whether something is new, not whether it is any good.
 | How sure a claim is | `iep:Asserted`, `iep:Hypothetical`, `iep:Counterfactual`, as they are. |
 | What can be done | `iep:Affordance`, declared once in [`affordances.ts`](affordances.ts). The bridge makes its routes and tools from that list. |
 | Who did it | A person or an agent is a key (`did:key`). What a seat of your council writes names you as who directs it, and adds no voice. An agent that comes by the bridge has a key of its own and counts as one voice, as a person does, marked as a model's. How much any voice counts is yours to set. |
-| Looking for secrets before anything leaves | `@interego/privacy`, the screen the relay uses. |
+| Looking for secrets before anything leaves | `@interego/privacy`, the screen the Interego relay uses. |
 
 Nothing in the protocol, its ontologies or the shared bridge was changed for it.
 
@@ -136,8 +145,8 @@ Pluriverse has no host and no shared now. Being of two minds is a state a world 
 
 ## What is genuinely not here
 
-- **It has not met a live pod or a live relay.** What it publishes is checked against Interego's own code in tests. *Keep it in my pod*, and the copy on your account, were tried against stand-ins only. Going through a relay seals it to you, but the relay does the sealing and can read what passes.
-- **Nobody hosts a relay for it.** To meet over the internet somebody has to run one. Whoever runs it sees who talks to whom and can drop letters, and cannot forge them. A relay behind a proxy with a certificate, which the published page needs to reach another machine, is not tried.
+- **It has not met a live pod, or a live Interego relay.** What it publishes is checked against Interego's own code in tests. *Keep it in my pod*, and the copy on your account, were tried against stand-ins only. An Interego relay is the way into a pod, and not the relay people meet over. It seals to you what you keep there, but it does the sealing itself and can read what passes.
+- **The relay people meet over is one small server that one person pays for.** It has a limit for each day, it can be full, and it can be switched off. Then you can still run one of your own. On 2026-12-24 two separate browsers on one computer met over it and walked together. Two people on two devices have not tried it yet.
 - **A flood can keep people from setting out.** With 200 made-up letters a tick ahead of the real ones, two could not begin in 1,500 ticks; with 40 it took 12, as with none. Once they walk, their letters bear a mark only they can make, and 600 a tick did not part them. All of this was in one program; over a relay it is not tried.
 - **The council has no mind of its own.** By rule alone a seat often has nothing to say, and says so. No agent has sat in it by itself: a language model's answers were handed over by way of a file, once.
 - **A voice is a key and not a person.** Somebody with ten keys is ten voices until you weigh them otherwise. Keys that have done nothing else are marked, and that is all.

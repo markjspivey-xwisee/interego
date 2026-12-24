@@ -28,7 +28,7 @@ import { Scans, apart, hashOf as nameOf, inMemory, scansIn } from '../src/scans.
 import type { Cupboard } from '../src/scans.js';
 import { createSim, standWith } from '../src/sim.js';
 import { Store } from '../src/store.js';
-import type { Offence, Together, Walk } from '../src/together.js';
+import type { Ask, Hearth, Offence, Together, Walk } from '../src/together.js';
 import { viewOf } from '../src/view.js';
 import { LIMITS } from '../src/vocab.js';
 import { comesDown, findPod, overRoom, scanShelf, zipped } from '../web/host.js';
@@ -739,6 +739,88 @@ describe('walking together', () => {
     if (new Set(said.map((c) => canonical(c.ops))).size > 1) expect(landed.some((k) => viewOf(j.store, k.u, [k.commit?.id ?? '']).hash !== met.hash)).toBe(true);
   }, 120_000);
 
+  it('two who ask each other and say yes at the same moment set out in one walk, whichever of them was the first', () => {
+    for (const delay of [1, 6]) for (const turned of [false, true]) {
+      const way = new Way({ delay: [delay, delay] }), all = (turned ? [BEN, ANN] : [ANN, BEN]).map((k) => new One(k, YARD, way)), [a, b] = all as [One, One]; a.ask(1); b.ask(1);
+      for (let i = 0; i < 100 && !all.every((x) => x.t.asks().some((y) => !y.yours)); i++) { way.step(); for (const x of all) x.t.beat(); }
+      // Both say yes to what they were shown before either has heard that the other did.
+      for (const x of all) x.come(); for (const x of all) { expect(x.t.asks().some((y) => y.yours), 'whoever has said yes asks nobody').toBe(false); expect(x.t.asks().filter((y) => y.joined)).toHaveLength(1); }
+      for (let i = 0; i < 200 && !all.every((x) => x.t.walk !== null); i++) { way.step(); for (const x of all) x.t.beat(); }
+      expect(a.t.walk?.run).toBe(b.t.walk?.run); walkFor(way, all, 60); expect(a.w.sim.hash()).toBe(b.w.sim.hash()); expect(a.w.alone).toBe(false); expect(a.t.asks()).toEqual([]); expect(b.t.asks()).toEqual([]); expect(all.flatMap((x) => x.news).join(' ')).not.toContain('not asking any more');
+    }
+  });
+
+  it('whoever says yes to one while they ask others is not taken along by a third', () => {
+    const way = new Way({ delay: [1, 1] }), all = [ANN, BEN, CYN].map((k) => new One(k, YARD, way)), low = all.reduce((x, y) => (x.me.pub < y.me.pub ? x : y)), [to, third] = all.filter((x) => x !== low) as [One, One]; low.ask(1); to.ask(1);
+    for (let i = 0; i < 60; i++) { way.step(); for (const x of all) x.t.beat(); }
+    const of = (x: One, y: One): string => x.t.asks().find((k) => k.by === y.me.pub)?.id ?? ''; way.cut.add(all.indexOf(to)); low.t.join(of(low, to)); third.t.join(of(third, low)); for (let i = 0; i < 100; i++) { way.step(); for (const x of all) x.t.beat(); }
+    expect(low.t.walk).toBeNull(); expect(third.t.walk).toBeNull();
+  });
+
+  it('of three who ask and say yes across each other nobody waits for one who has let go of them, and whoever sets out does so together', () => {
+    // Each time: who says yes to whom, all before any of them has heard of it. Where each runs after the next it may come to nothing, and then they are told, and ask again.
+    for (const yes of [[1, 2, 0], [2, 0, 1], [1, 2, null], [2, 0, null], [null, 2, 0]]) {
+      const way = new Way({ delay: [2, 2] }), all = [ANN, BEN, CYN].map((k) => new One(k, YARD, way)); all.forEach((x) => { x.ask(1); });
+      const on = (n: number): void => { for (let i = 0; i < n; i++) { way.step(); for (const x of all) { x.t.beat(); x.news.push(...x.t.news().map((m) => m.text)); } } }; on(80);
+      const ids = yes.map((to, i) => (to === null ? null : all[i]!.t.asks().find((k) => k.by === all[to]!.me.pub)!.id)); ids.forEach((id, i) => { if (id !== null) all[i]!.t.join(id); }); on(700);
+      const off = all.filter((x) => x.t.walk !== null), left = all.filter((x) => x.t.walk === null); if (yes.includes(null)) expect(off, `${yes}`).toHaveLength(2); else expect([0, 2], `${yes}`).toContain(off.length);
+      expect(off[0]?.t.walk?.run).toBe(off[1]?.t.walk?.run); expect(off.map((x) => x.w.alone)).not.toContain(true);
+      for (const x of left) { expect(x.t.asks().filter((k) => k.joined), `${yes}`).toEqual([]); expect(x.news.join(' ')).toContain('is not asking any more.'); } if (off.length === 0) expect(all.some((x) => x.t.asks().some((k) => k.yours))).toBe(true);
+    }
+  });
+
+  it('whoever has said yes is told when the other takes that asking back and makes another', () => {
+    const way = new Way({ delay: [2, 2] }), all = [ANN, BEN].map((k) => new One(k, YARD, way)), [a, b] = all as [One, One]; a.ask(2);
+    const on = (n: number): void => { for (let i = 0; i < n; i++) { way.step(); for (const x of all) { x.t.beat(); x.news.push(...x.t.news().map((m) => m.text)); } } }; on(60); const { id } = b.t.asks()[0]!; b.t.join(id); on(60); expect(a.t.asks()[0]?.coming).toHaveLength(1);
+    a.ask(2); on(80); expect(b.news).toEqual(['Ann is not asking any more.']); expect(b.t.asks()).toMatchObject([{ joined: false }]); expect(b.t.asks()[0]?.id).not.toBe(id);
+  });
+
+  it('two who ask each other and say yes still set out when the world of one is long on its way to the other', () => {
+    const way = new Way({ delay: [2, 2] }), all = [ANN, BEN].map((k) => new One(k, YARD, way)), low = all.reduce((x, y) => (x.me.pub < y.me.pub ? x : y)), high = all.find((x) => x !== low) as One; low.ask(2); high.ask(1);
+    const on = (n: number): void => { for (let i = 0; i < n; i++) { way.step(); for (const x of all) { x.t.beat(); x.news.push(...x.t.news().map((m) => m.text)); } } }; on(60);
+    // Until it is all there she cannot say that she comes, and her own asking has long been heard no more.
+    let there = false; const home = (high.t as unknown as { home: Hearth }).home, { lacks } = home; vi.spyOn(home, 'lacks').mockImplementation((g) => (there ? lacks.call(home, g) : 'It is on its way.'));
+    for (const x of all) x.come(); on(400); expect(all.map((x) => x.t.walk)).toEqual([null, null]); expect(high.t.asks()).toMatchObject([{ joined: true }]); expect(low.news).toEqual([`${high === all[0] ? 'Ann' : 'Ben'} is not asking any more. You still are.`]);
+    there = true; on(100); expect(low.t.walk?.run).toBe(high.t.walk?.run); expect(low.t.walk?.alone).toBe(false); expect(high.news.join(' ')).not.toContain('not asking');
+  });
+
+  it('a letter from an earlier asking, sent again by somebody else, takes nobody\'s yes away', () => {
+    const way = new Way({ delay: [2, 2] }), all = [ANN, BEN].map((k) => new One(k, YARD, way)), [a, b] = all as [One, One], third = way.join(), kept: string[] = []; third.onText((t) => { if (t.includes('"k":"ask"')) kept.push(t); });
+    const on = (n: number): void => { for (let i = 0; i < n; i++) { way.step(); for (const x of all) { x.t.beat(); x.news.push(...x.t.news().map((m) => m.text)); } } }; way.cut.add(1); a.ask(2); on(60); const old = kept.splice(0); expect(old.length).toBeGreaterThan(1); a.ask(2); on(60); way.cut.delete(1); on(60);
+    b.come(); const [{ id }] = b.t.asks() as [Ask]; for (const t of [...old, ...kept.splice(0)]) { third.send(t); on(30); } expect(b.news).toEqual([]); expect(b.t.asks()).toMatchObject([{ id, joined: true }]); expect(a.t.asks()[0]?.coming).toHaveLength(1);
+  });
+
+  it('a yes to somebody who asks under the number of another\'s asking is no yes to that other', () => {
+    const way = new Way({ delay: [1, 1] }), a = new One(ANN, YARD, way), b = new One(BEN, YARD, way), third = way.join(), sealed = (k: Keys, m: object): string => { const s = JSON.stringify(m); return `{"plv":"walk","s":"${schnorrSign(sha256(`pluriverse walk\n${s}`), k.priv)}","b":${s}}`; }; a.ask(1); let copy: Record<string, unknown> | null = null, n = 1e6;
+    third.onText((t) => { const m = JSON.parse(t) as { b: Record<string, unknown> }; if (m.b['k'] === 'ask') copy = m.b; }); const on = (k: number): void => { for (let i = 0; i < k; i++) { way.step(); a.t.beat(); b.t.beat(); if (copy && i % 10 === 0) third.send(sealed(CYN, { ...copy, by: CYN.pub, name: 'cyn', z: n++ })); } };
+    way.cut.add(1); on(50); way.cut.delete(1); for (let i = 0; i < 40 && b.t.asks().length === 0; i++) { way.step(); b.t.beat(); if (copy) third.send(sealed(CYN, { ...(copy as Record<string, unknown>), by: CYN.pub, name: 'cyn', z: n++ })); } expect(b.t.asks()).toMatchObject([{ by: CYN.pub }]);
+    b.come(); on(200); expect(a.t.walk).toBeNull(); expect(a.t.asks()).toMatchObject([{ yours: true, coming: [] }]);
+  });
+
+  it('whoever had not answered yet is told with whom they set out, and one whose yes came too late that it was without them', () => {
+    const way = new Way({ delay: [2, 2] }), all = [ANN, BEN, CYN].map((k) => new One(k, YARD, way)), [a, b, c] = all as [One, One, One]; a.ask(1);
+    const on = (n: number): void => { for (let i = 0; i < n; i++) { way.step(); for (const x of all) { x.t.beat(); x.news.push(...x.t.news().map((m) => m.text)); } } }; on(60); const { id } = c.t.asks()[0]!; expect(c.t.went(id)).toBeNull(); b.t.join(id); on(60);
+    expect(a.t.walk?.run).toBe(b.t.walk?.run); expect(c.t.asks()).toEqual([]); expect(c.t.went(id)).toBe('Ann has set out with ben. You can ask them when they are back.'); expect(c.news).toEqual([]); expect(c.t.refused().filter((x) => x.what !== 'another-run')).toEqual([]);
+  });
+
+  it('whoever took a yes back and gave it again while the others set out is told that they went, and nobody is blamed', () => {
+    const way = new Way({ delay: [4, 4] }), all = [ANN, BEN].map((k) => new One(k, YARD, way)), [a, b] = all as [One, One]; a.ask(2);
+    const on = (n: number): void => { for (let i = 0; i < n; i++) { way.step(); for (const x of all) { x.t.beat(); x.news.push(...x.t.news().map((m) => m.text)); } } }; on(60); b.come(); on(40); expect(a.t.asks()[0]?.coming).toHaveLength(1);
+    b.t.withdraw(); on(1); a.t.begin(); b.come(); on(60); expect(b.t.walk).toBeNull(); expect(b.news).toEqual(['Ann has set out without you.']); expect(b.t.refused().filter((x) => x.what !== 'another-run')).toEqual([]); expect(b.t.asks()).toEqual([]);
+  });
+
+  it('saying yes twice to the same asking says it once', () => {
+    const way = new Way({ delay: [6, 6] }), all = [ANN, BEN].map((k) => new One(k, YARD, way)), [a, b] = all as [One, One]; a.ask(1);
+    const on = (n: number): void => { for (let i = 0; i < n; i++) { way.step(); for (const x of all) x.t.beat(); } }; on(60); const { id } = b.t.asks()[0]!; b.t.join(id);
+    // The second comes while the letter that they set out is on its way.
+    for (let i = 0; i < 200 && a.t.walk === null; i++) on(1); expect(b.t.walk).toBeNull(); b.t.join(id); on(60); expect(b.t.walk?.run).toBe(a.t.walk?.run); expect(b.t.refused()).toEqual([]);
+  });
+
+  it('what a page kept in the middle of a walk opens again without the others, and whoever lives there goes on by rule', () => {
+    const plv = new Pluriverse(ANN), { u } = plv.load(YARD).open, who = visitorId(ANN.pub), s = plv.play(u, { place: 'yard', as: who, cast: [{ who, name: 'ann', driver: 'person', by: ANN.pub }, { who: visitorId(BEN.pub), name: 'ben', driver: 'person', by: BEN.pub }, { who: 'mill', driver: 'person', by: CYN.pub }] }); s.tick(5);
+    const on = s.onward(); expect(on.cast.some((m) => m.who === visitorId(BEN.pub))).toBe(false); expect(on.cast.find((m) => m.who === 'mill')).toMatchObject({ driver: 'rule' }); expect(on.cast.find((m) => m.who === who)?.driver).toBe('person'); expect(() => plv.play(u, on).tick(3)).not.toThrow();
+  });
+
   it('answers your own step at once, while the others have still to hear of it', () => {
     const way = new Way({ delay: [8, 8] }), all = [ANN, BEN].map((k) => new One(k, packs[2] as Pack, way)), [a, b] = all as [One, One]; setOut(way, all); walkFor(way, all, 60);
     const at = (x: One): string => { const m = x.w.sim.state.beings.find((y) => y.id === a.w.who); return `${m?.x} ${m?.z}`; }, was = at(a); expect(at(b)).toBe(was);
@@ -1054,7 +1136,7 @@ describe('an agent in company', () => {
   it('no call names a relay, and without one every way to others says who can give it', async () => {
     const call = tools(null), b = await call('begin_run', {});
     for (const [verb, args] of [['company', {}], ['share', { universe: 'Vouchsafe' }], ['walk_together', { run: b.run, relay: 'ws://127.0.0.1:1/x', with: 'ws://127.0.0.1:1/x' }], ['speak', { text: 'hello' }]] as const) { const r = await call(verb, args); expect(r).toMatchObject({ kind: 'refusal', 'iep:refusalReason': 'no-relay' }); expect(r.next).toContain('Whoever starts it'); }
-    await expect(dial('https://example.org')).rejects.toThrow(/not an address/);
+    await expect(dial('https://example.org')).rejects.toThrow(/nor the address of a relay/);
   });
 
   it('two agents ask, come, and part; nothing is shared until it is asked, and whatever looks like a secret stays', async () => {
