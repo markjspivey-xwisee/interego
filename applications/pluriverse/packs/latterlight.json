@@ -2907,5 +2907,39 @@
         {"s":"glass-house","p":"at","o":[0,-21]}
       ]}
     ]}
+  ],
+  "later": [
+    {"universe":"trunk", "commits": [
+      {"by":"The Lower Form Reader","note":"Corrected for the new printing. Once Oster has the word, whoever stands by the wheel may turn it.","cause":"law", "ops": [
+        {"s":"shut-sluice","p":"needs-that","o":[{"any":[["?me","knows-of",{"ref":"red-lamp"}],["oster","knows-of",{"ref":"red-lamp"}]]}],"over":["shut-sluice needs-that"]}
+      ]},
+      {"by":"The Post Book","note":"Word brought is to be entered with what it was about. The clerk had only been putting down who had it.","cause":"law", "ops": [
+        {"s":"bring-word","p":"does","o":[{"also":["?it","knows-of","?x"]},{"say":"You tell {it} about {x}, out loud. The news is theirs now, and you have spent it."}],"over":["bring-word does"]}
+      ]},
+      {"by":"Edda Quoin","note":"Sat up with a good clock and watched Linnet's gate. She sees to that lamp until high water. After it she saves the oil until morning.","cause":"love", "ops": [
+        {"s":"saves-oil","p":"kind","o":"law"},
+        {"s":"saves-oil","p":"name","o":"She saves the oil"},
+        {"s":"saves-oil","p":"says","o":"Until high water Linnet Vey lights the gate lamp again, whoever puts it out. After that she saves the oil until morning, and gets up for nobody but me."},
+        {"s":"saves-oil","p":"on","o":[["?it","form","lamp"],["?it","owner",{"ref":"linnet"}]]},
+        {"s":"saves-oil","p":"each","o":"high"},
+        {"s":"saves-oil","p":"does","o":[{"set":["?it","let-be",true]}]},
+        {"s":"saves-oil","p":"by","o":"love"},
+        {"s":"saves-oil","p":"costless-because","o":"It is oil she does not burn."},
+        {"s":"morning-oil","p":"kind","o":"law"},
+        {"s":"morning-oil","p":"name","o":"She sees to it again"},
+        {"s":"morning-oil","p":"says","o":"In the morning she fills it, and it is hers to light again."},
+        {"s":"morning-oil","p":"on","o":[["?it","let-be",true]]},
+        {"s":"morning-oil","p":"each","o":"dawn"},
+        {"s":"morning-oil","p":"does","o":[{"drop":["?it","let-be"]}]},
+        {"s":"morning-oil","p":"by","o":"love"},
+        {"s":"morning-oil","p":"costless-because","o":"She was up in any case."},
+        {"s":"snuff-lamp","p":"does","o":[{"set":["?it","state","out"]},{"set":["?it","still-walking",0]},{"set":["?it","put-out-by","?me"]}],"over":["snuff-lamp does"]},
+        {"s":"light-ahead","p":"needs-that","o":[["?it","walks","?n"],{"not":["?me","waits-for","?it"]},{"any":[{"not":["?it","owner","?me"]},{"not":["?it","let-be",true]},["?it","put-out-by",{"ref":"edda"}]]}],"over":["light-ahead needs-that"]},
+        {"s":"light-ahead","p":"refuses","o":"It is lit already, or it is under seal, or you are the one waiting for it, or it is your own and you are saving the oil. Look for a dark one.","over":["light-ahead refuses"]},
+        {"s":"@world","p":"phrase","o":{"p":"put-out-by","says":"{who} {was|were} last put out by {what}"}},
+        {"s":"watch-him","p":"refuses","o":"There is nothing to tell by it until he has lifted his hand to a dark lamp. Put the gate lamp out, and be here at dusk.","over":["watch-him refuses"]},
+        {"s":"as-near","p":"step","o":[{"text":"Sit with Linnet Vey, who keeps the lamp by the Pan gate.","at":{"ref":"linnet"},"done":["?me","sat-with",{"ref":"linnet"}]},{"text":"Put the gate lamp out before dusk. Linnet lights it again until high water. After that it stays out.","at":[-11.6,-50.4],"done":["gate-lamp","state","out"],"undone":[["gate-lamp","state","lit"],{"not":["eddas-peg","waved","out"]}],"gone":"The gate lamp is lit again. Linnet sees to it until high water. Put it out after that, and it stays out."},{"text":"Be there at dusk, with the lamp dark, when he comes.","at":[-16,-52],"done":["eddas-peg","waved","out"]},{"text":"Watch his hand.","at":[-16,-60],"done":["?me","did","watch-him"]},{"text":"Tell Linnet what he did.","at":{"ref":"linnet"},"done":["linnet","knows-of",{"ref":"last-of-rafe"}]}],"over":["as-near step"],"because":["#last-of-rafe.says"]}
+      ]}
+    ]}
   ]
 }

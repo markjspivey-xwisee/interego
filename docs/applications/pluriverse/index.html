@@ -8576,6 +8576,40 @@ button.tag:hover{text-decoration:underline;text-underline-offset:.25em;text-deco
           { s: "glass-house", p: "at", o: [0, -21] }
         ] }
       ] }
+    ],
+    later: [
+      { universe: "trunk", commits: [
+        { by: "The Lower Form Reader", note: "Corrected for the new printing. Once Oster has the word, whoever stands by the wheel may turn it.", cause: "law", ops: [
+          { s: "shut-sluice", p: "needs-that", o: [{ any: [["?me", "knows-of", { ref: "red-lamp" }], ["oster", "knows-of", { ref: "red-lamp" }]] }], over: ["shut-sluice needs-that"] }
+        ] },
+        { by: "The Post Book", note: "Word brought is to be entered with what it was about. The clerk had only been putting down who had it.", cause: "law", ops: [
+          { s: "bring-word", p: "does", o: [{ also: ["?it", "knows-of", "?x"] }, { say: "You tell {it} about {x}, out loud. The news is theirs now, and you have spent it." }], over: ["bring-word does"] }
+        ] },
+        { by: "Edda Quoin", note: "Sat up with a good clock and watched Linnet's gate. She sees to that lamp until high water. After it she saves the oil until morning.", cause: "love", ops: [
+          { s: "saves-oil", p: "kind", o: "law" },
+          { s: "saves-oil", p: "name", o: "She saves the oil" },
+          { s: "saves-oil", p: "says", o: "Until high water Linnet Vey lights the gate lamp again, whoever puts it out. After that she saves the oil until morning, and gets up for nobody but me." },
+          { s: "saves-oil", p: "on", o: [["?it", "form", "lamp"], ["?it", "owner", { ref: "linnet" }]] },
+          { s: "saves-oil", p: "each", o: "high" },
+          { s: "saves-oil", p: "does", o: [{ set: ["?it", "let-be", true] }] },
+          { s: "saves-oil", p: "by", o: "love" },
+          { s: "saves-oil", p: "costless-because", o: "It is oil she does not burn." },
+          { s: "morning-oil", p: "kind", o: "law" },
+          { s: "morning-oil", p: "name", o: "She sees to it again" },
+          { s: "morning-oil", p: "says", o: "In the morning she fills it, and it is hers to light again." },
+          { s: "morning-oil", p: "on", o: [["?it", "let-be", true]] },
+          { s: "morning-oil", p: "each", o: "dawn" },
+          { s: "morning-oil", p: "does", o: [{ drop: ["?it", "let-be"] }] },
+          { s: "morning-oil", p: "by", o: "love" },
+          { s: "morning-oil", p: "costless-because", o: "She was up in any case." },
+          { s: "snuff-lamp", p: "does", o: [{ set: ["?it", "state", "out"] }, { set: ["?it", "still-walking", 0] }, { set: ["?it", "put-out-by", "?me"] }], over: ["snuff-lamp does"] },
+          { s: "light-ahead", p: "needs-that", o: [["?it", "walks", "?n"], { not: ["?me", "waits-for", "?it"] }, { any: [{ not: ["?it", "owner", "?me"] }, { not: ["?it", "let-be", true] }, ["?it", "put-out-by", { ref: "edda" }]] }], over: ["light-ahead needs-that"] },
+          { s: "light-ahead", p: "refuses", o: "It is lit already, or it is under seal, or you are the one waiting for it, or it is your own and you are saving the oil. Look for a dark one.", over: ["light-ahead refuses"] },
+          { s: "@world", p: "phrase", o: { p: "put-out-by", says: "{who} {was|were} last put out by {what}" } },
+          { s: "watch-him", p: "refuses", o: "There is nothing to tell by it until he has lifted his hand to a dark lamp. Put the gate lamp out, and be here at dusk.", over: ["watch-him refuses"] },
+          { s: "as-near", p: "step", o: [{ text: "Sit with Linnet Vey, who keeps the lamp by the Pan gate.", at: { ref: "linnet" }, done: ["?me", "sat-with", { ref: "linnet" }] }, { text: "Put the gate lamp out before dusk. Linnet lights it again until high water. After that it stays out.", at: [-11.6, -50.4], done: ["gate-lamp", "state", "out"], undone: [["gate-lamp", "state", "lit"], { not: ["eddas-peg", "waved", "out"] }], gone: "The gate lamp is lit again. Linnet sees to it until high water. Put it out after that, and it stays out." }, { text: "Be there at dusk, with the lamp dark, when he comes.", at: [-16, -52], done: ["eddas-peg", "waved", "out"] }, { text: "Watch his hand.", at: [-16, -60], done: ["?me", "did", "watch-him"] }, { text: "Tell Linnet what he did.", at: { ref: "linnet" }, done: ["linnet", "knows-of", { ref: "last-of-rafe" }] }], over: ["as-near step"], because: ["#last-of-rafe.says"] }
+        ] }
+      ] }
     ]
   };
 
@@ -26335,12 +26369,13 @@ ${e.add[1]}`, had = id2 === null ? void 0 : scene.values(id2, e.add[1])[0];
     if (at === void 0 || NOT_VERBS.has(at) || /[,;:]|\b(?:and|or|then)\b/.test(called2)) return null;
     return `${third(at)}${called2.slice(at.length)}`.replace(/\byourself\b/g, "themself").replace(/\byour\b/g, "their").replace(/\byou\b/g, "them");
   }
+  var unmarked = (text3, h) => text3.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, id2, words2) => words2 ?? h.name(id2));
   function plain(text3, h, bind = {}) {
     const who = (k) => {
       const id2 = idOf(bind[k]);
       return id2 === null ? "" : h.name(id2);
     };
-    return text3.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, id2, words2) => words2 ?? h.name(id2)).replace(/\{me\}/g, who("?me")).replace(/\{it\}/g, who("?it")).slice(0, 600);
+    return unmarked(text3, h).replace(/\{([a-z][\w-]*)\}/g, (all, k) => k === "me" || k === "it" || idOf(bind[`?${k}`]) !== null ? who(`?${k}`) : all).slice(0, 600);
   }
   function touch(state, kind, s, p) {
     const l = state.touched;
@@ -32633,6 +32668,10 @@ ${canonical(x)}`).join()}]` : ""}}
     return { ...o, ...typeof keeper2 === "string" && !HEX.test(keeper2) ? { keeper: voice(keeper2).pub } : {}, ...typeof place2 === "string" ? { place: { ref: place2 } } : {} };
   };
   var texts = (v) => Array.isArray(v) && v.every((x) => typeof x === "string");
+  var isCommit = (y) => {
+    const c = y;
+    return typeof c === "object" && c !== null && typeof c["by"] === "string" && typeof c["note"] === "string" && Array.isArray(c["ops"]) && c["ops"].every((o) => typeof o === "object" && o !== null);
+  };
   function shaped2(pack2) {
     const p = pack2, no = (what) => {
       throw new Refusal("not-a-pack", `This is not a world this engine can read: ${what}.`, "Compare it with one of the packs that came with the engine.");
@@ -32655,8 +32694,16 @@ ${canonical(x)}`).join()}]` : ""}}
       if (typeof u !== "object" || u === null || ["id", "name", "why", "how", "keeper"].some((k) => typeof u[k] !== "string") || !Array.isArray(u["commits"])) return no(`universe ${i + 1} lacks an id, a name, a why, a how, a keeper or commits`);
       if (u["from"] !== void 0 && !texts(u["from"])) no(`what ${String(u["name"])} comes from is not a list of names`);
       u["commits"].forEach((y, n) => {
-        const c = y;
-        if (typeof c !== "object" || c === null || typeof c["by"] !== "string" || typeof c["note"] !== "string" || !Array.isArray(c["ops"]) || !c["ops"].every((o) => typeof o === "object" && o !== null)) no(`commit ${n + 1} of ${String(u["name"])} lacks who it is by, a note or a list of ops`);
+        if (!isCommit(y)) no(`commit ${n + 1} of ${String(u["name"])} lacks who it is by, a note or a list of ops`);
+      });
+    });
+    const later2 = p["later"];
+    if (later2 !== void 0 && !Array.isArray(later2)) no("what is said later in it is not a list");
+    (later2 ?? []).forEach((x) => {
+      const l = x;
+      if (typeof l !== "object" || l === null || typeof l["universe"] !== "string" || !Array.isArray(l["commits"])) return no("something said later in it lacks a universe or commits");
+      l["commits"].forEach((y, n) => {
+        if (!isCommit(y)) no(`commit ${n + 1} of what is said later in ${String(l["universe"])} lacks who it is by, a note or a list of ops`);
       });
     });
     return pack2;
@@ -32668,7 +32715,7 @@ ${canonical(x)}`).join()}]` : ""}}
     }
   };
   function* build(store, pack2, hand) {
-    const salt = sha2563(canonical(pack2)), out = [], moments2 = /* @__PURE__ */ new Map(), ids2 = /* @__PURE__ */ new Map(), tags = /* @__PURE__ */ new Map(), known5 = new Set(pack2.voices);
+    const { later: later2 = [], ...first } = pack2, salt = sha2563(canonical(first)), grown = /* @__PURE__ */ new Map(), spoken2 = /* @__PURE__ */ new Map(), out = [], moments2 = /* @__PURE__ */ new Map(), ids2 = /* @__PURE__ */ new Map(), tags = /* @__PURE__ */ new Map(), known5 = new Set(pack2.voices);
     const speaker = (name, at) => {
       if (!known5.has(name)) hand.wrong(at, `${name} is not among the voices of this pack.`, "Add the name to `voices`, or correct it.");
       return voice(name);
@@ -32718,7 +32765,26 @@ ${canonical(x)}`).join()}]` : ""}}
         stood3[stood3.length - 1] = heads;
       }
       moments2.set(u.id, stood3);
-      out.push({ u, charter, heads, commits });
+      out.push({ u, charter, get heads() {
+        return heads;
+      }, get commits() {
+        return commits;
+      } });
+      let said3 = u.commits.length;
+      grown.set(u.id, (c) => {
+        write2(u, c, said3++, charter, keeper2, put2, past);
+      });
+    }
+    for (const l of later2) {
+      const more = grown.get(l.universe);
+      if (!more) {
+        hand.wrong({}, `Something is said later in ${l.universe}, which is not a universe of this pack.`, `Name one of ${[...grown.keys()].join(", ")}.`);
+        continue;
+      }
+      for (const c of l.commits) {
+        more(c);
+        yield;
+      }
     }
     return out;
     function made2(at, make) {
@@ -32766,6 +32832,13 @@ ${canonical(x)}`).join()}]` : ""}}
         }
         const id2 = bad3 || ops.length === 0 ? null : made2({ u, commit: n }, () => put2({ ...body, ops }, who));
         if (id2 !== null) for (const [t, i] of fresh3) tags.set(t, `${id2}/${i}`);
+        if (id2 !== null) ops.forEach((o, i) => {
+          if (o.op === "say") {
+            const k = `${o.s} ${o.p}`, l = spoken2.get(k);
+            if (l) l.push(`${id2}/${i}`);
+            else spoken2.set(k, [`${id2}/${i}`]);
+          }
+        });
         ops = [];
         places = [];
         size = 0;
@@ -32776,6 +32849,10 @@ ${canonical(x)}`).join()}]` : ""}}
         return texts(v) ? v : [];
       };
       const named6 = (o, k, i, must) => (texts(o[k] ?? []) ? listed12(o, k) : (hand.wrong({ u, commit: n, op: i }, `Its ${k} is not a list of tags.`, `Write ${k}: ["#a-tag"].`), [])).flatMap((t) => {
+        if (n >= u.commits.length && k === "over" && !t.startsWith("#")) {
+          const all = (spoken2.get(t) ?? []).filter((d) => past.has(d.slice(0, 64)));
+          if (all.length > 0) return all;
+        }
         const dot2 = t.startsWith("#") ? tags.get(t.slice(1)) : void 0;
         if (dot2 === void 0) {
           hand.wrong({ u, commit: n, op: i }, `It names ${t}, and nothing before it is tagged that.`, "Tag what it means, or correct the tag. A tag is named with # before it.");
@@ -32851,8 +32928,8 @@ ${canonical(x)}`).join()}]` : ""}}
     const side3 = new Store(), g = grammarCommit();
     side3.ingest({ commits: [g] });
     const take = (b2) => {
-      const r2 = side3.ingest(b2).refused[0];
-      if (r2) throw new Refusal("not-taken", r2.why, r2.next);
+      const r = side3.ingest(b2).refused[0];
+      if (r) throw new Refusal("not-taken", r.why, r.next);
     };
     const built = yield* build(side3, pack2, {
       charter: (body, keys) => {
@@ -32871,10 +32948,18 @@ ${canonical(x)}`).join()}]` : ""}}
     });
     const universes = new Map(built.map((b2) => [b2.u.id, b2.charter.id])), open2 = universes.get(pack2.open.universe);
     if (open2 === void 0) throw new Refusal("wrong-in-pack", `The pack opens in ${pack2.open.universe}, and has no universe of that id.`, `Open it in one of ${[...universes.keys()].join(", ")}.`);
-    const fresh3 = built.filter((b2) => !(store.sealed(b2.charter.id) && store.charters.has(b2.charter.id)));
-    const r = store.ingest({ charters: built.map((b2) => b2.charter), commits: [...side3.commits.values()], heads: fresh3.map((b2) => makeHead({ u: b2.charter.id, heads: b2.heads, seq: b2.commits }, voice(b2.u.keeper))) }).refused[0];
-    if (r) throw new Refusal("not-taken", r.why, r.next);
+    const goesOn = (b2, had) => {
+      const past = side3.closure(b2.heads);
+      return had.every((h) => past.has(h)) && !b2.heads.every((h) => had.includes(h));
+    };
+    const fresh3 = built.filter((b2) => !(store.sealed(b2.charter.id) && store.charters.has(b2.charter.id)) || goesOn(b2, store.heads(b2.charter.id)));
+    const into = (b2) => {
+      const r = store.ingest(b2).refused[0];
+      if (r) throw new Refusal("not-taken", r.why, r.next);
+    };
+    into({ charters: built.map((b2) => b2.charter), commits: [...side3.commits.values()] });
     for (const b2 of fresh3) store.seal(b2.charter.id, b2.heads);
+    into({ heads: fresh3.map((b2) => makeHead({ u: b2.charter.id, heads: b2.heads, seq: b2.commits }, voice(b2.u.keeper))) });
     return { pack: pack2, universes, open: { u: open2, place: pack2.open.place, as: pack2.open.as ?? null } };
   }
   var charterId = (body, keys) => sha2563(canonical({ ...body, v: 1, by: keys.pub, keepers: uniq(body.keepers), ...body.from ? { from: body.from.map((f) => ({ u: f.u, heads: uniq(f.heads) })) } : {} }));
@@ -33310,7 +33395,7 @@ ${canonical(x)}`).join()}]` : ""}}
     /** Words said aloud, with the name in them of what they are said of. Where that may be any of several things there is no saying them yet, and there is nothing here. */
     aloud(say2) {
       const it = say2.includes("{it}") ? this.it ?? this.only() : "";
-      return it === void 0 ? [] : this.q.quote(cap3(say2.replace(/\{it\}/g, it).replace(/\{me\}/g, "you")));
+      return it === void 0 || /\{(?!it\}|me\})[a-z][\w-]*\}/.test(say2) ? [] : this.q.quote(cap3(say2.replace(/\{it\}/g, it).replace(/\{me\}/g, "you")));
     }
     /** The name of the one thing here that it can be done to. */
     only() {
@@ -39917,7 +40002,8 @@ ${letter}`).slice(0, 16);
     }
     /** Says something to those you walk with. They read it over your head. It is in no history. */
     say(text3) {
-      const words2 = line(text3, WORDS2);
+      const words2 = line(text3, text3.length);
+      if (words2.length > WORDS2) throw new Refusal("too-long", `That is ${words2.length} letters, and they hear ${WORDS2} at a time.`, "Say it in parts. Nothing of it was said yet.");
       if (words2 === "") throw new Refusal("needs-words", "There is nothing in that.", "Say something.");
       if (this.alone || this.ended) throw new Refusal("nobody", "Nobody you walked with can hear you now.", "Talk to somebody who is here.");
       if (this.lines.filter((l) => this.calls - l.at < CHECK).length >= LINES2) throw new Refusal("too-long", "That is more than anybody could listen to.", "Give them a moment.");

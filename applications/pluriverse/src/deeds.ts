@@ -517,10 +517,12 @@ export function theyDo(d: Deed, called: string, bind: Bind, h: Scene): string | 
 
 // ── doing it ────────────────────────────────────────────────────────────────────────────
 
-/** Words with their markings taken off: [[id|words]], {me}, {it}. */
+/** Words with only the marks of a link taken off: [[id|words]] is the words, or the name where there are none. */
+export const unmarked = (text: string, h: Pick<House, 'name'>): string => text.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, id: string, words?: string) => words ?? h.name(id));
+/** Words with their markings taken off: [[id|words]], {me}, {it}, and {x} for whatever else a deed was matched by. */
 export function plain(text: string, h: Pick<House, 'name'>, bind: Bind = {}): string {
   const who = (k: string): string => { const id = idOf(bind[k]); return id === null ? '' : h.name(id); };
-  return text.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, id: string, words?: string) => words ?? h.name(id)).replace(/\{me\}/g, who('?me')).replace(/\{it\}/g, who('?it')).slice(0, 600);
+  return unmarked(text, h).replace(/\{([a-z][\w-]*)\}/g, (all, k: string) => (k === 'me' || k === 'it' || idOf(bind[`?${k}`]) !== null ? who(`?${k}`) : all)).slice(0, 600);
 }
 /** Marks something touched. The list stays a sorted set. */
 export function touch(state: SimState, kind: 'set' | 'used' | 'vouched', s: Id, p: string): void {
