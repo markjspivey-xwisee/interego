@@ -7,7 +7,7 @@ import { PACKS } from '../packs/index.js';
 import { by, canonical, likeliest, newKeys, plainly, short, uniq } from '../src/bytes.js';
 import { firstSaid, sentence } from '../src/codex.js';
 import { inTwo } from '../src/council.js';
-import { OWN, flatEffects, isTriple, narrated, parseDeed, readConds, readEffects, readTell, readWant, sameVal } from '../src/deeds.js';
+import { OWN, flatEffects, isTriple, narrated, parseDeed, readConds, readEffects, readTell, readWant, sameVal, unmarked } from '../src/deeds.js';
 import { Pluriverse, Refusal, type Landed, type Session } from '../src/engine.js';
 import { writeBundle, type Channel, type Peer } from '../src/fed.js';
 import { twoWays } from '../src/multiverse.js';
@@ -403,12 +403,14 @@ export function sit(plv = new Pluriverse(newKeys('A visiting agent'), { driver: 
     const still1 = new Set<string>(p.quests.map((q) => q.id));
     return [...r.told].filter((k) => /^q \S+$/.test(k) && !still1.has(k.slice(2))).map((k) => { const id = k.slice(2); for (const x of [...r.told]) if (x === k || x.startsWith(`${k} `)) r.told.delete(x); return { id, gone: true }; });
   };
+  /** Whether there is any story in it to follow. */
+  const storied = (s: Session): boolean => s.world.kind('thread').length > 0;
   const quests = (p: Percept, r: Run, all: boolean): object[] => p.quests.filter((q) => all || !q.done || r.told.has(`q ${q.id}`)).slice(0, 10).flatMap((q, i) => {
     const at = q.steps.findIndex((s) => !s.done), now = q.steps[at], spot = now?.at ?? q.at, had = !all && r.told.has(`q ${q.id} ${q.done ? 'done' : at}`);
     if (had && (q.done || i > 2)) return [];
     const lost = q.done && (r.session.sim.state.did[r.session.who] ?? []).includes(`${q.id}/lost`), next = { ...(now && !lost ? { now: now.text } : {}), ...(spot && !q.done ? { at: [metres(spot[0]), metres(spot[2])] } : {}) };
     r.told.add(`q ${q.id} ${q.done ? 'done' : at}`);
-    return had ? [{ id: q.id, ...next }] : [{ id: q.id, title: q.title, ...once(r, `q ${q.id}`, { why: q.why, from: q.from }), ...(q.about === undefined ? {} : { about: q.about }), ...(lost ? { lost: true, how: 'It is over, and was not brought to its end. A moment you held before still has it, and so has begin_run with original: yes.' } : q.done ? { done: true } : {}), ...(now && !lost && q.steps.length > 1 ? { step: `${at + 1} of ${q.steps.length}` } : {}), ...next }];
+    return had ? [{ id: q.id, ...next }] : [{ id: q.id, title: q.title, ...once(r, `q ${q.id}`, { why: q.why, from: q.from, ...(q.from === 'want' && q.id !== `want:${r.session.who}` && storied(r.session) ? { note: 'It is their wish. No story needs it.' } : {}) }), ...(q.about === undefined ? {} : { about: q.about }), ...(lost ? { lost: true, how: 'It is over, and was not brought to its end. A moment you held before still has it, and so has begin_run with original: yes.' } : q.done ? { done: true } : {}), ...(now && !lost && q.steps.length > 1 ? { step: `${at + 1} of ${q.steps.length}` } : {}), ...next }];
   });
   /** Where to go, as act takes it. One goes to somebody, wherever they are by then, and on to a thing: beside a bridge is not on it. */
   const towards = (r: Run, on: Id | undefined, at: V3 | undefined): object => (at === undefined || (on !== undefined && r.session.sim.state.beings.some((b) => b.id === on)) ? (on === undefined ? {} : { on }) : { to: [metres(at[0]), metres(at[2])], ...(on === undefined ? {} : { about: on }) });
@@ -436,7 +438,8 @@ export function sit(plv = new Pluriverse(newKeys('A visiting agent'), { driver: 
     if (!c.open.every((x) => ready.has(x.act))) r.choosing = undefined; return r.choosing;
   };
   /**
-   * What comes first for what the story in front asks: the same answer that the button on the page goes by. It is in every answer, the same as before or not, since whoever goes by it
+   * What comes first for what the story in front asks: the same answer that the button on the page goes by, but for what somebody wishes for once every story is over. No story needs
+   * that, so it is among the quests and not in front. It is in every answer, the same as before or not, since whoever goes by it
    * would stand still without it. Where the story has just asked for what is to be chosen, choosing comes first. Whoever set out to settle something else is told so by nowDo, and not by this: it could lose them the story.
    */
   const comesFirst = (p: Percept, r: Run): { readonly comesFirst: object } => {
@@ -446,31 +449,33 @@ export function sit(plv = new Pluriverse(newKeys('A visiting agent'), { driver: 
       return { comesFirst: { tool: 'do', run: r.id, ...(only === undefined || more.length > 0 ? { yours: ['act, one of those under choices'] } : { act: only.act, ...(only.asks?.some((x) => x.optional !== true) ? { yours: ['input'] } : {}) }), because: 'This is yours to say, and nothing is done until you do.' } };
     }
     if (r.walk?.over === true) return { comesFirst: { tool: 'keep', run: r.id, because: 'The walk is over. keep writes your part of it, and you go on from there.' } };
-    const n = p.next, s = r.session;
+    const n = p.next, s = r.session, led = p.quests.find((q) => !q.done), wish = n?.asked === true && led?.from === 'want' && led.id !== `want:${s.who}` ? led : undefined, spare = wish !== undefined && storied(s);
     // What is only at hand is among the offers. To get up, or out of the water, comes first though no story asks for it.
-    if (!n || (!n.asked && (n.how === 'do' || n.how === 'none'))) {
+    if (!n || spare || (!n.asked && (n.how === 'do' || n.how === 'none'))) {
       const [gap] = toSay(r).toSay ?? [], out = s.place.exits.slice(0, 6).map((e) => `${nameOf1(s, e.to)} [${e.to}]`);
       if (gap) return { comesFirst: { ...gap, because: 'This world asks for it, and it is yours to say.' } };
       if (shared(r)) return { comesFirst: { do: 'nothing', because: 'Nothing is asked here of all of you together. What a story asks of you alone may need go_alone first.' } };
       if (s.changed) return { comesFirst: { tool: 'keep', run: r.id, because: 'No story here asks anything of you now, and what you did is not written down yet. You go on in the same run.' } };
-      return { comesFirst: { do: 'nothing', because: `No story here asks anything of you now. offers is what can be done where you stand.${out.length === 0 ? '' : ` The ways out lead to ${out.join(', ')}: go takes one of those as on.`} openings says what is unsettled or still asked in this universe.` } };
+      return { comesFirst: { do: 'nothing', because: `No story here asks anything of you now. offers is what can be done where you stand.${out.length === 0 ? '' : ` The ways out lead to ${out.join(', ')}: go takes one of those as on.`}${spare ? ' quests says what somebody here still wishes for.' : ''} openings says what is unsettled or still asked in this universe.` } };
     }
+    // Where no story leads, whose wish it is goes in front of the reason.
+    const why = [...(wish ? [`${wish.title}.`] : []), ...(n.note === '' ? [] : [n.note])].join(' '), because = why === '' ? {} : { because: why };
     // Where the next thing is a deed, and what comes before it is only the way there, the deed is named: it goes there by itself.
     const [a] = n.chain, b = straight(n.chain), at = p.offers.some((o) => o.deed === b?.deed && o.on === b?.on && o.need === undefined), same = a?.do === 'go' && a.at !== undefined && n.at !== undefined && a.at.every((x, i) => x === n.at?.[i]), deed = n.how === 'go' && b?.do === 'deed' && n.on === b.on && (at || same) ? b.deed : undefined;
     if (n.on !== undefined && anothers(r, n.on) && parseDeed(deed ?? n.deed ?? '').base === 'ask') return { comesFirst: { tool: 'speak', yours: ['text'], because: THEIR_OWN } };
-    if (deed !== undefined) return { comesFirst: { do: 'deed', deed, on: n.on, ...(n.note === '' ? {} : { because: n.note }) } };
-    return { comesFirst: { ...(n.how === 'do' ? { do: 'deed', deed: n.deed } : { do: n.how === 'none' ? 'nothing' : n.how }), ...(n.how === 'go' ? towards(r, n.on, n.at) : n.on === undefined ? {} : { on: n.on }), ...(n.ticks === undefined ? (n.how === 'wait' ? { seconds: 30 } : {}) : { seconds: Math.min(MOST, seconds(n.ticks)) }), ...(n.note === '' ? {} : { because: n.note }) } };
+    if (deed !== undefined) return { comesFirst: { do: 'deed', deed, on: n.on, ...because } };
+    return { comesFirst: { ...(n.how === 'do' ? { do: 'deed', deed: n.deed } : { do: n.how === 'none' ? 'nothing' : n.how }), ...(n.how === 'go' ? towards(r, n.on, n.at) : n.on === undefined ? {} : { on: n.on }), ...(n.ticks === undefined ? (n.how === 'wait' ? { seconds: 30 } : {}) : { seconds: Math.min(MOST, seconds(n.ticks)) }), ...because } };
   };
   /** What there is from here. `all`: as if nothing of it had been told before. Without it, what is new, and what is close by. */
   const seen = (r: Run, all = false): object => {
     const s = r.session, p = s.perceive(), some = <T>(k: string, xs: readonly T[]): object => (xs.length === 0 ? {} : { [k]: xs });
     if (all) r.told.clear();
     const sees = p.sees.slice(0, all ? 16 : 24).flatMap((x) => {
-      const says = x.facts['says'], where = { far: x.far, to: POINTS[Math.round(x.bearing / 128) % 8], ...(x.doing === undefined || x.doing === 'standing' ? {} : { doing: x.doing }) };
-      const key = `s ${x.id} ${typeof says === 'string' ? says : ''}`;
+      const own = x.facts['says'], says = typeof own === 'string' ? unmarked(own, { name: (id) => nameOf1(s, id) }) : undefined, where = { far: x.far, to: POINTS[Math.round(x.bearing / 128) % 8], ...(x.doing === undefined || x.doing === 'standing' ? {} : { doing: x.doing }) };
+      const key = `s ${x.id} ${says ?? ''}`;
       if (r.told.has(key)) return x.far < 8 ? [{ id: x.id, ...where }] : [];
       r.told.add(key);
-      return [{ id: x.id, name: x.name, form: x.form, ...where, ...(x.ago > 0 ? { secondsAgo: seconds(x.ago) } : {}), ...(typeof says === 'string' ? { says } : {}) }];
+      return [{ id: x.id, name: x.name, form: x.form, ...where, ...(x.ago > 0 ? { secondsAgo: seconds(x.ago) } : {}), ...(says === undefined ? {} : { says }) }];
     });
     return {
       ...latest(r, 'place', `${s.u} ${s.place.id}`, { place: s.place.name }), at: [metres(p.at[0]), metres(p.at[2])], hour: Math.floor(p.hour / 1000 * 24 * 10) / 10, ...(s.place.dials.tide ? { tide: metres(p.tide) } : {}), ...(p.doing === 'standing' ? {} : { doing: p.doing }), ...some('carries', p.carries),
@@ -483,13 +488,20 @@ export function sit(plv = new Pluriverse(newKeys('A visiting agent'), { driver: 
     const gaps = r.session.perceive().quests.filter((q) => q.from === 'gap' && !q.done).slice(0, 3).map((q) => ({ quest: q.id, tool: 'say', run: r.id, ...(q.about === undefined ? q.asks?.p === 'step' ? { kind: 'thread', yours: ['name', 'is, with step'] } : { p: q.asks?.p ?? 'form', yours: ['entry', 'o'] } : { entry: q.about, p: q.asks?.p ?? 'form', yours: ['o'] }) }));
     return gaps.length === 0 ? {} : { toSay: gaps };
   };
-  /** One thing, with everything said of it and who says it. */
+  /** Whether it is only how big, how far or how many. */
+  const measured = (view: View, keys: readonly string[]): boolean => keys.every((k) => { const f = view.fact(k), type = f && PREDICATES.get(f.p)?.type; return typeof f?.o === 'number' || type === 'number' || type === 'size' || type === 'point'; });
+  /** One thing, with everything said of it and who says it: whole and as the book has it, what is written first, and then its measures and whatever else the book has no sentence for. */
   const closely = (r: Run, id: Id): object => {
     const s = r.session, p = s.perceive(), one = p.sees.find((x) => x.id === id), view = plv.view(s.u), w = plv.words(s.u);
     if (!one) throw new Refusal('no-such-thing', `You do not see ${id.slice(0, 80)} from where you stand.`, 'Go nearer, or ask about something you see. codex has whatever is written of the rest.');
     // What somebody would say, and when, is theirs until they say it.
-    const said = view.of(id).filter((f) => f.p !== 'tells'), now = Object.entries(one.facts).filter(([k, v]) => k !== 'tells' && !said.some((f) => f.p === k && canonical(f.o) === canonical(v)));
-    return { id, name: one.name, form: one.form, far: one.far, ...(now.length === 0 ? {} : { now: Object.fromEntries(now) }), said: said.slice(0, 40).map((f) => voiced(s.u, view, w.claim(f), [f.k])), offers: p.offers.filter((o) => o.on === id).flatMap((o) => offer(o, r)), disputes: p.disputes.filter((d) => d.on === id) };
+    const all = view.of(id).filter((f) => f.p !== 'tells'), theirs = new Set(all.map((f) => f.k)), written1 = (k: string, v: unknown): boolean => all.some((f) => f.p === k && canonical(f.o) === canonical(v));
+    // What takes several answers is otherwise only where one of them is not written, or one that is written is gone.
+    const now = Object.entries(one.facts).filter(([k, v]) => k !== 'tells' && !(k === 'form' && v === one.form) && !written1(k, v) && !(Array.isArray(v) && v.every((x) => written1(k, x)) && v.length === new Set(all.filter((f) => f.p === k && f.m === 'Asserted').map((f) => canonical(f.o))).size)).map(([k, v]) => [k, typeof v === 'string' ? unmarked(v, { name: (x) => nameOf1(s, x) }) : v] as const);
+    const e = plv.codex(s.u).flatMap((c) => c.entries).find((x) => x.id === id), told1 = e ? [...(e.lead ? [e.lead] : []), ...e.body, ...e.works].filter((x) => x.facts.length > 0 && x.facts.every((k) => view.fact(k)?.p !== 'tells') && x.facts.some((k) => theirs.has(k))) : [];
+    const written = [...told1].sort((a, b) => Number(measured(view, a.facts)) - Number(measured(view, b.facts))), covered = new Set(told1.flatMap((x) => x.facts)), rest = all.filter((f) => !covered.has(f.k));
+    const said = [...written.map((x) => voiced(s.u, view, x.text, x.facts, x.told)), ...[...rest].sort((a, b) => Number(measured(view, [a.k])) - Number(measured(view, [b.k]))).map((f) => voiced(s.u, view, measured(view, [f.k]) ? `${w.claim(f)}.` : sentence(plv.world(s.u), view, plv.canon(s.u), f).text.trim() || `${w.claim(f)}.`, [f.k]))];
+    return { id, name: one.name, form: one.form, far: one.far, ...(now.length === 0 ? {} : { now: Object.fromEntries(now) }), said: said.slice(0, 40), offers: p.offers.filter((o) => o.on === id).flatMap((o) => offer(o, r)), disputes: p.disputes.filter((d) => d.on === id) };
   };
   /** A walk that a deed brought with it. `to` is left out where the deed led out of the place it was in. */
   interface Walked { readonly kind: 'walked'; readonly tick: number; readonly who: Id; readonly on?: Id; readonly from: readonly number[]; readonly to?: readonly number[]; readonly text: string }

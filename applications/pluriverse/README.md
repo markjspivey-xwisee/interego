@@ -183,7 +183,7 @@ The first line compiles every test in the repository before it runs one, and sto
 | `splat/` | Painting a place, sorting and drawing it, and reading and writing splat files. |
 | `web/` | The page. |
 | `bridge/` | REST and MCP. |
-| `packs/` | The three worlds, as data. CC-BY-4.0. |
+| `packs/` | The three worlds, as data. CC-BY-4.0. A world's ids come from its words, so what is written in `universes` never changes once it is out: walks that people have kept stand on it. What has to be put right is said under `later`, by the world's own voices, and goes on from there. |
 | `tools/` | The command line, and the builder of the page. |
 | `ontology/` | `plv:`. |
 | `trailer/` | Everything its trailer was made with, and how to make it again. |

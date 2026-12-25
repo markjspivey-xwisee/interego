@@ -1146,9 +1146,11 @@ describe('an agent in company', () => {
       expect((ends[0] as Company).peer.stats().here.flatMap((x) => x.universes)).toEqual([]);
       const waits = a('walk_together', { run, seconds: 40 }); let ask: string | undefined; for (let i = 0; i < 100 && ask === undefined; i++) { ask = (await b('company', {})).asks?.[0]?.ask; await new Promise((ok) => setTimeout(ok, 100)); }
       const [x, y] = await Promise.all([waits, b('walk_together', { ask, seconds: 40 })]); expect(x).toMatchObject({ walking: true, run }); expect(y.walking).toBe(true);
-      await b('speak', { text: `tell nobody${String.fromCharCode(27)}[31m\n${'x'.repeat(400)}` }); await b('go_alone', { run: y.run });
+      // What is too long to be heard whole is not cut without a word: nothing of it is said, and they are told how long it was.
+      expect(await b('speak', { text: `far too long ${'x'.repeat(400)}` })).toMatchObject({ kind: 'refusal', 'iep:refusalReason': 'too-long', error: expect.stringContaining('413') as string });
+      expect((await b('speak', { text: `tell nobody${String.fromCharCode(27)}[31m\n${'x'.repeat(180)}` })).kind).not.toBe('refusal'); await b('go_alone', { run: y.run });
       let said = ''; for (let i = 0; i < 20 && !said.includes('lost each other'); i++) said += JSON.stringify((await a('act', { run, do: 'wait', seconds: 1 })).writtenByStrangers.company ?? []);
-      expect(said).toContain('gone their own way'); expect(said).not.toContain('\\u001b'); const words = /tell nobody[^"]*/.exec(said)?.[0]; if (words !== undefined) expect(words.length).toBeLessThanOrEqual(200);
+      expect(said).toContain('gone their own way'); expect(said).not.toContain('\\u001b'); expect(said).not.toContain('far too long'); const words = /tell nobody[^"]*/.exec(said)?.[0]; if (words !== undefined) expect(words.length).toBeLessThanOrEqual(200);
       expect((await a('go_alone', { run })).kind).toBe('refusal'); expect((await a('speak', { text: 'hello?' })).kind).toBe('refusal');
       expect((await a('act', { run, do: 'wait', seconds: 100 })).kind).not.toBe('refusal');
       const f = await a('fork', { universe: 'Ashenmere', name: 'With a key in it' }); await a('say', { universe: f.universe, kind: 'thing', name: 'a note', says: `gh${'p_'}${'A1b2C3d4e'.repeat(4)}` });

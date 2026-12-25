@@ -1171,6 +1171,19 @@ describe('packs', () => {
     // Another edition is another universe.
     expect(loadPack(a, { ...small(), title: 'Small, revised' }).universes.get('root')).not.toBe(u);
   });
+  it('what a pack says later goes on from what came out: every id stays, and so does every past that somebody has built on', () => {
+    const more = (later: NonNullable<Pack['later']>): Pack => ({ ...small(), later }), by1 = 'Bo of the pack', grown = more([{ universe: 'root', commits: [{ by: by1, note: 'It was elm.', ops: [{ s: 'mill', p: 'stuff', o: 'elm', over: ['mill stuff'] }] }, { by: 'Ann of the pack', note: 'So it was.', ops: [{ s: 'pell', p: 'name', o: 'Pell', because: ['#oak'] }] }] }]);
+    const a = new Store(), was = loadPack(a, small()), root = was.universes.get('root') as UniverseId, heads = a.heads(root), mine = fork(a, bo, root, { name: 'mine', salt: 'm' }).id, before = viewOf(a, mine).hash, others = ['light', 'both'].map((id) => a.heads(was.universes.get(id) as UniverseId).join()), stuff = (u: UniverseId): readonly Val[] => viewOf(a, u).of('mill', 'stuff').map((f) => f.o);
+    expect(new Set(stuff(root))).toEqual(new Set(['oak', 'ash'])); const now = loadPack(a, grown);
+    // The same universes, gone on, and nothing that came from them has moved. `over` found both of what it goes over by what they are said of.
+    expect([...now.universes]).toEqual([...was.universes]); expect(stuff(root)).toEqual(['elm']); expect(a.heads(root)).not.toEqual(heads); expect(viewOf(a, mine).hash).toBe(before); expect(['light', 'both'].map((id) => a.heads(was.universes.get(id) as UniverseId).join())).toEqual(others);
+    // An earlier printing does not take it back. Nobody but the pack moves it: what comes from others leaves it where it was, and the later printing brings it to the same.
+    loadPack(a, small()); expect(stuff(root)).toEqual(['elm']); const b = new Store(); loadPack(b, small()); b.ingest(a.bundle([root])); expect(b.heads(root)).toEqual(heads); loadPack(b, grown); expect(viewOf(b, root).hash).toBe(viewOf(a, root).hash); expect(checkPack(grown).filter((n) => n.grave)).toEqual([]);
+    for (const [what, later] of [[/later in nowhere/, [{ universe: 'nowhere', commits: [] }]], [/mill colour/, [{ universe: 'root', commits: [{ by: by1, note: 'x', ops: [{ s: 'mill', p: 'stuff', o: 'elm', over: ['mill colour'] }] }] }]], [/later/, [{ universe: 'root' }]]] as const) { const s = new Store(); expect(() => loadPack(s, more(later as never)), String(what)).toThrow(what); expect([s.commits.size, s.charters.size]).toEqual([0, 0]); }
+  });
+  it('the worlds that come with it are the universes they were when they came out, since people have walks in them', () => {
+    const ids = ['vouchsafe', 'latterlight', 'ashenmere'].map((n) => loadPack(new Store(), packFile(n)).open.u.slice(0, 16)); expect(ids).toEqual(['566c2a096a51c5d6', '0ac9865b64ff7153', 'e4dcd78ce025d443']);
+  });
   it('a universe written out and read in again reads the same', () => {
     const s = new Store(), l = loadPack(s, small());
     for (const u of l.universes.values()) { const p = packOf(s, u), t = new Store(), v = viewOf(t, loadPack(t, JSON.parse(JSON.stringify(p)) as Pack).open.u); expect([v.hash, checkPack(p).filter((n) => n.grave)]).toEqual([viewOf(s, u).hash, []]); }

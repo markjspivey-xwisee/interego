@@ -501,7 +501,7 @@ export type Effect =
   | { readonly give: readonly [what: string, to: string] }
   | { readonly make: { readonly id: string; readonly kind: string; readonly form?: string; readonly name?: string; readonly stuff?: string } }
   | { readonly gone: string }
-  | { readonly say: string }                           // shown and logged; templated with {me} {it}
+  | { readonly say: string }                           // shown and logged; {me}, {it} and whatever else the deed was matched by, as {x} for ?x, are filled in
   | { readonly chance: { readonly in1000: number; readonly then: readonly Effect[]; readonly else?: readonly Effect[] } }
   /**
    * Leaves the simulation: the caller turns it into history, and only when `who` is the being a person or agent drives. Only the engine's own
@@ -749,6 +749,12 @@ export interface Pack {
   readonly voices: readonly string[];
   readonly open: { readonly universe: string; readonly place: Id; /** Absent: the visitor is themself. */ readonly as?: Id };
   readonly universes: readonly PackUniverse[];
+  /**
+   * What its voices have said since it came out, each in a universe of this pack. A pack with other words in `universes` is another world, and whoever has kept something in
+   * the first is cut off from it; what is said here only goes on from there, so every id stays, and so does every past that somebody has built on. An `over` here may also name what it
+   * goes over by whom and what it is said of: "sluice says".
+   */
+  readonly later?: readonly { readonly universe: string; readonly commits: readonly PackCommit[] }[];
 }
 
 // ── agents ──────────────────────────────────────────────────────────────────────────────

@@ -33,6 +33,7 @@ const keyed = (o: Val): Val => {
 };
 
 const texts = (v: unknown): v is readonly string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
+const isCommit = (y: unknown): boolean => { const c = y as Readonly<Record<string, unknown>> | null; return typeof c === 'object' && c !== null && typeof c['by'] === 'string' && typeof c['note'] === 'string' && Array.isArray(c['ops']) && c['ops'].every((o) => typeof o === 'object' && o !== null); };
 /** Reads the shape of a pack before anything is made of it. */
 function shaped(pack: Pack): Pack {
   const p = pack as unknown as Readonly<Record<string, unknown>> | null, no = (what: string): never => { throw new Refusal('not-a-pack', `This is not a world this engine can read: ${what}.`, 'Compare it with one of the packs that came with the engine.'); };
@@ -48,10 +49,14 @@ function shaped(pack: Pack): Pack {
     const u = x as Readonly<Record<string, unknown>> | null;
     if (typeof u !== 'object' || u === null || ['id', 'name', 'why', 'how', 'keeper'].some((k) => typeof u[k] !== 'string') || !Array.isArray(u['commits'])) return no(`universe ${i + 1} lacks an id, a name, a why, a how, a keeper or commits`);
     if (u['from'] !== undefined && !texts(u['from'])) no(`what ${String(u['name'])} comes from is not a list of names`);
-    (u['commits'] as readonly unknown[]).forEach((y, n) => {
-      const c = y as Readonly<Record<string, unknown>> | null;
-      if (typeof c !== 'object' || c === null || typeof c['by'] !== 'string' || typeof c['note'] !== 'string' || !Array.isArray(c['ops']) || !c['ops'].every((o) => typeof o === 'object' && o !== null)) no(`commit ${n + 1} of ${String(u['name'])} lacks who it is by, a note or a list of ops`);
-    });
+    (u['commits'] as readonly unknown[]).forEach((y, n) => { if (!isCommit(y)) no(`commit ${n + 1} of ${String(u['name'])} lacks who it is by, a note or a list of ops`); });
+  });
+  const later = p['later'];
+  if (later !== undefined && !Array.isArray(later)) no('what is said later in it is not a list');
+  (later as readonly unknown[] | undefined ?? []).forEach((x) => {
+    const l = x as Readonly<Record<string, unknown>> | null;
+    if (typeof l !== 'object' || l === null || typeof l['universe'] !== 'string' || !Array.isArray(l['commits'])) return no('something said later in it lacks a universe or commits');
+    (l['commits'] as readonly unknown[]).forEach((y, n) => { if (!isCommit(y)) no(`commit ${n + 1} of what is said later in ${String(l['universe'])} lacks who it is by, a note or a list of ops`); });
   });
   return pack;
 }
@@ -59,7 +64,8 @@ function shaped(pack: Pack): Pack {
 const atOnce = <T>(all: Generator<void, T>): T => { for (;;) { const x = all.next(); if (x.done) return x.value; } };
 /** Stops for a moment after each commit, for whoever has something else to do meanwhile. */
 function* build(store: Store, pack: Pack, hand: Hand): Generator<void, readonly Built[]> {
-  const salt = sha256(canonical(pack)), out: Built[] = [], moments = new Map<string, readonly (readonly Hex[])[]>(), ids = new Map<string, UniverseId>(), tags = new Map<string, Dot>(), known = new Set(pack.voices);
+  // What is said later is no part of what the ids are made of.
+  const { later = [], ...first } = pack, salt = sha256(canonical(first)), grown = new Map<string, (c: PackCommit) => void>(), spoken = new Map<string, Dot[]>(), out: Built[] = [], moments = new Map<string, readonly (readonly Hex[])[]>(), ids = new Map<string, UniverseId>(), tags = new Map<string, Dot>(), known = new Set(pack.voices);
   const speaker = (name: string, at: At): Keys => { if (!known.has(name)) hand.wrong(at, `${name} is not among the voices of this pack.`, 'Add the name to `voices`, or correct it.'); return voice(name); };
   for (const u of pack.universes) {
     const at: At = { u };
@@ -85,7 +91,14 @@ function* build(store: Store, pack: Pack, hand: Hand): Generator<void, readonly 
     // Two histories that nobody has spoken over yet are still two; bringing them together is itself a saying.
     if (heads.length > 1) { put({ ops: [], note: u.why.slice(0, LIMITS.text), cause: 'love' }, keeper); stood[stood.length - 1] = heads; }
     moments.set(u.id, stood);
-    out.push({ u, charter, heads, commits });
+    out.push({ u, charter, get heads() { return heads; }, get commits() { return commits; } });
+    let said = u.commits.length; grown.set(u.id, (c) => { write(u, c, said++, charter, keeper, put, past); });
+  }
+  // Last of all, so that whatever comes from one of these comes from it as it was.
+  for (const l of later) {
+    const more = grown.get(l.universe);
+    if (!more) { hand.wrong({}, `Something is said later in ${l.universe}, which is not a universe of this pack.`, `Name one of ${[...grown.keys()].join(', ')}.`); continue; }
+    for (const c of l.commits) { more(c); yield; }
   }
   return out;
 
@@ -111,10 +124,13 @@ function* build(store: Store, pack: Pack, hand: Hand): Generator<void, readonly 
       }
       const id = bad || ops.length === 0 ? null : made({ u, commit: n }, () => put({ ...body, ops }, who));
       if (id !== null) for (const [t, i] of fresh) tags.set(t, `${id}/${i}`);
+      if (id !== null) ops.forEach((o, i) => { if (o.op === 'say') { const k = `${o.s} ${o.p}`, l = spoken.get(k); if (l) l.push(`${id}/${i}`); else spoken.set(k, [`${id}/${i}`]); } });
       ops = []; places = []; size = 0; fresh.clear();
     };
     const listed = (o: PackOp, k: 'over' | 'because' | 'dots'): readonly string[] => { const v: unknown = (o as Readonly<Record<string, unknown>>)[k]; return texts(v) ? v : []; };
     const named = (o: PackOp, k: 'over' | 'because' | 'dots', i: number, must: boolean): Dot[] => (texts((o as Readonly<Record<string, unknown>>)[k] ?? []) ? listed(o, k) : (hand.wrong({ u, commit: n, op: i }, `Its ${k} is not a list of tags.`, `Write ${k}: ["#a-tag"].`), [])).flatMap((t) => {
+      // What came out without a tag cannot be given one without becoming another world, so what is said later may name it by whom and what it is said of.
+      if (n >= u.commits.length && k === 'over' && !t.startsWith('#')) { const all = (spoken.get(t) ?? []).filter((d) => past.has(d.slice(0, 64))); if (all.length > 0) return all; }
       const dot = t.startsWith('#') ? tags.get(t.slice(1)) : undefined;
       if (dot === undefined) { hand.wrong({ u, commit: n, op: i }, `It names ${t}, and nothing before it is tagged that.`, 'Tag what it means, or correct the tag. A tag is named with # before it.'); return []; }
       // Over something this universe never heard, it would quietly do nothing.
@@ -159,7 +175,8 @@ function* build(store: Store, pack: Pack, hand: Hand): Generator<void, readonly 
 
 /**
  * Signs the pack's commits as its voices and adds them. Same pack, same ids, everywhere. Its voices' keys are public phrases, so its charters say `public`
- * and its universes are sealed at the heads the pack gives them; the salt is the sha256 of the pack, so a new edition is a new universe.
+ * and its universes are sealed at the heads the pack gives them; the salt is the sha256 of the pack, so a new edition is a new universe. Only what is said `later` is left
+ * out of it: with that, the same universes go on.
  * A `keeper` in a `leads-to` claim is written as that voice's public key, and a `place` as a reference. Throws a Refusal naming the op that is wrong.
  */
 export const loadPack = (store: Store, pack: Pack): LoadedPack => atOnce(loading(store, pack));
@@ -185,10 +202,13 @@ export function* loading(store: Store, pack: Pack): Generator<void, LoadedPack> 
   });
   const universes = new Map(built.map((b) => [b.u.id, b.charter.id])), open = universes.get(pack.open.universe);
   if (open === undefined) throw new Refusal('wrong-in-pack', `The pack opens in ${pack.open.universe}, and has no universe of that id.`, `Open it in one of ${[...universes.keys()].join(', ')}.`);
-  const fresh = built.filter((b) => !(store.sealed(b.charter.id) && store.charters.has(b.charter.id)));
-  const r = store.ingest({ charters: built.map((b) => b.charter), commits: [...side.commits.values()], heads: fresh.map((b) => makeHead({ u: b.charter.id, heads: b.heads, seq: b.commits }, voice(b.u.keeper))) }).refused[0];
-  if (r) throw new Refusal('not-taken', r.why, r.next);
+  // One that is here already goes on to what has been said later in it, and an earlier printing does not take it back.
+  const goesOn = (b: Built, had: readonly Hex[]): boolean => { const past = side.closure(b.heads); return had.every((h) => past.has(h)) && !b.heads.every((h) => had.includes(h)); };
+  const fresh = built.filter((b) => !(store.sealed(b.charter.id) && store.charters.has(b.charter.id)) || goesOn(b, store.heads(b.charter.id)));
+  const into = (b: Parameters<Store['ingest']>[0]): void => { const r = store.ingest(b).refused[0]; if (r) throw new Refusal('not-taken', r.why, r.next); };
+  into({ charters: built.map((b) => b.charter), commits: [...side.commits.values()] });
   for (const b of fresh) store.seal(b.charter.id, b.heads);
+  into({ heads: fresh.map((b) => makeHead({ u: b.charter.id, heads: b.heads, seq: b.commits }, voice(b.u.keeper))) });
   return { pack, universes, open: { u: open, place: pack.open.place, as: pack.open.as ?? null } };
 }
 const charterId = (body: Parameters<typeof makeCharter>[0], keys: Keys): UniverseId => sha256(canonical({ ...body, v: 1, by: keys.pub, keepers: uniq(body.keepers), ...(body.from ? { from: body.from.map((f) => ({ u: f.u, heads: uniq(f.heads) })) } : {}) }));
@@ -224,7 +244,7 @@ export function checkPack(pack: Pack): readonly { readonly where: string; readon
     commit: (body, keys) => { const parents = uniq(body.parents), id = commitId(body, keys.pub); store.commits.set(id, { ...body, v: 1, author: keys.pub, parents, id, sig: '' }); return id; },
     wrong: (at, says, next) => { note(place(at), `${says} ${next}`, true); },
   }));
-  const spoken = new Set(pack.universes.flatMap((u) => [u.keeper, ...u.commits.map((c) => c.by)]));
+  const spoken = new Set([...pack.universes.flatMap((u) => [u.keeper, ...u.commits.map((c) => c.by)]), ...(pack.later ?? []).flatMap((l) => l.commits.map((c) => c.by))]);
   for (const v of pack.voices) if (!spoken.has(v)) note('The pack', `${v} is listed as a voice and never speaks.`, false);
 
   const worlds = new Map(built.map((b) => { const view = viewOf(store, b.charter.id, b.heads); return [b.charter.id, { b, view, world: worldOf(view, canon(store, view)) }]; }));

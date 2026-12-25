@@ -373,7 +373,7 @@ class Patterns {
   /** Words said aloud, with the name in them of what they are said of. Where that may be any of several things there is no saying them yet, and there is nothing here. */
   private aloud(say: string): Bits {
     const it = say.includes('{it}') ? this.it ?? this.only() : '';
-    return it === undefined ? [] : this.q.quote(cap(say.replace(/\{it\}/g, it).replace(/\{me\}/g, 'you')));
+    return it === undefined || /\{(?!it\}|me\})[a-z][\w-]*\}/.test(say) ? [] : this.q.quote(cap(say.replace(/\{it\}/g, it).replace(/\{me\}/g, 'you')));
   }
   /** The name of the one thing here that it can be done to. */
   private only(): string | undefined {

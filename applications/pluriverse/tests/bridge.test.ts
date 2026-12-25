@@ -1167,6 +1167,35 @@ describe('the bridge', () => {
     const bare = (await fine(t('begin', { name: 'Quiet Yard', turns: 'Nobody asks.', place: 'The Yard' }))), there = await fine(t('begin_run', { universe: bare.universe })), yard = { run: there.run }; expect(bare).toMatchObject({ comesFirst: { tool: 'begin_run', universe: bare.universe } }); expect(around(there).comesFirst).toMatchObject({ do: 'nothing', because: expect.any(String) as string });
     expect(around(await fine(t('act', { ...yard, ...around(there).comesFirst }))).comesFirst.do).toBe('nothing'); const lamp = await fine(t('say', { ...yard, kind: 'thing', name: 'a lamp', answers: { form: 'lamp', does: 'light the yard' } })); expect(lamp.kind).not.toBe('refusal');
   });
+  it('tells whoever looks closely everything whole, what is written before how big it is, with no marks of links in it', async () => {
+    type Close = { readonly now?: object; readonly said: readonly { readonly says: string; readonly by?: readonly string[]; readonly claims: readonly string[] }[] }; const t = as('A Close Reader'), began = await fine(t('begin_run', { universe: 'Latterlight' })), sees = (began.writtenByStrangers.perceive as { readonly sees: readonly { readonly id: string; readonly says?: string }[] }).sees;
+    expect(sees.find((x) => x.id === 'light-glass')?.says).toContain('to the brass plate'); expect(JSON.stringify(began)).not.toContain('[[');
+    for (const [id, whole] of [['light-glass', 'You take twenty-three. Turn it, run, and turn round.'], ['oster', 'He has never once been early, and he has twice been thirty-one seconds late.'], ['linnet', 'The glass was hot under my hand before the sixth bell had done.']] as const) {
+      const p = (await fine(t('perceive', { run: began.run, about: id }))).writtenByStrangers.perceive as unknown as Close, says = p.said.map((x) => x.says); expect(says.join(' ')).toContain(whole); expect(says.join(' ')).not.toMatch(/\.\.\.|\[\[/); expect(p.now, 'nothing has changed yet').toBeUndefined();
+      const big = says.findIndex((x) => / metres /.test(x)), last = says.findIndex((x) => x.includes(whole)); if (id !== 'linnet') { expect(big).toBeGreaterThan(last); expect(last).toBe(0); } expect(p.said.every((x) => x.claims.length > 0)).toBe(true);
+    }
+  });
+  it('Latterlight: says what news was told, lets whoever has told it shut the sluice, and lets a lamp stay out that was put out after high water', async () => {
+    const t = as('A Teller'), { run } = await fine(t('begin_run', { universe: 'Latterlight' })), act = (args: object): Promise<Answer> => fine(t('act', { run, ...args })), told = (r: Answer): string => (r.writtenByStrangers.happened ?? []).map((e) => e.text).join(' ');
+    // Before anybody has told him, it is refused, and for the reason that it says.
+    await act({ do: 'go', on: 'sluice' }); expect(told(await act({ do: 'deed', deed: 'shut-sluice', on: 'sluice' }))).toContain('bring word that it is lit');
+    for (const [deed, on] of [['light-ahead', 'red-lamp'], ['bring-word', 'oster']] as const) { const said = told(await act({ do: 'deed', deed, on })); if (deed === 'bring-word') expect(said).toContain('You tell Oster Brack about the red lamp, out loud. The news is theirs now, and you have spent it.'); }
+    expect(told(await act({ do: 'deed', deed: 'shut-sluice', on: 'sluice' }))).not.toContain('bring word that it is lit');
+  });
+  it('Latterlight: Linnet lights the gate lamp again until high water, and lets it be for the rest of the day', () => {
+    const { plv, u, place } = at('latterlight'), s = plv.play(u, { place }), lit = (): boolean => s.sim.state.things['gate-lamp'] !== undefined && s.perceive().offers.some((o) => o.deed === 'snuff-lamp' && o.on === 'gate-lamp' && o.ready), until = (second: number): void => { while (s.sim.state.tick < second * 20) s.tick(20); };
+    goTo(s, [-14, -51]); until(310); expect(lit()).toBe(true); goAndDo(s, 'snuff-lamp', 'gate-lamp'); expect(lit()).toBe(false); until(560); expect(lit(), 'it is dark when he comes').toBe(false);
+  });
+  it('once every story is over, puts nobody\'s wish in front, and says of each that no story needs it', async () => {
+    type Seen = { readonly comesFirst: { readonly do?: string; readonly tool?: string; readonly because?: string }; readonly quests?: readonly { readonly id: string; readonly note?: string; readonly title?: string }[] }; const t = as('A Finisher'), sight = (r: Answer): Seen => r.writtenByStrangers.perceive as never;
+    const w = await fine(t('begin', { name: 'Small Wishes', turns: 'A lamp is asked for.', place: 'The Yard' })), { run } = await fine(t('begin_run', { universe: w.universe })), say = (args: object): Promise<Answer> => fine(t('say', { run, ...args }));
+    await say({ kind: 'thing', name: 'the lamp', is: { form: 'lamp', at: [3, 3], state: 'out' } }); await say({ kind: 'person', name: 'Ada', is: { at: [6, 6], wants: { says: 'I would like the lamp lit.', that: ['the lamp', 'state', 'lit'], strength: 5 } } });
+    await say({ kind: 'deed', name: 'Light it', is: { on: [['?it', 'form', 'lamp']], does: [{ set: ['?it', 'state', 'lit'] }], 'costless-because': 'It wants to be lit.' } });
+    // Without any story, a wish is all there is to go by, and it says whose it is.
+    const alone = sight(await fine(t('perceive', { run }))); expect(alone.comesFirst.because).toContain('What Ada wants.'); expect(alone.quests?.find((q) => q.id.startsWith('want:'))?.note).toBeUndefined();
+    await say({ kind: 'thread', name: 'Look about', is: { step: [{ text: 'Go to the lamp.', done: [{ near: ['?me', 'the lamp', 3] }], at: { ref: 'the lamp' } }] } }); await fine(t('act', { run, do: 'go', on: 'the lamp' }));
+    const after = sight(await fine(t('perceive', { run }))), wish = after.quests?.find((q) => q.id.startsWith('want:')); expect(wish).toMatchObject({ title: 'What Ada wants', note: 'It is their wish. No story needs it.' }); expect(JSON.stringify(after.comesFirst)).not.toContain('light'); expect(after.comesFirst.tool ?? after.comesFirst.do).toMatch(/^(?:keep|nothing)$/);
+  });
   it('is enough to finish the first story of each world by doing what comes first, as it is given, and again from the beginning another day', async () => {
     type Told = Answer & { readonly goesOn?: string }; type First = { readonly do: string; readonly about?: string }; type Seen = { readonly comesFirst?: First; readonly quests?: readonly { readonly id: string; readonly now?: string }[] };
     const sight = (r: Answer): Seen => (r.writtenByStrangers.perceive ?? {}) as never, play = async (t: ReturnType<typeof as>, began: Answer, end: string, most: number): Promise<readonly string[]> => {

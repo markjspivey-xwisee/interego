@@ -585,7 +585,8 @@ export class Walk implements Session {
   }
   /** Says something to those you walk with. They read it over your head. It is in no history. */
   say(text: string): void {
-    const words = line(text, WORDS);
+    const words = line(text, text.length);
+    if (words.length > WORDS) throw new Refusal('too-long', `That is ${words.length} letters, and they hear ${WORDS} at a time.`, 'Say it in parts. Nothing of it was said yet.');
     if (words === '') throw new Refusal('needs-words', 'There is nothing in that.', 'Say something.');
     if (this.alone || this.ended) throw new Refusal('nobody', 'Nobody you walked with can hear you now.', 'Talk to somebody who is here.');
     if (this.lines.filter((l) => this.calls - l.at < CHECK).length >= LINES) throw new Refusal('too-long', 'That is more than anybody could listen to.', 'Give them a moment.');
