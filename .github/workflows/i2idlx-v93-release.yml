@@ -128,7 +128,8 @@ jobs:
   deploy:
     name: Deploy the checked Foxxi bridge image through existing guards
     needs: [gate, build]
-    permissions: {}
+    permissions:
+      contents: read
     uses: ./.github/workflows/deploy-railway.yml
     with:
       service: foxxi-bridge

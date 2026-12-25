@@ -87,8 +87,11 @@ concurrency:
   group: railway-deploy-${{ inputs.service }}
   cancel-in-progress: false
 
-# This job needs no GITHUB_TOKEN scope at all — it talks only to Railway.
-permissions: {}
+# Only for the checkout, which a private repository refuses to a token without it ("repository not
+# found"). Railway and GHCR take their own secrets. A caller must grant this too: a called workflow
+# cannot hold more than its caller gives it.
+permissions:
+  contents: read
 
 jobs:
   deploy:

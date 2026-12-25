@@ -63,8 +63,10 @@ on:
 # Talks to Railway, and — since the audit began asking services what they are RUNNING
 # rather than reporting their pins — to each service's own public health URL, derived from
 # Railway's `domains` answer. Nothing is written on either side; both are GETs and a
-# read-only GraphQL query. No GitHub token is needed for any of it.
-permissions: {}
+# read-only GraphQL query. The GitHub token is only for the checkout,
+# which a private repository refuses without it.
+permissions:
+  contents: read
 
 # One audit at a time. Two concurrent runs would report the same drift twice and, on a
 # schedule plus a manual dispatch, race to open the same conclusion.
